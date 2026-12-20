@@ -1,0 +1,151 @@
+//go:build integration
+
+package migrations_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io/fs"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+
+	"github.com/tgdrive/teldrive/v2/db/migrations"
+	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
+)
+
+// upstreamSchema applies only upstream's migrations (through 000016) to a fresh schema.
+func upstreamSchema(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema string, upTo int64) {
+	t.Helper()
+	if _, err := sqlDB.ExecContext(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	files := fstest.MapFS{}
+	entries, err := fs.ReadDir(migrations.Files, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000017" {
+			continue
+		}
+		b, err := migrations.Files.ReadFile(entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name()] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(string(b), "/* TEMPLATE: schema */", pgx.Identifier{schema}.Sanitize()+"."))}
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, files, goose.WithTableName(schema+".migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, upTo); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func appliedVersion(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema string) int64 {
+	t.Helper()
+	var version int64
+	if err := sqlDB.QueryRowContext(ctx, "SELECT max(version_id) FROM "+pgx.Identifier{schema, "migrations"}.Sanitize()+" WHERE is_applied").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
+
+func TestUpstreamSchema16UpgradesTo20(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	sqlDB := stdlib.OpenDBFromPool(db.Pool)
+	defer sqlDB.Close()
+	const schema = "upstream16"
+	upstreamSchema(t, ctx, sqlDB, schema, 16)
+	if v := appliedVersion(t, ctx, sqlDB, schema); v != 16 {
+		t.Fatalf("upstream version = %d, want 16", v)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+INSERT INTO upstream16.users(user_id) VALUES (1001);
+INSERT INTO upstream16.files(id,user_id,name,kind,size,encryption,status,mod_time) VALUES
+ ('00000000-0000-0000-0000-0000000000f1',1001,'published','file',4,false,'active',now()),
+ ('00000000-0000-0000-0000-0000000000d1',1001,'folder','folder',0,false,'active',now());
+INSERT INTO upstream16.upload_completion_receipts(upload_id,file_id,parent_id,part_size,expires_at) VALUES
+ ('00000000-0000-0000-0000-0000000000c1','00000000-0000-0000-0000-0000000000f1',NULL,4,'2099-01-01Z');
+INSERT INTO upstream16.upload_sessions(id,user_id,parent_id,name,expected_size,mod_time,part_size,state,expires_at) VALUES
+ ('00000000-0000-0000-0000-0000000000a1',1001,NULL,'rootless',4,now(),4,'open',now()+interval '1 day'),
+ ('00000000-0000-0000-0000-0000000000a2',1001,'00000000-0000-0000-0000-0000000000d1','placed',4,now(),4,'open',now()+interval '1 day');
+`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Up(ctx, sqlDB, schema); err != nil {
+		t.Fatal(err)
+	}
+	if v := appliedVersion(t, ctx, sqlDB, schema); v != 20 {
+		t.Fatalf("upgraded version = %d, want 20", v)
+	}
+	var receipts int
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM upstream16.upload_completion_receipts
+WHERE upload_id='00000000-0000-0000-0000-0000000000c1' AND file_id='00000000-0000-0000-0000-0000000000f1'
+  AND parent_id IS NULL AND part_size=4 AND expires_at='2099-01-01Z'`).Scan(&receipts); err != nil || receipts != 1 {
+		t.Fatalf("completion receipt after upgrade: %d %v", receipts, err)
+	}
+	var rootless, placed sql.NullString
+	if err := sqlDB.QueryRowContext(ctx, `SELECT
+ (SELECT terminal_failure_code FROM upstream16.upload_sessions WHERE id='00000000-0000-0000-0000-0000000000a1'),
+ (SELECT terminal_failure_code FROM upstream16.upload_sessions WHERE id='00000000-0000-0000-0000-0000000000a2')`).Scan(&rootless, &placed); err != nil {
+		t.Fatal(err)
+	}
+	if rootless.String != "upload_destination_unknown" || placed.Valid {
+		t.Fatalf("terminal codes rootless=%v placed=%v", rootless, placed)
+	}
+	// Expired upload attempts without sessions: only the receipt distinguishes
+	// the completed upload from an abandoned one.
+	if _, err := sqlDB.ExecContext(ctx, `
+INSERT INTO upstream16.remote_write_receipts(id,row_kind,user_id,channel_id,message_id,origin_kind,upload_id,part_no,lease_token,state,lease_expires_at) VALUES
+ ('00000000-0000-0000-0000-0000000000e1','message_attempt',1001,9001,101,'upload','00000000-0000-0000-0000-0000000000c1',1,'00000000-0000-0000-0000-0000000000b1','observed',now()-interval '1 day'),
+ ('00000000-0000-0000-0000-0000000000e2','message_attempt',1001,9001,102,'upload','00000000-0000-0000-0000-0000000000c2',1,'00000000-0000-0000-0000-0000000000b2','observed',now()-interval '1 day');
+`); err != nil {
+		t.Fatal(err)
+	}
+	var completed, abandoned bool
+	if err := sqlDB.QueryRowContext(ctx, `SELECT
+ (SELECT origin_eligible FROM upstream16.lifecycle_receipt_status WHERE id='00000000-0000-0000-0000-0000000000e1'),
+ (SELECT origin_eligible FROM upstream16.lifecycle_receipt_status WHERE id='00000000-0000-0000-0000-0000000000e2')`).Scan(&completed, &abandoned); err != nil {
+		t.Fatal(err)
+	}
+	if completed || !abandoned {
+		t.Fatalf("origin_eligible completed=%v abandoned=%v, want false/true", completed, abandoned)
+	}
+}
+
+func TestUpRefusesPreMergeForkNumbering(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	sqlDB := stdlib.OpenDBFromPool(db.Pool)
+	defer sqlDB.Close()
+	const schema = "oldfork"
+	// Old fork numbering registered its lifecycle/ordered-event migrations as 15/16,
+	// so upstream's 15/16 objects are absent while fork objects exist.
+	upstreamSchema(t, ctx, sqlDB, schema, 14)
+	if _, err := sqlDB.ExecContext(ctx, `
+CREATE TABLE oldfork.remote_write_receipts (id UUID PRIMARY KEY);
+INSERT INTO oldfork.migrations(version_id,is_applied) VALUES (15,true),(16,true);
+`); err != nil {
+		t.Fatal(err)
+	}
+	err := migrations.Up(ctx, sqlDB, schema)
+	if !errors.Is(err, migrations.ErrPreMergeForkNumbering) {
+		t.Fatalf("Up on pre-merge fork numbering = %v", err)
+	}
+	if v := appliedVersion(t, ctx, sqlDB, schema); v != 16 {
+		t.Fatalf("refused Up changed version to %d", v)
+	}
+	var receipts bool
+	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('oldfork.upload_completion_receipts') IS NOT NULL").Scan(&receipts); err != nil || receipts {
+		t.Fatalf("refused Up applied upstream objects: %v %v", receipts, err)
+	}
+}
