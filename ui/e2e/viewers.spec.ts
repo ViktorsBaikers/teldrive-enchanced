@@ -201,6 +201,7 @@ test("PDF defaults to fit page and remembers explicit zoom across reopening and 
   await dialog.getByRole("button", { name: "Next PDF page", exact: true }).click();
   await expect(input).toHaveValue("2");
   await dialog.getByRole("button", { name: "Close PDF reader", exact: true }).click();
+  await expect(dialog).toBeHidden();
   await openFile(page, "reader-sample.pdf");
   await expect(first.locator("canvas").first()).toBeVisible();
   await expect(zoom).toHaveText("125%");
@@ -213,6 +214,7 @@ test("PDF defaults to fit page and remembers explicit zoom across reopening and 
   await page.getByRole("menuitem", { name: "Fit page", exact: true }).click();
   await expect.poll(fits).toBe(true);
   await dialog.getByRole("button", { name: "Close PDF reader", exact: true }).click();
+  await expect(dialog).toBeHidden();
   await openFile(page, "reader-sample.pdf");
   await expect(first.locator("canvas").first()).toBeVisible();
   await expect.poll(fits).toBe(true);
