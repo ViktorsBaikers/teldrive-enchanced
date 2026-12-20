@@ -445,7 +445,7 @@ func TestB2ImporterAttemptDurability(t *testing.T) {
 				}
 				f.download(t, uuid.UUID(session.FileID.Bytes), f.payload)
 				if mode == "materialized_missing" {
-					if _, err = f.db.Pool.Exec(ctx, "DELETE FROM upload_sessions WHERE id=$1", frozen.ID); err != nil {
+					if _, err = f.db.Pool.Exec(ctx, "WITH s AS (DELETE FROM upload_sessions WHERE id=$1) DELETE FROM upload_completion_receipts WHERE upload_id=$1", frozen.ID); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -545,7 +545,7 @@ func TestB2ImporterAttemptDurability(t *testing.T) {
 					}
 				}
 				var count int
-				if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM upload_sessions WHERE name='source.txt'").Scan(&count); err != nil || count != 1 {
+				if err := f.db.Pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM upload_sessions WHERE name='source.txt')+(SELECT count(*) FROM upload_completion_receipts c JOIN files f ON f.id=c.file_id WHERE f.name='source.txt')").Scan(&count); err != nil || count != 1 {
 					t.Fatalf("concurrent selection sessions=%d error=%v", count, err)
 				}
 			}
@@ -737,7 +737,7 @@ func TestB2ImporterAttemptDurability(t *testing.T) {
 				var selected uuid.UUID
 				var size int64
 				var key int32
-				if err := f.db.Pool.QueryRow(context.Background(), "SELECT a.upload_id,s.part_size,s.encryption_key_version FROM import_job_attempts a JOIN upload_sessions s ON s.id=a.upload_id WHERE a.job_id=$1", child.ID).Scan(&selected, &size, &key); err != nil || selected != adopted || size != 128*1024*1024 || key != 2 {
+				if err := f.db.Pool.QueryRow(context.Background(), "SELECT a.upload_id,c.part_size,f.encryption_key_version FROM import_job_attempts a JOIN upload_completion_receipts c ON c.upload_id=a.upload_id JOIN files f ON f.id=c.file_id WHERE a.job_id=$1", child.ID).Scan(&selected, &size, &key); err != nil || selected != adopted || size != 128*1024*1024 || key != 2 {
 					t.Fatalf("negotiated adoption changed: %s/%d/%d %v", selected, size, key, err)
 				}
 			}
@@ -752,7 +752,7 @@ func TestB2ImporterAttemptDurability(t *testing.T) {
 				}
 				var result uuid.UUID
 				var count int
-				if err := f.db.Pool.QueryRow(context.Background(), "SELECT result_file_id,(SELECT count(*) FROM upload_sessions) FROM import_job_attempts WHERE job_id=$1", matched.ID).Scan(&result, &count); err != nil || count != 1 || result == uuid.Nil {
+				if err := f.db.Pool.QueryRow(context.Background(), "SELECT result_file_id,(SELECT count(*) FROM upload_sessions)+(SELECT count(*) FROM upload_completion_receipts) FROM import_job_attempts WHERE job_id=$1", matched.ID).Scan(&result, &count); err != nil || count != 1 || result == uuid.Nil {
 					t.Fatalf("matching result was not durably selected: %v", err)
 				}
 				if err := os.Rename(f.location, f.location+".saved"); err != nil {
@@ -771,7 +771,7 @@ func TestB2ImporterAttemptDurability(t *testing.T) {
 				if err := f.db.Pool.QueryRow(context.Background(), "SELECT upload_id FROM import_job_attempts WHERE job_id=$1", child.ID).Scan(&id); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := f.db.Pool.Exec(context.Background(), "DELETE FROM upload_sessions WHERE id=$1", id); err != nil {
+				if _, err := f.db.Pool.Exec(context.Background(), "WITH s AS (DELETE FROM upload_sessions WHERE id=$1) DELETE FROM upload_completion_receipts WHERE upload_id=$1", id); err != nil {
 					t.Fatal(err)
 				}
 				before = f.snapshot(t)
@@ -945,7 +945,7 @@ func TestB2ImporterLifecyclePolicy(t *testing.T) {
 				afterDeletion = oldSnapshot()
 			}
 			client := &http.Client{Transport: importerTransport(func(request *http.Request) (*http.Response, error) {
-				if request.Method == http.MethodHead {
+				if request.Header.Get("Range") == "bytes=0-0" {
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/plain"}}, ContentLength: int64(len(payload)), Body: io.NopCloser(bytes.NewReader(nil))}, nil
 				}
 				gets++

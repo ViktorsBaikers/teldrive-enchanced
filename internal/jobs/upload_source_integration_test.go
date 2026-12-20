@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -99,7 +100,8 @@ func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.
 			uploadService := uploads.NewService(db.Pool)
 			catalogService := catalog.NewService(db.Pool, nil)
 			channelService := channels.NewService(db.Pool, channels.TelegramCreator{Storage: storage}, channels.Config{PartLimit: 1000})
-			pipeline := transfer.NewPipeline(uploadService, channelService, storage, nil, transfer.Config{})
+			policy := bindUploadPolicy(t, db.Pool, storage, catalogService, uploadService)
+			pipeline := transfer.NewPipeline(uploadService, channelService, storage, nil, transfer.Config{Receipts: policy})
 			session, err := uploadService.Create(ctx, uploads.CreateInput{
 				UserID: 1001, Name: "resume.txt", ExpectedSize: int64(len(payload)),
 				MIMEType: &mimeType, ModTime: modTime, ConflictPolicy: sqlcgen.NameConflictPolicyReplace,
@@ -114,23 +116,27 @@ func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.
 			}); err != nil {
 				t.Fatal(err)
 			}
+			gets := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				t.Error("stored parts must be reused without reading or checksumming the source")
-				w.WriteHeader(http.StatusInternalServerError)
+				if hasModTime {
+					w.Header().Set("Last-Modified", modTime.Format(http.TimeFormat))
+				}
+				if answerSourceProbe(w, r, mimeType, len(payload)) {
+					return
+				}
+				// The fork proves stored parts against one identity read (B1) instead of trusting metadata.
+				gets++
+				w.Header().Set("Content-Type", mimeType)
+				w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+				_, _ = w.Write(payload)
 			}))
 			defer server.Close()
+			admission := newSourceAdmission(t, db.Pool, storage, catalogService, uploadService, pipeline, policy, server.Client(), nil)
 			worker := jobs.NewUploadSourceWorker(db.Pool, catalogService, uploadService, pipeline, server.Client(), 0, false, nil)
-			source := jobs.UploadFileSource{
+			// No upload ID is supplied: discover the existing session by probed metadata.
+			if err := worker.Work(ctx, admission.job(t, jobs.UploadSourceArgs{UserID: 1001, Source: jobs.UploadFileSource{
 				Type: "http", Location: server.URL + "/resume.txt", DestinationPath: "resume.txt",
-				Size: int64(len(payload)), MIMEType: mimeType, HasModTime: hasModTime,
-			}
-			if hasModTime {
-				source.ModTime = modTime
-			}
-			// No upload ID is supplied: discover the existing session by metadata.
-			if err := worker.Work(ctx, &river.Job[jobs.UploadSourceArgs]{Args: jobs.UploadSourceArgs{
-				BatchID: uuid.NewString(), UserID: 1001, Source: source,
-			}}); err != nil {
+			}})); err != nil {
 				t.Fatal(err)
 			}
 			var sessions, receipts int
@@ -139,8 +145,8 @@ func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.
  (SELECT count(*) FROM upload_completion_receipts WHERE upload_id=$1)`, uploadID).Scan(&sessions, &receipts); err != nil {
 				t.Fatal(err)
 			}
-			if sessions != 0 || receipts != 1 || storage.uploads != 1 {
-				t.Fatalf("sessions=%d receipts=%d Telegram uploads=%d; want 0, 1, 1", sessions, receipts, storage.uploads)
+			if sessions != 0 || receipts != 1 || storage.uploads != 1 || gets != 1 {
+				t.Fatalf("sessions=%d receipts=%d Telegram uploads=%d GETs=%d; want 0, 1, 1, 1", sessions, receipts, storage.uploads, gets)
 			}
 		})
 	}

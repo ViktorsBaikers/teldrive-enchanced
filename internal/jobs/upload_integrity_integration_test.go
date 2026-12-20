@@ -30,9 +30,7 @@ func TestB1HTTPRepresentation(t *testing.T) {
 			payload := bytes.Repeat([]byte("x"), size)
 			gets := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodHead {
-					w.Header().Set("Content-Type", "video/mp4")
-					w.Header().Set("Content-Length", "999")
+				if answerSourceProbe(w, r, "video/mp4", 999) {
 					return
 				}
 				gets++
@@ -163,9 +161,7 @@ func TestB1HTTPResumeBytes(t *testing.T) {
 			}
 			gets := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodHead {
-					w.Header().Set("Content-Type", mimeType)
-					w.Header().Set("Content-Length", strconv.Itoa(len(current)))
+				if answerSourceProbe(w, r, mimeType, len(current)) {
 					return
 				}
 				gets++
@@ -262,7 +258,7 @@ func TestB1HTTPRepresentationFailures(t *testing.T) {
 			}
 			before := snapshot()
 			client := &http.Client{Transport: integrityTransport(func(request *http.Request) (*http.Response, error) {
-				if request.Method == http.MethodHead {
+				if request.Header.Get("Range") == "bytes=0-0" {
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/plain"}}, ContentLength: 4, Body: io.NopCloser(bytes.NewReader(nil))}, nil
 				}
 				var body io.Reader = bytes.NewReader([]byte("evil"))
@@ -297,7 +293,7 @@ func TestB1HTTPRepresentationFailures(t *testing.T) {
 				t.Fatal("failed source replaced old destination")
 			}
 			var completed int
-			if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM upload_sessions WHERE name=$1 AND state='completed'`, name).Scan(&completed); err != nil {
+			if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM upload_completion_receipts c JOIN files f ON f.id=c.file_id WHERE f.name=$1`, name).Scan(&completed); err != nil {
 				t.Fatal(err)
 			}
 			if completed != 1 {
@@ -308,4 +304,23 @@ func TestB1HTTPRepresentationFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+// answerSourceProbe serves the importer's ranged-GET metadata probe so the
+// handler can hold the transfer GET to the unconditional identity contract.
+func answerSourceProbe(w http.ResponseWriter, r *http.Request, mimeType string, size int) bool {
+	if r.Method != http.MethodGet || r.Header.Get("Range") != "bytes=0-0" {
+		return false
+	}
+	w.Header().Set("Content-Type", mimeType)
+	if size == 0 {
+		w.Header().Set("Content-Range", "bytes */0")
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return true
+	}
+	w.Header().Set("Content-Range", "bytes 0-0/"+strconv.Itoa(size))
+	w.Header().Set("Content-Length", "1")
+	w.WriteHeader(http.StatusPartialContent)
+	_, _ = w.Write([]byte{0})
+	return true
 }

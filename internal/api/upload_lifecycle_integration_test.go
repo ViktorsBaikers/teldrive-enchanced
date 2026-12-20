@@ -1268,7 +1268,7 @@ func (s *lifecycleSourceTransport) RoundTrip(req *http.Request) (*http.Response,
 	if req.URL.Host != "source.invalid" {
 		return nil, errors.New("unexpected source host")
 	}
-	if req.Method == http.MethodHead {
+	if req.Header.Get("Range") == "bytes=0-0" {
 		s.once.Do(func() { close(s.entered) })
 		select {
 		case <-s.release:
