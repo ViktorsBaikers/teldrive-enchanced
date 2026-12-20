@@ -817,7 +817,7 @@ test("storage chart defaults to 60 days and supports 7, 30, and 90 days", async 
     await expect(chart.getByRole("button").last()).toHaveAttribute("aria-label", /54\.5.*added/);
     await chart.getByRole("button").first().focus();
     await expect(chart.getByRole("button").first()).toHaveAttribute("aria-pressed", "true");
-    await expect(chart.locator("text").first()).toHaveText("0 byte");
+    await expect(chart.locator("text").first()).toHaveText("0 B");
   }
 });
 
