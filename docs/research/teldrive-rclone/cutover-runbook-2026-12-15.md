@@ -58,6 +58,7 @@
 
 - Abort при: missing-content ошибке на новом файле, росте 5xx/401, Plex I/O errors, падении миграции, неверном SHA-256 или переполнении диска.
 - Rollback: остановить новый rclone mount и TelDrive; вернуть прежний rclone binary и unit flags; вернуть образ `2.0.12`, если схема с ним совместима; иначе восстановить БД из backup, затем запустить `2.0.12`.
+- Совместимость прежнего образа со схемой после слияния с 2.0.19 доказана только для start/ready/list при `jobs.run-workers=false`; bulk-операции более 512 строк, fork-guarded uploads и workers-on небезопасны (см. `b7-rollback.md`, «Known limits after the 2.0.19 merge»).
 - После rollback проверить `/health`, range GET, Plex playback и отсутствие новых ошибок. Не удалять dirty cache и не запускать orphan cleanup.
 
 ## 6. Восстановление повреждённых файлов

@@ -34,8 +34,15 @@ scripts/b7/schema-compat.sh --restored-dump <private-dump> --out <private-out>
 | Applied migrations | none |
 | Classification | **PASS** |
 
-The previous binary tolerates the current schema unchanged. It applied no application
+At schema 14, the previous binary tolerates the current schema unchanged. It applied no application
 or River migration, so it introduces no irreversible rollback step by itself.
+
+## Known limits after the 2.0.19 merge
+
+- The measurement above is for application schema 14. It does not cover migrations 000017–000020.
+- `scripts/b7/schema-compat.sh compat` proves only that the previous image runs `check`, reports `/health/ready`, and lists the root, with `jobs.run-workers=false`.
+- Running the previous image against the forward schema is not safe for catalog bulk operations over 512 rows (SQLSTATE 54000), for completing fork-guarded uploads, or with workers on (event retention, upload and orphan cleanup).
+- Rollback safety is therefore not verified.
 
 Migration list (restored snapshot, unchanged by `check`):
 
@@ -133,8 +140,10 @@ dirty-cache inventory → backup → stop service → swap identity → validate
 8. **Validate before serving.** Run `teldrive check` against the restored database
    with `jobs.run-workers=false`; it may migrate, so the step-5 backup must already
    exist. Record exit code and before/after migration versions.
-9. **Serve and verify.** Start `serve`, then verify `/health/live`, `/health/ready`,
-   listing, download, upload, trash/restore and mount read-back.
+9. **Serve and verify.** Start `serve` with `jobs.run-workers=false`, then verify `/health/live`, `/health/ready`,
+   listing, download, upload, trash/restore and mount read-back. Upload (fork-guarded
+   sessions) and trash/restore (bulk operations over 512 rows) are expected to fail; see
+   "Known limits after the 2.0.19 merge".
 10. **Restore PostgreSQL only if step 8 fails or an irreversible migration ran.**
     Stop the service, restore the step-5 dump, then repeat step 8. Never down-migrate
     by hand.
