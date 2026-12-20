@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -25,13 +26,21 @@ func upstreamSchema(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema str
 	if _, err := sqlDB.ExecContext(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := schemaProvider(t, sqlDB, schema, 16).UpTo(ctx, upTo); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// schemaProvider renders embedded migrations through version last for schema.
+func schemaProvider(t *testing.T, sqlDB *sql.DB, schema string, last int) *goose.Provider {
+	t.Helper()
 	files := fstest.MapFS{}
 	entries, err := fs.ReadDir(migrations.Files, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000017" {
+		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= fmt.Sprintf("%06d", last+1) {
 			continue
 		}
 		b, err := migrations.Files.ReadFile(entry.Name())
@@ -44,9 +53,7 @@ func upstreamSchema(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema str
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(ctx, upTo); err != nil {
-		t.Fatal(err)
-	}
+	return provider
 }
 
 func appliedVersion(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema string) int64 {
@@ -147,5 +154,98 @@ INSERT INTO oldfork.migrations(version_id,is_applied) VALUES (15,true),(16,true)
 	var receipts bool
 	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('oldfork.upload_completion_receipts') IS NOT NULL").Scan(&receipts); err != nil || receipts {
 		t.Fatalf("refused Up applied upstream objects: %v %v", receipts, err)
+	}
+}
+
+// legacyRows digests the version-16 catalog rows that a 000017 Down/re-up must keep.
+func legacyRows(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema string) string {
+	t.Helper()
+	var digest string
+	q := `SELECT concat_ws('|',
+ (SELECT string_agg(to_jsonb(r)::text, ',' ORDER BY r.user_id) FROM %[1]s.users r),
+ (SELECT string_agg(to_jsonb(r)::text, ',' ORDER BY r.id) FROM %[1]s.files r),
+ (SELECT string_agg((to_jsonb(r)-'terminal_failure_code')::text, ',' ORDER BY r.id) FROM %[1]s.upload_sessions r),
+ (SELECT string_agg(to_jsonb(r)::text, ',' ORDER BY r.upload_id) FROM %[1]s.upload_completion_receipts r))`
+	if err := sqlDB.QueryRowContext(ctx, fmt.Sprintf(q, pgx.Identifier{schema}.Sanitize())).Scan(&digest); err != nil {
+		t.Fatal(err)
+	}
+	return digest
+}
+
+func TestLifecycleDownGuardAt17(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	sqlDB := stdlib.OpenDBFromPool(db.Pool)
+	defer sqlDB.Close()
+	for _, tc := range []struct {
+		schema   string
+		evidence bool
+	}{{"down17_evidence", true}, {"down17_empty", false}} {
+		t.Run(tc.schema, func(t *testing.T) {
+			s := pgx.Identifier{tc.schema}.Sanitize()
+			upstreamSchema(t, ctx, sqlDB, tc.schema, 16)
+			if _, err := sqlDB.ExecContext(ctx, fmt.Sprintf(`
+INSERT INTO %[1]s.users(user_id) VALUES (1001);
+INSERT INTO %[1]s.files(id,user_id,name,kind,size,encryption,status,mod_time) VALUES
+ ('00000000-0000-0000-0000-0000000000f1',1001,'published','file',4,false,'active','2026-01-01Z'),
+ ('00000000-0000-0000-0000-0000000000d1',1001,'folder','folder',0,false,'active','2026-01-01Z');
+INSERT INTO %[1]s.upload_completion_receipts(upload_id,file_id,parent_id,part_size,expires_at) VALUES
+ ('00000000-0000-0000-0000-0000000000c1','00000000-0000-0000-0000-0000000000f1',NULL,4,'2099-01-01Z');
+INSERT INTO %[1]s.upload_sessions(id,user_id,parent_id,name,expected_size,mod_time,part_size,state,expires_at) VALUES
+ ('00000000-0000-0000-0000-0000000000a2',1001,'00000000-0000-0000-0000-0000000000d1','placed',4,'2026-01-01Z',4,'open','2099-01-01Z');
+`, s)); err != nil {
+				t.Fatal(err)
+			}
+			legacy := legacyRows(t, ctx, sqlDB, tc.schema)
+			provider := schemaProvider(t, sqlDB, tc.schema, 17)
+			if _, err := provider.UpTo(ctx, 17); err != nil {
+				t.Fatal(err)
+			}
+			if tc.evidence {
+				if _, err := sqlDB.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s.remote_write_receipts(id,row_kind,user_id,channel_id,message_id,origin_kind,upload_id,part_no,lease_token,state,lease_expires_at)
+VALUES ('00000000-0000-0000-0000-0000000000e1','message_attempt',1001,9001,101,'upload','00000000-0000-0000-0000-0000000000a2',1,'00000000-0000-0000-0000-0000000000b1','observed','2026-01-01Z')`, s)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := provider.Down(ctx)
+			if tc.evidence {
+				if err == nil || !strings.Contains(err.Error(), "lifecycle evidence requires forward recovery") {
+					t.Fatalf("Down with lifecycle evidence = %v", err)
+				}
+				var receipts int
+				if err := sqlDB.QueryRowContext(ctx, "SELECT count(*) FROM "+s+".remote_write_receipts").Scan(&receipts); err != nil || receipts != 1 {
+					t.Fatalf("refused Down changed evidence: %d %v", receipts, err)
+				}
+				if v := appliedVersion(t, ctx, sqlDB, tc.schema); v != 17 {
+					t.Fatalf("refused Down changed version to %d", v)
+				}
+				if got := legacyRows(t, ctx, sqlDB, tc.schema); got != legacy {
+					t.Fatal("refused Down changed legacy rows")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("empty-evidence Down = %v", err)
+			}
+			if v := appliedVersion(t, ctx, sqlDB, tc.schema); v != 16 {
+				t.Fatalf("empty-evidence Down reached %d, want 16", v)
+			}
+			var fork bool
+			if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", tc.schema+".remote_write_receipts").Scan(&fork); err != nil || fork {
+				t.Fatalf("Down left 000017 objects: %v %v", fork, err)
+			}
+			if got := legacyRows(t, ctx, sqlDB, tc.schema); got != legacy {
+				t.Fatal("empty-evidence Down changed legacy rows")
+			}
+			if _, err := provider.UpTo(ctx, 17); err != nil {
+				t.Fatal(err)
+			}
+			if v := appliedVersion(t, ctx, sqlDB, tc.schema); v != 17 {
+				t.Fatalf("re-up reached %d, want 17", v)
+			}
+			if got := legacyRows(t, ctx, sqlDB, tc.schema); got != legacy {
+				t.Fatal("Down/re-up changed legacy rows")
+			}
+		})
 	}
 }

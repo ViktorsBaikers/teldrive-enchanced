@@ -1317,7 +1317,7 @@ func (f *restoredFixture) blockedDown(t *testing.T) {
 		return migrations.Down(ctx, db, "teldrive")
 	})
 	if err == nil || !strings.Contains(err.Error(), "forward-only") {
-		t.Fatal("actual Down erased nonempty lifecycle evidence")
+		t.Fatal("restored Down at version20 was not refused as forward-only")
 	}
 	if !equalJSONMaps(before, restoreRows(t, f.db.Pool, true)) {
 		t.Fatal("blocked Down changed exact rows/events/parts/leases/reasons")
@@ -2234,11 +2234,11 @@ func TestB2LifecycleRollbackEvidence(t *testing.T) {
 			t.Fatal("forward restart revived original valid empty unknown")
 		}
 	})
-	t.Run("empty_evidence_reup", func(t *testing.T) {
+	t.Run("empty_evidence_forward_only", func(t *testing.T) {
 		f := newRestoredFixture(t, "empty")
 		before := restoreRows(t, f.db.Pool, false)
-		// 000018-000020 are forward-only, so even empty evidence cannot Down to 16;
-		// rollback runs the previous image on this schema instead.
+		// 000020 refuses Down regardless of evidence; the 000017 empty-evidence
+		// Down/re-up is proven by TestLifecycleDownGuardAt17.
 		if err := f.db.Mutate(context.Background(), func(ctx context.Context, pool *pgxpool.Pool) error {
 			db := stdlib.OpenDBFromPool(pool)
 			defer db.Close()
@@ -2250,10 +2250,8 @@ func TestB2LifecycleRollbackEvidence(t *testing.T) {
 		if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 20 {
 			t.Fatal("refused empty Down changed version20")
 		}
-		f.up(t)
-		f.up(t)
 		if !equalJSONMaps(before, restoreRows(t, f.db.Pool, false)) {
-			t.Fatal("empty Down/re-up changed legacy rows")
+			t.Fatal("refused empty Down changed legacy rows")
 		}
 	})
 	t.Run("channel_intent_only", func(t *testing.T) {
