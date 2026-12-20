@@ -7,7 +7,8 @@
 #                   /health/ready and list the root without changing versions.
 #                   Compat proves start/ready/list only with
 #                   jobs.run-workers=false; rollback is not safe for bulk
-#                   operations, fork-guarded uploads, or workers-on.
+#                   operations over 512 rows, fork-guarded uploads, or
+#                   workers-on.
 #   anchor          read-only rollback anchor from local image + B0 provenance
 #   pending-writes  open upload and VFS queue inventory (read-only)
 # Never touches production: no production database; `serve` runs only on the
