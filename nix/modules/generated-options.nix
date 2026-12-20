@@ -82,6 +82,11 @@
       default = null;
       description = "PostgreSQL pool health-check interval (Default: 30s) [validate: gt=0]";
     };
+    "ping-timeout" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.str);
+      default = null;
+      description = "Timeout for PostgreSQL connection liveness pings; zero disables a separate timeout (Default: 5s) [validate: gte=0]";
+    };
     "connect-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
@@ -107,12 +112,12 @@
     "app-id" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
       default = null;
-      description = "Telegram application ID (Default: 2496) [validate: required_if=Backend remote,omitempty,gt=0]";
+      description = "Telegram application ID; register your own application for this installation (Default: 2496) [validate: required_if=Backend remote,omitempty,gt=0]";
     };
     "app-hash" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
-      description = "Telegram application hash (Default: 8da85b0d5bfe62527e5b244c209159c3) [validate: required_if=Backend remote]";
+      description = "Telegram application hash; register your own application for this installation (Default: 8da85b0d5bfe62527e5b244c209159c3) [validate: required_if=Backend remote]";
     };
     "device-model" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
@@ -158,6 +163,16 @@
       type = lib.types.nullOr (lib.types.int);
       default = null;
       description = "Maximum Telegram transport retry attempts (Default: 10) [validate: gte=0]";
+    };
+    "flood-wait-max-wait" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.str);
+      default = null;
+      description = "Maximum single Telegram flood-wait sleep; zero waits up to the operation deadline (Default: 5m) [validate: gte=0]";
+    };
+    "flood-wait-max-retries" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.int);
+      default = null;
+      description = "Maximum Telegram flood-wait retries per request; zero retries indefinitely (Default: 5) [validate: gte=0]";
     };
     "rate-limit" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);
@@ -354,6 +369,11 @@
       default = null;
       description = "Lifetime of browser event stream tickets (Default: 2m) [validate: gt=0]";
     };
+    "retention" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.str);
+      default = null;
+      description = "Maximum age of replayable user events retained in PostgreSQL (Default: 168h) [validate: gt=0]";
+    };
     "cleanup-interval" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
@@ -500,6 +520,13 @@
         default = null;
         description = "Maximum age of a cached resized image (Default: 168h) [validate: gt=0]";
       };
+    };
+  };
+  "metrics" = {
+    "enabled" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.bool);
+      default = null;
+      description = "Expose Prometheus metrics at /metrics on the HTTP server; metrics are unauthenticated, protect the listener (Default: false)";
     };
   };
 }
