@@ -83,7 +83,7 @@ status_drift_paths() {
 check_manual_commands() {
   CHECK_COMMANDS=(
     "bun run --cwd typespec generate:openapi"
-    "go run github.com/ogen-go/ogen/cmd/ogen@v1.24.0 --config ogen.yml --target internal/api/gen --package gen --clean openapi/teldrive.openapi.yaml"
+    "go run github.com/ogen-go/ogen/cmd/ogen --config ogen.yml --target internal/api/gen --package gen --clean openapi/teldrive.openapi.yaml"
     "test ! -e internal/api/gen/oas_unimplemented_gen.go"
     "test \"\$(grep -c '^\\s*[A-Z][A-Za-z0-9]*(ctx context.Context' internal/api/gen/oas_server_gen.go)\" -eq \"\$(grep -c 'operationId:' openapi/teldrive.openapi.yaml)\""
     "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0 generate"
