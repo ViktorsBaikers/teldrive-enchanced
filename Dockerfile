@@ -24,7 +24,7 @@ RUN mkdir -p /out/cache/images
 RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
     -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE} -X main.snapshot=${SNAPSHOT} -X main.dirty=${DIRTY}" \
     -o /out/teldrive ./cmd/teldrive
-RUN touch -d "@${SOURCE_DATE_EPOCH}" /out/teldrive
+RUN touch -d "@${SOURCE_DATE_EPOCH}" /out/teldrive /out/cache /out/cache/images
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG COMMIT=unknown
