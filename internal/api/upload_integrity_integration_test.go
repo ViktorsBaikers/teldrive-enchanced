@@ -108,7 +108,8 @@ func TestB1UploadContract(t *testing.T) {
 					t.Fatalf("session: %#v", session)
 				}
 				path := base + "/" + uuid.UUID(session.ID).String()
-				for _, body := range []string{"", "{", "{}", `{"size":-1}`, `{"size":0,"hash":{"algorithm":"sha256","value":"` + strings.Repeat("a", 64) + `"}}`} {
+				// An empty body is the upstream bodyless completion (TestCompleteWithoutBodySucceedsForPlainSession).
+				for _, body := range []string{"{", "{}", `{"size":-1}`, `{"size":0,"hash":{"algorithm":"sha256","value":"` + strings.Repeat("a", 64) + `"}}`} {
 					response := performRequest(t, server, http.MethodPost, path+"/complete", []byte(body), headers)
 					assertB1APIError(t, response.Code, response.Body.Bytes(), 400, "invalid_request")
 				}
@@ -632,5 +633,53 @@ func TestB1PairedRcloneResumeRoundTrip(t *testing.T) {
 				t.Fatal("different completed manifest changed publication/events")
 			}
 		})
+	}
+}
+
+// Vanilla clients (browser UI, stock rclone) complete plain uploads without a manifest body.
+func TestCompleteWithoutBodySucceedsForPlainSession(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (channel_id, user_id, name, selected) VALUES (9001, 1001, 'storage', true)"); err != nil {
+		t.Fatal(err)
+	}
+	cat := catalog.NewService(db.Pool, nil)
+	up := uploads.NewService(db.Pool)
+	storage := &apiMemoryStorage{}
+	receipts := bindAPIReceiptPolicy(t, db.Pool, storage, cat, up)
+	handler := api.NewHandler(cat, up, transfer.NewPipeline(up, apiFixedResolver(9001), storage, nil, transfer.Config{Receipts: receipts}), transfer.NewDownloader(cat, storage, nil), nil, 0, nil)
+	server, err := api.NewServer(handler, api.NewSecurity(apiAuthenticator{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("bodyless")
+	created := performRequest(t, server, http.MethodPost, "/v1/uploads", []byte(fmt.Sprintf(`{"name":"plain.bin","size":%d,"modTime":"2026-07-01T00:00:00Z"}`, len(body))), map[string]string{"Authorization": "Bearer test-token", "Content-Type": "application/json", "Idempotency-Key": uuid.NewString()})
+	var upload gen.UploadSession
+	if created.Code != http.StatusCreated || json.Unmarshal(created.Body.Bytes(), &upload) != nil {
+		t.Fatalf("create: %d %s", created.Code, created.Body)
+	}
+	id := uuid.UUID(upload.ID).String()
+	if part := performRequest(t, server, http.MethodPut, "/v1/uploads/"+id+"/parts/1", body, map[string]string{"Authorization": "Bearer test-token", "Content-Type": "application/octet-stream"}); part.Code != http.StatusCreated {
+		t.Fatalf("part: %d %s", part.Code, part.Body)
+	}
+	var first gen.FileEntry
+	for i, headers := range []map[string]string{{"Authorization": "Bearer test-token"}, {"Authorization": "Bearer test-token", "Content-Type": "application/json"}} {
+		headers["Idempotency-Key"] = uuid.NewString()
+		completed := performRequest(t, server, http.MethodPost, "/v1/uploads/"+id+"/complete", nil, headers)
+		var file gen.FileEntry
+		if completed.Code != http.StatusCreated || json.Unmarshal(completed.Body.Bytes(), &file) != nil {
+			t.Fatalf("bodyless complete %d: %d %s", i, completed.Code, completed.Body)
+		}
+		if i == 0 {
+			first = file
+		} else if file.ID != first.ID {
+			t.Fatalf("bodyless replay published %s, first %s", uuid.UUID(file.ID), uuid.UUID(first.ID))
+		}
+	}
+	if size, ok := first.Size.Get(); !ok || size != int64(len(body)) {
+		t.Fatalf("published size = %v", first.Size)
 	}
 }

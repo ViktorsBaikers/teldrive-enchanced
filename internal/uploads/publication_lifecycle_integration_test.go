@@ -206,7 +206,7 @@ func TestB2PublicationDeletionRace(t *testing.T) {
 					}
 					var status string
 					var fileID uuid.UUID
-					if err = f.pool.QueryRow(ctx, "SELECT f.id,f.status FROM upload_sessions s JOIN files f ON f.id=s.file_id WHERE s.id=$1", f.id).Scan(&fileID, &status); err != nil || status != "trashed" {
+					if err = f.pool.QueryRow(ctx, "SELECT f.id,f.status FROM upload_completion_receipts r JOIN files f ON f.id=r.file_id WHERE r.upload_id=$1", f.id).Scan(&fileID, &status); err != nil || status != "trashed" {
 						t.Fatalf("fresh deletion missed publication %s %v", status, err)
 					}
 					var n int

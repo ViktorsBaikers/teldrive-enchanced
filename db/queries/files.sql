@@ -937,7 +937,9 @@ SET terminal_failure_code='upload_parent_unavailable'
 WHERE a.user_id=sqlc.arg(user_id)::bigint AND a.parent_id=ANY(sqlc.arg(subtree_ids)::uuid[])
  AND a.terminal_failure_code IS NULL AND a.result_file_id IS NULL
  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_sessions s
- WHERE s.id=a.upload_id AND s.user_id=a.user_id AND s.state='completed');
+ WHERE s.id=a.upload_id AND s.user_id=a.user_id AND s.state='completed')
+ AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_completion_receipts c
+ JOIN /* TEMPLATE: schema */files cf ON cf.id=c.file_id WHERE c.upload_id=a.upload_id AND cf.user_id=a.user_id);
 
 -- name: TerminalizeDispatchedImportBatches :execrows
 UPDATE /* TEMPLATE: schema */import_batches b
@@ -947,7 +949,9 @@ WHERE b.user_id=sqlc.arg(user_id)::bigint AND b.dispatched
  AND (b.source_count=0 OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */import_job_attempts a
  WHERE a.user_id=b.user_id AND a.batch_id=b.batch_id AND a.result_file_id IS NULL
  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_sessions s
- WHERE s.id=a.upload_id AND s.user_id=a.user_id AND s.state='completed')));
+ WHERE s.id=a.upload_id AND s.user_id=a.user_id AND s.state='completed')
+ AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_completion_receipts c
+ JOIN /* TEMPLATE: schema */files cf ON cf.id=c.file_id WHERE c.upload_id=a.upload_id AND cf.user_id=a.user_id)));
 
 -- name: TerminalizeUploadDestinations :execrows
 UPDATE /* TEMPLATE: schema */upload_sessions

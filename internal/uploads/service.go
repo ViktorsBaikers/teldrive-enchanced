@@ -420,17 +420,10 @@ func (s *Service) Get(ctx context.Context, userID int64, uploadID uuid.UUID) (*s
 		UserID:   userID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		completion, completionErr := s.queries.GetUploadCompletion(ctx, dbtypes.UUID(uploadID))
-		if errors.Is(completionErr, pgx.ErrNoRows) {
-			return nil, ErrNotFound
+		session, err = completedFromReceipt(ctx, s.queries, userID, uploadID)
+		if err != nil {
+			return nil, err
 		}
-		if completionErr != nil {
-			return nil, fmt.Errorf("get upload completion: %w", completionErr)
-		}
-		if completion.File.UserID != userID {
-			return nil, ErrNotFound
-		}
-		session = completedUploadSession(completion)
 		if err := s.validateDestination(ctx, s.queries, session); err != nil {
 			return nil, err
 		}
@@ -564,7 +557,7 @@ func (s *Service) ClaimPart(ctx context.Context, in ClaimPartInput) (*ClaimPartR
 		UploadID: dbtypes.UUID(in.UploadID), UserID: in.UserID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		session, err = completedFromReceipt(ctx, q, in.UserID, in.UploadID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lock upload for claim: %w", err)
@@ -948,9 +941,20 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 		in.HashAlgorithm, in.HashValue = &algorithm, &value
 	}
 	userID, uploadID := in.UserID, in.UploadID
+	// Guarded sessions are never replaced by a receipt, so only ordinary completions replay from it.
+	replayReceipt := func(q *sqlcgen.Queries) (*sqlcgen.File, error) {
+		if in.Guarded {
+			return nil, ErrNotFound
+		}
+		session, err := completedFromReceipt(ctx, q, userID, uploadID)
+		if err != nil {
+			return nil, err
+		}
+		return completedReplay(ctx, q, session, in)
+	}
 	proofSession, err := s.queries.GetUploadSessionForUser(ctx, sqlcgen.GetUploadSessionForUserParams{UserID: userID, UploadID: dbtypes.UUID(uploadID)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return completedFromReceipt(ctx, s.queries, in)
+		return replayReceipt(s.queries)
 	}
 	if err != nil {
 		return nil, err
@@ -1011,7 +1015,7 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 	}
 	hint, err := q.GetUploadSessionForUser(ctx, sqlcgen.GetUploadSessionForUserParams{UserID: userID, UploadID: dbtypes.UUID(uploadID)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return completedFromReceipt(ctx, q, in)
+		return replayReceipt(q)
 	}
 	if err != nil {
 		return nil, err
@@ -1057,7 +1061,7 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 		UserID:   userID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return completedFromReceipt(ctx, q, in)
+		return replayReceipt(q)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lock upload: %w", err)
@@ -1069,18 +1073,7 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 		if in.Guarded {
 			return s.verifyGuardedCompletion(ctx, q, session, in)
 		}
-		fileID, ok := dbtypes.GoogleUUID(session.FileID)
-		if !ok {
-			return nil, ErrNotFound
-		}
-		file, err := q.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{FileID: dbtypes.UUID(fileID), UserID: userID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		if err != nil {
-			return nil, fmt.Errorf("get completed file: %w", err)
-		}
-		return completedReplay(file, in)
+		return completedReplay(ctx, q, session, in)
 	}
 	if s.lifecycle == nil {
 		return nil, ErrLifecycleUnavailable
@@ -1850,7 +1843,10 @@ func (s *Service) Abort(ctx context.Context, userID int64, uploadID uuid.UUID) (
 	q := s.queries.WithTx(tx)
 	session, err := q.LockUploadSessionForUser(ctx, sqlcgen.LockUploadSessionForUserParams{UploadID: dbtypes.UUID(uploadID), UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		if _, err := completedFromReceipt(ctx, q, userID, uploadID); err != nil {
+			return nil, err
+		}
+		return nil, ErrInvalidState
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lock upload for abort: %w", err)
@@ -1926,6 +1922,10 @@ func (s *Service) validateOpenSession(session *sqlcgen.UploadSession) error {
 func (s *Service) lockLeaseSession(ctx context.Context, q *sqlcgen.Queries, uploadID uuid.UUID) (*sqlcgen.UploadSession, error) {
 	session, err := q.LockUploadSession(ctx, dbtypes.UUID(uploadID))
 	if errors.Is(err, pgx.ErrNoRows) {
+		// Lease callers carry no owner; a receipt only turns lease-lost into invalid-state for a finished upload.
+		if _, e := q.GetUploadCompletionReceipt(ctx, dbtypes.UUID(uploadID)); e == nil {
+			return nil, ErrInvalidState
+		}
 		return nil, ErrLeaseLost
 	}
 	if err != nil {
@@ -2088,6 +2088,9 @@ func lockCreateImport(ctx context.Context, q *sqlcgen.Queries, userID int64, id 
 			return nil, ErrParentUnavailable
 		}
 		session, e := q.GetUploadSessionForUser(ctx, sqlcgen.GetUploadSessionForUserParams{UserID: userID, UploadID: attempt.UploadID})
+		if errors.Is(e, pgx.ErrNoRows) {
+			session, e = completedFromReceipt(ctx, q, userID, uuid.UUID(attempt.UploadID.Bytes))
+		}
 		if e != nil || session.State != sqlcgen.UploadStateCompleted {
 			return nil, errors.Join(ErrParentUnavailable, e)
 		}
@@ -2106,7 +2109,7 @@ func (s *Service) getRetainedSession(ctx context.Context, q *sqlcgen.Queries, us
 	}
 	session, err := q.LockUploadSessionForUser(ctx, sqlcgen.LockUploadSessionForUserParams{UserID: userID, UploadID: dbtypes.UUID(id)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		session, err = completedFromReceipt(ctx, q, userID, id)
 	}
 	if err != nil {
 		return nil, err
@@ -2165,25 +2168,35 @@ func (s *Service) validateDestination(ctx context.Context, q *sqlcgen.Queries, s
 	return nil
 }
 
-// completedFromReceipt answers a completion replay after the ordinary session row was replaced by its receipt.
-func completedFromReceipt(ctx context.Context, q *sqlcgen.Queries, in CompleteInput) (*sqlcgen.File, error) {
-	if in.Guarded {
-		return nil, ErrNotFound
-	}
-	completion, err := q.GetUploadCompletion(ctx, dbtypes.UUID(in.UploadID))
+// completedFromReceipt is the single fallback once an ordinary completed session row
+// was replaced by its receipt: it rebuilds the completed session for the owner, or ErrNotFound.
+func completedFromReceipt(ctx context.Context, q *sqlcgen.Queries, userID int64, uploadID uuid.UUID) (*sqlcgen.UploadSession, error) {
+	completion, err := q.GetUploadCompletion(ctx, dbtypes.UUID(uploadID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get upload completion: %w", err)
 	}
-	if completion.File.UserID != in.UserID {
+	if completion.File.UserID != userID {
 		return nil, ErrNotFound
 	}
-	return completedReplay(&completion.File, in)
+	return completedUploadSession(completion), nil
 }
 
-func completedReplay(file *sqlcgen.File, in CompleteInput) (*sqlcgen.File, error) {
+func completedReplay(ctx context.Context, q *sqlcgen.Queries, session *sqlcgen.UploadSession, in CompleteInput) (*sqlcgen.File, error) {
+	if !session.FileID.Valid {
+		return nil, ErrNotFound
+	}
+	file, err := q.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{FileID: session.FileID, UserID: in.UserID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get completed file: %w", err)
+	}
+	// Known difference from upstream 2.0.19: a replay (bodyless included) for a trashed or
+	// otherwise inactive file answers 404 instead of returning the file.
 	if file.Status != sqlcgen.FileStatusActive {
 		return nil, ErrNotFound
 	}

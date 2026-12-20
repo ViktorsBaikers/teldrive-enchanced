@@ -216,7 +216,7 @@ func TestB2ChannelDeleteHTTP(t *testing.T) {
 		channelHTTPError(t, <-uploaded, 201)
 		channelHTTPError(t, f.complete(ctx), 201)
 		var message int64
-		if e := f.db.Pool.QueryRow(ctx, "SELECT p.message_id FROM upload_sessions s JOIN file_parts p ON p.file_id=s.file_id WHERE s.id=$1", f.id).Scan(&message); e != nil {
+		if e := f.db.Pool.QueryRow(ctx, "SELECT p.message_id FROM upload_completion_receipts r JOIN file_parts p ON p.file_id=r.file_id WHERE r.upload_id=$1", f.id).Scan(&message); e != nil {
 			t.Fatal(e)
 		}
 		reader, e := f.remote.OpenRange(ctx, telegramstore.RangeRequest{UserID: 1001, ChannelID: 9002, MessageID: message, Length: -1})

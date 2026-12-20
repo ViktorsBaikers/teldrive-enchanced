@@ -62,7 +62,7 @@ func (s *Service) ListParts(ctx context.Context, in ListPartsInput) ([]*sqlcgen.
 	q := s.queries.WithTx(tx)
 	session, err := q.GetUploadSessionForUser(ctx, sqlcgen.GetUploadSessionForUserParams{UserID: in.UserID, UploadID: dbtypes.UUID(in.UploadID)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		session, err = completedFromReceipt(ctx, q, in.UserID, in.UploadID)
 	}
 	if err != nil {
 		return nil, err

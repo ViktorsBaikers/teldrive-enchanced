@@ -564,7 +564,15 @@ SELECT s.id AS upload_id, p.part_no, p.channel_id, p.message_id,
        p.plain_size, p.stored_size, p.checksum, p.salt, p.block_hashes,
        COALESCE(r.origin_part_created_at, a.created_at)::timestamptz AS created_at,
        COALESCE(r.origin_part_updated_at, a.updated_at)::timestamptz AS updated_at
-FROM /* TEMPLATE: schema */upload_sessions s
+FROM (
+  -- Guarded completed sessions are retained; ordinary ones are replaced by their receipt.
+  SELECT us.id, us.user_id, us.file_id FROM /* TEMPLATE: schema */upload_sessions us
+  WHERE us.id = sqlc.arg(upload_id)::uuid AND us.user_id = sqlc.arg(user_id)::bigint AND us.state = 'completed'
+  UNION
+  SELECT c.upload_id, cf.user_id, c.file_id FROM /* TEMPLATE: schema */upload_completion_receipts c
+  JOIN /* TEMPLATE: schema */files cf ON cf.id = c.file_id
+  WHERE c.upload_id = sqlc.arg(upload_id)::uuid AND cf.user_id = sqlc.arg(user_id)::bigint
+) s
 JOIN /* TEMPLATE: schema */files f ON f.id = s.file_id AND f.user_id = s.user_id AND f.status = 'active'
 JOIN /* TEMPLATE: schema */file_parts p ON p.file_id = f.id
 LEFT JOIN /* TEMPLATE: schema */remote_write_receipts r
@@ -580,8 +588,7 @@ LEFT JOIN /* TEMPLATE: schema */upload_parts a
  AND a.stored_size IS NOT DISTINCT FROM p.stored_size
  AND a.checksum IS NOT DISTINCT FROM p.checksum AND a.salt IS NOT DISTINCT FROM p.salt
  AND a.block_hashes IS NOT DISTINCT FROM p.block_hashes
-WHERE s.id = sqlc.arg(upload_id)::uuid AND s.user_id = sqlc.arg(user_id)::bigint
-  AND s.state = 'completed' AND p.part_no = sqlc.arg(part_no)::integer
+WHERE p.part_no = sqlc.arg(part_no)::integer
   AND p.plain_size IS NOT NULL AND (r.id IS NOT NULL OR a.upload_id IS NOT NULL);
 
 -- name: ListCompletedUploadPartProofs :many
@@ -589,7 +596,15 @@ SELECT s.id AS upload_id, p.part_no, p.channel_id, p.message_id,
        p.plain_size, p.stored_size, p.checksum, p.salt, p.block_hashes,
        COALESCE(r.origin_part_created_at, a.created_at)::timestamptz AS created_at,
        COALESCE(r.origin_part_updated_at, a.updated_at)::timestamptz AS updated_at
-FROM /* TEMPLATE: schema */upload_sessions s
+FROM (
+  -- Guarded completed sessions are retained; ordinary ones are replaced by their receipt.
+  SELECT us.id, us.user_id, us.file_id FROM /* TEMPLATE: schema */upload_sessions us
+  WHERE us.id = sqlc.arg(upload_id)::uuid AND us.user_id = sqlc.arg(user_id)::bigint AND us.state = 'completed'
+  UNION
+  SELECT c.upload_id, cf.user_id, c.file_id FROM /* TEMPLATE: schema */upload_completion_receipts c
+  JOIN /* TEMPLATE: schema */files cf ON cf.id = c.file_id
+  WHERE c.upload_id = sqlc.arg(upload_id)::uuid AND cf.user_id = sqlc.arg(user_id)::bigint
+) s
 JOIN /* TEMPLATE: schema */files f ON f.id = s.file_id AND f.user_id = s.user_id AND f.status = 'active'
 JOIN /* TEMPLATE: schema */file_parts p ON p.file_id = f.id
 LEFT JOIN /* TEMPLATE: schema */remote_write_receipts r
@@ -605,8 +620,7 @@ LEFT JOIN /* TEMPLATE: schema */upload_parts a
  AND a.stored_size IS NOT DISTINCT FROM p.stored_size
  AND a.checksum IS NOT DISTINCT FROM p.checksum AND a.salt IS NOT DISTINCT FROM p.salt
  AND a.block_hashes IS NOT DISTINCT FROM p.block_hashes
-WHERE s.id = sqlc.arg(upload_id)::uuid AND s.user_id = sqlc.arg(user_id)::bigint
-  AND s.state = 'completed' AND p.plain_size IS NOT NULL
+WHERE p.plain_size IS NOT NULL
   AND (r.id IS NOT NULL OR a.upload_id IS NOT NULL)
   AND (sqlc.narg(after_part_no)::integer IS NULL OR p.part_no > sqlc.narg(after_part_no)::integer)
 ORDER BY p.part_no LIMIT sqlc.arg(page_size);

@@ -137,3 +137,70 @@ FOR EACH ROW EXECUTE FUNCTION reject_completion_receipt();`); err != nil {
 		t.Fatalf("rollback: session=%+v err=%v files=%d parts=%d receipts=%d", retained, err, files, parts, receipts)
 	}
 }
+
+func completePlainFixture(t *testing.T, in uploads.CompleteInput) (*testpostgres.Database, *uploads.Service, uuid.UUID, *sqlcgen.File) {
+	t.Helper()
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUploadOwner(t, db.Pool, 1001, 9001)
+	svc, policy := newUploadFixtureService(t, db.Pool)
+	session, err := svc.Create(ctx, uploads.CreateInput{UserID: 1001, Name: "plain.bin", ExpectedSize: 4, PartSize: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadID := mustUploadUUID(t, session.ID)
+	claimAndStore(t, ctx, svc, uploadID, 1, []byte("data"), 101, policy)
+	in.UserID, in.UploadID = 1001, uploadID
+	file, err := svc.Complete(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db, svc, uploadID, file
+}
+
+func TestCompletePlainSessionWritesReceiptAndDeletesSession(t *testing.T) {
+	db, _, uploadID, file := completePlainFixture(t, uploads.CompleteInput{Size: 4})
+	var sessions, receipts int
+	if err := db.Pool.QueryRow(context.Background(), `SELECT
+ (SELECT count(*) FROM upload_sessions WHERE id=$1),
+ (SELECT count(*) FROM upload_completion_receipts WHERE upload_id=$1 AND file_id=$2)`, uploadID, mustUploadUUID(t, file.ID)).Scan(&sessions, &receipts); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 || receipts != 1 {
+		t.Fatalf("sessions=%d receipts=%d", sessions, receipts)
+	}
+}
+
+func TestRepeatCompleteAfterSessionDeletedReturnsSameFile(t *testing.T) {
+	_, svc, uploadID, file := completePlainFixture(t, uploads.CompleteInput{Size: 4})
+	for _, in := range []uploads.CompleteInput{{Size: 4}, {NoManifest: true}} {
+		in.UserID, in.UploadID = 1001, uploadID
+		again, err := svc.Complete(context.Background(), in)
+		if err != nil || again.ID != file.ID {
+			t.Fatalf("replay %+v = %+v, %v", in, again, err)
+		}
+	}
+	if _, err := svc.Complete(context.Background(), uploads.CompleteInput{UserID: 1001, UploadID: uploadID, Size: 5}); !errors.Is(err, uploads.ErrInvalidState) {
+		t.Fatalf("mismatched replay = %v", err)
+	}
+}
+
+func TestGetPartAfterSessionDeletedReadsReceipt(t *testing.T) {
+	_, svc, uploadID, _ := completePlainFixture(t, uploads.CompleteInput{Size: 4})
+	_, checksum := hashMetadata([]byte("data"))
+	part, err := svc.GetPart(context.Background(), 1001, uploadID, 1)
+	if err != nil || part.MessageID.Int64 != 101 || part.PlainSize != 4 || !part.Checksum.Valid || part.Checksum.String != checksum {
+		t.Fatalf("completed part = %+v, %v", part, err)
+	}
+	parts, err := svc.ListParts(context.Background(), uploads.ListPartsInput{UserID: 1001, UploadID: uploadID, Limit: 10})
+	if err != nil || len(parts) != 1 || parts[0].MessageID.Int64 != 101 || parts[0].CreatedAt != part.CreatedAt {
+		t.Fatalf("completed part list = %+v, %v", parts, err)
+	}
+}
+
+func TestCompleteWithoutManifestBodySucceedsForPlainSession(t *testing.T) {
+	_, _, _, file := completePlainFixture(t, uploads.CompleteInput{NoManifest: true})
+	if !file.Size.Valid || file.Size.Int64 != 4 || !file.HashValue.Valid || file.HashValue.String != b1SourceRoot([]byte("data")) {
+		t.Fatalf("bodyless completion = %+v", file)
+	}
+}

@@ -324,6 +324,32 @@ func (b *countingBody) Read(p []byte) (int, error) {
 	return 0, io.EOF
 }
 
+func TestCompleteGuardedSessionKeepsSessionAndWritesReceipt(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUploadOwner(t, db.Pool, 1001, 9001)
+	svc, policy := newUploadFixtureService(t, db.Pool)
+	incarnation := recoveryIncarnation(t, db.Pool)
+	source := guardedSource("guarded receipt")
+	session := guardedCreate(t, svc, nil, nil, uuid.NewString()+".bin", int64(len(source)), incarnation)
+	uploadID := mustUploadUUID(t, session.ID)
+	guardedClaimAndStore(t, ctx, svc, policy, uploadID, source, 801, incarnation)
+	file, err := svc.Complete(ctx, guardedManifest(uploadID, source, completeAdmissionKey(), incarnation))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	var receipts int
+	if err := db.Pool.QueryRow(ctx, `SELECT
+ (SELECT state::text FROM upload_sessions WHERE id=$1 AND guarded),
+ (SELECT count(*) FROM upload_completion_receipts WHERE upload_id=$1 AND file_id=$2)`, uploadID, mustUploadUUID(t, file.ID)).Scan(&state, &receipts); err != nil {
+		t.Fatal(err)
+	}
+	if state != "completed" || receipts != 1 {
+		t.Fatalf("guarded state=%q receipts=%d", state, receipts)
+	}
+}
+
 func guardedSource(label string) []byte {
 	return bytes.Repeat([]byte(label), treehash.BlockSize/len(label)+1)[:treehash.BlockSize]
 }
