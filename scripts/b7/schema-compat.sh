@@ -5,9 +5,9 @@
 #   compat          rollback check: the dump must be at CANDIDATE_SCHEMA_VERSION;
 #                   previous image runs `check`, then `serve` must report
 #                   /health/ready and list the root without changing versions.
-#                   Verified rollback mode: previous image with
-#                   jobs.run-workers=false only; workers-on rollback (cleanup,
-#                   retention, bulk event writes) is unverified.
+#                   Compat proves start/ready/list only with
+#                   jobs.run-workers=false; rollback is not safe for bulk
+#                   operations, fork-guarded uploads, or workers-on.
 #   anchor          read-only rollback anchor from local image + B0 provenance
 #   pending-writes  open upload and VFS queue inventory (read-only)
 # Never touches production: no production database; `serve` runs only on the
@@ -247,8 +247,8 @@ write_compat_receipt() {
       after_river_versions: $after_river_versions,
       check_exit_code: $check_exit_code,
       check_success_marker: $check_marker,
-      verified_rollback_mode: "previous image with jobs.run-workers=false",
-      workers_on_rollback: "unverified",
+      compat_scope: "previous image check/serve/ready/root-list with jobs.run-workers=false",
+      rollback_safety: "NOT VERIFIED: workers-off fails >512-row catalog bulk ops (54000) and fork-guarded upload completion; workers-on known unsafe (event retention, upload/orphan cleanup)",
       serve_health_ready: $serve_ready,
       root_list_http_status: $root_list_status,
       log_excerpt: $log_excerpt,
@@ -618,5 +618,5 @@ if [[ "$CLASSIFICATION" == "FAIL" ]]; then
   exit 1
 fi
 write_compat_receipt "$CLASSIFICATION"
-printf 'b7: schema-compat %s (rollback verified with jobs.run-workers=false only; workers-on unverified); receipt %s\n' \
+printf 'b7: schema-compat %s (previous image starts and serves read/list with workers off; full rollback NOT verified - see receipt rollback_safety); receipt %s\n' \
   "$CLASSIFICATION" "$RECEIPT"
