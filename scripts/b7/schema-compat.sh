@@ -2,7 +2,9 @@
 # Measure schema compatibility between the previous production TelDrive image
 # and a fresh restore of the current schema, capture the rollback anchor, and
 # inventory pending writes. Modes:
-#   compat          previous image runs `check` against the disposable restore
+#   compat          rollback check: the dump must be at CANDIDATE_SCHEMA_VERSION;
+#                   previous image runs `check`, then `serve` must report
+#                   /health/ready and list the root without changing versions
 #   anchor          read-only rollback anchor from local image + B0 provenance
 #   pending-writes  open upload and VFS queue inventory (read-only)
 # Never touches production: no production database, no `serve`, no workers.
@@ -12,7 +14,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
-PREVIOUS_IMAGE="sha256:aeb7071a049882720e4cb6db10c3b48309d082dc0be03cd5fbc8cbd429947f44"
+CANDIDATE_SCHEMA_VERSION=20
+PREVIOUS_IMAGE="sha256:2da643bae3c9a3f3d3d66834a02c9ea65dcc33f6550ef65cbe93187084b25889"
 POSTGRES_IMAGE="postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
 BOOTSTRAP_USER="b7bootstrap"
 DOC_ROOT="${B7_DOC_ROOT:-$(cd -- "$SCRIPT_DIR/../../.." && pwd)}"
@@ -99,7 +102,7 @@ self_test() {
   [[ "$err" == *dump-missing* ]] ||
     { printf 'self-test: FAIL: missing dump token: %s\n' "$err" >&2; return 1; }
 
-  require_digest_image "sha256:aeb7071a049882720e4cb6db10c3b48309d082dc0be03cd5fbc8cbd429947f44" ||
+  require_digest_image "sha256:2da643bae3c9a3f3d3d66834a02c9ea65dcc33f6550ef65cbe93187084b25889" ||
     { printf 'self-test: FAIL: image ID refused\n' >&2; return 1; }
   if require_digest_image "postgres:18-alpine" 2>/dev/null; then
     printf 'self-test: FAIL: floating tag accepted\n' >&2
@@ -159,6 +162,8 @@ BEFORE_RIVER='[]'
 AFTER_RIVER='[]'
 CHECK_EXIT=""
 CHECK_MARKER=false
+SERVE_READY=false
+ROOT_LIST_STATUS=""
 LOG_EXCERPT='[]'
 APPLIED_MIGRATIONS='[]'
 IRREVERSIBLE='[]'
@@ -202,6 +207,8 @@ write_compat_receipt() {
     --argjson after_river_versions "$AFTER_RIVER" \
     --arg check_exit_code "$CHECK_EXIT" \
     --argjson check_marker "$CHECK_MARKER" \
+    --argjson serve_ready "$SERVE_READY" \
+    --arg root_list_status "$ROOT_LIST_STATUS" \
     --argjson log_excerpt "$LOG_EXCERPT" \
     --argjson applied_migrations "$APPLIED_MIGRATIONS" \
     --argjson irreversible_steps "$IRREVERSIBLE" \
@@ -236,6 +243,8 @@ write_compat_receipt() {
       after_river_versions: $after_river_versions,
       check_exit_code: $check_exit_code,
       check_success_marker: $check_marker,
+      serve_health_ready: $serve_ready,
+      root_list_http_status: $root_list_status,
       log_excerpt: $log_excerpt,
       applied_migrations: $applied_migrations,
       irreversible_steps: $irreversible_steps,
@@ -514,6 +523,8 @@ fi
 
 # --- compat mode: previous image runs `check` only -------------------------
 PHASE="compat"
+[[ "$BEFORE_APP" == "$CANDIDATE_SCHEMA_VERSION" ]] ||
+  fail "restored schema version $BEFORE_APP is not candidate version $CANDIDATE_SCHEMA_VERSION"
 APP_PASS="$(b6_hex32)"
 psql_bootstrap "$APP_DB" "ALTER ROLE \"$APP_ROLE\" WITH LOGIN PASSWORD '$APP_PASS'" >/dev/null
 
@@ -527,6 +538,7 @@ TELDRIVE_DATABASE_SCHEMA=$SCHEMA
 TELDRIVE_TELEGRAM_BACKEND=filesystem
 TELDRIVE_TELEGRAM_LOCAL_ROOT=/data/local-telegram
 TELDRIVE_JOBS_RUN_WORKERS=false
+TELDRIVE_HTTP_ADDRESS=0.0.0.0:8080
 ENV
 chmod 600 "$ENV_FILE"
 
@@ -540,6 +552,20 @@ set +e
 CHECK_EXIT=$?
 set -e
 b7_track_container "$CHECK_NAME"
+
+# The previous image must also serve the candidate schema: readiness and an
+# authenticated root listing, before the versions are re-read.
+if [[ "$CHECK_EXIT" == "0" ]] && grep -q 'application.check.succeeded' "$CHECK_LOG"; then
+  PHASE="serve"
+  if b7_start_canary_teldrive "$RUNTIME" "$(b7_name serve)" "$IMAGE" "$NETWORK" "$ENV_FILE" "$LOCAL_ROOT"; then
+    SERVE_READY=true
+    PROBE_SECRET="tdk_$(b6_hex32)"
+    b7_bootstrap_canary_user "$RUNTIME" "$PG_NAME" "$BOOTSTRAP_USER" "$APP_DB" "$SCHEMA" \
+      "$PROBE_SECRET" b7-rollback-probe >/dev/null
+    ROOT_LIST_STATUS="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+      -H "X-Api-Key: $PROBE_SECRET" "http://127.0.0.1:$B7_CANARY_PORT/api/v1/files?limit=1" || true)"
+  fi
+fi
 
 AFTER_APP="$(psql_bootstrap "$APP_DB" \
   "SELECT COALESCE(max(version_id), 0) FROM \"$SCHEMA\".migrations")"
@@ -570,13 +596,13 @@ IRREVERSIBLE="$(jq -n \
        | select(($b // 0) < $a.version)
        | {kind: "river-migration", line: $a.line, from: ($b // 0), to: $a.version} ])')"
 
-if [[ "$CHECK_EXIT" == "0" && "$CHECK_MARKER" == true && "$AFTER_APP" == "$BEFORE_APP" &&
-  "$AFTER_RIVER" == "$BEFORE_RIVER" ]]; then
-  CLASSIFICATION="PASS"
-elif [[ "$CHECK_EXIT" == "0" && "$CHECK_MARKER" == true ]]; then
-  CLASSIFICATION="PASS_WITH_MIGRATIONS"
-else
+if [[ "$CHECK_EXIT" != "0" || "$CHECK_MARKER" != true || "$SERVE_READY" != true ||
+  "$ROOT_LIST_STATUS" != "200" || "$AFTER_APP" != "$BEFORE_APP" ]]; then
   CLASSIFICATION="FAIL"
+elif [[ "$AFTER_RIVER" == "$BEFORE_RIVER" ]]; then
+  CLASSIFICATION="PASS"
+else
+  CLASSIFICATION="PASS_WITH_MIGRATIONS"
 fi
 
 PHASE="receipt"
