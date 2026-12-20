@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,12 +48,20 @@ type Config struct {
 	NamePrefix string
 }
 
+type allocationGate struct {
+	token chan struct{}
+	refs  int
+}
+
 type Service struct {
 	pool    *pgxpool.Pool
 	queries *sqlcgen.Queries
 	creator Creator
 	config  Config
 	now     func() time.Time
+
+	allocationMu    sync.Mutex
+	allocationLocks map[int64]*allocationGate
 }
 
 func NewService(pool *pgxpool.Pool, creator Creator, cfg Config) *Service {
@@ -60,11 +69,12 @@ func NewService(pool *pgxpool.Pool, creator Creator, cfg Config) *Service {
 		cfg.NamePrefix = "storage"
 	}
 	return &Service{
-		pool:    pool,
-		queries: sqlcgen.New(pool),
-		creator: creator,
-		config:  cfg,
-		now:     time.Now,
+		pool:            pool,
+		queries:         sqlcgen.New(pool),
+		creator:         creator,
+		config:          cfg,
+		now:             time.Now,
+		allocationLocks: make(map[int64]*allocationGate),
 	}
 }
 
@@ -137,87 +147,86 @@ func (s *Service) ResolveMany(ctx context.Context, userID int64, count int) (cha
 	if count <= 0 {
 		return []int64{}, nil
 	}
-	conn, err := s.pool.Acquire(ctx)
+	release, err := s.acquireAllocationLock(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("acquire channel allocation connection: %w", err)
+		return nil, err
 	}
-	defer conn.Release()
-	lockID := advisoryLockID(userID)
-	queries := sqlcgen.New(conn)
-	if err := queries.AcquireAdvisoryLock(ctx, lockID); err != nil {
-		return nil, fmt.Errorf("acquire channel allocation lock: %w", err)
-	}
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, unlockErr := queries.ReleaseAdvisoryLock(unlockCtx, lockID); unlockErr != nil && err == nil {
-			err = fmt.Errorf("release channel allocation lock: %w", unlockErr)
-		}
-	}()
+	defer release()
 
-	selected, selectedErr := queries.GetSelectedChannel(ctx, userID)
-	if selectedErr != nil && !errors.Is(selectedErr, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("get selected channel for allocation: %w", selectedErr)
-	}
-	for len(channelIDs) < count {
-		var channelID int64
-		used := int64(0)
-		if selectedErr == nil && selected.Health != sqlcgen.ChannelHealthUnavailable {
-			channelID = selected.ChannelID
-			if s.config.PartLimit > 0 {
-				used, err = queries.CountChannelStoredMessages(ctx, channelID)
-				if err != nil {
-					return nil, fmt.Errorf("count channel parts: %w", err)
+	channelIDs = make([]int64, 0, count)
+	// The advisory lock must span Telegram channel creation and persistence so
+	// two replicas cannot allocate duplicate channels for the same user.
+	if err := s.withChannelLock(ctx, userID, func(conn *pgxpool.Conn, queries *sqlcgen.Queries) error {
+		for len(channelIDs) < count {
+			selected, selectedErr := queries.GetSelectedChannel(ctx, userID)
+			if selectedErr != nil && !errors.Is(selectedErr, pgx.ErrNoRows) {
+				return fmt.Errorf("get selected channel for allocation: %w", selectedErr)
+			}
+			if selectedErr == nil && selected.Health != sqlcgen.ChannelHealthUnavailable {
+				used := int64(0)
+				var countErr error
+				if s.config.PartLimit > 0 {
+					used, countErr = queries.CountChannelStoredMessages(ctx, selected.ChannelID)
+					if countErr != nil {
+						return fmt.Errorf("count channel parts: %w", countErr)
+					}
+				}
+				capacity := count - len(channelIDs)
+				if s.config.PartLimit > 0 {
+					capacity = int(min(int64(capacity), max(s.config.PartLimit-used, 0)))
+				}
+				if capacity > 0 {
+					if err := s.requireWritableHint(ctx, conn, userID, selected.ChannelID); err != nil {
+						return err
+					}
+					for range capacity {
+						channelIDs = append(channelIDs, selected.ChannelID)
+					}
+					if len(channelIDs) >= count {
+						return nil
+					}
 				}
 			}
-		}
-		capacity := count - len(channelIDs)
-		if channelID != 0 && s.config.PartLimit > 0 {
-			capacity = int(max(s.config.PartLimit-used, 0))
-			capacity = min(capacity, count-len(channelIDs))
-		}
-		if channelID != 0 && capacity > 0 {
-			if err := s.requireWritableHint(ctx, conn, userID, channelID); err != nil {
-				return nil, err
+			if !s.config.AutoCreate {
+				if errors.Is(selectedErr, pgx.ErrNoRows) {
+					return ErrNoSelected
+				}
+				return ErrAutoCreateOff
 			}
-			for range capacity {
-				channelIDs = append(channelIDs, channelID)
+			remote, err := s.createRemoteChannel(ctx, conn, userID)
+			if err != nil {
+				return err
 			}
-			if len(channelIDs) < count {
-				selected.Health = sqlcgen.ChannelHealthUnavailable
+			if _, err := s.persistSelectedChannel(ctx, conn, queries, userID, remote); err != nil {
+				return err
 			}
-			continue
 		}
-		if !s.config.AutoCreate {
-			if errors.Is(selectedErr, pgx.ErrNoRows) {
-				return nil, ErrNoSelected
-			}
-			return nil, ErrAutoCreateOff
-		}
-		selected, err = s.createSelectedChannel(ctx, conn, queries, userID)
-		if err != nil {
-			return nil, err
-		}
-		selectedErr = nil
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return channelIDs, nil
 }
 
-func (s *Service) createSelectedChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64) (*sqlcgen.Channel, error) {
+func (s *Service) createRemoteChannel(ctx context.Context, conn *pgxpool.Conn, userID int64) (RemoteChannel, error) {
 	if s.creator == nil {
-		return nil, errors.New("Telegram channel creator is not configured")
+		return RemoteChannel{}, errors.New("Telegram channel creator is not configured")
 	}
 	name := fmt.Sprintf("%s_%s", strings.TrimSpace(s.config.NamePrefix), s.now().UTC().Format("20060102_150405"))
 	remote, err := s.creator.Create(ctx, userID, name)
 	if err != nil {
-		return nil, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("create Telegram channel: %w", err))
+		return remote, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("create Telegram channel: %w", err))
 	}
 	if remote.ID == 0 {
-		return nil, errors.New("Telegram returned an empty channel id")
+		return remote, errors.New("Telegram returned an empty channel id")
 	}
 	if strings.TrimSpace(remote.Name) == "" {
 		remote.Name = name
 	}
+	return remote, nil
+}
+
+func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64, remote RemoteChannel) (*sqlcgen.Channel, error) {
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return nil, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("begin channel allocation: %w", err))
@@ -246,6 +255,64 @@ func (s *Service) createSelectedChannel(ctx context.Context, conn *pgxpool.Conn,
 	return selected, nil
 }
 
+func (s *Service) withChannelLock(ctx context.Context, userID int64, fn func(*pgxpool.Conn, *sqlcgen.Queries) error) (err error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire channel allocation connection: %w", err)
+	}
+	defer conn.Release()
+	lockID := advisoryLockID(userID)
+	queries := sqlcgen.New(conn)
+	if err := queries.AcquireAdvisoryLock(ctx, lockID); err != nil {
+		return fmt.Errorf("acquire channel allocation lock: %w", err)
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, unlockErr := queries.ReleaseAdvisoryLock(unlockCtx, lockID); unlockErr != nil && err == nil {
+			err = fmt.Errorf("release channel allocation lock: %w", unlockErr)
+		}
+	}()
+	return fn(conn, queries)
+}
+
+func (s *Service) acquireAllocationLock(ctx context.Context, userID int64) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.allocationMu.Lock()
+	gate := s.allocationLocks[userID]
+	if gate == nil {
+		gate = &allocationGate{token: make(chan struct{}, 1)}
+		s.allocationLocks[userID] = gate
+	}
+	gate.refs++
+	s.allocationMu.Unlock()
+	select {
+	case gate.token <- struct{}{}:
+		return func() {
+			<-gate.token
+			s.allocationMu.Lock()
+			gate.refs--
+			if gate.refs == 0 {
+				delete(s.allocationLocks, userID)
+			}
+			s.allocationMu.Unlock()
+		}, nil
+	case <-ctx.Done():
+		s.allocationMu.Lock()
+		gate.refs--
+		if gate.refs == 0 {
+			delete(s.allocationLocks, userID)
+		}
+		s.allocationMu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
 func (s *Service) limitReached(ctx context.Context, channelID int64) (bool, error) {
 	return s.limitReachedWith(ctx, s.queries, channelID)
 }
@@ -265,46 +332,48 @@ func (s *Service) rollover(ctx context.Context, userID int64) (channelID int64, 
 	if s.creator == nil {
 		return 0, errors.New("Telegram channel creator is not configured")
 	}
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("acquire rollover connection: %w", err)
-	}
-	defer conn.Release()
-
-	lockID := advisoryLockID(userID)
-	lockedQueries := sqlcgen.New(conn)
-	if err := lockedQueries.AcquireAdvisoryLock(ctx, lockID); err != nil {
-		return 0, fmt.Errorf("acquire channel rollover lock: %w", err)
-	}
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, unlockErr := lockedQueries.ReleaseAdvisoryLock(unlockCtx, lockID); unlockErr != nil && err == nil {
-			err = fmt.Errorf("release channel rollover lock: %w", unlockErr)
-		}
-	}()
-
-	// Another process may have completed rollover while this caller waited.
-	selected, selectedErr := lockedQueries.GetSelectedChannel(ctx, userID)
-	if selectedErr == nil && selected.Health != sqlcgen.ChannelHealthUnavailable {
-		full, countErr := s.limitReachedWith(ctx, lockedQueries, selected.ChannelID)
-		if countErr != nil {
-			return 0, countErr
-		}
-		if !full {
-			if err := s.requireWritableHint(ctx, conn, userID, selected.ChannelID); err != nil {
-				return 0, err
-			}
-			return selected.ChannelID, nil
-		}
-	} else if selectedErr != nil && !errors.Is(selectedErr, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("recheck selected channel: %w", selectedErr)
-	}
-	selected, err = s.createSelectedChannel(ctx, conn, lockedQueries, userID)
+	release, err := s.acquireAllocationLock(ctx, userID)
 	if err != nil {
 		return 0, err
 	}
-	return selected.ChannelID, nil
+	defer release()
+
+	var existing int64
+	// Keep the advisory lock across Telegram creation to serialize replicas.
+	if err := s.withChannelLock(ctx, userID, func(conn *pgxpool.Conn, queries *sqlcgen.Queries) error {
+		// Another process may have completed rollover while this caller waited.
+		selected, selectedErr := queries.GetSelectedChannel(ctx, userID)
+		if selectedErr == nil && selected.Health != sqlcgen.ChannelHealthUnavailable {
+			full, countErr := s.limitReachedWith(ctx, queries, selected.ChannelID)
+			if countErr != nil {
+				return countErr
+			}
+			if !full {
+				if err := s.requireWritableHint(ctx, conn, userID, selected.ChannelID); err != nil {
+					return err
+				}
+				existing = selected.ChannelID
+			}
+		} else if selectedErr != nil && !errors.Is(selectedErr, pgx.ErrNoRows) {
+			return fmt.Errorf("recheck selected channel: %w", selectedErr)
+		}
+		if existing != 0 {
+			return nil
+		}
+		remote, createErr := s.createRemoteChannel(ctx, conn, userID)
+		if createErr != nil {
+			return createErr
+		}
+		selectedChannel, persistErr := s.persistSelectedChannel(ctx, conn, queries, userID, remote)
+		if persistErr != nil {
+			return persistErr
+		}
+		existing = selectedChannel.ChannelID
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	return existing, nil
 }
 
 // AllocationFailure reports retention, never remote cleanup authority.

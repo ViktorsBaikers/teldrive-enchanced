@@ -184,7 +184,8 @@ func TestUserPreferencesPersistPerUserWithPartialUpdates(t *testing.T) {
 
 	for name, body := range map[string]string{
 		"part size not a 16 MiB multiple": `{"uploads":{"preferredPartSize":20971520}}`,
-		"part size above maximum":         `{"uploads":{"preferredPartSize":2164260864}}`,
+		"part size above server maximum":  `{"uploads":{"preferredPartSize":2113929216}}`,
+		"part size above old 2 GiB cap":   `{"uploads":{"preferredPartSize":2164260864}}`,
 		"concurrency above maximum":       `{"uploads":{"concurrency":13}}`,
 		"unsupported sort":                `{"files":{"sort":"id"}}`,
 		"unsupported theme":               `{"appearance":{"theme":"sepia"}}`,

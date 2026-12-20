@@ -8,9 +8,23 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
 )
+
+func TestRolesForUserPreservesDatabaseErrors(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://user:pass@127.0.0.1:1/db?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	s := &Service{queries: sqlcgen.New(pool), now: time.Now}
+	if _, err := s.rolesForUser(context.Background(), 1); err == nil || errors.Is(err, ErrInvalidCredential) {
+		t.Fatalf("rolesForUser() error = %v, want preserved database error", err)
+	}
+}
 
 func TestServiceValidationAndHelpers(t *testing.T) {
 	t.Parallel()

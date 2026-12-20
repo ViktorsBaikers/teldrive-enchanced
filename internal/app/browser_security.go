@@ -314,9 +314,10 @@ func isSameOriginBrowserRequest(r *http.Request) bool {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))) {
-	case "same-origin", "same-site", "none":
+	case "same-origin":
 		return true
-	case "cross-site":
+	case "":
+	default:
 		return false
 	}
 	origin := strings.TrimSpace(r.Header.Get("Origin"))

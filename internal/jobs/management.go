@@ -438,7 +438,7 @@ func (r *Runtime) PeriodicJobCatalog() []PeriodicTemplate {
 		},
 		{
 			ID: eventCleanupPeriodicID, Label: "User event cleanup", Description: "Delete replayable user events older than the configured retention period.",
-			Kind: EventCleanupKind, DefaultArgs: rawArgs(EventCleanupArgs{Retention: eventCleanupDefaultRetention}),
+			Kind: EventCleanupKind, DefaultArgs: rawArgs(EventCleanupArgs{Retention: r.eventRetentionValue()}),
 			DefaultQueue: CleanupQueue, DefaultPriority: 2, DefaultMaxAttempts: 3,
 			DefaultCronExpression: eventCleanupDefaultCron, DefaultCronTimezone: maintenanceTimezone,
 		},

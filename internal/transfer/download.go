@@ -236,10 +236,12 @@ type downloadReader struct {
 	length       int64
 	key          string
 
-	mu     sync.Mutex
-	pos    int64
-	closed bool
-	reader io.ReadCloser
+	mu       sync.Mutex
+	pos      int64
+	closed   bool
+	reader   io.ReadCloser
+	cipherMu sync.Mutex
+	ciphers  map[string]*contentcrypto.Cipher
 }
 
 func (r *downloadReader) Read(p []byte) (int, error) {
@@ -404,6 +406,23 @@ func (r *downloadReader) readSegmentAt(p []byte, segment downloadSegment, off in
 	return n, err
 }
 
+func (r *downloadReader) partCipher(salt string) (*contentcrypto.Cipher, error) {
+	r.cipherMu.Lock()
+	defer r.cipherMu.Unlock()
+	if cipher := r.ciphers[salt]; cipher != nil {
+		return cipher, nil
+	}
+	cipher, err := contentcrypto.NewCipher(r.key, salt)
+	if err != nil {
+		return nil, err
+	}
+	if r.ciphers == nil {
+		r.ciphers = make(map[string]*contentcrypto.Cipher)
+	}
+	r.ciphers[salt] = cipher
+	return cipher, nil
+}
+
 func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, span int64) (io.ReadCloser, error) {
 	var reader io.ReadCloser
 	var err error
@@ -411,7 +430,7 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 		if !segment.part.Salt.Valid || segment.part.Salt.String == "" {
 			return nil, ErrCorruptPartLayout
 		}
-		cipher, cipherErr := contentcrypto.NewCipher(r.key, segment.part.Salt.String)
+		cipher, cipherErr := r.partCipher(segment.part.Salt.String)
 		if cipherErr != nil {
 			return nil, fmt.Errorf("create part cipher: %w", cipherErr)
 		}

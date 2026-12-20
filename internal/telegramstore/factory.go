@@ -39,21 +39,23 @@ import (
 var ErrTelegramConfiguration = errors.New("Telegram client factory is not configured")
 
 type FactoryConfig struct {
-	AppID            int
-	AppHash          string
-	Device           telegram.DeviceConfig
-	DialTimeout      time.Duration
-	ReconnectTimeout time.Duration
-	MaxRetries       int
-	RateLimit        bool
-	RateInterval     time.Duration
-	RateBurst        int
-	Proxy            string
-	MTProxyAddress   string
-	MTProxySecret    string
-	Logger           log.Logger
-	NTP              bool
-	NTPServer        string
+	AppID               int
+	AppHash             string
+	Device              telegram.DeviceConfig
+	DialTimeout         time.Duration
+	ReconnectTimeout    time.Duration
+	MaxRetries          int
+	FloodWaitMaxWait    time.Duration
+	FloodWaitMaxRetries int
+	RateLimit           bool
+	RateInterval        time.Duration
+	RateBurst           int
+	Proxy               string
+	MTProxyAddress      string
+	MTProxySecret       string
+	Logger              log.Logger
+	NTP                 bool
+	NTPServer           string
 }
 
 // Factory creates unstarted gotd clients. Each caller must execute the client
@@ -89,6 +91,9 @@ func newFactory(config FactoryConfig, newNTP func(...string) (clock.Clock, error
 	if config.MaxRetries < 0 {
 		return nil, fmt.Errorf("%w: max retries cannot be negative", ErrTelegramConfiguration)
 	}
+	if config.FloodWaitMaxWait < 0 || config.FloodWaitMaxRetries < 0 {
+		return nil, fmt.Errorf("%w: flood-wait limits cannot be negative", ErrTelegramConfiguration)
+	}
 	if config.Device.SystemVersion == "" {
 		config.Device.SystemVersion = "TelDrive Backend v2"
 	}
@@ -120,10 +125,17 @@ func newFactory(config FactoryConfig, newNTP func(...string) (clock.Clock, error
 			return nil, fmt.Errorf("create Telegram NTP clock: %w", err)
 		}
 	}
+	waiter := floodwait.NewSimpleWaiter()
+	if config.FloodWaitMaxWait > 0 {
+		waiter = waiter.WithMaxWait(config.FloodWaitMaxWait)
+	}
+	if config.FloodWaitMaxRetries > 0 {
+		waiter = waiter.WithMaxRetries(uint(config.FloodWaitMaxRetries))
+	}
 	return &Factory{
 		config: config, resolver: resolver,
 		clock:      clientClock,
-		middleware: []telegram.Middleware{receiptRetryBypass{floodwait.NewSimpleWaiter()}, receiptRetryBypass{retry}},
+		middleware: []telegram.Middleware{receiptRetryBypass{waiter}, receiptRetryBypass{retry}},
 		limiters:   make(map[int64]*ratelimit.RateLimiter),
 		transfers:  make(map[int64]*semaphore.Weighted),
 	}, nil
@@ -359,9 +371,19 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 // constructs a fresh gotd client, and returns it unstarted. ClientRunner owns
 // Client.Run and closes all network state when the request ends.
 type DatabaseClientProvider struct {
-	queries *sqlcgen.Queries
-	cipher  *secureblob.Cipher
-	factory *Factory
+	queries  *sqlcgen.Queries
+	cipher   *secureblob.Cipher
+	factory  *Factory
+	readOnly bool
+}
+
+// WithReadOnly prevents a diagnostic client from persisting rotated Telegram
+// session state back to PostgreSQL.
+func (p *DatabaseClientProvider) WithReadOnly() *DatabaseClientProvider {
+	if p != nil {
+		p.readOnly = true
+	}
+	return p
 }
 
 func NewDatabaseClientProvider(pool *pgxpool.Pool, cipher *secureblob.Cipher, factory *Factory) (*DatabaseClientProvider, error) {
@@ -390,6 +412,7 @@ func (p *DatabaseClientProvider) Client(ctx context.Context, userID int64, _ Ope
 	}
 	storage := &databaseSessionStorage{
 		queries: p.queries, cipher: p.cipher, sessionID: stored.ID, userID: userID,
+		readOnly: p.readOnly,
 	}
 	return p.factory.NewForAccount(storage, userID, nil)
 }
@@ -399,6 +422,7 @@ type databaseSessionStorage struct {
 	cipher    *secureblob.Cipher
 	sessionID pgtype.UUID
 	userID    int64
+	readOnly  bool
 }
 
 func (s *databaseSessionStorage) LoadSession(ctx context.Context) ([]byte, error) {
@@ -423,7 +447,13 @@ func (s *databaseSessionStorage) LoadSession(ctx context.Context) ([]byte, error
 }
 
 func (s *databaseSessionStorage) StoreSession(ctx context.Context, data []byte) error {
-	if s == nil || s.queries == nil || s.cipher == nil || len(data) == 0 || !s.sessionID.Valid {
+	if s == nil {
+		return ErrTelegramConfiguration
+	}
+	if s.readOnly {
+		return nil
+	}
+	if s.queries == nil || s.cipher == nil || len(data) == 0 || !s.sessionID.Valid {
 		return ErrTelegramConfiguration
 	}
 	encoded, err := telethonsession.EncodeGotd(ctx, data)

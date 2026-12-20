@@ -28,7 +28,9 @@ import (
 )
 
 const (
-	defaultPartSize   int64 = 512 * 1024 * 1024
+	defaultPartSize int64 = 512 * 1024 * 1024
+	// Telegram's default non-Premium limit is 4000 parts of 512 KiB each.
+	maxPartSize       int64 = 2000 * 1024 * 1024
 	defaultSessionTTL       = 7 * 24 * time.Hour
 	defaultLeaseTTL         = time.Minute
 )
@@ -1827,9 +1829,12 @@ func negotiatePartSize(preference, size int64) (int64, error) {
 	if preference == 0 {
 		preference = defaultPartSize
 	}
+	if preference > maxPartSize {
+		return 0, ErrInvalidInput
+	}
 	if remainder := preference % treehash.BlockSize; remainder != 0 {
 		padding := treehash.BlockSize - remainder
-		if preference > math.MaxInt64-padding {
+		if preference > maxPartSize-padding {
 			return 0, ErrInvalidInput
 		}
 		preference += padding
@@ -1841,7 +1846,7 @@ func negotiatePartSize(preference, size int64) (int64, error) {
 }
 
 func validateSessionGeometry(session *sqlcgen.UploadSession) error {
-	if session.PartSize <= 0 || session.PartSize%treehash.BlockSize != 0 || session.ExpectedSize < -1 || (session.ExpectedSize >= 0 && expectedPartCount(session.ExpectedSize, session.PartSize) > math.MaxInt32) {
+	if session.PartSize <= 0 || session.PartSize > maxPartSize || session.PartSize%treehash.BlockSize != 0 || session.ExpectedSize < -1 || (session.ExpectedSize >= 0 && expectedPartCount(session.ExpectedSize, session.PartSize) > math.MaxInt32) {
 		return ErrInvalidInput
 	}
 	return nil

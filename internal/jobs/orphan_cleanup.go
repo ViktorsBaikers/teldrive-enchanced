@@ -26,6 +26,8 @@ const OrphanCleanupKind = "teldrive_cleanup_orphaned_telegram_parts"
 // failing the sweep.
 const maxOrphanOutputBytes = 16 << 20
 
+var ErrContentDiagnosticNotConfigured = errors.New("content diagnostic is not configured")
+
 type OrphanCleanupArgs struct{}
 
 func (OrphanCleanupArgs) Kind() string { return OrphanCleanupKind }
@@ -122,6 +124,75 @@ func limitBrokenFilesSize(output OrphanCleanupOutput, maxBytes int) OrphanCleanu
 	output.BrokenFiles = []BrokenFile{}
 	output.BrokenTruncated = true
 	return output
+}
+
+// DiagnoseBrokenContent lists active files whose referenced Telegram part
+// messages are absent from channel history. It is read-only and never deletes
+// messages or changes database state.
+func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister telegramstore.DocumentMessageLister) ([]BrokenFile, error) {
+	if pool == nil || lister == nil {
+		return nil, ErrContentDiagnosticNotConfigured
+	}
+	queries := sqlcgen.New(pool)
+	channels, err := queries.ListChannelsForOrphanCleanup(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list channels for content diagnostic: %w", err)
+	}
+	brokenFiles := make([]BrokenFile, 0)
+	var failures []error
+	for _, channel := range channels {
+		if err := ctx.Err(); err != nil {
+			return brokenFiles, errors.Join(append(failures, err)...)
+		}
+		seen := make(map[int64]struct{})
+		beforeID := int64(0)
+		complete := false
+		for {
+			page, listErr := lister.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
+				UserID: channel.UserID, ChannelID: channel.ChannelID, BeforeID: beforeID, Limit: 100,
+			})
+			if listErr != nil {
+				failures = append(failures, fmt.Errorf("list channel %d documents: %w", channel.ChannelID, listErr))
+				break
+			}
+			if len(page.Messages) > 100 {
+				failures = append(failures, fmt.Errorf("channel %d document page exceeded limit", channel.ChannelID))
+				break
+			}
+			for _, message := range page.Messages {
+				if message.ID > 0 {
+					seen[message.ID] = struct{}{}
+				}
+			}
+			if page.Exhausted {
+				complete = true
+				break
+			}
+			if page.BeforeID <= 0 || (beforeID > 0 && page.BeforeID >= beforeID) {
+				failures = append(failures, fmt.Errorf("channel %d document pagination did not advance", channel.ChannelID))
+				break
+			}
+			beforeID = page.BeforeID
+		}
+		if !complete {
+			continue
+		}
+		referenced, queryErr := queries.ListChannelReferencedParts(ctx, sqlcgen.ListChannelReferencedPartsParams{
+			TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID,
+		})
+		if queryErr != nil {
+			failures = append(failures, fmt.Errorf("list channel %d referenced parts: %w", channel.ChannelID, queryErr))
+			continue
+		}
+		brokenFiles = append(brokenFiles, findBrokenFiles(seen, referenced, channel.ChannelID)...)
+	}
+	slices.SortFunc(brokenFiles, func(a, b BrokenFile) int {
+		if result := strings.Compare(a.Name, b.Name); result != 0 {
+			return result
+		}
+		return strings.Compare(a.FileID, b.FileID)
+	})
+	return brokenFiles, errors.Join(failures...)
 }
 
 type OrphanedTelegramPartsCleanupWorker struct {

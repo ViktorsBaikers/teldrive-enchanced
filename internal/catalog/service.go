@@ -104,27 +104,37 @@ func (s *Service) Get(ctx context.Context, userID int64, fileID uuid.UUID) (*sql
 	if userID <= 0 {
 		return nil, ErrInvalidOwner
 	}
-	if s.cache != nil {
-		stripe := s.cacheStripe(fileID)
-		stripe.RLock()
-		defer stripe.RUnlock()
+	if s.cache == nil {
+		return s.getFile(ctx, userID, fileID)
 	}
-	if s.cache != nil {
-		key := s.cacheKey("catalog", "file", userID, fileID.String())
-		return cache.Fetch(ctx, s.cache, key, 0, func() (*sqlcgen.File, error) {
-			f, err := s.queries.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{
-				FileID: dbtypes.UUID(fileID),
-				UserID: userID,
-			})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, ErrNotFound
-			}
-			if err != nil {
-				return nil, fmt.Errorf("get file: %w", err)
-			}
-			return f, nil
-		})
+	stripe := s.cacheStripe(fileID)
+	stripe.RLock()
+	defer stripe.RUnlock()
+	key := s.cacheKey("catalog", "file", userID, fileID.String())
+	var cached *sqlcgen.File
+	cacheErr := s.cache.Get(ctx, key, &cached)
+	if cacheErr == nil && cached != nil && cached.Kind != sqlcgen.FileKindFolder {
+		return cached, nil
 	}
+	if cacheErr != nil && !errors.Is(cacheErr, cache.ErrNotFound) {
+		return nil, cacheErr
+	}
+	if cacheErr == nil && cached != nil {
+		_ = s.cache.Delete(ctx, key)
+	}
+	file, err := s.getFile(ctx, userID, fileID)
+	if err != nil {
+		return nil, err
+	}
+	// Folder sizes are recomputed by a background rollup; never serve them from
+	// an unbounded cache entry.
+	if file.Kind != sqlcgen.FileKindFolder {
+		_ = s.cache.Set(ctx, key, &file, 0)
+	}
+	return file, nil
+}
+
+func (s *Service) getFile(ctx context.Context, userID int64, fileID uuid.UUID) (*sqlcgen.File, error) {
 	file, err := s.queries.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{
 		FileID: dbtypes.UUID(fileID),
 		UserID: userID,

@@ -232,6 +232,34 @@ func (q *Queries) GetActiveAPIKeyByHash(ctx context.Context, secretHash []byte) 
 	return &i, err
 }
 
+const getActiveAPIKeyWithUser = `-- name: GetActiveAPIKeyWithUser :one
+SELECT api_keys.id, api_keys.user_id, users.role, users.disabled_at
+FROM /* TEMPLATE: schema */api_keys
+JOIN /* TEMPLATE: schema */users ON users.user_id = api_keys.user_id
+WHERE api_keys.secret_hash = $1
+  AND api_keys.revoked_at IS NULL
+  AND (api_keys.expires_at IS NULL OR api_keys.expires_at > now())
+`
+
+type GetActiveAPIKeyWithUserRow struct {
+	ID         pgtype.UUID        `json:"id"`
+	UserID     int64              `json:"user_id"`
+	Role       UserRole           `json:"role"`
+	DisabledAt pgtype.Timestamptz `json:"disabled_at"`
+}
+
+func (q *Queries) GetActiveAPIKeyWithUser(ctx context.Context, secretHash []byte) (*GetActiveAPIKeyWithUserRow, error) {
+	row := q.db.QueryRow(ctx, getActiveAPIKeyWithUser, secretHash)
+	var i GetActiveAPIKeyWithUserRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Role,
+		&i.DisabledAt,
+	)
+	return &i, err
+}
+
 const getActiveSession = `-- name: GetActiveSession :one
 SELECT id, user_id, telegram_session, refresh_token_hash, expires_at, last_used_at, revoked_at, created_at
 FROM /* TEMPLATE: schema */sessions

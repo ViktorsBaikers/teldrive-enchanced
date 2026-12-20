@@ -15,7 +15,6 @@ import (
 	"github.com/knadh/koanf/maps"
 	"github.com/knadh/koanf/parsers/toml"
 	"github.com/knadh/koanf/parsers/yaml"
-	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
 	"github.com/spf13/pflag"
 	stdmaps "maps"
@@ -107,7 +106,19 @@ func (l *Loader) load(flags *pflag.FlagSet) (Config, error) {
 		if err != nil {
 			return Config{}, err
 		}
-		if err := k.Load(file.Provider(configPath), parser); err != nil {
+		raw, err := os.ReadFile(configPath)
+		if err != nil {
+			return Config{}, fmt.Errorf("read config file %q: %w", configPath, err)
+		}
+		parsed, err := parser.Unmarshal(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("read config file %q: %w", configPath, err)
+		}
+		normalized, err := normalizeConfigMap(parsed, reflect.TypeFor[Config]())
+		if err != nil {
+			return Config{}, fmt.Errorf("read config file %q: %w", configPath, err)
+		}
+		if err := k.Load(staticProvider{values: normalized}, nil); err != nil {
 			return Config{}, fmt.Errorf("read config file %q: %w", configPath, err)
 		}
 	}
@@ -119,6 +130,9 @@ func (l *Loader) load(flags *pflag.FlagSet) (Config, error) {
 	}
 	if err := k.Load(&flagProvider{flags: flags, flagMap: l.flagMap, onlyChanged: true}, nil); err != nil {
 		return Config{}, fmt.Errorf("load command-line configuration: %w", err)
+	}
+	if err := rejectUnknownConfigKeys(k.Keys()); err != nil {
+		return Config{}, err
 	}
 
 	var cfg Config
@@ -224,6 +238,9 @@ func (l *Loader) generateEnvMap(t reflect.Type, path, envPath string) {
 	}
 	for field := range t.Fields() {
 		key := fieldKey(field)
+		if key == "" || key == "-" {
+			continue
+		}
 		childPath := joinPath(path, key)
 		childEnv := strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
 		if envPath != "" {
@@ -241,7 +258,11 @@ func (l *Loader) registerStruct(flags *pflag.FlagSet, path string, value reflect
 	for i := range t.NumField() {
 		field := t.Field(i)
 		fieldValue := value.Field(i)
-		key := joinPath(path, fieldKey(field))
+		fieldName := fieldKey(field)
+		if fieldName == "" || fieldName == "-" {
+			continue
+		}
+		key := joinPath(path, fieldName)
 		if isNestedStruct(field.Type) {
 			l.registerStruct(flags, key, fieldValue, field.Type)
 			continue
@@ -285,6 +306,9 @@ func structMap(value reflect.Value, t reflect.Type) map[string]any {
 		field := t.Field(i)
 		fieldValue := value.Field(i)
 		key := fieldKey(field)
+		if key == "" || key == "-" {
+			continue
+		}
 		switch {
 		case isNestedStruct(field.Type):
 			result[key] = structMap(fieldValue, field.Type)
@@ -384,6 +408,96 @@ func joinPath(prefix, key string) string {
 
 func isNestedStruct(t reflect.Type) bool {
 	return t.Kind() == reflect.Struct && t != reflect.TypeFor[time.Duration]() && t != reflect.TypeFor[size.Size]()
+}
+
+func normalizeConfigMap(values map[string]any, t reflect.Type) (map[string]any, error) {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return values, nil
+	}
+	fields := make(map[string]reflect.StructField, t.NumField())
+	for i := range t.NumField() {
+		field := t.Field(i)
+		key := fieldKey(field)
+		if key == "" || key == "-" {
+			continue
+		}
+		fields[normalizeKey(key)] = field
+	}
+	result := make(map[string]any, len(values))
+	seen := make(map[string]string, len(values))
+	for rawKey, value := range values {
+		field, ok := fields[normalizeKey(rawKey)]
+		if !ok {
+			result[rawKey] = value
+			continue
+		}
+		key := fieldKey(field)
+		if previous, exists := seen[key]; exists {
+			return nil, fmt.Errorf("%w: configuration keys %q and %q both set %q", ErrInvalid, previous, rawKey, key)
+		}
+		seen[key] = rawKey
+		if nested, ok := value.(map[string]any); ok && isNestedStruct(field.Type) {
+			normalized, err := normalizeConfigMap(nested, field.Type)
+			if err != nil {
+				return nil, err
+			}
+			result[key] = normalized
+			continue
+		}
+		result[key] = value
+	}
+	return result, nil
+}
+
+func rejectUnknownConfigKeys(keys []string) error {
+	knownRaw, mapPrefixes := knownConfigKeys(reflect.TypeFor[Config](), "", make(map[string]struct{}), make(map[string]struct{}))
+	known := make(map[string]struct{}, len(knownRaw))
+	for key := range knownRaw {
+		known[normalizeKey(key)] = struct{}{}
+	}
+	for _, key := range keys {
+		normalized := normalizeKey(key)
+		if _, ok := known[normalized]; ok {
+			continue
+		}
+		allowed := false
+		for prefix := range mapPrefixes {
+			if strings.HasPrefix(normalized, normalizeKey(prefix)+".") {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return fmt.Errorf("%w: unknown configuration key %q", ErrInvalid, key)
+		}
+	}
+	return nil
+}
+
+func knownConfigKeys(t reflect.Type, prefix string, leaves, mapPrefixes map[string]struct{}) (map[string]struct{}, map[string]struct{}) {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	for i := range t.NumField() {
+		field := t.Field(i)
+		key := fieldKey(field)
+		if key == "" || key == "-" {
+			continue
+		}
+		path := joinPath(prefix, key)
+		if isNestedStruct(field.Type) {
+			knownConfigKeys(field.Type, path, leaves, mapPrefixes)
+			continue
+		}
+		leaves[path] = struct{}{}
+		if field.Type.Kind() == reflect.Map {
+			mapPrefixes[path] = struct{}{}
+		}
+	}
+	return leaves, mapPrefixes
 }
 
 type staticProvider struct{ values map[string]any }

@@ -41,7 +41,7 @@ const (
 	uploadCleanupDefaultCron          = "@every 12h"
 	eventCleanupDefaultCron           = "0 0 * * *"
 	folderSizeRollupDefaultCron       = "@every 1h"
-	eventCleanupDefaultRetention      = "48h"
+	eventCleanupDefaultRetention      = "168h"
 	trashCleanupDefaultCron           = "@every 12h"
 	pendingDeletionCleanupDefaultCron = "@every 12h"
 	orphanCleanupDefaultCron          = "@every 336h"
@@ -63,6 +63,7 @@ type Runtime struct {
 	orphanCleanupEnabled bool
 	botProvisionEnabled  bool
 	uploadEnabled        bool
+	eventRetention       time.Duration
 	mu                   sync.Mutex
 	started              bool
 	cancel               context.CancelFunc
@@ -70,6 +71,19 @@ type Runtime struct {
 
 func NewRuntime(pool *pgxpool.Pool, storage telegramstore.Storage, policy *lifecycle.Service, purgeServices ...PurgeService) (*Runtime, error) {
 	return NewRuntimeWithSchema(pool, storage, "teldrive", policy, purgeServices...)
+}
+
+func (r *Runtime) SetEventRetention(retention time.Duration) {
+	if r != nil && retention > 0 {
+		r.eventRetention = retention
+	}
+}
+
+func (r *Runtime) eventRetentionValue() string {
+	if r != nil && r.eventRetention > 0 {
+		return r.eventRetention.String()
+	}
+	return eventCleanupDefaultRetention
 }
 
 func NewRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, schema string, policy *lifecycle.Service, purgeServices ...PurgeService) (*Runtime, error) {
@@ -249,23 +263,38 @@ func (r *Runtime) Start(ctx context.Context) (startErr error) {
 	}); err != nil && !errors.Is(err, riverpro.ErrPeriodicJobAlreadyExists) {
 		return fmt.Errorf("upsert upload cleanup periodic job: %w", err)
 	}
-	eventCleanupArgs, err := json.Marshal(EventCleanupArgs{Retention: eventCleanupDefaultRetention})
+	eventCleanup := EventCleanupArgs{Retention: r.eventRetentionValue()}
+	eventCleanupArgs, err := json.Marshal(eventCleanup)
 	if err != nil {
 		return fmt.Errorf("marshal event cleanup periodic args: %w", err)
 	}
-	if _, err := r.client.PeriodicJobInsertTx(ctx, tx, &riverpro.PeriodicJobInsertOpts{
-		ID:          eventCleanupPeriodicID,
-		Kind:        EventCleanupKind,
-		Args:        eventCleanupArgs,
-		Queue:       CleanupQueue,
-		Priority:    2,
-		MaxAttempts: 3,
-		Schedule: &riverpro.PeriodicJobSchedule{
-			CronExpression: eventCleanupDefaultCron,
-			CronTimezone:   maintenanceTimezone,
-		},
-	}); err != nil && !errors.Is(err, riverpro.ErrPeriodicJobAlreadyExists) {
-		return fmt.Errorf("upsert event cleanup periodic job: %w", err)
+	eventCleanupRow, eventCleanupErr := r.client.PeriodicJobGetTx(ctx, tx, eventCleanupPeriodicID)
+	switch {
+	case errors.Is(eventCleanupErr, river.ErrNotFound):
+		if _, err := r.client.PeriodicJobInsertTx(ctx, tx, &riverpro.PeriodicJobInsertOpts{
+			ID:          eventCleanupPeriodicID,
+			Kind:        EventCleanupKind,
+			Args:        eventCleanupArgs,
+			Queue:       CleanupQueue,
+			Priority:    2,
+			MaxAttempts: 3,
+			Schedule: &riverpro.PeriodicJobSchedule{
+				CronExpression: eventCleanupDefaultCron,
+				CronTimezone:   maintenanceTimezone,
+			},
+		}); err != nil {
+			return fmt.Errorf("upsert event cleanup periodic job: %w", err)
+		}
+	case eventCleanupErr != nil:
+		return fmt.Errorf("get event cleanup periodic job: %w", eventCleanupErr)
+	case eventCleanupRow.Kind == EventCleanupKind && !jsonBytesEqual(eventCleanupRow.Args, eventCleanupArgs):
+		jobArgs, _, err := rawPeriodicJobArgsAndJSON(EventCleanupKind, rawArgs(eventCleanup))
+		if err != nil {
+			return fmt.Errorf("build event cleanup periodic args: %w", err)
+		}
+		if _, err := r.client.PeriodicJobUpdateTx(ctx, tx, eventCleanupPeriodicID, &riverpro.PeriodicJobUpdateOpts{JobArgs: jobArgs}); err != nil {
+			return fmt.Errorf("reconcile event cleanup periodic args: %w", err)
+		}
 	}
 	rollupArgs, err := json.Marshal(FolderSizeRollupArgs{})
 	if err != nil {

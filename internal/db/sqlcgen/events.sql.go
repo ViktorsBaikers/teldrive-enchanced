@@ -48,6 +48,7 @@ WHERE id IN (
     WHERE expired.occurred_at < $1
     ORDER BY expired.occurred_at, expired.id
     LIMIT $2
+    FOR UPDATE SKIP LOCKED
 )
 `
 

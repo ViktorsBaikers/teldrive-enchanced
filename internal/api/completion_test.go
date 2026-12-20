@@ -97,6 +97,9 @@ func TestErrorKind(t *testing.T) {
 		{name: "deadline", err: context.DeadlineExceeded, want: ErrorKindDeadlineExceeded},
 		{name: "broken pipe", err: syscall.EPIPE, want: ErrorKindBrokenPipe},
 		{name: "connection reset", err: syscall.ECONNRESET, want: ErrorKindConnectionReset},
+		{name: "missing message", err: errors.Join(telegramstore.ErrMessageNotFound, errors.New("wrapped")), want: ErrorKindMessageMissing},
+		{name: "missing document", err: telegramstore.ErrDocumentNotFound, want: ErrorKindMessageMissing},
+		{name: "truncated stream", err: io.ErrUnexpectedEOF, want: ErrorKindStreamTruncated},
 		{name: "unknown", err: errors.New("dial https://user:secret@example.invalid/?token=planted"), want: ErrorKindUpstream},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -194,21 +197,21 @@ func TestStreamFailureLogFields(t *testing.T) {
 		PlainSize:  pgtype.Int8{Int64: 100, Valid: true},
 		StoredSize: pgtype.Int8{Int64: 100, Valid: true},
 	}
-	downloader := transfer.NewDownloader(shortCatalog{file: file, parts: []*sqlcgen.FilePart{part}}, shortStorage{}, nil)
-	handler := NewRawHandler(&Handler{Downloader: downloader})
-
 	for _, test := range []struct {
 		name       string
+		storage    telegramstore.Storage
 		ctx        context.Context
 		level      slog.Level
 		completion string
 		errorKind  string
 		bytes      int64
 	}{
-		{name: "backend failure", ctx: context.Background(), level: slog.LevelError, completion: CompletionBackendError, errorKind: ErrorKindUpstream, bytes: 3},
-		{name: "client cancellation", ctx: cancelledContext(), level: slog.LevelWarn, completion: CompletionClientCancel, errorKind: ErrorKindCanceled},
+		{name: "backend failure", storage: shortStorage{}, ctx: context.Background(), level: slog.LevelError, completion: CompletionBackendError, errorKind: ErrorKindUpstream, bytes: 3},
+		{name: "client broken pipe", storage: pipeStorage{}, ctx: context.Background(), level: slog.LevelWarn, completion: CompletionClientCancel, errorKind: ErrorKindBrokenPipe, bytes: 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			downloader := transfer.NewDownloader(shortCatalog{file: file, parts: []*sqlcgen.FilePart{part}}, test.storage, nil)
+			handler := NewRawHandler(&Handler{Downloader: downloader})
 			capture := &captureRecords{}
 			previous := slog.Default()
 			slog.SetDefault(slog.New(capture))
@@ -254,6 +257,89 @@ func TestStreamFailureLogFields(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type pipeStorage struct{ shortStorage }
+
+func (pipeStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
+	return &partialErrorReader{data: []byte("abc"), err: syscall.EPIPE}, nil
+}
+
+type missingStorage struct{ shortStorage }
+
+func (missingStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
+	return nil, telegramstore.ErrMessageNotFound
+}
+
+func TestStreamCanceledBeforeHeaders(t *testing.T) {
+	file := &sqlcgen.File{
+		ID:     pgtype.UUID{Bytes: uuid.New(), Valid: true},
+		UserID: 1, Name: "canceled.mkv", Kind: sqlcgen.FileKindFile, Status: sqlcgen.FileStatusActive,
+		Size: pgtype.Int8{Int64: 100, Valid: true}, ModTime: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	}
+	part := &sqlcgen.FilePart{
+		PartNo: 1, ChannelID: 10, MessageID: 20,
+		PlainSize: pgtype.Int8{Int64: 100, Valid: true}, StoredSize: pgtype.Int8{Int64: 100, Valid: true},
+	}
+	downloader := transfer.NewDownloader(shortCatalog{file: file, parts: []*sqlcgen.FilePart{part}}, shortStorage{}, nil)
+	handler := NewRawHandler(&Handler{Downloader: downloader})
+	response := httptest.NewRecorder()
+	err := handler.streamFile(cancelledContext(), response, 1, uuid.New(), file, gen.OptString{}, gen.OptETag{}, false)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("streamFile() error = %v, want context.Canceled", err)
+	}
+	if response.Header().Get("Content-Range") != "" || response.Body.Len() != 0 {
+		t.Fatalf("headers/body written for canceled request: headers=%v body=%q", response.Header(), response.Body.String())
+	}
+}
+
+func TestStreamMissingMessageFailsBeforeHeaders(t *testing.T) {
+	file := &sqlcgen.File{
+		ID:      pgtype.UUID{Bytes: uuid.New(), Valid: true},
+		UserID:  1,
+		Name:    "missing.mkv",
+		Kind:    sqlcgen.FileKindFile,
+		Status:  sqlcgen.FileStatusActive,
+		Size:    pgtype.Int8{Int64: 100, Valid: true},
+		ModTime: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	}
+	part := &sqlcgen.FilePart{
+		PartNo: 1, ChannelID: 10, MessageID: 20,
+		PlainSize:  pgtype.Int8{Int64: 100, Valid: true},
+		StoredSize: pgtype.Int8{Int64: 100, Valid: true},
+	}
+	downloader := transfer.NewDownloader(shortCatalog{file: file, parts: []*sqlcgen.FilePart{part}}, missingStorage{}, nil)
+	handler := NewRawHandler(&Handler{Downloader: downloader})
+
+	capture := &captureRecords{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(capture))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	ctx := context.WithValue(context.Background(), middleware.RequestIDKey, "req-missing")
+	response := httptest.NewRecorder()
+	err := handler.streamFile(ctx, response, 1, uuid.New(), file, gen.OptString{}, gen.OptETag{}, false)
+	var problem *Problem
+	if !errors.As(err, &problem) || problem.Status != http.StatusGone || problem.Code != "content_unavailable" {
+		t.Fatalf("streamFile() error = %#v, want HTTP 410 content_unavailable", err)
+	}
+	if !errors.Is(err, telegramstore.ErrMessageNotFound) {
+		t.Fatal("mapping lost ErrMessageNotFound cause")
+	}
+	if response.Header().Get("Content-Range") != "" || response.Body.Len() != 0 {
+		t.Fatalf("headers/body written before preflight: headers=%v body=%q", response.Header(), response.Body.String())
+	}
+	if len(capture.records) != 1 || capture.records[0].Level != slog.LevelWarn || capture.records[0].Message != "api.content_unavailable" {
+		t.Fatalf("log records = %#v", capture.records)
+	}
+	attrs := map[string]any{}
+	capture.records[0].Attrs(func(attr slog.Attr) bool {
+		attrs[attr.Key] = attr.Value.Any()
+		return true
+	})
+	if attrs["error_kind"] != ErrorKindMessageMissing {
+		t.Fatalf("error_kind = %#v, want %q", attrs["error_kind"], ErrorKindMessageMissing)
 	}
 }
 

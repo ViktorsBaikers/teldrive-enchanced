@@ -4,11 +4,28 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/spf13/pflag"
 )
+
+func TestLoaderDoesNotExposeIgnoredFields(t *testing.T) {
+	loader := newLoader(func(string) (string, bool) { return "", false }, func() (string, error) { return "", nil })
+	flags := pflag.NewFlagSet("teldrive", pflag.ContinueOnError)
+	loader.RegisterFlags(flags)
+	if flag := flags.Lookup("database--"); flag != nil || flags.Lookup("database-allow-legacy-schema") != nil {
+		t.Fatal("ignored database field exposed as a flag")
+	}
+	loader.generateEnvMap(reflect.TypeFor[Config](), "", "")
+	for key := range loader.envMap {
+		if strings.Contains(key, "__") || strings.Contains(key, "ALLOW_LEGACY") {
+			t.Fatalf("ignored database field exposed in environment map: %q", key)
+		}
+	}
+}
 
 func TestLoadDatabasePreservesPrecedenceWithoutServerSecrets(t *testing.T) {
 	t.Parallel()

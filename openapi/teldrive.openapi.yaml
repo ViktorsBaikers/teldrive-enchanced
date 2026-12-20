@@ -7167,9 +7167,9 @@ components:
           type: integer
           format: int64
           minimum: 16777216
-          maximum: 2147483648
+          maximum: 2097152000
           description: Preferred part size in bytes; a multiple of 16 MiB between 16 MiB
-            and 2 GiB.
+            and 2000 MiB.
     FileBrowserSort:
       type: string
       enum:
@@ -7352,9 +7352,9 @@ components:
           type: integer
           format: int64
           minimum: 16777216
-          maximum: 2147483648
+          maximum: 2097152000
           description: Preferred part size in bytes; a multiple of 16 MiB between 16 MiB
-            and 2 GiB.
+            and 2000 MiB.
     FileBrowserPreferencesUpdate:
       type: object
       properties:

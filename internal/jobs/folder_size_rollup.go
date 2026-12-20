@@ -57,9 +57,20 @@ func (w *FolderSizeRollupWorker) Work(ctx context.Context, job *river.Job[Folder
 	if w == nil || w.pool == nil || w.queries == nil {
 		return ErrFolderSizeRollupNotConfigured
 	}
-	updated, err := w.queries.RollupFolderSizes(ctx)
+	tx, err := w.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin folder size rollup: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SET LOCAL teldrive.folder_size_rollup = 'on'"); err != nil {
+		return fmt.Errorf("select folder size rollup lane: %w", err)
+	}
+	updated, err := w.queries.WithTx(tx).RollupFolderSizes(ctx)
 	if err != nil {
 		return fmt.Errorf("roll up folder sizes: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit folder size rollup: %w", err)
 	}
 	if job.JobRow != nil {
 		return river.RecordOutput(ctx, FolderSizeRollupOutput{

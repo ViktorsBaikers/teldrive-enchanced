@@ -17,11 +17,13 @@ database:
   max-connection-idle: 5m
   max-connection-life: 30m
   health-check-interval: 30s
+  ping-timeout: 5s
   connect-timeout: 10s
   auto-migrate-legacy: true
 
 telegram:
   # Use filesystem for local/offline testing. Remote mode requires app-id/app-hash.
+  # Register your own application at https://my.telegram.org; do not use these sample credentials in production.
   backend: remote
   local-root: ./var/local-telegram
   app-id: 2496
@@ -35,10 +37,15 @@ telegram:
   dial-timeout: 10s
   reconnect-timeout: 5m
   max-retries: 10
+  flood-wait-max-wait: 5m
+  flood-wait-max-retries: 5
   rate-limit: true
   rate-interval: 50ms
   rate-burst: 10
   proxy: ""
+  client-logging: false
+  ntp: false
+  ntp-server: pool.ntp.org
   mtproxy:
     address: ""
     secret: ""
@@ -62,6 +69,7 @@ security:
   signing-key: ""
   data-key: ""
   issuer: teldrive-v2
+  public-file-content: false
   allowed-users: []
   access-token-ttl: 15m
   refresh-token-ttl: 720h
@@ -69,13 +77,32 @@ security:
 
 uploads:
   session-ttl: 168h
+  encryption-required: false
   # Disable to skip automatic BLAKE3 hashing during uploads. Client-supplied checksums still require verification.
   hashing-enabled: true
   local-import-roots: []
 
+jobs:
+  run-workers: true
+
 cache:
   memory:
     size: 5MB
+  disk:
+    # Private varc disk cache directory; empty disables caching; use a separate directory per Teldrive process.
+    directory: ""
+    max-size: 10GB
+    min-free-space: 1GB
+    max-age: 24h
+    poll-interval: 1m
+    shard-depth: 1
+    chunk-size: 64MB
+    chunk-size-limit: 1GB
+    chunk-streams: 0
+    read-ahead: 0B
+    buffer-size: 16MB
+    handle-caching: 5s
+    retries: 10
 
 events:
   batch-size: 100
@@ -90,6 +117,11 @@ events:
   reconnect-min: 100ms
   reconnect-max: 30s
 
+metrics:
+  # Prometheus metrics at /metrics on the HTTP server; unauthenticated, protect the listener.
+  enabled: false
+
 logging:
+  log-file: ""
   log-level: info
   log-format: json

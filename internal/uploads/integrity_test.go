@@ -23,6 +23,7 @@ func TestB1UploadGeometry(t *testing.T) {
 		{name: "negative preference", preference: -1, invalid: true},
 		{name: "rounding overflow", preference: math.MaxInt64, invalid: true},
 		{name: "part count overflow", preference: treehash.BlockSize, size: int64(math.MaxInt32)*treehash.BlockSize + 1, invalid: true},
+		{name: "above Telegram part ceiling", preference: maxPartSize + 1, invalid: true},
 		{name: "largest part count", preference: treehash.BlockSize, size: int64(math.MaxInt32) * treehash.BlockSize, want: treehash.BlockSize},
 	} {
 		t.Run(test.name, func(t *testing.T) {

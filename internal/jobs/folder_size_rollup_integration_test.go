@@ -46,6 +46,10 @@ VALUES
 		t.Fatal(err)
 	}
 
+	var eventsBefore int64
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM user_events`).Scan(&eventsBefore); err != nil {
+		t.Fatal(err)
+	}
 	worker := jobs.NewFolderSizeRollupWorker(db.Pool)
 	if err := worker.Work(ctx, &river.Job[jobs.FolderSizeRollupArgs]{Args: jobs.FolderSizeRollupArgs{}}); err != nil {
 		t.Fatalf("Work() error = %v", err)
@@ -80,6 +84,13 @@ VALUES
 	if sizes[folderC] != 0 {
 		t.Fatalf("empty folder C size = %d, want 0", sizes[folderC])
 	}
+	var eventsAfter int64
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM user_events`).Scan(&eventsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if eventsAfter != eventsBefore {
+		t.Fatalf("rollup emitted %d user events", eventsAfter-eventsBefore)
+	}
 
 	// Second run must be a stable no-op.
 	queries := sqlcgen.New(db.Pool)
@@ -89,5 +100,43 @@ VALUES
 	}
 	if affected != 0 {
 		t.Fatalf("second rollup affected %d rows, want 0", affected)
+	}
+}
+
+func TestFolderSizeRollupSuppressesEventsBeyondCap(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO users (user_id) VALUES (1001)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, bounds := range [][2]int{{1, 300}, {301, 513}} {
+		if _, err := db.Pool.Exec(ctx, `
+INSERT INTO files (id, user_id, name, kind, mime_type, size, status, mod_time, updated_at, deleted_at)
+SELECT gen_random_uuid(), 1001, 'folder-' || g, 'folder', 'inode/directory', NULL, 'active', now(), now(), NULL
+FROM generate_series($1::int, $2::int) AS g`, bounds[0], bounds[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var eventsBefore int64
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM user_events`).Scan(&eventsBefore); err != nil {
+		t.Fatal(err)
+	}
+	worker := jobs.NewFolderSizeRollupWorker(db.Pool)
+	if err := worker.Work(ctx, &river.Job[jobs.FolderSizeRollupArgs]{Args: jobs.FolderSizeRollupArgs{}}); err != nil {
+		t.Fatalf("Work() error = %v", err)
+	}
+	var zeroed int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM files WHERE kind = 'folder' AND size = 0`).Scan(&zeroed); err != nil {
+		t.Fatal(err)
+	}
+	if zeroed != 513 {
+		t.Fatalf("zeroed folders = %d, want 513", zeroed)
+	}
+	var eventsAfter int64
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM user_events`).Scan(&eventsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if eventsAfter != eventsBefore {
+		t.Fatalf("rollup emitted %d user events", eventsAfter-eventsBefore)
 	}
 }

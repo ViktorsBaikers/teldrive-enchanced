@@ -30,7 +30,9 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/fileops"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
 )
@@ -52,6 +54,29 @@ func (p *Problem) Unwrap() error { return p.Cause }
 
 func problem(status int, code, message string, cause error) error {
 	return &Problem{Status: status, Code: code, Message: message, Cause: cause}
+}
+
+func authFailureReason(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, authn.ErrInvalidCredential):
+		return "invalid_credential"
+	case errors.Is(err, authn.ErrPasswordInvalid):
+		return "password_invalid"
+	case errors.Is(err, authn.ErrUserNotAllowed):
+		return "user_not_allowed"
+	case errors.Is(err, shares.ErrPasswordNeeded):
+		return "share_password_required"
+	case errors.Is(err, shares.ErrInvalidPassword):
+		return "share_password_invalid"
+	case errors.Is(err, ErrUnauthenticated):
+		return "unauthenticated"
+	default:
+		return "other"
+	}
 }
 
 func mapServiceError(err error) error {
@@ -89,6 +114,8 @@ func mapServiceError(err error) error {
 		return problem(http.StatusServiceUnavailable, "service_unavailable", "operation is not available", err)
 	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, uploads.ErrNotFound), errors.Is(err, authn.ErrSessionNotFound), errors.Is(err, authn.ErrAPIKeyNotFound), errors.Is(err, bots.ErrNotFound), errors.Is(err, channels.ErrInvalidChannel), errors.Is(err, shares.ErrNotFound), errors.Is(err, fileops.ErrNotFound):
 		return problem(http.StatusNotFound, "not_found", "resource was not found", err)
+	case errors.Is(err, telegramstore.ErrMessageNotFound), errors.Is(err, telegramstore.ErrDocumentNotFound):
+		return problem(http.StatusGone, "content_unavailable", "file content is unavailable", err)
 	case errors.Is(err, uploads.ErrExpired), errors.Is(err, authn.ErrFlowNotFound), errors.Is(err, shares.ErrExpired):
 		return problem(http.StatusGone, "upload_expired", "upload session has expired", err)
 	case errors.Is(err, uploads.ErrPartBusy):
@@ -178,6 +205,11 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	}
 	if status >= http.StatusInternalServerError {
 		slog.ErrorContext(ctx, "api.request_failed", "status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err))
+	}
+	if status == http.StatusUnauthorized {
+		reason := authFailureReason(err)
+		metrics.ObserveAuthFailure(reason)
+		slog.WarnContext(ctx, "api.auth_failed", "status", status, "code", code, "request_id", requestID, "reason", reason)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)

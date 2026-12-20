@@ -151,9 +151,9 @@ model UploadPreferences {
   @maxValue(12)
   concurrency: int32;
 
-  /** Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB. */
+  /** Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB. */
   @minValue(16777216)
-  @maxValue(2147483648)
+  @maxValue(2097152000)
   preferredPartSize: int64;
 }
 
@@ -165,9 +165,9 @@ model UploadPreferencesUpdate {
   @maxValue(12)
   concurrency?: int32;
 
-  /** Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB. */
+  /** Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB. */
   @minValue(16777216)
-  @maxValue(2147483648)
+  @maxValue(2097152000)
   preferredPartSize?: int64;
 }
 

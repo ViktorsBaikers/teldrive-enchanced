@@ -62,6 +62,7 @@ type Querier interface {
 	FinalizeUploadExpectedSize(ctx context.Context, arg FinalizeUploadExpectedSizeParams) (*UploadSession, error)
 	FindResumableUploadSessions(ctx context.Context, arg FindResumableUploadSessionsParams) ([]*UploadSession, error)
 	GetActiveAPIKeyByHash(ctx context.Context, secretHash []byte) (*ApiKey, error)
+	GetActiveAPIKeyWithUser(ctx context.Context, secretHash []byte) (*GetActiveAPIKeyWithUserRow, error)
 	GetActiveFileAnyOwner(ctx context.Context, fileID pgtype.UUID) (*File, error)
 	GetActiveFolderForUser(ctx context.Context, arg GetActiveFolderForUserParams) (*File, error)
 	GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (*Session, error)

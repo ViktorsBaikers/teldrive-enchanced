@@ -49,6 +49,7 @@ WHERE id IN (
     WHERE expired.occurred_at < sqlc.arg(cutoff)
     ORDER BY expired.occurred_at, expired.id
     LIMIT sqlc.arg(event_limit)
+    FOR UPDATE SKIP LOCKED
 );
 
 -- name: GetEventOwnerIncarnation :one

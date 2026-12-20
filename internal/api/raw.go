@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
@@ -148,6 +150,27 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	}
 	defer download.Reader.Close()
 
+	body := io.Reader(download.Reader)
+	if rangeSpec.Length > 0 {
+		buffered := bufio.NewReaderSize(download.Reader, 32*1024)
+		if _, err := buffered.Peek(1); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			if !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
+				slog.WarnContext(ctx, "api.content_unavailable",
+					"request_id", middleware.GetReqID(ctx),
+					"file_id", fileID.String(),
+					"offset", rangeSpec.Offset,
+					"expected_bytes", rangeSpec.Length,
+					"error_kind", ErrorKind(err))
+			}
+			metrics.ObserveStreamFailure("preflight", ErrorKind(err))
+			return mapServiceError(err)
+		}
+		body = buffered
+	}
+
 	status := http.StatusOK
 	if partial {
 		status = http.StatusPartialContent
@@ -161,11 +184,12 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	w.Header().Set("Last-Modified", file.ModTime.Time.UTC().Format(http.TimeFormat))
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(status)
-	written, err := io.CopyN(w, download.Reader, rangeSpec.Length)
+	written, err := io.CopyN(w, body, rangeSpec.Length)
 	if err != nil {
 		// Headers are already committed, so a JSON error response cannot replace
 		// this stream. The Content-Length mismatch tells the client it was truncated.
 		completion := ClassifyStream(ctx, written, rangeSpec.Length, err)
+		metrics.ObserveStreamFailure(completion, ErrorKind(err))
 		level := slog.LevelError
 		if completion == CompletionClientCancel {
 			level = slog.LevelWarn

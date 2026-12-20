@@ -139,6 +139,11 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 		return nil, fmt.Errorf("begin bulk move: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// Moving rows and replacing subtrees can emit more than the default event
+	// row cap; keep the gate and budget but lift only the row cap.
+	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		return nil, fmt.Errorf("select bulk event lane: %w", err)
+	}
 	queries := s.queries.WithTx(tx)
 
 	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {

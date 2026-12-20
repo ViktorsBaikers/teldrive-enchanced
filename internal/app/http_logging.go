@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	api "github.com/tgdrive/teldrive/v2/internal/api"
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
 
 // safeQueryKeys lists query parameters whose values are enum, numeric, boolean
@@ -80,6 +81,7 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 				if redacted > 0 {
 					attrs = append(attrs, slog.Int("query_redacted_count", redacted))
 				}
+				metrics.ObserveHTTP(r.Method, route, status, time.Since(started))
 				logger.LogAttrs(r.Context(), level, "http.request", attrs...)
 			}()
 

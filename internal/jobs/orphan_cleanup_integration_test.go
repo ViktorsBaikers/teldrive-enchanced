@@ -21,6 +21,36 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
 )
 
+func TestDiagnoseBrokenContentIsReadOnly(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	fileID := uuid.New()
+	if _, err := f.pool.Exec(ctx, `INSERT INTO files(id,user_id,name,kind,size,status,mod_time) VALUES($1,1001,'broken.bin','file',5,'active',now())`, fileID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO file_parts(file_id,part_no,channel_id,message_id) VALUES($1,1,9001,77)`, fileID); err != nil {
+		t.Fatal(err)
+	}
+	f.storage.pages[9001] = []telegramstore.DocumentMessagePage{{Exhausted: true}}
+	var partsBefore, partsAfter int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM file_parts`).Scan(&partsBefore); err != nil {
+		t.Fatal(err)
+	}
+	broken, err := jobs.DiagnoseBrokenContent(ctx, f.pool, f.storage)
+	if err != nil {
+		t.Fatalf("DiagnoseBrokenContent() error = %v", err)
+	}
+	if len(broken) != 1 || broken[0].FileID != fileID.String() || len(broken[0].MissingMessageIDs) != 1 || broken[0].MissingMessageIDs[0] != 77 {
+		t.Fatalf("broken = %#v", broken)
+	}
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM file_parts`).Scan(&partsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if partsAfter != partsBefore {
+		t.Fatalf("diagnostic changed file_parts: before=%d after=%d", partsBefore, partsAfter)
+	}
+}
+
 func TestOrphanCleanupDeletesOnlyExpiredUnreferencedDocuments(t *testing.T) {
 	// Age and absence alone never authorize the historical orphan expectation.
 	f := newCleanupFixture(t)

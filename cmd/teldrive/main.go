@@ -42,7 +42,7 @@ func newRootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newRunCommand(), newCheckCommand(), newMigrateCommand(), newVersionCommand())
+	root.AddCommand(newRunCommand(), newCheckCommand(), newMigrateCommand(), newDiagnoseContentCommand(), newVersionCommand())
 	return root
 }
 

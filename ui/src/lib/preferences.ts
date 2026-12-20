@@ -14,7 +14,7 @@ import { isAppLocale, translate } from "@/lib/locales";
 import { getQueryClient } from "@/lib/queryClient";
 
 export const DEFAULT_PART_SIZE_MIB = 512;
-export const MAX_PART_SIZE_MIB = 2048;
+export const MAX_PART_SIZE_MIB = 2000;
 export const PART_SIZE_STEP_MIB = 16;
 
 export function normalizePartSizeMiB(value: number) {

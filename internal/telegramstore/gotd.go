@@ -27,8 +27,9 @@ const (
 	telegramReadAlign           = 4 * 1024
 	defaultTelegramReadBuffers  = 32
 	defaultTelegramReadParallel = 4
-	defaultTelegramReadTimeout  = 30 * time.Second
-	defaultTelegramReadAttempts = 3
+	// Keep the worst-case retry budget below rclone's default 1m response-header timeout.
+	defaultTelegramReadTimeout  = 20 * time.Second
+	defaultTelegramReadAttempts = 2
 	deleteBatchSize             = 100
 )
 
@@ -101,7 +102,7 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 
 	var stored StoredPart
 	err := s.runUpload(ctx, request.UserID, threads, func(runCtx context.Context, api *tg.Client) error {
-		channel, err := inputChannel(runCtx, api, request.ChannelID)
+		channel, err := inputChannelCached(runCtx, api, request.ChannelID, s.globalCache)
 		if err != nil {
 			return err
 		}
@@ -229,7 +230,7 @@ func fetchDocumentLocation(ctx context.Context, api *tg.Client, channelID, messa
 	}
 	gk := cache.Key("telegram", "document", clientID, channelID, messageID)
 	result, err := cache.Fetch(ctx, c, gk, 4*time.Hour, func() (cachedDocumentLocation, error) {
-		loc, size, err := documentLocation(ctx, api, channelID, messageID)
+		loc, size, err := documentLocationCached(ctx, api, channelID, messageID, c)
 		if err != nil {
 			return cachedDocumentLocation{}, err
 		}
@@ -626,11 +627,11 @@ func (s *GotdStorage) CopyPart(ctx context.Context, userID, sourceChannelID, sou
 	}
 	var copied StoredPart
 	err := s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
-		location, size, err := documentLocation(runCtx, api, sourceChannelID, sourceMessageID)
+		location, size, err := documentLocationCached(runCtx, api, sourceChannelID, sourceMessageID, s.globalCache)
 		if err != nil {
 			return err
 		}
-		destination, err := inputChannel(runCtx, api, destinationChannelID)
+		destination, err := inputChannelCached(runCtx, api, destinationChannelID, s.globalCache)
 		if err != nil {
 			return err
 		}
@@ -685,7 +686,7 @@ func (s *GotdStorage) DeleteMessages(ctx context.Context, userID, channelID int6
 		}
 	}
 	return s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
-		channel, err := inputChannel(runCtx, api, channelID)
+		channel, err := inputChannelCached(runCtx, api, channelID, s.globalCache)
 		if err != nil {
 			return err
 		}
@@ -712,7 +713,7 @@ func (s *GotdStorage) ListDocumentMessages(ctx context.Context, request ListDocu
 	}
 	var page DocumentMessagePage
 	err := s.runner.Run(ctx, request.UserID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
-		channel, err := inputChannel(runCtx, api, request.ChannelID)
+		channel, err := inputChannelCached(runCtx, api, request.ChannelID, s.globalCache)
 		if err != nil {
 			return err
 		}
@@ -900,6 +901,32 @@ func setBotAdmin(ctx context.Context, api *tg.Client, channel tg.InputChannelCla
 	return err
 }
 
+type cachedInputChannel struct {
+	ChannelID  int64 `msgpack:"channel_id"`
+	AccessHash int64 `msgpack:"access_hash"`
+}
+
+func inputChannelCached(ctx context.Context, api *tg.Client, channelID int64, c cache.Cacher) (*tg.InputChannel, error) {
+	if c == nil {
+		return inputChannel(ctx, api, channelID)
+	}
+	clientID, ok := ClientID(ctx)
+	if !ok {
+		return inputChannel(ctx, api, channelID)
+	}
+	result, err := cache.Fetch(ctx, c, cache.Key("telegram", "channel", clientID, channelID), 4*time.Hour, func() (cachedInputChannel, error) {
+		channel, err := fullChannel(ctx, api, channelID)
+		if err != nil {
+			return cachedInputChannel{}, err
+		}
+		return cachedInputChannel{ChannelID: channel.ID, AccessHash: channel.AccessHash}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &tg.InputChannel{ChannelID: result.ChannelID, AccessHash: result.AccessHash}, nil
+}
+
 func inputChannel(ctx context.Context, api *tg.Client, channelID int64) (*tg.InputChannel, error) {
 	channel, err := fullChannel(ctx, api, channelID)
 	if err != nil {
@@ -953,7 +980,11 @@ func uploadedDestinationMessage(response tg.UpdatesClass, destination int64) (in
 }
 
 func documentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64) (*tg.InputDocumentFileLocation, int64, error) {
-	channel, err := inputChannel(ctx, api, channelID)
+	return documentLocationCached(ctx, api, channelID, messageID, nil)
+}
+
+func documentLocationCached(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (*tg.InputDocumentFileLocation, int64, error) {
+	channel, err := inputChannelCached(ctx, api, channelID, c)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -1821,7 +1821,7 @@ export interface components {
             concurrency: number;
             /**
              * Format: int64
-             * @description Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB.
+             * @description Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB.
              */
             preferredPartSize: number;
         };
@@ -1899,7 +1899,7 @@ export interface components {
             concurrency?: number;
             /**
              * Format: int64
-             * @description Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB.
+             * @description Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB.
              */
             preferredPartSize?: number;
         };

@@ -14,7 +14,17 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/size"
 )
 
-const envPrefix = "TELDRIVE_"
+const (
+	envPrefix              = "TELDRIVE_"
+	defaultTelegramAppID   = 2496
+	defaultTelegramAppHash = "8da85b0d5bfe62527e5b244c209159c3"
+)
+
+// UsesDefaultApplication reports whether the built-in sample Telegram app
+// credentials are configured; production installations should register their own.
+func (t Telegram) UsesDefaultApplication() bool {
+	return t.AppID == defaultTelegramAppID && t.AppHash == defaultTelegramAppHash
+}
 
 var ErrInvalid = errors.New("invalid configuration")
 
@@ -36,8 +46,8 @@ type TelegramMTProxy struct {
 type Telegram struct {
 	Backend              string          `koanf:"backend" default:"remote" validate:"oneof=remote filesystem" description:"Telegram backend: remote or filesystem"`
 	LocalRoot            string          `koanf:"local-root" default:"./var/local-telegram" validate:"required_if=Backend filesystem" description:"Filesystem root used by the local Telegram emulator"`
-	AppID                int             `koanf:"app-id" default:"2496" validate:"required_if=Backend remote,omitempty,gt=0" description:"Telegram application ID"`
-	AppHash              string          `koanf:"app-hash" default:"8da85b0d5bfe62527e5b244c209159c3" validate:"required_if=Backend remote" description:"Telegram application hash"`
+	AppID                int             `koanf:"app-id" default:"2496" validate:"required_if=Backend remote,omitempty,gt=0" description:"Telegram application ID; register your own application for this installation"`
+	AppHash              string          `koanf:"app-hash" default:"8da85b0d5bfe62527e5b244c209159c3" validate:"required_if=Backend remote" description:"Telegram application hash; register your own application for this installation"`
 	DeviceModel          string          `koanf:"device-model" default:"Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/116.0" validate:"required" description:"Telegram client device model"`
 	SystemVersion        string          `koanf:"system-version" default:"Win32" validate:"required" description:"Telegram client system version"`
 	AppVersion           string          `koanf:"app-version" default:"6.1.4 K" validate:"required" description:"Telegram client application version"`
@@ -47,6 +57,8 @@ type Telegram struct {
 	DialTimeout          time.Duration   `koanf:"dial-timeout" default:"10s" validate:"gt=0" description:"Telegram connection timeout"`
 	ReconnectTimeout     time.Duration   `koanf:"reconnect-timeout" default:"5m" validate:"gt=0" description:"Maximum Telegram reconnect backoff duration"`
 	MaxRetries           int             `koanf:"max-retries" default:"10" validate:"gte=0" description:"Maximum Telegram transport retry attempts"`
+	FloodWaitMaxWait     time.Duration   `koanf:"flood-wait-max-wait" default:"5m" validate:"gte=0" description:"Maximum single Telegram flood-wait sleep; zero waits up to the operation deadline"`
+	FloodWaitMaxRetries  int             `koanf:"flood-wait-max-retries" default:"5" validate:"gte=0" description:"Maximum Telegram flood-wait retries per request; zero retries indefinitely"`
 	RateLimit            bool            `koanf:"rate-limit" default:"true" description:"Enable Telegram API request rate limiting per Telegram account (user or bot)"`
 	RateInterval         time.Duration   `koanf:"rate-interval" default:"50ms" validate:"gt=0" description:"Minimum interval between Telegram API requests per Telegram account"`
 	RateBurst            int             `koanf:"rate-burst" default:"10" validate:"gt=0" description:"Telegram API request burst allowance per Telegram account"`
@@ -83,6 +95,10 @@ type Security struct {
 	LoginFlowTTL      time.Duration `koanf:"login-flow-ttl" default:"10m" validate:"gt=0" description:"Telegram login-flow lifetime"`
 }
 
+type Metrics struct {
+	Enabled bool `koanf:"enabled" default:"false" description:"Expose Prometheus metrics at /metrics on the HTTP server; metrics are unauthenticated, protect the listener"`
+}
+
 type Logging struct {
 	LogFile   string `koanf:"log-file" description:"Optional log file path; append logs to this file in addition to console output (parent directory must exist)"`
 	LogLevel  string `koanf:"log-level" default:"info" validate:"oneof=debug info warn error" description:"Log level: debug, info, warn, or error"`
@@ -95,6 +111,7 @@ type Events struct {
 	Heartbeat             time.Duration `koanf:"heartbeat" default:"20s" validate:"gt=0" description:"SSE heartbeat interval"`
 	WriteTimeout          time.Duration `koanf:"write-timeout" default:"10s" validate:"gt=0" description:"Maximum duration for one SSE write and flush"`
 	TicketTTL             time.Duration `koanf:"ticket-ttl" default:"2m" validate:"gt=0" description:"Lifetime of browser event stream tickets"`
+	Retention             time.Duration `koanf:"retention" default:"168h" validate:"gt=0" description:"Maximum age of replayable user events retained in PostgreSQL"`
 	CleanupInterval       time.Duration `koanf:"cleanup-interval" default:"1h" validate:"gt=0" description:"Expired event stream ticket cleanup interval"`
 	ConnectTimeout        time.Duration `koanf:"connect-timeout" default:"10s" validate:"gt=0" description:"PostgreSQL event listener connection timeout"`
 	PingInterval          time.Duration `koanf:"ping-interval" default:"5s" validate:"gt=0" description:"PostgreSQL event listener health-check interval"`
@@ -149,6 +166,7 @@ type Config struct {
 	Uploads    Uploads         `koanf:"uploads"`
 	Jobs       Jobs            `koanf:"jobs"`
 	Cache      Cache           `koanf:"cache"`
+	Metrics    Metrics         `koanf:"metrics"`
 }
 
 func Default() Config {

@@ -6,6 +6,7 @@ import (
 	"crypto/aes"
 	gocipher "crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -65,6 +66,52 @@ type Cipher struct {
 	cryptoRand io.Reader
 }
 
+const maxCachedKeys = 256
+
+type derivedKey struct {
+	dataKey   [32]byte
+	nameKey   [32]byte
+	nameTweak [nameCipherBlockSize]byte
+}
+
+var (
+	derivedKeyCacheMu sync.Mutex
+	derivedKeyCache   = make(map[[32]byte]derivedKey, maxCachedKeys)
+	derivedKeyOrder   = make([][32]byte, 0, maxCachedKeys)
+)
+
+func deriveKey(password, salt string) (derivedKey, error) {
+	cacheID := sha256.Sum256([]byte(password + "\x00" + salt))
+	derivedKeyCacheMu.Lock()
+	if cached, ok := derivedKeyCache[cacheID]; ok {
+		derivedKeyCacheMu.Unlock()
+		return cached, nil
+	}
+	derivedKeyCacheMu.Unlock()
+
+	const keySize = len(Cipher{}.dataKey) + len(Cipher{}.nameKey) + len(Cipher{}.nameTweak)
+	raw, err := scrypt.Key([]byte(password), []byte(salt), 16384, 8, 1, keySize)
+	if err != nil {
+		return derivedKey{}, err
+	}
+	var derived derivedKey
+	copy(derived.dataKey[:], raw)
+	copy(derived.nameKey[:], raw[len(derived.dataKey):])
+	copy(derived.nameTweak[:], raw[len(derived.dataKey)+len(derived.nameKey):])
+
+	derivedKeyCacheMu.Lock()
+	if _, exists := derivedKeyCache[cacheID]; !exists {
+		if len(derivedKeyOrder) >= maxCachedKeys {
+			delete(derivedKeyCache, derivedKeyOrder[0])
+			derivedKeyOrder = derivedKeyOrder[1:]
+		}
+		derivedKeyCache[cacheID] = derived
+		derivedKeyOrder = append(derivedKeyOrder, cacheID)
+	}
+	derivedKeyCacheMu.Unlock()
+	return derived, nil
+}
+
 func NewCipher(password, salt string) (*Cipher, error) {
 	return NewCipherWithRand(password, salt, rand.Reader)
 }
@@ -90,16 +137,13 @@ func NewCipherWithRand(password, salt string, random io.Reader) (*Cipher, error)
 }
 
 func (c *Cipher) Key(password, salt string) (err error) {
-	const keySize = len(c.dataKey) + len(c.nameKey) + len(c.nameTweak)
-	saltBytes := []byte(salt)
-	key, err := scrypt.Key([]byte(password), saltBytes, 16384, 8, 1, keySize)
+	derived, err := deriveKey(password, salt)
 	if err != nil {
 		return err
 	}
-
-	copy(c.dataKey[:], key)
-	copy(c.nameKey[:], key[len(c.dataKey):])
-	copy(c.nameTweak[:], key[len(c.dataKey)+len(c.nameKey):])
+	c.dataKey = derived.dataKey
+	c.nameKey = derived.nameKey
+	c.nameTweak = derived.nameTweak
 
 	c.block, err = aes.NewCipher(c.nameKey[:])
 	return err
@@ -288,7 +332,7 @@ func (c *Cipher) newDecrypter(rc io.ReadCloser) (*decrypter, error) {
 
 	err = fh.nonce.fromBuf(readBuf[fileMagicSize:])
 	if err != nil {
-		return nil, err
+		return nil, fh.finishAndClose(err)
 	}
 	fh.initialNonce = fh.nonce
 	return fh, nil
@@ -446,7 +490,11 @@ func (fh *decrypter) RangeSeek(ctx context.Context, offset int64, whence int, li
 		return 0, fh.finish(fmt.Errorf("couldn't reopen file with offset and limit: %w", err))
 	}
 
+	previous := fh.rc
 	fh.rc = rc
+	if previous != nil {
+		_ = previous.Close()
+	}
 
 	err = fh.fillBuffer()
 	if err != nil {

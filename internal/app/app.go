@@ -36,6 +36,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/legacymigrate"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -133,7 +134,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 			globalCache.Close()
 		}
 	}()
-	telegram, err := buildTelegramComponents(cfg, pool, secureCipher, dependencies.Logger, dependencies.Storage, globalCache)
+	telegram, err := buildTelegramComponents(cfg, pool, secureCipher, dependencies.Logger, dependencies.Storage, globalCache, false)
 	if err != nil {
 		return nil, err
 	}
@@ -232,6 +233,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	if err != nil {
 		return nil, fmt.Errorf("create job runtime: %w", err)
 	}
+	jobRuntime.SetEventRetention(cfg.Events.Retention)
 	if err := receiptPolicy.BindReceiptEnqueuer(jobRuntime); err != nil {
 		return nil, fmt.Errorf("bind receipt recovery enqueuer: %w", err)
 	}
@@ -256,6 +258,9 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 		return nil, fmt.Errorf("configure trusted proxies: %w", err)
 	}
 	mux.Use(httpRequestLogger(dependencies.Logger, requestSecurity, httpServer))
+	if cfg.Metrics.Enabled {
+		mux.Handle("/metrics", metrics.Handler())
+	}
 	routeApplication(mux, requestSecurity.middleware(browserCSRFMiddleware(sessionRenewalMiddleware(authService, httpServer))), webUI)
 
 	application := &App{
@@ -337,6 +342,46 @@ func (a *App) Cache() cache.Cacher {
 		return nil
 	}
 	return a.globalCache
+}
+
+// DiagnoseBrokenContent opens the configured database and Telegram backend
+// without running migrations or starting workers, then reports active files
+// whose referenced Telegram messages are missing. It never modifies remote or
+// database state.
+func DiagnoseBrokenContent(ctx context.Context, cfg config.Config, logger *slog.Logger) ([]jobs.BrokenFile, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if err := sqlcgen.ConfigureSchema(cfg.Database.Schema); err != nil {
+		return nil, fmt.Errorf("configure database schema: %w", err)
+	}
+	pool, err := database.Open(ctx, cfg.Database)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	secureCipher, err := secureblob.New(cfg.Security.DataKey)
+	if err != nil {
+		return nil, fmt.Errorf("create secure data cipher: %w", err)
+	}
+	globalCache := cache.NewMemoryCache(int(cfg.Cache.Memory.Size))
+	defer globalCache.Close()
+	telegram, err := buildTelegramComponents(cfg, pool, secureCipher, logger, nil, globalCache, true)
+	if err != nil {
+		return nil, err
+	}
+	if telegram.downloadClients != nil {
+		defer func() {
+			closeCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
+			defer cancel()
+			_ = telegram.downloadClients.Close(closeCtx)
+		}()
+	}
+	lister, ok := telegram.storage.(telegramstore.DocumentMessageLister)
+	if !ok {
+		return nil, errors.New("Telegram backend does not support document listing")
+	}
+	return jobs.DiagnoseBrokenContent(ctx, pool, lister)
 }
 
 // Run binds the configured address and owns the full server lifecycle until the

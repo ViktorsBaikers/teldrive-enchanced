@@ -59,6 +59,17 @@ func TestFactoryNTPIsOptInAndShared(t *testing.T) {
 	}
 }
 
+func TestReadOnlyDatabaseSessionStorageSkipsUpdates(t *testing.T) {
+	t.Parallel()
+	storage := &databaseSessionStorage{readOnly: true}
+	if err := storage.StoreSession(context.Background(), []byte("rotated-session")); err != nil {
+		t.Fatalf("read-only StoreSession() error = %v", err)
+	}
+	if err := (&databaseSessionStorage{}).StoreSession(context.Background(), []byte("rotated-session")); !errors.Is(err, ErrTelegramConfiguration) {
+		t.Fatalf("non-read-only StoreSession() error = %v, want configuration error", err)
+	}
+}
+
 type fixedTelegramClock struct {
 	clock.Clock
 	now time.Time

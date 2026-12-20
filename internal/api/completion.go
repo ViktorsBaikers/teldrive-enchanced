@@ -3,8 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"syscall"
+
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 // Completion categories describe how much of the declared body the handler
@@ -23,6 +26,8 @@ const (
 	ErrorKindDeadlineExceeded = "deadline_exceeded"
 	ErrorKindBrokenPipe       = "broken_pipe"
 	ErrorKindConnectionReset  = "connection_reset"
+	ErrorKindMessageMissing   = "telegram_message_missing"
+	ErrorKindStreamTruncated  = "stream_truncated"
 	ErrorKindUpstream         = "upstream"
 )
 
@@ -75,6 +80,10 @@ func ErrorKind(err error) string {
 		return ErrorKindBrokenPipe
 	case errors.Is(err, syscall.ECONNRESET):
 		return ErrorKindConnectionReset
+	case errors.Is(err, telegramstore.ErrMessageNotFound), errors.Is(err, telegramstore.ErrDocumentNotFound):
+		return ErrorKindMessageMissing
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return ErrorKindStreamTruncated
 	default:
 		return ErrorKindUpstream
 	}

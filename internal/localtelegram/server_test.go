@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/tgdrive/teldrive/v2/internal/localtelegram"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -90,6 +91,99 @@ func TestServerPersistsGotdStorageLifecycle(t *testing.T) {
 	}
 	if err := reopenedStorage.DeleteChannel(ctx, 1001, channel.ID); err != nil {
 		t.Fatalf("DeleteChannel() error = %v", err)
+	}
+}
+
+func TestOpenReadOnlyDoesNotMutateAndListsHistory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+
+	server, err := localtelegram.Open(root)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	runner, err := localtelegram.NewRunner(server)
+	if err != nil {
+		t.Fatalf("NewRunner() error = %v", err)
+	}
+	storage := telegramstore.NewGotdStorage(runner, nil)
+	channel, err := storage.CreateChannel(ctx, 1001, "readonly")
+	if err != nil {
+		t.Fatalf("CreateChannel() error = %v", err)
+	}
+	payload := bytes.Repeat([]byte("readonly-history"), 128)
+	stored, err := storage.Upload(ctx, telegramstore.UploadRequest{
+		UserID: 1001, ChannelID: channel.ID, Name: "history.bin",
+		Reader: bytes.NewReader(payload), Size: int64(len(payload)), Threads: 2,
+	})
+	if err != nil {
+		t.Fatalf("Upload() error = %v", err)
+	}
+	pending := filepath.Join(root, "uploads", "999999")
+	if err := os.MkdirAll(pending, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(root, "state.json")
+	fixed := time.Unix(1000, 0)
+	if err := os.Chtimes(statePath, fixed, fixed); err != nil {
+		t.Fatal(err)
+	}
+
+	readOnly, err := localtelegram.OpenReadOnly(root)
+	if err != nil {
+		t.Fatalf("OpenReadOnly() error = %v", err)
+	}
+	if _, err := os.Stat(pending); err != nil {
+		t.Fatalf("read-only open removed pending upload: %v", err)
+	}
+	info, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(fixed) {
+		t.Fatalf("read-only open rewrote state: mtime = %v, want %v", info.ModTime(), fixed)
+	}
+	readRunner, err := localtelegram.NewRunner(readOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readStorage := telegramstore.NewGotdStorage(readRunner, nil)
+	page, err := readStorage.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
+		UserID: 1001, ChannelID: channel.ID, Limit: 100,
+	})
+	if err != nil {
+		t.Fatalf("ListDocumentMessages() error = %v", err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].ID != stored.MessageID || !page.Exhausted {
+		t.Fatalf("history page = %#v", page)
+	}
+	firstPage, err := readStorage.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
+		UserID: 1001, ChannelID: channel.ID, BeforeID: stored.MessageID, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(firstPage.Messages) != 0 {
+		t.Fatalf("history before first message = %#v", firstPage)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatal(err)
+	}
+	afterInfo, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !afterInfo.ModTime().Equal(fixed) {
+		t.Fatalf("read-only history lookup rewrote state: mtime = %v", afterInfo.ModTime())
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing")
+	if _, err := localtelegram.OpenReadOnly(missing); err == nil {
+		t.Fatal("OpenReadOnly(missing) error = nil")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("OpenReadOnly created missing root: err = %v", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -43,14 +44,18 @@ type Config struct {
 	LoginFlowTTL    time.Duration
 }
 
+const apiKeyTouchInterval = time.Minute
+
 type Service struct {
-	pool    *pgxpool.Pool
-	queries *sqlcgen.Queries
-	cipher  *secureblob.Cipher
-	login   TelegramLogin
-	config  Config
-	random  io.Reader
-	now     func() time.Time
+	pool        *pgxpool.Pool
+	queries     *sqlcgen.Queries
+	cipher      *secureblob.Cipher
+	login       TelegramLogin
+	config      Config
+	random      io.Reader
+	now         func() time.Time
+	touchMu     sync.Mutex
+	touchedKeys map[uuid.UUID]time.Time
 }
 
 type FlowResult struct {
@@ -487,7 +492,7 @@ func (s *Service) AuthenticateBearer(ctx context.Context, raw string) (principal
 	_ = s.queries.TouchSession(ctx, dbtypes.UUID(claims.SessionID))
 	roles, err := s.rolesForUser(ctx, userID)
 	if err != nil {
-		return principal.Identity{}, ErrInvalidCredential
+		return principal.Identity{}, err
 	}
 	return principal.Identity{UserID: userID, SessionID: claims.SessionID, Roles: roles, Source: "bearer"}, nil
 }
@@ -647,19 +652,50 @@ func (s *Service) AuthenticateAPIKey(ctx context.Context, raw string) (principal
 	if len(hash) == 0 {
 		return principal.Identity{}, ErrInvalidCredential
 	}
-	row, err := s.queries.GetActiveAPIKeyByHash(ctx, hash)
+	row, err := s.queries.GetActiveAPIKeyWithUser(ctx, hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return principal.Identity{}, ErrInvalidCredential
 	}
 	if err != nil {
 		return principal.Identity{}, err
 	}
-	_ = s.queries.TouchAPIKey(ctx, row.ID)
-	roles, err := s.rolesForUser(ctx, row.UserID)
-	if err != nil {
+	if row.DisabledAt.Valid {
 		return principal.Identity{}, ErrInvalidCredential
 	}
-	return principal.Identity{UserID: row.UserID, Roles: roles, Source: "api_key"}, nil
+	s.touchAPIKey(ctx, row.ID)
+	return principal.Identity{UserID: row.UserID, Roles: rolesForRole(row.Role), Source: "api_key"}, nil
+}
+
+// touchAPIKey records last use at most once per interval per key so parallel
+// range requests do not contend on the same api_keys row. Revocation is still
+// checked on every request by GetActiveAPIKeyWithUser.
+func (s *Service) touchAPIKey(ctx context.Context, id pgtype.UUID) {
+	keyID, ok := dbtypes.GoogleUUID(id)
+	if !ok {
+		return
+	}
+	now := s.now()
+	s.touchMu.Lock()
+	if s.touchedKeys == nil {
+		s.touchedKeys = make(map[uuid.UUID]time.Time)
+	}
+	if len(s.touchedKeys) > 1024 {
+		for key, seen := range s.touchedKeys {
+			if now.Sub(seen) >= apiKeyTouchInterval {
+				delete(s.touchedKeys, key)
+			}
+		}
+	}
+	if last, exists := s.touchedKeys[keyID]; exists && now.Sub(last) < apiKeyTouchInterval {
+		s.touchMu.Unlock()
+		return
+	}
+	s.touchedKeys[keyID] = now
+	s.touchMu.Unlock()
+
+	touchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	_ = s.queries.TouchAPIKey(touchCtx, id)
 }
 
 func (s *Service) GetUser(ctx context.Context, userID int64) (*sqlcgen.User, error) {
@@ -881,17 +917,27 @@ func Capabilities(role sqlcgen.UserRole) []string {
 
 func (s *Service) rolesForUser(ctx context.Context, userID int64) ([]string, error) {
 	user, err := s.queries.GetUser(ctx, userID)
-	if err != nil || user.DisabledAt.Valid {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidCredential
 	}
+	if err != nil {
+		return nil, fmt.Errorf("get user roles: %w", err)
+	}
+	if user.DisabledAt.Valid {
+		return nil, ErrInvalidCredential
+	}
+	return rolesForRole(user.Role), nil
+}
+
+func rolesForRole(role sqlcgen.UserRole) []string {
 	roles := []string{"user"}
-	switch user.Role {
+	switch role {
 	case sqlcgen.UserRoleOwner:
 		roles = append(roles, "admin", "owner")
 	case sqlcgen.UserRoleAdmin:
 		roles = append(roles, "admin")
 	}
-	return roles, nil
+	return roles
 }
 
 func (s *Service) issueAccessToken(ctx context.Context, userID int64, sessionID uuid.UUID) (string, error) {

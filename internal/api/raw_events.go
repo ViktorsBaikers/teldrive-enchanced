@@ -94,6 +94,11 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 		return problem(http.StatusUnprocessableEntity, "invalid_event_types", "event types are invalid", err)
 	}
 
+	// Legacy clients reconnect with fresh credentials after this bounded
+	// authority window instead of keeping a revoked stream open indefinitely.
+	ctx, cancel := context.WithTimeout(ctx, orderedAuthorityCap)
+	defer cancel()
+
 	wake, unsubscribe, err := h.handler.Events.Subscribe(userID)
 	if err != nil {
 		return mapServiceError(err)

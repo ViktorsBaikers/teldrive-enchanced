@@ -48,6 +48,10 @@ func buildLegacyBotVerifier(cfg config.Config, logger *slog.Logger) (bots.Verifi
 }
 
 func newRemoteTelegramFactory(cfg config.Config, logger *slog.Logger) (*telegramstore.Factory, error) {
+	if logger != nil && cfg.Telegram.UsesDefaultApplication() {
+		logger.Warn("telegram.default_application_credentials",
+			"hint", "register your own Telegram application at https://my.telegram.org and configure telegram.app-id/app-hash")
+	}
 	gotdLogger := logslog.New(logger)
 	if !cfg.Telegram.ClientLogging {
 		gotdLogger = nil
@@ -60,7 +64,8 @@ func newRemoteTelegramFactory(cfg config.Config, logger *slog.Logger) (*telegram
 			SystemLangCode: cfg.Telegram.SystemLanguageCode, LangPack: cfg.Telegram.LanguagePack,
 		},
 		DialTimeout: cfg.Telegram.DialTimeout, ReconnectTimeout: cfg.Telegram.ReconnectTimeout,
-		MaxRetries: cfg.Telegram.MaxRetries, RateLimit: cfg.Telegram.RateLimit,
+		MaxRetries: cfg.Telegram.MaxRetries, FloodWaitMaxWait: cfg.Telegram.FloodWaitMaxWait,
+		FloodWaitMaxRetries: cfg.Telegram.FloodWaitMaxRetries, RateLimit: cfg.Telegram.RateLimit,
 		RateInterval: cfg.Telegram.RateInterval, RateBurst: cfg.Telegram.RateBurst,
 		Proxy: cfg.Telegram.Proxy, MTProxyAddress: cfg.Telegram.MTProxy.Address,
 		MTProxySecret: cfg.Telegram.MTProxy.Secret,
@@ -74,14 +79,19 @@ func newRemoteTelegramFactory(cfg config.Config, logger *slog.Logger) (*telegram
 	return factory, nil
 }
 
-func buildTelegramComponents(cfg config.Config, pool *pgxpool.Pool, cipher *secureblob.Cipher, logger *slog.Logger, injected telegramstore.Storage, globalCache cache.Cacher) (telegramComponents, error) {
+func buildTelegramComponents(cfg config.Config, pool *pgxpool.Pool, cipher *secureblob.Cipher, logger *slog.Logger, injected telegramstore.Storage, globalCache cache.Cacher, readOnly bool) (telegramComponents, error) {
 	switch strings.ToLower(strings.TrimSpace(cfg.Telegram.Backend)) {
 	case "filesystem":
 		root, err := expandHomePath(cfg.Telegram.LocalRoot)
 		if err != nil {
 			return telegramComponents{}, fmt.Errorf("resolve local Telegram root: %w", err)
 		}
-		server, err := localtelegram.Open(root)
+		var server *localtelegram.Server
+		if readOnly {
+			server, err = localtelegram.OpenReadOnly(root)
+		} else {
+			server, err = localtelegram.Open(root)
+		}
 		if err != nil {
 			return telegramComponents{}, fmt.Errorf("open local Telegram emulator: %w", err)
 		}
@@ -118,6 +128,9 @@ func buildTelegramComponents(cfg config.Config, pool *pgxpool.Pool, cipher *secu
 		if err != nil {
 			return telegramComponents{}, fmt.Errorf("create Telegram session provider: %w", err)
 		}
+		if readOnly {
+			provider = provider.WithReadOnly()
+		}
 		userRunner := telegramstore.ClientRunner{Provider: provider, Factory: factory}
 		account, err := telegramstore.NewGotdAccount(userRunner)
 		if err != nil {
@@ -139,7 +152,7 @@ func buildTelegramComponents(cfg config.Config, pool *pgxpool.Pool, cipher *secu
 				telegramstore.WithDownloadReadBuffers(cfg.Telegram.DownloadReadBuffers),
 				telegramstore.WithDownloadReadParallel(cfg.Telegram.DownloadReadParallel),
 			}
-			if cfg.Telegram.DownloadClientPool {
+			if !readOnly && cfg.Telegram.DownloadClientPool {
 				downloadClients, err = telegramstore.NewDownloadClientPool(uploadRunner, telegramstore.DownloadClientPoolConfig{
 					ReadBuffers:  cfg.Telegram.DownloadReadBuffers,
 					ReadParallel: cfg.Telegram.DownloadReadParallel,

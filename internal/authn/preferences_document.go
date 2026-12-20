@@ -65,6 +65,11 @@ func decodePreferences(row *sqlcgen.UserPreference) (*Preferences, error) {
 	if err := json.Unmarshal(row.Preferences, &result); err != nil {
 		return nil, fmt.Errorf("decode user preferences: %w", err)
 	}
+	if result.Uploads.PreferredPartSize > preferencePartSizeMax {
+		result.Uploads.PreferredPartSize = preferencePartSizeMax
+	} else if result.Uploads.PreferredPartSize < preferencePartSizeStep || result.Uploads.PreferredPartSize%preferencePartSizeStep != 0 {
+		result.Uploads.PreferredPartSize = defaultPreferences().Uploads.PreferredPartSize
+	}
 	if row.UpdatedAt.Valid {
 		result.UpdatedAt = &row.UpdatedAt.Time
 	}

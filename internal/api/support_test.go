@@ -16,6 +16,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
 )
 
@@ -57,6 +58,21 @@ func TestMapServiceErrorUploadConflicts(t *testing.T) {
 				t.Fatal("mapping lost underlying conflict cause")
 			}
 		})
+	}
+}
+
+func TestMapServiceErrorMissingTelegramContent(t *testing.T) {
+	t.Parallel()
+
+	for _, cause := range []error{telegramstore.ErrMessageNotFound, telegramstore.ErrDocumentNotFound} {
+		err := mapServiceError(fmt.Errorf("open content: %w", cause))
+		var problem *Problem
+		if !errors.As(err, &problem) || problem.Status != http.StatusGone || problem.Code != "content_unavailable" {
+			t.Fatalf("mapServiceError(%v) = %#v, want HTTP 410 content_unavailable", cause, err)
+		}
+		if !errors.Is(err, cause) {
+			t.Fatalf("mapping lost cause %v", cause)
+		}
 	}
 }
 

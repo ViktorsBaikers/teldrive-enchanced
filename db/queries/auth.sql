@@ -210,6 +210,14 @@ WHERE secret_hash = sqlc.arg(secret_hash)
   AND revoked_at IS NULL
   AND (expires_at IS NULL OR expires_at > now());
 
+-- name: GetActiveAPIKeyWithUser :one
+SELECT api_keys.id, api_keys.user_id, users.role, users.disabled_at
+FROM /* TEMPLATE: schema */api_keys
+JOIN /* TEMPLATE: schema */users ON users.user_id = api_keys.user_id
+WHERE api_keys.secret_hash = sqlc.arg(secret_hash)
+  AND api_keys.revoked_at IS NULL
+  AND (api_keys.expires_at IS NULL OR api_keys.expires_at > now());
+
 -- name: TouchAPIKey :exec
 UPDATE /* TEMPLATE: schema */api_keys
 SET last_used_at = now()

@@ -14779,7 +14779,7 @@ type UploadPreferences struct {
 	ConflictPolicy NameConflictPolicy `json:"conflictPolicy"`
 	// Number of browser uploads that run at the same time.
 	Concurrency int32 `json:"concurrency"`
-	// Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB.
+	// Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB.
 	PreferredPartSize int64 `json:"preferredPartSize"`
 }
 
@@ -14828,7 +14828,7 @@ type UploadPreferencesUpdate struct {
 	Encryption     OptBool               `json:"encryption"`
 	ConflictPolicy OptNameConflictPolicy `json:"conflictPolicy"`
 	Concurrency    OptInt32              `json:"concurrency"`
-	// Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB.
+	// Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB.
 	PreferredPartSize OptInt64 `json:"preferredPartSize"`
 }
 

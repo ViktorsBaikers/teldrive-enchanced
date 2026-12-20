@@ -9,7 +9,10 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 )
 
-const preferencePartSizeStep = 16 << 20
+const (
+	preferencePartSizeStep = 16 << 20
+	preferencePartSizeMax  = 2000 << 20
+)
 
 // PreferencesUpdate lists the preference fields to change; nil fields keep
 // their stored value.
@@ -178,7 +181,7 @@ func (u PreferencesUpdate) valid() bool {
 		return false
 	}
 	return (u.UploadConcurrency == nil || (*u.UploadConcurrency >= 1 && *u.UploadConcurrency <= 12)) &&
-		(u.UploadPartSize == nil || (*u.UploadPartSize >= preferencePartSizeStep && *u.UploadPartSize <= 2<<30 && *u.UploadPartSize%preferencePartSizeStep == 0)) &&
+		(u.UploadPartSize == nil || (*u.UploadPartSize >= preferencePartSizeStep && *u.UploadPartSize <= preferencePartSizeMax && *u.UploadPartSize%preferencePartSizeStep == 0)) &&
 		(u.UploadConflictPolicy == nil || *u.UploadConflictPolicy == "fail" || *u.UploadConflictPolicy == "rename" || *u.UploadConflictPolicy == "replace") &&
 		choice(u.FileSort, "name", "updatedAt", "size") && choice(u.FileOrder, "asc", "desc") &&
 		choice(u.Theme, "system", "light", "dark") && choice(u.Locale, "en", "es", "pt-BR", "ru", "fr", "de", "zh-CN") &&
