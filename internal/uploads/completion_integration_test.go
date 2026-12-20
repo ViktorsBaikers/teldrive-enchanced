@@ -204,3 +204,16 @@ func TestCompleteWithoutManifestBodySucceedsForPlainSession(t *testing.T) {
 		t.Fatalf("bodyless completion = %+v", file)
 	}
 }
+
+func TestLeaseLookupReportsCompletionReceiptReadFailure(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	svc, _ := newUploadFixtureService(t, db.Pool)
+	if _, err := db.Pool.Exec(ctx, "ALTER TABLE upload_completion_receipts RENAME TO upload_completion_receipts_unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	err := svc.RenewPart(ctx, uploads.RenewPartInput{UploadID: uuid.New(), PartNo: 1, LeaseToken: uuid.New()})
+	if err == nil || errors.Is(err, uploads.ErrLeaseLost) || errors.Is(err, uploads.ErrInvalidState) {
+		t.Fatalf("receipt read failure reported as %v", err)
+	}
+}

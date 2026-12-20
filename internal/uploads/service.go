@@ -1923,8 +1923,12 @@ func (s *Service) lockLeaseSession(ctx context.Context, q *sqlcgen.Queries, uplo
 	session, err := q.LockUploadSession(ctx, dbtypes.UUID(uploadID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Lease callers carry no owner; a receipt only turns lease-lost into invalid-state for a finished upload.
-		if _, e := q.GetUploadCompletionReceipt(ctx, dbtypes.UUID(uploadID)); e == nil {
+		_, e := q.GetUploadCompletionReceipt(ctx, dbtypes.UUID(uploadID))
+		if e == nil {
 			return nil, ErrInvalidState
+		}
+		if !errors.Is(e, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("read upload completion receipt: %w", e)
 		}
 		return nil, ErrLeaseLost
 	}
