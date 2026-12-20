@@ -4,10 +4,14 @@
 # inventory pending writes. Modes:
 #   compat          rollback check: the dump must be at CANDIDATE_SCHEMA_VERSION;
 #                   previous image runs `check`, then `serve` must report
-#                   /health/ready and list the root without changing versions
+#                   /health/ready and list the root without changing versions.
+#                   Verified rollback mode: previous image with
+#                   jobs.run-workers=false only; workers-on rollback (cleanup,
+#                   retention, bulk event writes) is unverified.
 #   anchor          read-only rollback anchor from local image + B0 provenance
 #   pending-writes  open upload and VFS queue inventory (read-only)
-# Never touches production: no production database, no `serve`, no workers.
+# Never touches production: no production database; `serve` runs only on the
+# disposable restore, and never with workers.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -243,6 +247,8 @@ write_compat_receipt() {
       after_river_versions: $after_river_versions,
       check_exit_code: $check_exit_code,
       check_success_marker: $check_marker,
+      verified_rollback_mode: "previous image with jobs.run-workers=false",
+      workers_on_rollback: "unverified",
       serve_health_ready: $serve_ready,
       root_list_http_status: $root_list_status,
       log_excerpt: $log_excerpt,
@@ -521,7 +527,7 @@ if [[ "$MODE" == "pending-writes" ]]; then
   exit 0
 fi
 
-# --- compat mode: previous image runs `check` only -------------------------
+# --- compat mode: previous image `check`, then `serve` with workers off -----
 PHASE="compat"
 [[ "$BEFORE_APP" == "$CANDIDATE_SCHEMA_VERSION" ]] ||
   fail "restored schema version $BEFORE_APP is not candidate version $CANDIDATE_SCHEMA_VERSION"
@@ -612,4 +618,5 @@ if [[ "$CLASSIFICATION" == "FAIL" ]]; then
   exit 1
 fi
 write_compat_receipt "$CLASSIFICATION"
-printf 'b7: schema-compat %s; receipt %s\n' "$CLASSIFICATION" "$RECEIPT"
+printf 'b7: schema-compat %s (rollback verified with jobs.run-workers=false only; workers-on unverified); receipt %s\n' \
+  "$CLASSIFICATION" "$RECEIPT"
