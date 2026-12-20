@@ -1290,7 +1290,7 @@ func (f *restoredFixture) cloneCandidate(t *testing.T) {
 	before := restoreRows(t, f.db.Pool, true)
 	stem := strings.ReplaceAll(uuid.NewString(), "-", "")
 	snap, err := f.db.Dump(context.Background(), stem)
-	if err != nil || snap.MigrationVersion != 17 {
+	if err != nil || snap.MigrationVersion != 20 {
 		t.Fatal("real candidate snapshot failed")
 	}
 	db, err := f.root.CloneSnapshot(context.Background(), filepath.Join(f.input.Directory, stem+".snapshot.json"), f.input.TargetDatabases[f.restores])
@@ -1316,14 +1316,14 @@ func (f *restoredFixture) blockedDown(t *testing.T) {
 		defer db.Close()
 		return migrations.Down(ctx, db, "teldrive")
 	})
-	if err == nil {
+	if err == nil || !strings.Contains(err.Error(), "forward-only") {
 		t.Fatal("actual Down erased nonempty lifecycle evidence")
 	}
 	if !equalJSONMaps(before, restoreRows(t, f.db.Pool, true)) {
 		t.Fatal("blocked Down changed exact rows/events/parts/leases/reasons")
 	}
 	var version int64
-	if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 17 {
+	if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 20 {
 		t.Fatal("blocked Down changed migration version")
 	}
 	f.bytes(t)
@@ -2237,16 +2237,18 @@ func TestB2LifecycleRollbackEvidence(t *testing.T) {
 	t.Run("empty_evidence_reup", func(t *testing.T) {
 		f := newRestoredFixture(t, "empty")
 		before := restoreRows(t, f.db.Pool, false)
+		// 000018-000020 are forward-only, so even empty evidence cannot Down to 16;
+		// rollback runs the previous image on this schema instead.
 		if err := f.db.Mutate(context.Background(), func(ctx context.Context, pool *pgxpool.Pool) error {
 			db := stdlib.OpenDBFromPool(pool)
 			defer db.Close()
 			return migrations.Down(ctx, db, "teldrive")
-		}); err != nil {
-			t.Fatal("actual empty-evidence Down failed")
+		}); err == nil || !strings.Contains(err.Error(), "forward-only") {
+			t.Fatal("actual empty-evidence Down was not refused as forward-only")
 		}
 		var version int64
-		if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 16 {
-			t.Fatal("empty Down did not restore version16")
+		if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 20 {
+			t.Fatal("refused empty Down changed version20")
 		}
 		f.up(t)
 		f.up(t)
