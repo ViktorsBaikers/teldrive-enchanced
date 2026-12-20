@@ -521,3 +521,46 @@ func bindCatalogMutationFixture(t testing.TB, pool *pgxpool.Pool, service *catal
 		t.Fatal(err)
 	}
 }
+
+func TestMoveAndMergeTerminalizesDestinations(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	add := func(parent *uuid.UUID, name string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO files(id,user_id,parent_id,name,kind,status,mod_time)
+ VALUES ($1,1001,$2,$3,'folder','active',now())`, id, parent, name); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	from, to := add(nil, "from"), add(nil, "to")
+	source, destination := add(&from, "same"), add(&to, "same")
+	sourceNested := add(&source, "nested")
+	add(&destination, "nested")
+	session := func(parent uuid.UUID) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO upload_sessions(id,user_id,parent_id,name,expected_size,mod_time,part_size,state,expires_at)
+ VALUES ($1,1001,$2,'pending.bin',4,now(),4,'open',now()+interval '1 day')`, id, parent); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	retired, retiredNested, kept := session(source), session(sourceNested), session(destination)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	if _, err := svc.BulkMove(ctx, 1001, []uuid.UUID{source}, &to, "replace"); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[uuid.UUID]string{retired: "aborted/upload_parent_unavailable", retiredNested: "aborted/upload_parent_unavailable", kept: "open/"} {
+		var got string
+		if err := db.Pool.QueryRow(ctx, "SELECT state::text||'/'||COALESCE(terminal_failure_code,'') FROM upload_sessions WHERE id=$1", id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("session %s = %s; want %s", id, got, want)
+		}
+	}
+}

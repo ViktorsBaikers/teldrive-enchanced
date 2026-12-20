@@ -23,6 +23,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertest"
 
+	"github.com/tgdrive/teldrive/v2/db/migrations"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
@@ -633,4 +634,56 @@ func assertCleanupBytes(t testing.TB, s *cleanupStorage, channel, message int64,
 	if !ok || !bytes.Equal(got, want) || sha256.Sum256(got) != sha256.Sum256(want) {
 		t.Fatalf("independent bytes changed for %d/%d", channel, message)
 	}
+}
+
+func TestMigratedUnknownDestinationSessionIsRetained(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	id, receipt := uuid.New(), uuid.New()
+	// Pre-000017 shape: an unfinished detached session with no recorded reason.
+	if _, err := f.pool.Exec(ctx, `INSERT INTO upload_sessions(id,user_id,name,expected_size,mod_time,part_size,state,expires_at,created_at)
+ VALUES($1,1001,'legacy-detached',4,'2000-01-01',16777216,'open',clock_timestamp()-interval '1 day','2000-01-01')`, id); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("kept")
+	blocks, checksum := cleanupHash(body)
+	if _, err := f.pool.Exec(ctx, `INSERT INTO upload_parts(upload_id,part_no,channel_id,message_id,plain_size,stored_size,checksum,block_hashes,salt,state,lease_token,lease_expires_at,created_at,updated_at)
+ VALUES($1,1,9001,4100,4,4,$2,$3,'legacy-salt','stored',$4,'2000-01-02','2000-01-01','2000-01-01')`, id, checksum, blocks, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.storage.Seed(fixture.Message{UserID: 1001, ChannelID: 9001, MessageID: 4100, Bytes: body, Preserve: true}); err != nil {
+		t.Fatal(err)
+	}
+	migration, err := migrations.Files.ReadFile("000017_lifecycle_receipts.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := "UPDATE /* TEMPLATE: schema */upload_sessions\nSET terminal_failure_code = 'upload_destination_unknown'\nWHERE parent_id IS NULL AND state <> 'completed';"
+	if !strings.Contains(string(migration), mark) {
+		t.Fatal("000017 no longer marks detached unfinished sessions")
+	}
+	if _, err = f.pool.Exec(ctx, strings.ReplaceAll(mark, "/* TEMPLATE: schema */", "")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, `INSERT INTO remote_write_receipts(id,row_kind,user_id,channel_id,message_id,origin_kind,upload_id,part_no,lease_token,state,lease_expires_at)
+ VALUES($1,'message_attempt',1001,9001,4100,'upload',$2,1,$3,'observed','2000-01-02')`, receipt, id, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	var eligible bool
+	if err = f.pool.QueryRow(ctx, "SELECT origin_eligible FROM lifecycle_receipt_status WHERE id=$1", receipt).Scan(&eligible); err != nil || eligible {
+		t.Fatalf("unknown-destination receipt eligible=%t %v", eligible, err)
+	}
+	before := cleanupSnapshot(t, f.pool, []uuid.UUID{id})
+	raw, err := recordedCleanup(t, f.pool, jobs.NewUploadCleanupWorker(f.pool, f.policy), jobs.UploadCleanupSweepArgs{})
+	if !errors.Is(err, jobs.ErrUploadCleanupIncomplete) {
+		t.Fatalf("cleanup outcome=%v", err)
+	}
+	var output jobs.UploadCleanupOutput
+	if err = json.Unmarshal(raw, &output); err != nil || output.UnknownSessions != 1 {
+		t.Fatalf("unknown sessions=%d %v", output.UnknownSessions, err)
+	}
+	if after := cleanupSnapshot(t, f.pool, []uuid.UUID{id}); after != before {
+		t.Fatal("cleanup changed retained unknown-destination evidence")
+	}
+	cleanupDeleted(t, f.storage)
 }

@@ -173,7 +173,9 @@ SELECT r.id,
           AND (op.terminal_at IS NOT NULL OR op.lease_expires_at <= clock_timestamp()))
       OR (r.origin_kind = 'upload'
           AND us.terminal_failure_code IS DISTINCT FROM 'upload_destination_unknown'
-          AND (us.id IS NULL OR us.state IN ('aborted','expired')
+          AND ((us.id IS NULL AND NOT EXISTS (
+                SELECT 1 FROM /* TEMPLATE: schema */upload_completion_receipts c WHERE c.upload_id = r.upload_id))
+            OR us.state IN ('aborted','expired')
             OR (us.state <> 'completed' AND (
                 us.terminal_failure_code IS NOT NULL OR us.expires_at <= clock_timestamp()
                 OR up.state = 'failed'

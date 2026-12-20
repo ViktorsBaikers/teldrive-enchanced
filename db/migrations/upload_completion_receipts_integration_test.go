@@ -17,7 +17,7 @@ func TestCompletionReceiptMigrationPreservesPublishedFiles(t *testing.T) {
 	// Recreate the pre-migration state, including a completed upload whose
 	// published file was already purged (file_id is NULL).
 	if _, err := db.Pool.Exec(ctx, `
-DROP TABLE upload_completion_receipts;
+DROP TABLE upload_completion_receipts CASCADE;
 INSERT INTO users(user_id) VALUES (1001);
 INSERT INTO channels(channel_id,user_id,name,selected) VALUES (9001,1001,'storage',true);
 INSERT INTO files(id,user_id,name,kind,size,encryption,status,mod_time)

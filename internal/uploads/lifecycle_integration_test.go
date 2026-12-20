@@ -791,3 +791,26 @@ type b2AssociationArgs struct {
 }
 
 func (b2AssociationArgs) Kind() string { return "b2_import_association_fixture" }
+
+func TestCompletedUploadWithoutSessionIsNotOriginEligible(t *testing.T) {
+	f := newB2Domain(t)
+	ctx := context.Background()
+	body := []byte("completed ordinary upload")
+	id := f.create(t, CreateInput{UserID: 1001, Name: "completed.bin", ExpectedSize: int64(len(body)), PartSize: treehash.BlockSize})
+	if _, err, _ := f.store(t, id, body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.Complete(ctx, CompleteInput{UserID: 1001, UploadID: id, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	var sessions, completions, receipts, eligible int
+	if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM upload_sessions WHERE id=$1),
+ (SELECT count(*) FROM upload_completion_receipts WHERE upload_id=$1),
+ count(*), count(*) FILTER (WHERE s.origin_eligible)
+ FROM lifecycle_receipt_status s JOIN remote_write_receipts r ON r.id=s.id WHERE r.upload_id=$1`, id).Scan(&sessions, &completions, &receipts, &eligible); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 || completions != 1 || receipts != 1 || eligible != 0 {
+		t.Fatalf("sessions=%d completions=%d receipts=%d eligible=%d", sessions, completions, receipts, eligible)
+	}
+}
