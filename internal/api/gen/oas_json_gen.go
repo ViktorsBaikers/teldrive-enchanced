@@ -8986,6 +8986,82 @@ func (s *DiscoveredChannel) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes DownloadFileBadRequest as json.
+func (s *DownloadFileBadRequest) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes DownloadFileBadRequest from json.
+func (s *DownloadFileBadRequest) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode DownloadFileBadRequest to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = DownloadFileBadRequest(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *DownloadFileBadRequest) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *DownloadFileBadRequest) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes DownloadFileLegacyBadRequest as json.
+func (s *DownloadFileLegacyBadRequest) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes DownloadFileLegacyBadRequest from json.
+func (s *DownloadFileLegacyBadRequest) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode DownloadFileLegacyBadRequest to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = DownloadFileLegacyBadRequest(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *DownloadFileLegacyBadRequest) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *DownloadFileLegacyBadRequest) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes DownloadFileLegacyNotFound as json.
 func (s *DownloadFileLegacyNotFound) Encode(e *jx.Encoder) {
 	unwrapped := (*ErrorEnvelope)(s)
@@ -9020,6 +9096,44 @@ func (s *DownloadFileLegacyNotFound) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *DownloadFileLegacyNotFound) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes DownloadFileLegacyRequestEntityTooLarge as json.
+func (s *DownloadFileLegacyRequestEntityTooLarge) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes DownloadFileLegacyRequestEntityTooLarge from json.
+func (s *DownloadFileLegacyRequestEntityTooLarge) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode DownloadFileLegacyRequestEntityTooLarge to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = DownloadFileLegacyRequestEntityTooLarge(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *DownloadFileLegacyRequestEntityTooLarge) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *DownloadFileLegacyRequestEntityTooLarge) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -9176,6 +9290,44 @@ func (s *DownloadFileLegacyUnauthorized) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes DownloadFileLegacyUnsupportedMediaType as json.
+func (s *DownloadFileLegacyUnsupportedMediaType) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes DownloadFileLegacyUnsupportedMediaType from json.
+func (s *DownloadFileLegacyUnsupportedMediaType) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode DownloadFileLegacyUnsupportedMediaType to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = DownloadFileLegacyUnsupportedMediaType(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *DownloadFileLegacyUnsupportedMediaType) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *DownloadFileLegacyUnsupportedMediaType) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes DownloadFileNotFound as json.
 func (s *DownloadFileNotFound) Encode(e *jx.Encoder) {
 	unwrapped := (*ErrorEnvelope)(s)
@@ -9210,6 +9362,44 @@ func (s *DownloadFileNotFound) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *DownloadFileNotFound) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes DownloadFileRequestEntityTooLarge as json.
+func (s *DownloadFileRequestEntityTooLarge) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes DownloadFileRequestEntityTooLarge from json.
+func (s *DownloadFileRequestEntityTooLarge) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode DownloadFileRequestEntityTooLarge to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = DownloadFileRequestEntityTooLarge(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *DownloadFileRequestEntityTooLarge) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *DownloadFileRequestEntityTooLarge) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -9362,6 +9552,44 @@ func (s *DownloadFileUnauthorized) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *DownloadFileUnauthorized) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes DownloadFileUnsupportedMediaType as json.
+func (s *DownloadFileUnsupportedMediaType) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes DownloadFileUnsupportedMediaType from json.
+func (s *DownloadFileUnsupportedMediaType) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode DownloadFileUnsupportedMediaType to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = DownloadFileUnsupportedMediaType(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *DownloadFileUnsupportedMediaType) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *DownloadFileUnsupportedMediaType) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -11367,11 +11595,26 @@ func (s *FileBrowserPreferences) encodeFields(e *jx.Encoder) {
 		e.FieldStart("order")
 		s.Order.Encode(e)
 	}
+	{
+		e.FieldStart("thumbnails")
+		e.Bool(s.Thumbnails)
+	}
+	{
+		e.FieldStart("thumbnailWidth")
+		e.Int32(s.ThumbnailWidth)
+	}
+	{
+		e.FieldStart("showEncryptionIndicator")
+		e.Bool(s.ShowEncryptionIndicator)
+	}
 }
 
-var jsonFieldsNameOfFileBrowserPreferences = [2]string{
+var jsonFieldsNameOfFileBrowserPreferences = [5]string{
 	0: "sort",
 	1: "order",
+	2: "thumbnails",
+	3: "thumbnailWidth",
+	4: "showEncryptionIndicator",
 }
 
 // Decode decodes FileBrowserPreferences from json.
@@ -11403,6 +11646,42 @@ func (s *FileBrowserPreferences) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"order\"")
 			}
+		case "thumbnails":
+			requiredBitSet[0] |= 1 << 2
+			if err := func() error {
+				v, err := d.Bool()
+				s.Thumbnails = bool(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"thumbnails\"")
+			}
+		case "thumbnailWidth":
+			requiredBitSet[0] |= 1 << 3
+			if err := func() error {
+				v, err := d.Int32()
+				s.ThumbnailWidth = int32(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"thumbnailWidth\"")
+			}
+		case "showEncryptionIndicator":
+			requiredBitSet[0] |= 1 << 4
+			if err := func() error {
+				v, err := d.Bool()
+				s.ShowEncryptionIndicator = bool(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"showEncryptionIndicator\"")
+			}
 		default:
 			return d.Skip()
 		}
@@ -11413,7 +11692,7 @@ func (s *FileBrowserPreferences) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00000011,
+		0b00011111,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -11480,11 +11759,32 @@ func (s *FileBrowserPreferencesUpdate) encodeFields(e *jx.Encoder) {
 			s.Order.Encode(e)
 		}
 	}
+	{
+		if s.Thumbnails.Set {
+			e.FieldStart("thumbnails")
+			s.Thumbnails.Encode(e)
+		}
+	}
+	{
+		if s.ThumbnailWidth.Set {
+			e.FieldStart("thumbnailWidth")
+			s.ThumbnailWidth.Encode(e)
+		}
+	}
+	{
+		if s.ShowEncryptionIndicator.Set {
+			e.FieldStart("showEncryptionIndicator")
+			s.ShowEncryptionIndicator.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfFileBrowserPreferencesUpdate = [2]string{
+var jsonFieldsNameOfFileBrowserPreferencesUpdate = [5]string{
 	0: "sort",
 	1: "order",
+	2: "thumbnails",
+	3: "thumbnailWidth",
+	4: "showEncryptionIndicator",
 }
 
 // Decode decodes FileBrowserPreferencesUpdate from json.
@@ -11514,6 +11814,36 @@ func (s *FileBrowserPreferencesUpdate) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"order\"")
+			}
+		case "thumbnails":
+			if err := func() error {
+				s.Thumbnails.Reset()
+				if err := s.Thumbnails.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"thumbnails\"")
+			}
+		case "thumbnailWidth":
+			if err := func() error {
+				s.ThumbnailWidth.Reset()
+				if err := s.ThumbnailWidth.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"thumbnailWidth\"")
+			}
+		case "showEncryptionIndicator":
+			if err := func() error {
+				s.ShowEncryptionIndicator.Reset()
+				if err := s.ShowEncryptionIndicator.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"showEncryptionIndicator\"")
 			}
 		default:
 			return d.Skip()
@@ -11744,6 +12074,8 @@ func (s *FileBulkMoveRequestConflictPolicy) Decode(d *jx.Decoder) error {
 		*s = FileBulkMoveRequestConflictPolicyReplace
 	case FileBulkMoveRequestConflictPolicyRename:
 		*s = FileBulkMoveRequestConflictPolicyRename
+	case FileBulkMoveRequestConflictPolicySkip:
+		*s = FileBulkMoveRequestConflictPolicySkip
 	default:
 		*s = FileBulkMoveRequestConflictPolicy(v)
 	}
@@ -12856,6 +13188,8 @@ func (s *FileMoveRequestConflictPolicy) Decode(d *jx.Decoder) error {
 		*s = FileMoveRequestConflictPolicyReplace
 	case FileMoveRequestConflictPolicyRename:
 		*s = FileMoveRequestConflictPolicyRename
+	case FileMoveRequestConflictPolicySkip:
+		*s = FileMoveRequestConflictPolicySkip
 	default:
 		*s = FileMoveRequestConflictPolicy(v)
 	}
@@ -23372,6 +23706,39 @@ func (s *OptUUID) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes UploadCompleteRequest as json.
+func (o OptUploadCompleteRequest) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes UploadCompleteRequest from json.
+func (o *OptUploadCompleteRequest) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptUploadCompleteRequest to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptUploadCompleteRequest) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptUploadCompleteRequest) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes UploadCreateRequestConflictPolicy as json.
 func (o OptUploadCreateRequestConflictPolicy) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -28540,6 +28907,120 @@ func (s *RevokeShareUnauthorized) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *RevokeShareUnauthorized) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes RunPeriodicJobForbidden as json.
+func (s *RunPeriodicJobForbidden) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes RunPeriodicJobForbidden from json.
+func (s *RunPeriodicJobForbidden) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode RunPeriodicJobForbidden to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = RunPeriodicJobForbidden(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *RunPeriodicJobForbidden) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *RunPeriodicJobForbidden) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes RunPeriodicJobNotFound as json.
+func (s *RunPeriodicJobNotFound) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes RunPeriodicJobNotFound from json.
+func (s *RunPeriodicJobNotFound) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode RunPeriodicJobNotFound to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = RunPeriodicJobNotFound(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *RunPeriodicJobNotFound) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *RunPeriodicJobNotFound) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes RunPeriodicJobUnauthorized as json.
+func (s *RunPeriodicJobUnauthorized) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes RunPeriodicJobUnauthorized from json.
+func (s *RunPeriodicJobUnauthorized) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode RunPeriodicJobUnauthorized to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = RunPeriodicJobUnauthorized(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *RunPeriodicJobUnauthorized) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *RunPeriodicJobUnauthorized) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

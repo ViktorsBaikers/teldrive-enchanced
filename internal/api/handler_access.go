@@ -421,7 +421,7 @@ func (h *Handler) PutPublicShareUploadPart(ctx context.Context, req gen.PutPubli
 	return &response, nil
 }
 
-func (h *Handler) CompletePublicShareUpload(ctx context.Context, req *gen.UploadCompleteRequest, params gen.CompletePublicShareUploadParams) (gen.CompletePublicShareUploadRes, error) {
+func (h *Handler) CompletePublicShareUpload(ctx context.Context, req gen.OptUploadCompleteRequest, params gen.CompletePublicShareUploadParams) (gen.CompletePublicShareUploadRes, error) {
 	if h.Shares == nil || h.Uploads == nil {
 		return nil, mapServiceError(ErrOperationUnavailable)
 	}
@@ -429,12 +429,7 @@ func (h *Handler) CompletePublicShareUpload(ctx context.Context, req *gen.Upload
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
-	in := uploads.CompleteInput{UserID: ownerID, UploadID: googleUUID(params.UploadId), Size: req.Size}
-	if hash, ok := req.Hash.Get(); ok {
-		algorithm, value := string(hash.Algorithm), string(hash.Value)
-		in.HashAlgorithm, in.HashValue = &algorithm, &value
-	}
-	file, err := h.Uploads.Complete(ctx, in)
+	file, err := h.Uploads.Complete(ctx, completeInput(ownerID, googleUUID(params.UploadId), req))
 	if err != nil {
 		return nil, mapServiceError(err)
 	}

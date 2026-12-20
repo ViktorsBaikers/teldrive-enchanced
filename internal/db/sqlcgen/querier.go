@@ -42,10 +42,12 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) (*Session, error)
 	CreateShareDownloadSession(ctx context.Context, arg CreateShareDownloadSessionParams) error
 	CreateTelegramLoginFlow(ctx context.Context, arg CreateTelegramLoginFlowParams) (*TelegramLoginFlow, error)
+	CreateUploadCompletionReceipt(ctx context.Context, arg CreateUploadCompletionReceiptParams) error
 	CreateUploadSession(ctx context.Context, arg CreateUploadSessionParams) (*UploadSession, error)
 	DeleteAcknowledgedFileParts(ctx context.Context, arg DeleteAcknowledgedFilePartsParams) error
 	DeleteBot(ctx context.Context, arg DeleteBotParams) (int64, error)
 	DeleteChannelRegistrationsForIntent(ctx context.Context, arg DeleteChannelRegistrationsForIntentParams) (int64, error)
+	DeleteCompletedUploadSession(ctx context.Context, arg DeleteCompletedUploadSessionParams) error
 	DeleteExpiredEventStreamTickets(ctx context.Context) (int64, error)
 	DeleteExpiredIdempotencyKeys(ctx context.Context) (int64, error)
 	DeleteExpiredTelegramLoginFlows(ctx context.Context) (int64, error)
@@ -53,6 +55,7 @@ type Querier interface {
 	DeleteFileViewState(ctx context.Context, arg DeleteFileViewStateParams) (int64, error)
 	DeleteUploadPartsForCleanup(ctx context.Context, parts []byte) (int64, error)
 	DeleteUserEventsBefore(ctx context.Context, arg DeleteUserEventsBeforeParams) (int64, error)
+	DisableUnhealthyBot(ctx context.Context, arg DisableUnhealthyBotParams) (int64, error)
 	DispatchImportBatch(ctx context.Context, arg DispatchImportBatchParams) (int64, error)
 	EnsureUserPreferences(ctx context.Context, userID int64) error
 	ExhaustReceiptBudget(ctx context.Context, arg ExhaustReceiptBudgetParams) (int64, error)
@@ -71,6 +74,7 @@ type Querier interface {
 	GetChannelDeletionIntent(ctx context.Context, channelID int64) (*ChannelDeletionIntent, error)
 	GetChannelForUser(ctx context.Context, arg GetChannelForUserParams) (*Channel, error)
 	GetCleanupSweepCutoff(ctx context.Context) (pgtype.Timestamptz, error)
+	GetCompletedUploadPart(ctx context.Context, arg GetCompletedUploadPartParams) (*GetCompletedUploadPartRow, error)
 	GetCompletedUploadPartProof(ctx context.Context, arg GetCompletedUploadPartProofParams) (*GetCompletedUploadPartProofRow, error)
 	GetDriveStatistics(ctx context.Context, userID int64) (*GetDriveStatisticsRow, error)
 	GetEventOwnerIncarnation(ctx context.Context, userID int64) (pgtype.UUID, error)
@@ -107,6 +111,8 @@ type Querier interface {
 	GetStoredUploadPartSummary(ctx context.Context, uploadID pgtype.UUID) (*GetStoredUploadPartSummaryRow, error)
 	GetTelegramLoginFlow(ctx context.Context, id pgtype.UUID) (*TelegramLoginFlow, error)
 	GetTelegramLoginFlowForUpdate(ctx context.Context, id pgtype.UUID) (*TelegramLoginFlow, error)
+	GetUploadCompletion(ctx context.Context, uploadID pgtype.UUID) (*GetUploadCompletionRow, error)
+	GetUploadCompletionReceipt(ctx context.Context, uploadID pgtype.UUID) (*UploadCompletionReceipt, error)
 	GetUploadPart(ctx context.Context, arg GetUploadPartParams) (*UploadPart, error)
 	GetUploadSessionAnyOwner(ctx context.Context, uploadID pgtype.UUID) (*UploadSession, error)
 	GetUploadSessionForUser(ctx context.Context, arg GetUploadSessionForUserParams) (*UploadSession, error)
@@ -145,6 +151,7 @@ type Querier interface {
 	ListAuditEvents(ctx context.Context, arg ListAuditEventsParams) ([]*AuditEvent, error)
 	ListBotIDs(ctx context.Context, userID int64) ([]int64, error)
 	ListBots(ctx context.Context, arg ListBotsParams) ([]*Bot, error)
+	ListBotsForHealthCheck(ctx context.Context, arg ListBotsForHealthCheckParams) ([]*ListBotsForHealthCheckRow, error)
 	ListChannelReferencedParts(ctx context.Context, arg ListChannelReferencedPartsParams) ([]*ListChannelReferencedPartsRow, error)
 	ListChannels(ctx context.Context, arg ListChannelsParams) ([]*Channel, error)
 	ListChannelsForOrphanCleanup(ctx context.Context) ([]*Channel, error)

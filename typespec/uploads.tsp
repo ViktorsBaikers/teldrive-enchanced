@@ -548,6 +548,7 @@ namespace Uploads {
 
   /**
    * Validate the current-attempt size/hash against every stored part and atomically publish.
+   * The body is optional: without it the size comes from the session or its stored parts.
    * Contradictory completed replays fail; agreeing replays return the original file.
    * Current result access remains required, including after moves, revocation, trash or purge.
    * Terminal destination loss returns 409/upload_parent_unavailable with message
@@ -560,7 +561,7 @@ namespace Uploads {
   op complete(
     ...IdempotencyHeader,
     @path uploadId: Uuid,
-    @body body: UploadCompleteRequest,
+    @body body?: UploadCompleteRequest,
   ):
     | UploadCompletedResponse
     | ErrorResponse<400>

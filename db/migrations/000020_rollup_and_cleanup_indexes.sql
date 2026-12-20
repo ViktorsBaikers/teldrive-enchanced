@@ -98,6 +98,6 @@ CREATE INDEX upload_sessions_cleanup_scan_idx
 -- +goose Down
 -- +goose StatementBegin
 DO $$ BEGIN
-    RAISE EXCEPTION '000018_rollup_and_cleanup_indexes is forward-only; recover forward instead of dropping rollup event suppression';
+    RAISE EXCEPTION '000020_rollup_and_cleanup_indexes is forward-only; recover forward instead of dropping rollup event suppression';
 END $$;
 -- +goose StatementEnd

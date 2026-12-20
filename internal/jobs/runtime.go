@@ -38,6 +38,8 @@ const (
 	trashCleanupPeriodicID            = "teldrive-trash-cleanup"
 	purgePeriodicID                   = "teldrive-pending-file-purge"
 	orphanCleanupPeriodicID           = "teldrive-orphaned-telegram-part-cleanup"
+	botHealthPeriodicID               = "teldrive-bot-health"
+	botHealthDefaultCron              = "@every 12h"
 	uploadCleanupDefaultCron          = "@every 12h"
 	eventCleanupDefaultCron           = "0 0 * * *"
 	folderSizeRollupDefaultCron       = "@every 1h"
@@ -113,6 +115,9 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 		return nil, ErrRuntimeNotConfigured
 	}
 	workers := river.NewWorkers()
+	if err := river.AddWorkerSafely(workers, NewBotHealthWorker(pool, botService)); err != nil {
+		return nil, fmt.Errorf("register bot health worker: %w", err)
+	}
 	if err := river.AddWorkerSafely(workers, NewUploadCleanupWorker(pool, policy)); err != nil {
 		return nil, fmt.Errorf("register upload cleanup worker: %w", err)
 	}
@@ -372,6 +377,15 @@ func (r *Runtime) Start(ctx context.Context) (startErr error) {
 		}); err != nil && !errors.Is(err, riverpro.ErrPeriodicJobAlreadyExists) {
 			return fmt.Errorf("upsert orphan cleanup periodic job: %w", err)
 		}
+	}
+	if _, err := r.client.PeriodicJobInsertTx(ctx, tx, &riverpro.PeriodicJobInsertOpts{
+		ID: botHealthPeriodicID, Kind: BotHealthKind, Args: json.RawMessage(`{}`),
+		Queue: CleanupQueue, Priority: 3, MaxAttempts: 1,
+		Schedule: &riverpro.PeriodicJobSchedule{
+			CronExpression: botHealthDefaultCron, CronTimezone: maintenanceTimezone,
+		},
+	}); err != nil && !errors.Is(err, riverpro.ErrPeriodicJobAlreadyExists) {
+		return fmt.Errorf("upsert bot health periodic job: %w", err)
 	}
 	if err = r.checkPeriodicDefinitions(ctx, tx); err != nil {
 		return err

@@ -3,6 +3,7 @@ package transfer
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -55,10 +56,11 @@ func (d *Downloader) WithCache(cache *varccache.Cache) *Downloader {
 }
 
 type DownloadRequest struct {
-	UserID int64
-	FileID uuid.UUID
-	Offset int64
-	Length int64 // -1 means through end of file.
+	Attachment bool
+	UserID     int64
+	FileID     uuid.UUID
+	Offset     int64
+	Length     int64 // -1 means through end of file.
 }
 
 type Download struct {
@@ -78,6 +80,23 @@ type DownloadReader interface {
 	io.Closer
 }
 
+// ContentVersion validates encryption access even when a derived image is cached.
+// Include the key identity so rotating a key cannot expose stale plaintext.
+func (d *Downloader) ContentVersion(ctx context.Context, file *sqlcgen.File) (string, error) {
+	version := downloadCacheVersion(file)
+	if !file.Encryption {
+		return version, nil
+	}
+	if d.keys == nil || !file.EncryptionKeyVersion.Valid {
+		return "", ErrEncryptionKey
+	}
+	key, err := d.keys.Key(ctx, file.UserID, file.EncryptionKeyVersion.Int32)
+	if err != nil || key == "" {
+		return "", errors.Join(ErrEncryptionKey, err)
+	}
+	return version + fmt.Sprintf("/%x", sha256.Sum256([]byte(key))), nil
+}
+
 func (d *Downloader) Open(ctx context.Context, request DownloadRequest) (*Download, error) {
 	if d.catalog == nil || d.storage == nil {
 		return nil, ErrDownloadNotConfigured
@@ -85,13 +104,16 @@ func (d *Downloader) Open(ctx context.Context, request DownloadRequest) (*Downlo
 	if request.UserID <= 0 || request.FileID == uuid.Nil || request.Offset < 0 || request.Length < -1 {
 		return nil, ErrInvalidDownload
 	}
-	if d.cache != nil {
+	if d.cache != nil && !request.Attachment {
 		return d.openCached(ctx, request)
 	}
 	return d.openOrigin(ctx, request)
 }
 
 func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*Download, error) {
+	if request.Attachment {
+		ctx = telegramstore.WithAttachmentDownload(ctx)
+	}
 	file, err := d.catalog.Get(ctx, request.UserID, request.FileID)
 	if err != nil {
 		return nil, err
@@ -170,7 +192,7 @@ func (d *Downloader) resolveMissingPartSizes(ctx context.Context, session telegr
 			UserID: userID, ChannelID: part.ChannelID, MessageID: part.MessageID,
 		})
 		if err != nil {
-			return fmt.Errorf("resolve Telegram part %d metadata: %w", part.PartNo, err)
+			return fmt.Errorf("resolve Telegram part %d (message %d) metadata: %w", part.PartNo, part.MessageID, err)
 		}
 		plainSize := stored.Size
 		if file.Encryption {
@@ -201,10 +223,13 @@ func (d *Downloader) openDownloadSession(ctx context.Context, userID int64) (tel
 	if opener, ok := d.storage.(telegramstore.DownloadSessionOpener); ok {
 		return opener.OpenDownloadSession(ctx, userID)
 	}
-	return storageDownloadSession{storage: d.storage}, nil
+	return storageDownloadSession{storage: d.storage, userID: userID}, nil
 }
 
-type storageDownloadSession struct{ storage telegramstore.Storage }
+type storageDownloadSession struct {
+	storage telegramstore.Storage
+	userID  int64
+}
 
 func (s storageDownloadSession) Metadata(ctx context.Context, request telegramstore.MetadataRequest) (telegramstore.StoredPart, error) {
 	metadata, ok := s.storage.(telegramstore.MetadataReader)
@@ -212,6 +237,13 @@ func (s storageDownloadSession) Metadata(ctx context.Context, request telegramst
 		return telegramstore.StoredPart{}, ErrDownloadNotConfigured
 	}
 	return metadata.Metadata(ctx, request)
+}
+
+func (s storageDownloadSession) BatchMetadata(ctx context.Context, channelID int64, messageIDs []int64) (map[int64]int64, error) {
+	if batchStorage, ok := s.storage.(telegramstore.BatchMetadataStorage); ok {
+		return batchStorage.BatchMetadata(ctx, s.userID, channelID, messageIDs)
+	}
+	return nil, errors.New("batch metadata not supported by storage")
 }
 
 func (s storageDownloadSession) OpenRange(ctx context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
@@ -447,7 +479,7 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 		})
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open Telegram part %d: %w", segment.part.PartNo, err)
+		return nil, fmt.Errorf("open Telegram part %d (message %d): %w", segment.part.PartNo, segment.part.MessageID, err)
 	}
 	return reader, nil
 }

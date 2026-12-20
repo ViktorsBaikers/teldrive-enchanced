@@ -474,6 +474,13 @@ func (r *Runtime) PeriodicJobCatalog() []PeriodicTemplate {
 			DefaultCronExpression: orphanCleanupDefaultCron, DefaultCronTimezone: maintenanceTimezone,
 		})
 	}
+	templates = append(templates, PeriodicTemplate{
+		ID: botHealthPeriodicID, Label: "Bot health check",
+		Description: "Check enabled bots and disable revoked or deactivated accounts.",
+		Kind:        BotHealthKind, DefaultArgs: rawArgs(BotHealthArgs{}),
+		DefaultQueue: CleanupQueue, DefaultPriority: 3, DefaultMaxAttempts: 1,
+		DefaultCronExpression: botHealthDefaultCron, DefaultCronTimezone: maintenanceTimezone,
+	})
 	return templates
 }
 
@@ -592,6 +599,25 @@ func (r *Runtime) DeletePeriodicJob(ctx context.Context, id string) error {
 	}
 	_, err := r.client.PeriodicJobDelete(ctx, id)
 	return err
+}
+
+// RunPeriodicJob enqueues one occurrence without resuming or rescheduling it.
+func (r *Runtime) RunPeriodicJob(ctx context.Context, id string) (Job, error) {
+	if r == nil || r.client == nil {
+		return Job{}, ErrRuntimeNotConfigured
+	}
+	row, err := r.client.PeriodicJobGet(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	result, err := r.client.Insert(ctx, rawPeriodicJobArgs{kind: row.Kind, raw: row.Args}, &river.InsertOpts{
+		Queue: row.Queue, Priority: row.Priority, MaxAttempts: row.MaxAttempts,
+		Tags: append([]string(nil), row.Tags...),
+	})
+	if err != nil {
+		return Job{}, fmt.Errorf("run periodic job %q: %w", id, err)
+	}
+	return jobFromRiver(result.Job), nil
 }
 
 func (r *Runtime) PausePeriodicJob(ctx context.Context, id string) (PeriodicJob, error) {

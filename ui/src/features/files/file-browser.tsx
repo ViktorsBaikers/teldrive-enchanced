@@ -13,13 +13,16 @@ import {
 } from "react-aria-components";
 import type { FileEntry } from "@/api/types";
 import { useAppLocale } from "@/lib/locale";
+import { usePreferences } from "@/lib/preferences";
 import { useDateOnlyFormatter, useDateTimeFormatter, useFormatBytes } from "@/lib/format";
 import BackIcon from "~icons/gravity-ui/arrow-left";
 import UpIcon from "~icons/gravity-ui/chevron-up";
 import FolderIcon from "~icons/gravity-ui/folder";
 import GridIcon from "~icons/gravity-ui/layout-cells";
+import LockIcon from "~icons/gravity-ui/lock";
 import ListIcon from "~icons/gravity-ui/list-ul";
 import { FileTypeIcon } from "./file-type-icon";
+import { GridImage, supportsGridImage } from "./grid-image";
 
 export type FileBrowserView = "list" | "grid";
 
@@ -38,6 +41,7 @@ const locatedFileGridLayoutOptions = {
 };
 
 type FileBrowserProps = {
+  imagePreviews?: boolean;
   files: FileEntry[];
   path: string;
   rootLabel: string;
@@ -70,6 +74,7 @@ type FileBrowserProps = {
 };
 
 export function FileBrowser({
+  imagePreviews = false,
   files,
   path,
   rootLabel,
@@ -97,6 +102,7 @@ export function FileBrowser({
   onOpenContainingFolder,
 }: FileBrowserProps) {
   const { t } = useAppLocale();
+  const filePreferences = usePreferences()?.files;
   const resolvedEmptyHint = emptyHint ?? t("browser.emptyHint");
   const resolvedEmptyTitle = emptyTitle ?? t("browser.emptyTitle");
   return (
@@ -175,6 +181,9 @@ export function FileBrowser({
         ) : (
           <div className="h-full min-h-0">
             <FileCollection
+              imagePreviews={imagePreviews && filePreferences?.thumbnails !== false}
+              showEncryptionIndicator={filePreferences?.showEncryptionIndicator !== false}
+              thumbnailWidth={filePreferences?.thumbnailWidth ?? 208}
               files={files}
               view={view}
               selection={selection}
@@ -198,6 +207,9 @@ export function FileBrowser({
 }
 
 function FileCollection({
+  thumbnailWidth,
+  imagePreviews,
+  showEncryptionIndicator,
   files,
   view,
   selection,
@@ -213,6 +225,9 @@ function FileCollection({
   showLocations,
   onOpenContainingFolder,
 }: {
+  thumbnailWidth: number;
+  imagePreviews: boolean;
+  showEncryptionIndicator: boolean;
   files: FileEntry[];
   view: FileBrowserView;
   selection?: FileBrowserProps["selection"];
@@ -246,6 +261,7 @@ function FileCollection({
 
   const collection = (
     <GridList
+      data-file-collection=""
       ref={gridRef}
       aria-label={t("browser.files")}
       layout={grid ? "grid" : "stack"}
@@ -275,7 +291,18 @@ function FileCollection({
       )}
       className={`h-full min-h-0 overflow-x-hidden overflow-y-auto outline-none ${hasSelection ? "pb-24" : ""}`}
     >
-      <Collection items={files} dependencies={[dimmedIds, showLocations, onOpenContainingFolder]}>
+      <Collection
+        items={files}
+        dependencies={[
+          grid,
+          imagePreviews,
+          showEncryptionIndicator,
+          thumbnailWidth,
+          dimmedIds,
+          showLocations,
+          onOpenContainingFolder,
+        ]}
+      >
         {(file) => (
           <GridListItem
             id={file.id}
@@ -306,6 +333,9 @@ function FileCollection({
             {(state) =>
               grid ? (
                 <GridFile
+                  thumbnailWidth={thumbnailWidth}
+                  imagePreviews={imagePreviews}
+                  showEncryptionIndicator={showEncryptionIndicator}
                   file={file}
                   selectable={Boolean(selection)}
                   showCheckbox={state.isHovered || state.isFocusVisible || state.isSelected}
@@ -317,6 +347,7 @@ function FileCollection({
               ) : (
                 <ListFile
                   file={file}
+                  showEncryptionIndicator={showEncryptionIndicator}
                   selectable={Boolean(selection)}
                   showCheckbox={state.isHovered || state.isFocusVisible || state.isSelected}
                   location={showLocations ? file.parentPath : undefined}
@@ -360,6 +391,20 @@ function FileCollection({
   );
 }
 
+function EncryptionIndicator({ className = "" }: { className?: string }) {
+  const { t } = useAppLocale();
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center text-muted ${className}`}
+      title={t("browser.encrypted")}
+      aria-hidden="true"
+      data-testid="encryption-indicator"
+    >
+      <LockIcon className="size-3.5" />
+    </span>
+  );
+}
+
 function SelectionCheckbox({ file, isVisible }: { file: FileEntry; isVisible: boolean }) {
   const { t } = useAppLocale();
   return (
@@ -383,12 +428,18 @@ function SelectionCheckbox({ file, isVisible }: { file: FileEntry; isVisible: bo
 }
 
 function GridFile({
+  thumbnailWidth,
+  imagePreviews,
+  showEncryptionIndicator,
   file,
   selectable,
   showCheckbox,
   location,
   onOpenContainingFolder,
 }: {
+  thumbnailWidth: number;
+  imagePreviews: boolean;
+  showEncryptionIndicator: boolean;
   file: FileEntry;
   selectable: boolean;
   showCheckbox: boolean;
@@ -408,22 +459,33 @@ function GridFile({
         </div>
       ) : null}
       <div
-        className="flex aspect-[16/11] w-full shrink-0 items-center justify-center rounded-md bg-default/25"
+        className="flex aspect-[16/11] w-full shrink-0 items-center justify-center overflow-hidden rounded-lg bg-accent/10 text-accent"
         aria-hidden="true"
         data-testid="file-grid-preview"
       >
         {file.kind === "folder" ? (
-          <FolderIcon className="size-12 text-accent" />
+          <FolderIcon className="size-12" />
+        ) : imagePreviews && supportsGridImage(file) ? (
+          <GridImage
+            key={`${file.id}:${file.generation}:${thumbnailWidth}`}
+            file={file}
+            width={thumbnailWidth}
+          />
         ) : (
-          <FileTypeIcon file={file} className="size-12 text-muted" />
+          <FileTypeIcon file={file} className="size-12" />
         )}
       </div>
-      <p
-        className="mt-2 line-clamp-2 shrink-0 text-sm leading-5 [overflow-wrap:anywhere]"
-        title={file.name}
-      >
-        {file.name}
-      </p>
+      <div className="mt-2 flex shrink-0 items-start gap-1">
+        <p
+          className="min-w-0 flex-1 line-clamp-2 text-sm leading-5 [overflow-wrap:anywhere]"
+          title={file.name}
+        >
+          {file.name}
+        </p>
+        {showEncryptionIndicator && file.kind === "file" && file.encryption ? (
+          <EncryptionIndicator className="mt-1" />
+        ) : null}
+      </div>
       {location && (
         <LocationButton
           location={location}
@@ -449,12 +511,14 @@ function GridFile({
 
 function ListFile({
   file,
+  showEncryptionIndicator,
   selectable,
   showCheckbox,
   location,
   onOpenContainingFolder,
 }: {
   file: FileEntry;
+  showEncryptionIndicator: boolean;
   selectable: boolean;
   showCheckbox: boolean;
   location?: string;
@@ -475,11 +539,16 @@ function ListFile({
           )}
         </div>
         <div className="min-w-0">
-          <span
-            className="block truncate text-sm font-medium group-hover:text-accent"
-            title={file.name}
-          >
-            {file.name}
+          <span className="flex items-center gap-1.5">
+            <span
+              className="truncate text-sm font-medium group-hover:text-accent"
+              title={file.name}
+            >
+              {file.name}
+            </span>
+            {showEncryptionIndicator && file.kind === "file" && file.encryption ? (
+              <EncryptionIndicator />
+            ) : null}
           </span>
           {location ? (
             <LocationButton location={location} onPress={onOpenContainingFolder} />

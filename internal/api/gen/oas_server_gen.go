@@ -66,21 +66,23 @@ type Handler interface {
 	CompleteGuardedUpload(ctx context.Context, req *GuardedUploadCompleteRequest, params CompleteGuardedUploadParams) (CompleteGuardedUploadRes, error)
 	// CompletePublicShareUpload implements completePublicShareUpload operation.
 	//
-	// Publish with the required size/optional hash manifest. Current result access remains required on
-	// replay; terminal loss returns 409/upload_parent_unavailable.
+	// Publish with the optional size/hash manifest; without a body the size comes from the session or its
+	// stored parts. Current result access remains required on replay; terminal loss returns
+	// 409/upload_parent_unavailable.
 	//
 	// POST /v1/public/shares/{token}/uploads/{uploadId}/complete
-	CompletePublicShareUpload(ctx context.Context, req *UploadCompleteRequest, params CompletePublicShareUploadParams) (CompletePublicShareUploadRes, error)
+	CompletePublicShareUpload(ctx context.Context, req OptUploadCompleteRequest, params CompletePublicShareUploadParams) (CompletePublicShareUploadRes, error)
 	// CompleteUpload implements completeUpload operation.
 	//
-	// Validate the current-attempt size/hash against every stored part and atomically publish.
-	// Contradictory completed replays fail; agreeing replays return the original file. Current result
-	// access remains required, including after moves, revocation, trash or purge. Terminal destination
-	// loss returns 409/upload_parent_unavailable with message "upload destination folder is unavailable",
-	// even after restore or restart. Secondary cleanup failure never changes that primary response.
+	// Validate the current-attempt size/hash against every stored part and atomically publish. The body is
+	// optional: without it the size comes from the session or its stored parts. Contradictory completed
+	// replays fail; agreeing replays return the original file. Current result access remains required,
+	// including after moves, revocation, trash or purge. Terminal destination loss returns
+	// 409/upload_parent_unavailable with message "upload destination folder is unavailable", even after
+	// restore or restart. Secondary cleanup failure never changes that primary response.
 	//
 	// POST /v1/uploads/{uploadId}/complete
-	CompleteUpload(ctx context.Context, req *UploadCompleteRequest, params CompleteUploadParams) (CompleteUploadRes, error)
+	CompleteUpload(ctx context.Context, req OptUploadCompleteRequest, params CompleteUploadParams) (CompleteUploadRes, error)
 	// CookieTelegramLoginVerifyCode implements cookieTelegramLoginVerifyCode operation.
 	//
 	// Complete Telegram code verification and establish an HttpOnly cookie session.
@@ -578,6 +580,10 @@ type Handler interface {
 	//
 	// DELETE /v1/shares/{shareId}
 	RevokeShare(ctx context.Context, params RevokeShareParams) (RevokeShareRes, error)
+	// RunPeriodicJob implements runPeriodicJob operation.
+	//
+	// POST /v1/periodic-jobs/{periodicJobId}/run
+	RunPeriodicJob(ctx context.Context, params RunPeriodicJobParams) (RunPeriodicJobRes, error)
 	// SearchUsers implements searchUsers operation.
 	//
 	// GET /v1/users/search
@@ -671,14 +677,15 @@ type Handler interface {
 type RawHandler interface {
 	// DownloadFile implements downloadFile operation.
 	//
-	// Stream complete or partial file content. The filename path segment gives command-line clients a
-	// useful output name.
+	// Stream original content or, with w or h, return a WebP image fitted without cropping or upscaling.
+	// The omitted dimension is capped at 2048. Resizing requires authentication and cannot be combined
+	// with range or attachment requests.
 	//
 	// GET /v1/files/{fileId}/content/{fileName}
 	DownloadFile(ctx context.Context, params DownloadFileParams, w http.ResponseWriter) error
 	// DownloadFileLegacy implements downloadFileLegacy operation.
 	//
-	// Stream file content using the legacy URL without a filename segment.
+	// Stream or resize file content using the legacy URL without a filename segment.
 	//
 	// GET /v1/files/{fileId}/content
 	DownloadFileLegacy(ctx context.Context, params DownloadFileLegacyParams, w http.ResponseWriter) error

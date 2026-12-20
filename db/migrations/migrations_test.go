@@ -44,7 +44,7 @@ func TestRenderedFilesRejectInvalidSchema(t *testing.T) {
 
 // Source controls complement, but never replace, the real restored Up/Down suites.
 func TestLifecycleMigrationKeepsLegacyCutoverNarrow(t *testing.T) {
-	data, err := Files.ReadFile("000015_lifecycle_receipts.sql")
+	data, err := Files.ReadFile("000017_lifecycle_receipts.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

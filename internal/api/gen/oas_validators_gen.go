@@ -1212,6 +1212,8 @@ func (s DownloadFileLegacyOKAcceptRanges) Validate() error {
 	switch s {
 	case "bytes":
 		return nil
+	case "none":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
@@ -1272,15 +1274,6 @@ func (s *DownloadFileLegacyPartialContentHeaders) Validate() error {
 	return nil
 }
 
-func (s DownloadFileOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s *DownloadFileOKHeaders) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -1302,15 +1295,6 @@ func (s *DownloadFileOKHeaders) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
-}
-
-func (s DownloadFilePartialContentAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
 }
 
 func (s *DownloadFilePartialContentHeaders) Validate() error {
@@ -1336,15 +1320,6 @@ func (s *DownloadFilePartialContentHeaders) Validate() error {
 	return nil
 }
 
-func (s DownloadPublicShareFileLegacyOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s *DownloadPublicShareFileLegacyOKHeaders) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -1366,15 +1341,6 @@ func (s *DownloadPublicShareFileLegacyOKHeaders) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
-}
-
-func (s DownloadPublicShareFileLegacyPartialContentAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
 }
 
 func (s *DownloadPublicShareFileLegacyPartialContentHeaders) Validate() error {
@@ -1400,15 +1366,6 @@ func (s *DownloadPublicShareFileLegacyPartialContentHeaders) Validate() error {
 	return nil
 }
 
-func (s DownloadPublicShareFileOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s *DownloadPublicShareFileOKHeaders) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -1430,15 +1387,6 @@ func (s *DownloadPublicShareFileOKHeaders) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
-}
-
-func (s DownloadPublicShareFilePartialContentAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
 }
 
 func (s *DownloadPublicShareFilePartialContentHeaders) Validate() error {
@@ -1464,15 +1412,6 @@ func (s *DownloadPublicShareFilePartialContentHeaders) Validate() error {
 	return nil
 }
 
-func (s DownloadPublicShareLegacyOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s *DownloadPublicShareLegacyOKHeaders) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -1494,15 +1433,6 @@ func (s *DownloadPublicShareLegacyOKHeaders) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
-}
-
-func (s DownloadPublicShareLegacyPartialContentAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
 }
 
 func (s *DownloadPublicShareLegacyPartialContentHeaders) Validate() error {
@@ -1528,15 +1458,6 @@ func (s *DownloadPublicShareLegacyPartialContentHeaders) Validate() error {
 	return nil
 }
 
-func (s DownloadPublicShareOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s *DownloadPublicShareOKHeaders) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -1558,15 +1479,6 @@ func (s *DownloadPublicShareOKHeaders) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
-}
-
-func (s DownloadPublicSharePartialContentAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
 }
 
 func (s *DownloadPublicSharePartialContentHeaders) Validate() error {
@@ -1714,6 +1626,27 @@ func (s *FileBrowserPreferences) Validate() error {
 			Error: err,
 		})
 	}
+	if err := func() error {
+		if err := (validate.Int{
+			MinSet:        true,
+			Min:           64,
+			MaxSet:        true,
+			Max:           1024,
+			MinExclusive:  false,
+			MaxExclusive:  false,
+			MultipleOfSet: false,
+			MultipleOf:    0,
+			Pattern:       nil,
+		}).Validate(int64(s.ThumbnailWidth)); err != nil {
+			return errors.Wrap(err, "int")
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "thumbnailWidth",
+			Error: err,
+		})
+	}
 	if len(failures) > 0 {
 		return &validate.Error{Fields: failures}
 	}
@@ -1759,6 +1692,34 @@ func (s *FileBrowserPreferencesUpdate) Validate() error {
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
 			Name:  "order",
+			Error: err,
+		})
+	}
+	if err := func() error {
+		if value, ok := s.ThumbnailWidth.Get(); ok {
+			if err := func() error {
+				if err := (validate.Int{
+					MinSet:        true,
+					Min:           64,
+					MaxSet:        true,
+					Max:           1024,
+					MinExclusive:  false,
+					MaxExclusive:  false,
+					MultipleOfSet: false,
+					MultipleOf:    0,
+					Pattern:       nil,
+				}).Validate(int64(value)); err != nil {
+					return errors.Wrap(err, "int")
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "thumbnailWidth",
 			Error: err,
 		})
 	}
@@ -1837,6 +1798,8 @@ func (s FileBulkMoveRequestConflictPolicy) Validate() error {
 	case "replace":
 		return nil
 	case "rename":
+		return nil
+	case "skip":
 		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
@@ -1954,6 +1917,15 @@ func (s *FileCategoryStatistics) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
+}
+
+func (s FileContentRequestOptionsD) Validate() error {
+	switch s {
+	case "1":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
 }
 
 func (s FileContentRequestOptionsDownload) Validate() error {
@@ -2247,6 +2219,8 @@ func (s FileMoveRequestConflictPolicy) Validate() error {
 	case "replace":
 		return nil
 	case "rename":
+		return nil
+	case "skip":
 		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
@@ -3018,15 +2992,6 @@ func (s *HeadFileLegacyOK) Validate() error {
 	return nil
 }
 
-func (s HeadFileLegacyOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s *HeadFileOK) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -3048,15 +3013,6 @@ func (s *HeadFileOK) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
-}
-
-func (s HeadFileOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
 }
 
 func (s *HeadPublicShareFileLegacyOK) Validate() error {
@@ -3082,15 +3038,6 @@ func (s *HeadPublicShareFileLegacyOK) Validate() error {
 	return nil
 }
 
-func (s HeadPublicShareFileLegacyOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s *HeadPublicShareFileOK) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -3112,15 +3059,6 @@ func (s *HeadPublicShareFileOK) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
-}
-
-func (s HeadPublicShareFileOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
 }
 
 func (s *HeadPublicShareLegacyOK) Validate() error {
@@ -3146,15 +3084,6 @@ func (s *HeadPublicShareLegacyOK) Validate() error {
 	return nil
 }
 
-func (s HeadPublicShareLegacyOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s *HeadPublicShareOK) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -3176,15 +3105,6 @@ func (s *HeadPublicShareOK) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
-}
-
-func (s HeadPublicShareOKAcceptRanges) Validate() error {
-	switch s {
-	case "bytes":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
 }
 
 func (s *HealthStatus) Validate() error {

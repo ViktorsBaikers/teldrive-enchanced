@@ -131,6 +131,22 @@ func testServerUploadCompleteAndRangeDownload(t *testing.T, cached bool) {
 	if file.Name != "api.bin" || !file.Hash.IsSet() {
 		t.Fatalf("completed file = %#v", file)
 	}
+	// A new request (not an idempotency-response replay) must resolve the
+	// receipt for authorization and return the already published file.
+	retry := performRequest(t, server, http.MethodPost, completePath, nil, map[string]string{
+		"Authorization": "Bearer test-token", "Idempotency-Key": uuid.NewString(),
+	})
+	var retried gen.FileEntry
+	if retry.Code != http.StatusCreated || json.Unmarshal(retry.Body.Bytes(), &retried) != nil || retried.ID != file.ID {
+		t.Fatalf("completion retry status=%d body=%s", retry.Code, retry.Body.String())
+	}
+	resumed := performRequest(t, server, http.MethodGet, "/v1/uploads/"+uuid.UUID(session.ID).String(), nil, map[string]string{
+		"Authorization": "Bearer test-token",
+	})
+	var summary gen.UploadSession
+	if resumed.Code != http.StatusOK || json.Unmarshal(resumed.Body.Bytes(), &summary) != nil || string(summary.State) != "completed" {
+		t.Fatalf("completion resume status=%d body=%s", resumed.Code, resumed.Body.String())
+	}
 
 	downloadPath := "/v1/files/" + uuid.UUID(file.ID).String() + "/content/api.bin"
 	download := performRequest(t, server, http.MethodGet, downloadPath, nil, map[string]string{
@@ -164,6 +180,16 @@ func testServerUploadCompleteAndRangeDownload(t *testing.T, cached bool) {
 	}
 	fileIDPath := "/v1/files/" + uuid.UUID(file.ID).String() + "/content"
 	for _, path := range []string{fileIDPath, downloadPath} {
+		for _, query := range []string{"download=1", "d=1", "download=1&d=1"} {
+			attachment := performRequest(t, server, http.MethodGet, path+"?"+query, nil, map[string]string{"Authorization": "Bearer test-token"})
+			if attachment.Code != http.StatusOK || attachment.Body.String() != "abcdefghij" || attachment.Header().Get("Content-Disposition") != `attachment; filename=api.bin` {
+				t.Fatalf("attachment %s?%s: status %d, disposition %q, body %q", path, query, attachment.Code, attachment.Header().Get("Content-Disposition"), attachment.Body.String())
+			}
+		}
+		invalid := performRequest(t, server, http.MethodGet, path+"?d=0", nil, map[string]string{"Authorization": "Bearer test-token"})
+		if invalid.Code != http.StatusBadRequest {
+			t.Fatalf("invalid alias %s: status %d", path, invalid.Code)
+		}
 		unauthorized := performRequest(t, server, http.MethodGet, path, nil, nil)
 		if unauthorized.Code != http.StatusUnauthorized {
 			t.Fatalf("default auth %s: status %d", path, unauthorized.Code)
@@ -275,10 +301,12 @@ func testServerUploadCompleteAndRangeDownload(t *testing.T, cached bool) {
 		t.Fatalf("HEAD/304 consumed downloads: %d", downloadCount)
 	}
 
+	// Request the same range as the earlier inline reads. Attachment
+	// downloads bypass the sparse cache and do not warm the other bytes.
 	publicRange := performRequest(t, server, http.MethodGet, publicPath, nil, map[string]string{
-		"Cookie": cookieHeader, "Range": "bytes=1-4",
+		"Cookie": cookieHeader, "Range": "bytes=3-6",
 	})
-	if publicRange.Code != http.StatusPartialContent || publicRange.Body.String() != "bcde" {
+	if publicRange.Code != http.StatusPartialContent || publicRange.Body.String() != "defg" {
 		t.Fatalf("public range = %d, %q", publicRange.Code, publicRange.Body.String())
 	}
 	if cached {

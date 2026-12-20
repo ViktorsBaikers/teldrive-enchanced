@@ -29,8 +29,11 @@ type preferencesResponse struct {
 		PreferredPartSize int64  `json:"preferredPartSize"`
 	} `json:"uploads"`
 	Files struct {
-		Sort  string `json:"sort"`
-		Order string `json:"order"`
+		Sort                    string `json:"sort"`
+		Order                   string `json:"order"`
+		Thumbnails              bool   `json:"thumbnails"`
+		ThumbnailWidth          int32  `json:"thumbnailWidth"`
+		ShowEncryptionIndicator bool   `json:"showEncryptionIndicator"`
 	} `json:"files"`
 	Appearance struct {
 		Theme                  string  `json:"theme"`
@@ -94,6 +97,12 @@ func TestUserPreferencesPersistPerUserWithPartialUpdates(t *testing.T) {
 	if defaults.Captions.FontScale != 100 || defaults.Captions.TextColor != "#ffffff" || defaults.Captions.BackgroundOpacity != .75 {
 		t.Fatalf("caption defaults = %+v", defaults.Captions)
 	}
+	if !defaults.Files.Thumbnails || defaults.Files.ThumbnailWidth != 208 {
+		t.Fatalf("thumbnail defaults = %+v", defaults.Files)
+	}
+	if !defaults.Files.ShowEncryptionIndicator {
+		t.Fatalf("encryption indicator default = %+v", defaults.Files)
+	}
 	if _, err := db.Pool.Exec(ctx, `UPDATE user_preferences SET preferences = preferences || '{"future":{"precise":9007199254740993}}'::jsonb WHERE user_id=1001`); err != nil {
 		t.Fatal(err)
 	}
@@ -142,8 +151,26 @@ func TestUserPreferencesPersistPerUserWithPartialUpdates(t *testing.T) {
 		t.Fatalf("GET after PATCH = %d %+v", status, reread)
 	}
 
-	if status, other := request("other-token", http.MethodGet, ""); status != http.StatusOK || other.Uploads.Encryption || other.UpdatedAt != nil {
+	if status, saved := request("owner-token", http.MethodPatch, `{"files":{"thumbnails":false,"thumbnailWidth":320}}`); status != http.StatusOK || saved.Files.Thumbnails || saved.Files.ThumbnailWidth != 320 || saved.Files.Sort != "size" {
+		t.Fatalf("thumbnail PATCH = %d %+v", status, saved.Files)
+	}
+	if status, saved := request("owner-token", http.MethodPatch, `{"files":{"order":"asc"}}`); status != http.StatusOK || saved.Files.Thumbnails || saved.Files.ThumbnailWidth != 320 {
+		t.Fatalf("thumbnail preferences lost after unrelated patch: %d %+v", status, saved.Files)
+	}
+	if status, saved := request("owner-token", http.MethodGet, ""); status != http.StatusOK || saved.Files.Thumbnails || saved.Files.ThumbnailWidth != 320 {
+		t.Fatalf("thumbnail preferences not persisted: %d %+v", status, saved.Files)
+	}
+	if status, other := request("other-token", http.MethodGet, ""); status != http.StatusOK || other.Uploads.Encryption || other.UpdatedAt != nil || !other.Files.Thumbnails || other.Files.ThumbnailWidth != 208 || !other.Files.ShowEncryptionIndicator {
 		t.Fatalf("other user preferences = %d %+v", status, other)
+	}
+	if status, saved := request("owner-token", http.MethodPatch, `{"files":{"showEncryptionIndicator":false}}`); status != http.StatusOK || saved.Files.ShowEncryptionIndicator {
+		t.Fatalf("encryption indicator PATCH = %d %+v", status, saved.Files)
+	}
+	if status, saved := request("owner-token", http.MethodPatch, `{"files":{"order":"asc"}}`); status != http.StatusOK || saved.Files.ShowEncryptionIndicator {
+		t.Fatalf("encryption indicator lost after unrelated patch: %d %+v", status, saved.Files)
+	}
+	if status, saved := request("owner-token", http.MethodGet, ""); status != http.StatusOK || saved.Files.ShowEncryptionIndicator {
+		t.Fatalf("encryption indicator not persisted: %d %+v", status, saved.Files)
 	}
 
 	// Reading the audio tracks and subtitles inside files is an account setting, off by default, kept
@@ -183,6 +210,8 @@ func TestUserPreferencesPersistPerUserWithPartialUpdates(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{
+		"thumbnail width below minimum":   `{"files":{"thumbnailWidth":63}}`,
+		"thumbnail width above maximum":   `{"files":{"thumbnailWidth":1025}}`,
 		"part size not a 16 MiB multiple": `{"uploads":{"preferredPartSize":20971520}}`,
 		"part size above server maximum":  `{"uploads":{"preferredPartSize":2113929216}}`,
 		"part size above old 2 GiB cap":   `{"uploads":{"preferredPartSize":2164260864}}`,

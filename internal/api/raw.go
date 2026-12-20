@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -14,12 +13,14 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
 
@@ -43,12 +44,16 @@ func (h *RawHandler) DownloadFile(ctx context.Context, params gen.DownloadFilePa
 	if err != nil {
 		return mapServiceError(err)
 	}
-	return h.streamFile(ctx, w, file.UserID, fileID, file, params.Range, params.IfNoneMatch, params.Download.IsSet())
+	if params.W.IsSet() || params.H.IsSet() || params.Q.IsSet() {
+		return h.resizeImage(ctx, w, fileID, file, params)
+	}
+	return h.streamFile(ctx, w, file.UserID, fileID, file, params.Range, params.IfNoneMatch, params.Download.IsSet() || params.D.IsSet())
 }
 
 func (h *RawHandler) DownloadFileLegacy(ctx context.Context, params gen.DownloadFileLegacyParams, w http.ResponseWriter) error {
 	return h.DownloadFile(ctx, gen.DownloadFileParams{
-		Range: params.Range, IfNoneMatch: params.IfNoneMatch, Download: params.Download, FileId: params.FileId,
+		Range: params.Range, IfNoneMatch: params.IfNoneMatch, Download: params.Download, D: params.D, FileId: params.FileId,
+		W: params.W, H: params.H, Q: params.Q,
 	}, w)
 }
 
@@ -80,14 +85,14 @@ func (h *RawHandler) DownloadPublicShare(ctx context.Context, params gen.Downloa
 	if !ok {
 		return mapServiceError(transfer.ErrInvalidDownload)
 	}
-	return h.streamFile(ctx, w, resolved.Share.OwnerID, fileID, file, params.Range, params.IfNoneMatch, params.Download.IsSet())
+	return h.streamFile(ctx, w, resolved.Share.OwnerID, fileID, file, params.Range, params.IfNoneMatch, params.Download.IsSet() || params.D.IsSet())
 }
 
 func (h *RawHandler) DownloadPublicShareLegacy(ctx context.Context, params gen.DownloadPublicShareLegacyParams, w http.ResponseWriter) error {
 	return h.DownloadPublicShare(ctx, gen.DownloadPublicShareParams{
 		XSharePassword: params.XSharePassword, Range: params.Range, IfNoneMatch: params.IfNoneMatch,
 		TeldriveShareDownload: params.TeldriveShareDownload,
-		Download:              params.Download, Token: params.Token,
+		Download:              params.Download, D: params.D, Token: params.Token,
 	}, w)
 }
 
@@ -115,14 +120,14 @@ func (h *RawHandler) DownloadPublicShareFile(ctx context.Context, params gen.Dow
 	if err != nil {
 		return mapServiceError(err)
 	}
-	return h.streamFile(ctx, w, resolved.Share.OwnerID, fileID, resolved.File, params.Range, params.IfNoneMatch, params.Download.IsSet())
+	return h.streamFile(ctx, w, resolved.Share.OwnerID, fileID, resolved.File, params.Range, params.IfNoneMatch, params.Download.IsSet() || params.D.IsSet())
 }
 
 func (h *RawHandler) DownloadPublicShareFileLegacy(ctx context.Context, params gen.DownloadPublicShareFileLegacyParams, w http.ResponseWriter) error {
 	return h.DownloadPublicShareFile(ctx, gen.DownloadPublicShareFileParams{
 		XSharePassword: params.XSharePassword, Range: params.Range, IfNoneMatch: params.IfNoneMatch,
 		TeldriveShareDownload: params.TeldriveShareDownload,
-		Download:              params.Download, Token: params.Token, FileId: params.FileId,
+		Download:              params.Download, D: params.D, Token: params.Token, FileId: params.FileId,
 	}, w)
 }
 
@@ -143,32 +148,41 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	}
 
 	download, err := h.handler.Downloader.Open(ctx, transfer.DownloadRequest{
-		UserID: userID, FileID: fileID, Offset: rangeSpec.Offset, Length: rangeSpec.Length,
+		Attachment: attachment,
+		UserID:     userID, FileID: fileID, Offset: rangeSpec.Offset, Length: rangeSpec.Length,
 	})
 	if err != nil {
+		if isTelegramPartGone(err) {
+			// Opening asks Telegram for part sizes older uploads didn't record.
+			slog.WarnContext(ctx, "api.stream_unreadable", "file_id", fileID, "offset", rangeSpec.Offset, "length", rangeSpec.Length, "error", err)
+			return mapStreamError(err)
+		}
 		return mapServiceError(err)
 	}
 	defer download.Reader.Close()
 
-	body := io.Reader(download.Reader)
-	if rangeSpec.Length > 0 {
-		buffered := bufio.NewReaderSize(download.Reader, 32*1024)
-		if _, err := buffered.Peek(1); err != nil {
+	// Read the first bytes before committing the status line: when Telegram can't serve the
+	// part, the client gets an error status instead of a 206 that ends early with nothing in it.
+	first := make([]byte, min(rangeSpec.Length, streamFirstRead))
+	firstN := 0
+	if len(first) > 0 {
+		firstN, err = io.ReadAtLeast(download.Reader, first, 1)
+		if firstN == 0 {
+			if isExpectedStreamEnd(ctx, err) {
+				return ctx.Err()
+			}
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
 			}
-			if !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
-				slog.WarnContext(ctx, "api.content_unavailable",
-					"request_id", middleware.GetReqID(ctx),
-					"file_id", fileID.String(),
-					"offset", rangeSpec.Offset,
-					"expected_bytes", rangeSpec.Length,
-					"error_kind", ErrorKind(err))
-			}
+			slog.WarnContext(ctx, "api.content_unavailable",
+				"request_id", middleware.GetReqID(ctx),
+				"file_id", fileID.String(),
+				"offset", rangeSpec.Offset,
+				"expected_bytes", rangeSpec.Length,
+				"error_kind", ErrorKind(err))
 			metrics.ObserveStreamFailure("preflight", ErrorKind(err))
-			return mapServiceError(err)
+			return mapStreamError(err)
 		}
-		body = buffered
 	}
 
 	status := http.StatusOK
@@ -184,7 +198,13 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	w.Header().Set("Last-Modified", file.ModTime.Time.UTC().Format(http.TimeFormat))
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(status)
-	written, err := io.CopyN(w, body, rangeSpec.Length)
+	n, err := w.Write(first[:firstN])
+	written := int64(n)
+	if err == nil {
+		var copied int64
+		copied, err = io.CopyN(w, download.Reader, rangeSpec.Length-int64(firstN))
+		written += copied
+	}
 	if err != nil {
 		// Headers are already committed, so a JSON error response cannot replace
 		// this stream. The Content-Length mismatch tells the client it was truncated.
@@ -206,6 +226,43 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 		)
 	}
 	return nil
+}
+
+// streamFirstRead is how much of a stream is read before the response status is sent.
+const streamFirstRead = 64 << 10
+
+// mapStreamError is the response for a stream that failed before its first byte: errors with
+// their own status keep it, anything else is Telegram (the storage behind the request) failing.
+// The details, which name Telegram messages, stay in the log.
+func mapStreamError(err error) error {
+	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) {
+		// Missing content is terminal: 410 content_unavailable tells clients not to retry.
+		return mapServiceError(err)
+	}
+	if isTelegramPartGone(err) {
+		return problem(http.StatusBadGateway, "telegram_part_unavailable", "Telegram could not serve a part of this file", err)
+	}
+	mapped := mapServiceError(err)
+	var p *Problem
+	if errors.As(mapped, &p) && p.Status == http.StatusInternalServerError {
+		return problem(http.StatusBadGateway, "telegram_read_failed", "reading this file from Telegram failed", err)
+	}
+	return mapped
+}
+
+// isTelegramPartGone: Telegram answered, but can't serve the part: its message or document is
+// gone, or -503 "Timeout" (the file DC couldn't read it), also when that was still being retried
+// as the deadline ran out.
+func isTelegramPartGone(err error) bool {
+	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) {
+		return true
+	}
+	var rpc *tgerr.Error
+	return errors.As(err, &rpc) && rpc.Code == -503
+}
+
+func isExpectedStreamEnd(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || isClientDisconnect(err)
 }
 
 func isClientDisconnect(err error) bool {

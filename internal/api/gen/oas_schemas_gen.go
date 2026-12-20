@@ -2183,6 +2183,14 @@ func (s *DiscoveredChannel) SetName(val string) {
 	s.Name = val
 }
 
+type DownloadFileBadRequest ErrorEnvelope
+
+func (*DownloadFileBadRequest) downloadFileRes() {}
+
+type DownloadFileLegacyBadRequest ErrorEnvelope
+
+func (*DownloadFileLegacyBadRequest) downloadFileLegacyRes() {}
+
 type DownloadFileLegacyNotFound ErrorEnvelope
 
 func (*DownloadFileLegacyNotFound) downloadFileLegacyRes() {}
@@ -2210,12 +2218,14 @@ type DownloadFileLegacyOKAcceptRanges string
 
 const (
 	DownloadFileLegacyOKAcceptRangesBytes DownloadFileLegacyOKAcceptRanges = "bytes"
+	DownloadFileLegacyOKAcceptRangesNone  DownloadFileLegacyOKAcceptRanges = "none"
 )
 
 // AllValues returns all DownloadFileLegacyOKAcceptRanges values.
 func (DownloadFileLegacyOKAcceptRanges) AllValues() []DownloadFileLegacyOKAcceptRanges {
 	return []DownloadFileLegacyOKAcceptRanges{
 		DownloadFileLegacyOKAcceptRangesBytes,
+		DownloadFileLegacyOKAcceptRangesNone,
 	}
 }
 
@@ -2223,6 +2233,8 @@ func (DownloadFileLegacyOKAcceptRanges) AllValues() []DownloadFileLegacyOKAccept
 func (s DownloadFileLegacyOKAcceptRanges) MarshalText() ([]byte, error) {
 	switch s {
 	case DownloadFileLegacyOKAcceptRangesBytes:
+		return []byte(s), nil
+	case DownloadFileLegacyOKAcceptRangesNone:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -2234,6 +2246,9 @@ func (s *DownloadFileLegacyOKAcceptRanges) UnmarshalText(data []byte) error {
 	switch DownloadFileLegacyOKAcceptRanges(data) {
 	case DownloadFileLegacyOKAcceptRangesBytes:
 		*s = DownloadFileLegacyOKAcceptRangesBytes
+		return nil
+	case DownloadFileLegacyOKAcceptRangesNone:
+		*s = DownloadFileLegacyOKAcceptRangesNone
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -2473,6 +2488,10 @@ func (s *DownloadFileLegacyPartialContentRawApplicationOctetStream) SetResponse(
 
 func (*DownloadFileLegacyPartialContentRawApplicationOctetStream) downloadFileLegacyRes() {}
 
+type DownloadFileLegacyRequestEntityTooLarge ErrorEnvelope
+
+func (*DownloadFileLegacyRequestEntityTooLarge) downloadFileLegacyRes() {}
+
 type DownloadFileLegacyRequestedRangeNotSatisfiable ErrorEnvelope
 
 func (*DownloadFileLegacyRequestedRangeNotSatisfiable) downloadFileLegacyRes() {}
@@ -2488,6 +2507,10 @@ func (*DownloadFileLegacyTooManyRequests) downloadFileLegacyRes() {}
 type DownloadFileLegacyUnauthorized ErrorEnvelope
 
 func (*DownloadFileLegacyUnauthorized) downloadFileLegacyRes() {}
+
+type DownloadFileLegacyUnsupportedMediaType ErrorEnvelope
+
+func (*DownloadFileLegacyUnsupportedMediaType) downloadFileLegacyRes() {}
 
 type DownloadFileNotFound ErrorEnvelope
 
@@ -2512,43 +2535,9 @@ func (s DownloadFileOK) Read(p []byte) (n int, err error) {
 	return s.Data.Read(p)
 }
 
-type DownloadFileOKAcceptRanges string
-
-const (
-	DownloadFileOKAcceptRangesBytes DownloadFileOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadFileOKAcceptRanges values.
-func (DownloadFileOKAcceptRanges) AllValues() []DownloadFileOKAcceptRanges {
-	return []DownloadFileOKAcceptRanges{
-		DownloadFileOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadFileOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadFileOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadFileOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadFileOKAcceptRanges(data) {
-	case DownloadFileOKAcceptRangesBytes:
-		*s = DownloadFileOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadFileOKHeaders wraps DownloadFileOK with response headers.
 type DownloadFileOKHeaders struct {
-	AcceptRanges       DownloadFileOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyOKAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -2557,7 +2546,7 @@ type DownloadFileOKHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadFileOKHeaders) GetAcceptRanges() DownloadFileOKAcceptRanges {
+func (s *DownloadFileOKHeaders) GetAcceptRanges() DownloadFileLegacyOKAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -2587,7 +2576,7 @@ func (s *DownloadFileOKHeaders) GetResponse() DownloadFileOK {
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadFileOKHeaders) SetAcceptRanges(val DownloadFileOKAcceptRanges) {
+func (s *DownloadFileOKHeaders) SetAcceptRanges(val DownloadFileLegacyOKAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -2647,43 +2636,9 @@ func (s DownloadFilePartialContent) Read(p []byte) (n int, err error) {
 	return s.Data.Read(p)
 }
 
-type DownloadFilePartialContentAcceptRanges string
-
-const (
-	DownloadFilePartialContentAcceptRangesBytes DownloadFilePartialContentAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadFilePartialContentAcceptRanges values.
-func (DownloadFilePartialContentAcceptRanges) AllValues() []DownloadFilePartialContentAcceptRanges {
-	return []DownloadFilePartialContentAcceptRanges{
-		DownloadFilePartialContentAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadFilePartialContentAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadFilePartialContentAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadFilePartialContentAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadFilePartialContentAcceptRanges(data) {
-	case DownloadFilePartialContentAcceptRangesBytes:
-		*s = DownloadFilePartialContentAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadFilePartialContentHeaders wraps DownloadFilePartialContent with response headers.
 type DownloadFilePartialContentHeaders struct {
-	AcceptRanges       DownloadFilePartialContentAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	ContentRange       string
@@ -2693,7 +2648,7 @@ type DownloadFilePartialContentHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadFilePartialContentHeaders) GetAcceptRanges() DownloadFilePartialContentAcceptRanges {
+func (s *DownloadFilePartialContentHeaders) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -2728,7 +2683,7 @@ func (s *DownloadFilePartialContentHeaders) GetResponse() DownloadFilePartialCon
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadFilePartialContentHeaders) SetAcceptRanges(val DownloadFilePartialContentAcceptRanges) {
+func (s *DownloadFilePartialContentHeaders) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -2779,6 +2734,10 @@ func (s *DownloadFilePartialContentRawApplicationOctetStream) SetResponse(val *h
 
 func (*DownloadFilePartialContentRawApplicationOctetStream) downloadFileRes() {}
 
+type DownloadFileRequestEntityTooLarge ErrorEnvelope
+
+func (*DownloadFileRequestEntityTooLarge) downloadFileRes() {}
+
 type DownloadFileRequestedRangeNotSatisfiable ErrorEnvelope
 
 func (*DownloadFileRequestedRangeNotSatisfiable) downloadFileRes() {}
@@ -2794,6 +2753,10 @@ func (*DownloadFileTooManyRequests) downloadFileRes() {}
 type DownloadFileUnauthorized ErrorEnvelope
 
 func (*DownloadFileUnauthorized) downloadFileRes() {}
+
+type DownloadFileUnsupportedMediaType ErrorEnvelope
+
+func (*DownloadFileUnsupportedMediaType) downloadFileRes() {}
 
 type DownloadPublicShareFileGone ErrorEnvelope
 
@@ -2826,43 +2789,9 @@ func (s DownloadPublicShareFileLegacyOK) Read(p []byte) (n int, err error) {
 	return s.Data.Read(p)
 }
 
-type DownloadPublicShareFileLegacyOKAcceptRanges string
-
-const (
-	DownloadPublicShareFileLegacyOKAcceptRangesBytes DownloadPublicShareFileLegacyOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadPublicShareFileLegacyOKAcceptRanges values.
-func (DownloadPublicShareFileLegacyOKAcceptRanges) AllValues() []DownloadPublicShareFileLegacyOKAcceptRanges {
-	return []DownloadPublicShareFileLegacyOKAcceptRanges{
-		DownloadPublicShareFileLegacyOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadPublicShareFileLegacyOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadPublicShareFileLegacyOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadPublicShareFileLegacyOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadPublicShareFileLegacyOKAcceptRanges(data) {
-	case DownloadPublicShareFileLegacyOKAcceptRangesBytes:
-		*s = DownloadPublicShareFileLegacyOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadPublicShareFileLegacyOKHeaders wraps DownloadPublicShareFileLegacyOK with response headers.
 type DownloadPublicShareFileLegacyOKHeaders struct {
-	AcceptRanges       DownloadPublicShareFileLegacyOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyOKAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -2871,7 +2800,7 @@ type DownloadPublicShareFileLegacyOKHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadPublicShareFileLegacyOKHeaders) GetAcceptRanges() DownloadPublicShareFileLegacyOKAcceptRanges {
+func (s *DownloadPublicShareFileLegacyOKHeaders) GetAcceptRanges() DownloadFileLegacyOKAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -2901,7 +2830,7 @@ func (s *DownloadPublicShareFileLegacyOKHeaders) GetResponse() DownloadPublicSha
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadPublicShareFileLegacyOKHeaders) SetAcceptRanges(val DownloadPublicShareFileLegacyOKAcceptRanges) {
+func (s *DownloadPublicShareFileLegacyOKHeaders) SetAcceptRanges(val DownloadFileLegacyOKAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -2961,43 +2890,9 @@ func (s DownloadPublicShareFileLegacyPartialContent) Read(p []byte) (n int, err 
 	return s.Data.Read(p)
 }
 
-type DownloadPublicShareFileLegacyPartialContentAcceptRanges string
-
-const (
-	DownloadPublicShareFileLegacyPartialContentAcceptRangesBytes DownloadPublicShareFileLegacyPartialContentAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadPublicShareFileLegacyPartialContentAcceptRanges values.
-func (DownloadPublicShareFileLegacyPartialContentAcceptRanges) AllValues() []DownloadPublicShareFileLegacyPartialContentAcceptRanges {
-	return []DownloadPublicShareFileLegacyPartialContentAcceptRanges{
-		DownloadPublicShareFileLegacyPartialContentAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadPublicShareFileLegacyPartialContentAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadPublicShareFileLegacyPartialContentAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadPublicShareFileLegacyPartialContentAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadPublicShareFileLegacyPartialContentAcceptRanges(data) {
-	case DownloadPublicShareFileLegacyPartialContentAcceptRangesBytes:
-		*s = DownloadPublicShareFileLegacyPartialContentAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadPublicShareFileLegacyPartialContentHeaders wraps DownloadPublicShareFileLegacyPartialContent with response headers.
 type DownloadPublicShareFileLegacyPartialContentHeaders struct {
-	AcceptRanges       DownloadPublicShareFileLegacyPartialContentAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	ContentRange       string
@@ -3007,7 +2902,7 @@ type DownloadPublicShareFileLegacyPartialContentHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadPublicShareFileLegacyPartialContentHeaders) GetAcceptRanges() DownloadPublicShareFileLegacyPartialContentAcceptRanges {
+func (s *DownloadPublicShareFileLegacyPartialContentHeaders) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -3042,7 +2937,7 @@ func (s *DownloadPublicShareFileLegacyPartialContentHeaders) GetResponse() Downl
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadPublicShareFileLegacyPartialContentHeaders) SetAcceptRanges(val DownloadPublicShareFileLegacyPartialContentAcceptRanges) {
+func (s *DownloadPublicShareFileLegacyPartialContentHeaders) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -3134,43 +3029,9 @@ func (s DownloadPublicShareFileOK) Read(p []byte) (n int, err error) {
 	return s.Data.Read(p)
 }
 
-type DownloadPublicShareFileOKAcceptRanges string
-
-const (
-	DownloadPublicShareFileOKAcceptRangesBytes DownloadPublicShareFileOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadPublicShareFileOKAcceptRanges values.
-func (DownloadPublicShareFileOKAcceptRanges) AllValues() []DownloadPublicShareFileOKAcceptRanges {
-	return []DownloadPublicShareFileOKAcceptRanges{
-		DownloadPublicShareFileOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadPublicShareFileOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadPublicShareFileOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadPublicShareFileOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadPublicShareFileOKAcceptRanges(data) {
-	case DownloadPublicShareFileOKAcceptRangesBytes:
-		*s = DownloadPublicShareFileOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadPublicShareFileOKHeaders wraps DownloadPublicShareFileOK with response headers.
 type DownloadPublicShareFileOKHeaders struct {
-	AcceptRanges       DownloadPublicShareFileOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyOKAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -3179,7 +3040,7 @@ type DownloadPublicShareFileOKHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadPublicShareFileOKHeaders) GetAcceptRanges() DownloadPublicShareFileOKAcceptRanges {
+func (s *DownloadPublicShareFileOKHeaders) GetAcceptRanges() DownloadFileLegacyOKAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -3209,7 +3070,7 @@ func (s *DownloadPublicShareFileOKHeaders) GetResponse() DownloadPublicShareFile
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadPublicShareFileOKHeaders) SetAcceptRanges(val DownloadPublicShareFileOKAcceptRanges) {
+func (s *DownloadPublicShareFileOKHeaders) SetAcceptRanges(val DownloadFileLegacyOKAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -3269,43 +3130,9 @@ func (s DownloadPublicShareFilePartialContent) Read(p []byte) (n int, err error)
 	return s.Data.Read(p)
 }
 
-type DownloadPublicShareFilePartialContentAcceptRanges string
-
-const (
-	DownloadPublicShareFilePartialContentAcceptRangesBytes DownloadPublicShareFilePartialContentAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadPublicShareFilePartialContentAcceptRanges values.
-func (DownloadPublicShareFilePartialContentAcceptRanges) AllValues() []DownloadPublicShareFilePartialContentAcceptRanges {
-	return []DownloadPublicShareFilePartialContentAcceptRanges{
-		DownloadPublicShareFilePartialContentAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadPublicShareFilePartialContentAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadPublicShareFilePartialContentAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadPublicShareFilePartialContentAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadPublicShareFilePartialContentAcceptRanges(data) {
-	case DownloadPublicShareFilePartialContentAcceptRangesBytes:
-		*s = DownloadPublicShareFilePartialContentAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadPublicShareFilePartialContentHeaders wraps DownloadPublicShareFilePartialContent with response headers.
 type DownloadPublicShareFilePartialContentHeaders struct {
-	AcceptRanges       DownloadPublicShareFilePartialContentAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	ContentRange       string
@@ -3315,7 +3142,7 @@ type DownloadPublicShareFilePartialContentHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadPublicShareFilePartialContentHeaders) GetAcceptRanges() DownloadPublicShareFilePartialContentAcceptRanges {
+func (s *DownloadPublicShareFilePartialContentHeaders) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -3350,7 +3177,7 @@ func (s *DownloadPublicShareFilePartialContentHeaders) GetResponse() DownloadPub
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadPublicShareFilePartialContentHeaders) SetAcceptRanges(val DownloadPublicShareFilePartialContentAcceptRanges) {
+func (s *DownloadPublicShareFilePartialContentHeaders) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -3448,43 +3275,9 @@ func (s DownloadPublicShareLegacyOK) Read(p []byte) (n int, err error) {
 	return s.Data.Read(p)
 }
 
-type DownloadPublicShareLegacyOKAcceptRanges string
-
-const (
-	DownloadPublicShareLegacyOKAcceptRangesBytes DownloadPublicShareLegacyOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadPublicShareLegacyOKAcceptRanges values.
-func (DownloadPublicShareLegacyOKAcceptRanges) AllValues() []DownloadPublicShareLegacyOKAcceptRanges {
-	return []DownloadPublicShareLegacyOKAcceptRanges{
-		DownloadPublicShareLegacyOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadPublicShareLegacyOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadPublicShareLegacyOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadPublicShareLegacyOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadPublicShareLegacyOKAcceptRanges(data) {
-	case DownloadPublicShareLegacyOKAcceptRangesBytes:
-		*s = DownloadPublicShareLegacyOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadPublicShareLegacyOKHeaders wraps DownloadPublicShareLegacyOK with response headers.
 type DownloadPublicShareLegacyOKHeaders struct {
-	AcceptRanges       DownloadPublicShareLegacyOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyOKAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -3493,7 +3286,7 @@ type DownloadPublicShareLegacyOKHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadPublicShareLegacyOKHeaders) GetAcceptRanges() DownloadPublicShareLegacyOKAcceptRanges {
+func (s *DownloadPublicShareLegacyOKHeaders) GetAcceptRanges() DownloadFileLegacyOKAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -3523,7 +3316,7 @@ func (s *DownloadPublicShareLegacyOKHeaders) GetResponse() DownloadPublicShareLe
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadPublicShareLegacyOKHeaders) SetAcceptRanges(val DownloadPublicShareLegacyOKAcceptRanges) {
+func (s *DownloadPublicShareLegacyOKHeaders) SetAcceptRanges(val DownloadFileLegacyOKAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -3583,43 +3376,9 @@ func (s DownloadPublicShareLegacyPartialContent) Read(p []byte) (n int, err erro
 	return s.Data.Read(p)
 }
 
-type DownloadPublicShareLegacyPartialContentAcceptRanges string
-
-const (
-	DownloadPublicShareLegacyPartialContentAcceptRangesBytes DownloadPublicShareLegacyPartialContentAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadPublicShareLegacyPartialContentAcceptRanges values.
-func (DownloadPublicShareLegacyPartialContentAcceptRanges) AllValues() []DownloadPublicShareLegacyPartialContentAcceptRanges {
-	return []DownloadPublicShareLegacyPartialContentAcceptRanges{
-		DownloadPublicShareLegacyPartialContentAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadPublicShareLegacyPartialContentAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadPublicShareLegacyPartialContentAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadPublicShareLegacyPartialContentAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadPublicShareLegacyPartialContentAcceptRanges(data) {
-	case DownloadPublicShareLegacyPartialContentAcceptRangesBytes:
-		*s = DownloadPublicShareLegacyPartialContentAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadPublicShareLegacyPartialContentHeaders wraps DownloadPublicShareLegacyPartialContent with response headers.
 type DownloadPublicShareLegacyPartialContentHeaders struct {
-	AcceptRanges       DownloadPublicShareLegacyPartialContentAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	ContentRange       string
@@ -3629,7 +3388,7 @@ type DownloadPublicShareLegacyPartialContentHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadPublicShareLegacyPartialContentHeaders) GetAcceptRanges() DownloadPublicShareLegacyPartialContentAcceptRanges {
+func (s *DownloadPublicShareLegacyPartialContentHeaders) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -3664,7 +3423,7 @@ func (s *DownloadPublicShareLegacyPartialContentHeaders) GetResponse() DownloadP
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadPublicShareLegacyPartialContentHeaders) SetAcceptRanges(val DownloadPublicShareLegacyPartialContentAcceptRanges) {
+func (s *DownloadPublicShareLegacyPartialContentHeaders) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -3755,43 +3514,9 @@ func (s DownloadPublicShareOK) Read(p []byte) (n int, err error) {
 	return s.Data.Read(p)
 }
 
-type DownloadPublicShareOKAcceptRanges string
-
-const (
-	DownloadPublicShareOKAcceptRangesBytes DownloadPublicShareOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadPublicShareOKAcceptRanges values.
-func (DownloadPublicShareOKAcceptRanges) AllValues() []DownloadPublicShareOKAcceptRanges {
-	return []DownloadPublicShareOKAcceptRanges{
-		DownloadPublicShareOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadPublicShareOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadPublicShareOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadPublicShareOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadPublicShareOKAcceptRanges(data) {
-	case DownloadPublicShareOKAcceptRangesBytes:
-		*s = DownloadPublicShareOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadPublicShareOKHeaders wraps DownloadPublicShareOK with response headers.
 type DownloadPublicShareOKHeaders struct {
-	AcceptRanges       DownloadPublicShareOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyOKAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -3800,7 +3525,7 @@ type DownloadPublicShareOKHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadPublicShareOKHeaders) GetAcceptRanges() DownloadPublicShareOKAcceptRanges {
+func (s *DownloadPublicShareOKHeaders) GetAcceptRanges() DownloadFileLegacyOKAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -3830,7 +3555,7 @@ func (s *DownloadPublicShareOKHeaders) GetResponse() DownloadPublicShareOK {
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadPublicShareOKHeaders) SetAcceptRanges(val DownloadPublicShareOKAcceptRanges) {
+func (s *DownloadPublicShareOKHeaders) SetAcceptRanges(val DownloadFileLegacyOKAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -3890,43 +3615,9 @@ func (s DownloadPublicSharePartialContent) Read(p []byte) (n int, err error) {
 	return s.Data.Read(p)
 }
 
-type DownloadPublicSharePartialContentAcceptRanges string
-
-const (
-	DownloadPublicSharePartialContentAcceptRangesBytes DownloadPublicSharePartialContentAcceptRanges = "bytes"
-)
-
-// AllValues returns all DownloadPublicSharePartialContentAcceptRanges values.
-func (DownloadPublicSharePartialContentAcceptRanges) AllValues() []DownloadPublicSharePartialContentAcceptRanges {
-	return []DownloadPublicSharePartialContentAcceptRanges{
-		DownloadPublicSharePartialContentAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s DownloadPublicSharePartialContentAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case DownloadPublicSharePartialContentAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *DownloadPublicSharePartialContentAcceptRanges) UnmarshalText(data []byte) error {
-	switch DownloadPublicSharePartialContentAcceptRanges(data) {
-	case DownloadPublicSharePartialContentAcceptRangesBytes:
-		*s = DownloadPublicSharePartialContentAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // DownloadPublicSharePartialContentHeaders wraps DownloadPublicSharePartialContent with response headers.
 type DownloadPublicSharePartialContentHeaders struct {
-	AcceptRanges       DownloadPublicSharePartialContentAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	ContentRange       string
@@ -3936,7 +3627,7 @@ type DownloadPublicSharePartialContentHeaders struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *DownloadPublicSharePartialContentHeaders) GetAcceptRanges() DownloadPublicSharePartialContentAcceptRanges {
+func (s *DownloadPublicSharePartialContentHeaders) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -3971,7 +3662,7 @@ func (s *DownloadPublicSharePartialContentHeaders) GetResponse() DownloadPublicS
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *DownloadPublicSharePartialContentHeaders) SetAcceptRanges(val DownloadPublicSharePartialContentAcceptRanges) {
+func (s *DownloadPublicSharePartialContentHeaders) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -4507,6 +4198,12 @@ func (s *FileAccessGrantUpdateRequest) SetClearExpiresAt(val OptBool) {
 type FileBrowserPreferences struct {
 	Sort  FileBrowserSort `json:"sort"`
 	Order SortOrder       `json:"order"`
+	// Show image thumbnails in grid view. Enabled by default.
+	Thumbnails bool `json:"thumbnails"`
+	// Standard-density image width; high-DPI images use twice this width. Default 208.
+	ThumbnailWidth int32 `json:"thumbnailWidth"`
+	// Show a lock icon next to encrypted files in list and grid views. Enabled by default.
+	ShowEncryptionIndicator bool `json:"showEncryptionIndicator"`
 }
 
 // GetSort returns the value of Sort.
@@ -4519,6 +4216,21 @@ func (s *FileBrowserPreferences) GetOrder() SortOrder {
 	return s.Order
 }
 
+// GetThumbnails returns the value of Thumbnails.
+func (s *FileBrowserPreferences) GetThumbnails() bool {
+	return s.Thumbnails
+}
+
+// GetThumbnailWidth returns the value of ThumbnailWidth.
+func (s *FileBrowserPreferences) GetThumbnailWidth() int32 {
+	return s.ThumbnailWidth
+}
+
+// GetShowEncryptionIndicator returns the value of ShowEncryptionIndicator.
+func (s *FileBrowserPreferences) GetShowEncryptionIndicator() bool {
+	return s.ShowEncryptionIndicator
+}
+
 // SetSort sets the value of Sort.
 func (s *FileBrowserPreferences) SetSort(val FileBrowserSort) {
 	s.Sort = val
@@ -4529,10 +4241,28 @@ func (s *FileBrowserPreferences) SetOrder(val SortOrder) {
 	s.Order = val
 }
 
+// SetThumbnails sets the value of Thumbnails.
+func (s *FileBrowserPreferences) SetThumbnails(val bool) {
+	s.Thumbnails = val
+}
+
+// SetThumbnailWidth sets the value of ThumbnailWidth.
+func (s *FileBrowserPreferences) SetThumbnailWidth(val int32) {
+	s.ThumbnailWidth = val
+}
+
+// SetShowEncryptionIndicator sets the value of ShowEncryptionIndicator.
+func (s *FileBrowserPreferences) SetShowEncryptionIndicator(val bool) {
+	s.ShowEncryptionIndicator = val
+}
+
 // Ref: #/components/schemas/FileBrowserPreferencesUpdate
 type FileBrowserPreferencesUpdate struct {
-	Sort  OptFileBrowserSort `json:"sort"`
-	Order OptSortOrder       `json:"order"`
+	Sort                    OptFileBrowserSort `json:"sort"`
+	Order                   OptSortOrder       `json:"order"`
+	Thumbnails              OptBool            `json:"thumbnails"`
+	ThumbnailWidth          OptInt32           `json:"thumbnailWidth"`
+	ShowEncryptionIndicator OptBool            `json:"showEncryptionIndicator"`
 }
 
 // GetSort returns the value of Sort.
@@ -4545,6 +4275,21 @@ func (s *FileBrowserPreferencesUpdate) GetOrder() OptSortOrder {
 	return s.Order
 }
 
+// GetThumbnails returns the value of Thumbnails.
+func (s *FileBrowserPreferencesUpdate) GetThumbnails() OptBool {
+	return s.Thumbnails
+}
+
+// GetThumbnailWidth returns the value of ThumbnailWidth.
+func (s *FileBrowserPreferencesUpdate) GetThumbnailWidth() OptInt32 {
+	return s.ThumbnailWidth
+}
+
+// GetShowEncryptionIndicator returns the value of ShowEncryptionIndicator.
+func (s *FileBrowserPreferencesUpdate) GetShowEncryptionIndicator() OptBool {
+	return s.ShowEncryptionIndicator
+}
+
 // SetSort sets the value of Sort.
 func (s *FileBrowserPreferencesUpdate) SetSort(val OptFileBrowserSort) {
 	s.Sort = val
@@ -4553,6 +4298,21 @@ func (s *FileBrowserPreferencesUpdate) SetSort(val OptFileBrowserSort) {
 // SetOrder sets the value of Order.
 func (s *FileBrowserPreferencesUpdate) SetOrder(val OptSortOrder) {
 	s.Order = val
+}
+
+// SetThumbnails sets the value of Thumbnails.
+func (s *FileBrowserPreferencesUpdate) SetThumbnails(val OptBool) {
+	s.Thumbnails = val
+}
+
+// SetThumbnailWidth sets the value of ThumbnailWidth.
+func (s *FileBrowserPreferencesUpdate) SetThumbnailWidth(val OptInt32) {
+	s.ThumbnailWidth = val
+}
+
+// SetShowEncryptionIndicator sets the value of ShowEncryptionIndicator.
+func (s *FileBrowserPreferencesUpdate) SetShowEncryptionIndicator(val OptBool) {
+	s.ShowEncryptionIndicator = val
 }
 
 // Sort keys offered by the web file browser; a subset of FileSort.
@@ -4649,6 +4409,7 @@ const (
 	FileBulkMoveRequestConflictPolicyFail    FileBulkMoveRequestConflictPolicy = "fail"
 	FileBulkMoveRequestConflictPolicyReplace FileBulkMoveRequestConflictPolicy = "replace"
 	FileBulkMoveRequestConflictPolicyRename  FileBulkMoveRequestConflictPolicy = "rename"
+	FileBulkMoveRequestConflictPolicySkip    FileBulkMoveRequestConflictPolicy = "skip"
 )
 
 // AllValues returns all FileBulkMoveRequestConflictPolicy values.
@@ -4657,6 +4418,7 @@ func (FileBulkMoveRequestConflictPolicy) AllValues() []FileBulkMoveRequestConfli
 		FileBulkMoveRequestConflictPolicyFail,
 		FileBulkMoveRequestConflictPolicyReplace,
 		FileBulkMoveRequestConflictPolicyRename,
+		FileBulkMoveRequestConflictPolicySkip,
 	}
 }
 
@@ -4668,6 +4430,8 @@ func (s FileBulkMoveRequestConflictPolicy) MarshalText() ([]byte, error) {
 	case FileBulkMoveRequestConflictPolicyReplace:
 		return []byte(s), nil
 	case FileBulkMoveRequestConflictPolicyRename:
+		return []byte(s), nil
+	case FileBulkMoveRequestConflictPolicySkip:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -4685,6 +4449,9 @@ func (s *FileBulkMoveRequestConflictPolicy) UnmarshalText(data []byte) error {
 		return nil
 	case FileBulkMoveRequestConflictPolicyRename:
 		*s = FileBulkMoveRequestConflictPolicyRename
+		return nil
+	case FileBulkMoveRequestConflictPolicySkip:
+		*s = FileBulkMoveRequestConflictPolicySkip
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -4829,6 +4596,40 @@ func (s *FileCategoryStatistics) SetTotalFiles(val int64) {
 // SetTotalSize sets the value of TotalSize.
 func (s *FileCategoryStatistics) SetTotalSize(val int64) {
 	s.TotalSize = val
+}
+
+type FileContentRequestOptionsD string
+
+const (
+	FileContentRequestOptionsD1 FileContentRequestOptionsD = "1"
+)
+
+// AllValues returns all FileContentRequestOptionsD values.
+func (FileContentRequestOptionsD) AllValues() []FileContentRequestOptionsD {
+	return []FileContentRequestOptionsD{
+		FileContentRequestOptionsD1,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s FileContentRequestOptionsD) MarshalText() ([]byte, error) {
+	switch s {
+	case FileContentRequestOptionsD1:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *FileContentRequestOptionsD) UnmarshalText(data []byte) error {
+	switch FileContentRequestOptionsD(data) {
+	case FileContentRequestOptionsD1:
+		*s = FileContentRequestOptionsD1
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
 }
 
 type FileContentRequestOptionsDownload string
@@ -5483,6 +5284,7 @@ const (
 	FileMoveRequestConflictPolicyFail    FileMoveRequestConflictPolicy = "fail"
 	FileMoveRequestConflictPolicyReplace FileMoveRequestConflictPolicy = "replace"
 	FileMoveRequestConflictPolicyRename  FileMoveRequestConflictPolicy = "rename"
+	FileMoveRequestConflictPolicySkip    FileMoveRequestConflictPolicy = "skip"
 )
 
 // AllValues returns all FileMoveRequestConflictPolicy values.
@@ -5491,6 +5293,7 @@ func (FileMoveRequestConflictPolicy) AllValues() []FileMoveRequestConflictPolicy
 		FileMoveRequestConflictPolicyFail,
 		FileMoveRequestConflictPolicyReplace,
 		FileMoveRequestConflictPolicyRename,
+		FileMoveRequestConflictPolicySkip,
 	}
 }
 
@@ -5502,6 +5305,8 @@ func (s FileMoveRequestConflictPolicy) MarshalText() ([]byte, error) {
 	case FileMoveRequestConflictPolicyReplace:
 		return []byte(s), nil
 	case FileMoveRequestConflictPolicyRename:
+		return []byte(s), nil
+	case FileMoveRequestConflictPolicySkip:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -5519,6 +5324,9 @@ func (s *FileMoveRequestConflictPolicy) UnmarshalText(data []byte) error {
 		return nil
 	case FileMoveRequestConflictPolicyRename:
 		*s = FileMoveRequestConflictPolicyRename
+		return nil
+	case FileMoveRequestConflictPolicySkip:
+		*s = FileMoveRequestConflictPolicySkip
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -7063,7 +6871,7 @@ func (*HeadFileLegacyNotFound) headFileLegacyRes() {}
 
 // HeadFileLegacyOK is response for HeadFileLegacy operation.
 type HeadFileLegacyOK struct {
-	AcceptRanges       HeadFileLegacyOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -7071,7 +6879,7 @@ type HeadFileLegacyOK struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *HeadFileLegacyOK) GetAcceptRanges() HeadFileLegacyOKAcceptRanges {
+func (s *HeadFileLegacyOK) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -7096,7 +6904,7 @@ func (s *HeadFileLegacyOK) GetLastModified() time.Time {
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *HeadFileLegacyOK) SetAcceptRanges(val HeadFileLegacyOKAcceptRanges) {
+func (s *HeadFileLegacyOK) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -7122,40 +6930,6 @@ func (s *HeadFileLegacyOK) SetLastModified(val time.Time) {
 
 func (*HeadFileLegacyOK) headFileLegacyRes() {}
 
-type HeadFileLegacyOKAcceptRanges string
-
-const (
-	HeadFileLegacyOKAcceptRangesBytes HeadFileLegacyOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all HeadFileLegacyOKAcceptRanges values.
-func (HeadFileLegacyOKAcceptRanges) AllValues() []HeadFileLegacyOKAcceptRanges {
-	return []HeadFileLegacyOKAcceptRanges{
-		HeadFileLegacyOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s HeadFileLegacyOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case HeadFileLegacyOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *HeadFileLegacyOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch HeadFileLegacyOKAcceptRanges(data) {
-	case HeadFileLegacyOKAcceptRangesBytes:
-		*s = HeadFileLegacyOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 type HeadFileLegacyUnauthorized ErrorEnvelope
 
 func (*HeadFileLegacyUnauthorized) headFileLegacyRes() {}
@@ -7166,7 +6940,7 @@ func (*HeadFileNotFound) headFileRes() {}
 
 // HeadFileOK is response for HeadFile operation.
 type HeadFileOK struct {
-	AcceptRanges       HeadFileOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -7174,7 +6948,7 @@ type HeadFileOK struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *HeadFileOK) GetAcceptRanges() HeadFileOKAcceptRanges {
+func (s *HeadFileOK) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -7199,7 +6973,7 @@ func (s *HeadFileOK) GetLastModified() time.Time {
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *HeadFileOK) SetAcceptRanges(val HeadFileOKAcceptRanges) {
+func (s *HeadFileOK) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -7225,40 +6999,6 @@ func (s *HeadFileOK) SetLastModified(val time.Time) {
 
 func (*HeadFileOK) headFileRes() {}
 
-type HeadFileOKAcceptRanges string
-
-const (
-	HeadFileOKAcceptRangesBytes HeadFileOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all HeadFileOKAcceptRanges values.
-func (HeadFileOKAcceptRanges) AllValues() []HeadFileOKAcceptRanges {
-	return []HeadFileOKAcceptRanges{
-		HeadFileOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s HeadFileOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case HeadFileOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *HeadFileOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch HeadFileOKAcceptRanges(data) {
-	case HeadFileOKAcceptRangesBytes:
-		*s = HeadFileOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 type HeadFileUnauthorized ErrorEnvelope
 
 func (*HeadFileUnauthorized) headFileRes() {}
@@ -7277,7 +7017,7 @@ func (*HeadPublicShareFileLegacyNotFound) headPublicShareFileLegacyRes() {}
 
 // HeadPublicShareFileLegacyOK is response for HeadPublicShareFileLegacy operation.
 type HeadPublicShareFileLegacyOK struct {
-	AcceptRanges       HeadPublicShareFileLegacyOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -7285,7 +7025,7 @@ type HeadPublicShareFileLegacyOK struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *HeadPublicShareFileLegacyOK) GetAcceptRanges() HeadPublicShareFileLegacyOKAcceptRanges {
+func (s *HeadPublicShareFileLegacyOK) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -7310,7 +7050,7 @@ func (s *HeadPublicShareFileLegacyOK) GetLastModified() time.Time {
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *HeadPublicShareFileLegacyOK) SetAcceptRanges(val HeadPublicShareFileLegacyOKAcceptRanges) {
+func (s *HeadPublicShareFileLegacyOK) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -7336,40 +7076,6 @@ func (s *HeadPublicShareFileLegacyOK) SetLastModified(val time.Time) {
 
 func (*HeadPublicShareFileLegacyOK) headPublicShareFileLegacyRes() {}
 
-type HeadPublicShareFileLegacyOKAcceptRanges string
-
-const (
-	HeadPublicShareFileLegacyOKAcceptRangesBytes HeadPublicShareFileLegacyOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all HeadPublicShareFileLegacyOKAcceptRanges values.
-func (HeadPublicShareFileLegacyOKAcceptRanges) AllValues() []HeadPublicShareFileLegacyOKAcceptRanges {
-	return []HeadPublicShareFileLegacyOKAcceptRanges{
-		HeadPublicShareFileLegacyOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s HeadPublicShareFileLegacyOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case HeadPublicShareFileLegacyOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *HeadPublicShareFileLegacyOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch HeadPublicShareFileLegacyOKAcceptRanges(data) {
-	case HeadPublicShareFileLegacyOKAcceptRangesBytes:
-		*s = HeadPublicShareFileLegacyOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 type HeadPublicShareFileLegacyServiceUnavailable ErrorEnvelope
 
 func (*HeadPublicShareFileLegacyServiceUnavailable) headPublicShareFileLegacyRes() {}
@@ -7388,7 +7094,7 @@ func (*HeadPublicShareFileNotFound) headPublicShareFileRes() {}
 
 // HeadPublicShareFileOK is response for HeadPublicShareFile operation.
 type HeadPublicShareFileOK struct {
-	AcceptRanges       HeadPublicShareFileOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -7396,7 +7102,7 @@ type HeadPublicShareFileOK struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *HeadPublicShareFileOK) GetAcceptRanges() HeadPublicShareFileOKAcceptRanges {
+func (s *HeadPublicShareFileOK) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -7421,7 +7127,7 @@ func (s *HeadPublicShareFileOK) GetLastModified() time.Time {
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *HeadPublicShareFileOK) SetAcceptRanges(val HeadPublicShareFileOKAcceptRanges) {
+func (s *HeadPublicShareFileOK) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -7446,40 +7152,6 @@ func (s *HeadPublicShareFileOK) SetLastModified(val time.Time) {
 }
 
 func (*HeadPublicShareFileOK) headPublicShareFileRes() {}
-
-type HeadPublicShareFileOKAcceptRanges string
-
-const (
-	HeadPublicShareFileOKAcceptRangesBytes HeadPublicShareFileOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all HeadPublicShareFileOKAcceptRanges values.
-func (HeadPublicShareFileOKAcceptRanges) AllValues() []HeadPublicShareFileOKAcceptRanges {
-	return []HeadPublicShareFileOKAcceptRanges{
-		HeadPublicShareFileOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s HeadPublicShareFileOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case HeadPublicShareFileOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *HeadPublicShareFileOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch HeadPublicShareFileOKAcceptRanges(data) {
-	case HeadPublicShareFileOKAcceptRangesBytes:
-		*s = HeadPublicShareFileOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
 
 type HeadPublicShareFileServiceUnavailable ErrorEnvelope
 
@@ -7507,7 +7179,7 @@ func (*HeadPublicShareLegacyNotFound) headPublicShareLegacyRes() {}
 
 // HeadPublicShareLegacyOK is response for HeadPublicShareLegacy operation.
 type HeadPublicShareLegacyOK struct {
-	AcceptRanges       HeadPublicShareLegacyOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -7515,7 +7187,7 @@ type HeadPublicShareLegacyOK struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *HeadPublicShareLegacyOK) GetAcceptRanges() HeadPublicShareLegacyOKAcceptRanges {
+func (s *HeadPublicShareLegacyOK) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -7540,7 +7212,7 @@ func (s *HeadPublicShareLegacyOK) GetLastModified() time.Time {
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *HeadPublicShareLegacyOK) SetAcceptRanges(val HeadPublicShareLegacyOKAcceptRanges) {
+func (s *HeadPublicShareLegacyOK) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -7566,40 +7238,6 @@ func (s *HeadPublicShareLegacyOK) SetLastModified(val time.Time) {
 
 func (*HeadPublicShareLegacyOK) headPublicShareLegacyRes() {}
 
-type HeadPublicShareLegacyOKAcceptRanges string
-
-const (
-	HeadPublicShareLegacyOKAcceptRangesBytes HeadPublicShareLegacyOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all HeadPublicShareLegacyOKAcceptRanges values.
-func (HeadPublicShareLegacyOKAcceptRanges) AllValues() []HeadPublicShareLegacyOKAcceptRanges {
-	return []HeadPublicShareLegacyOKAcceptRanges{
-		HeadPublicShareLegacyOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s HeadPublicShareLegacyOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case HeadPublicShareLegacyOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *HeadPublicShareLegacyOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch HeadPublicShareLegacyOKAcceptRanges(data) {
-	case HeadPublicShareLegacyOKAcceptRangesBytes:
-		*s = HeadPublicShareLegacyOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 type HeadPublicShareLegacyServiceUnavailable ErrorEnvelope
 
 func (*HeadPublicShareLegacyServiceUnavailable) headPublicShareLegacyRes() {}
@@ -7618,7 +7256,7 @@ func (*HeadPublicShareNotFound) headPublicShareRes() {}
 
 // HeadPublicShareOK is response for HeadPublicShare operation.
 type HeadPublicShareOK struct {
-	AcceptRanges       HeadPublicShareOKAcceptRanges
+	AcceptRanges       DownloadFileLegacyPartialContentAcceptRanges
 	ContentDisposition string
 	ContentLength      int64
 	Etag               ETag
@@ -7626,7 +7264,7 @@ type HeadPublicShareOK struct {
 }
 
 // GetAcceptRanges returns the value of AcceptRanges.
-func (s *HeadPublicShareOK) GetAcceptRanges() HeadPublicShareOKAcceptRanges {
+func (s *HeadPublicShareOK) GetAcceptRanges() DownloadFileLegacyPartialContentAcceptRanges {
 	return s.AcceptRanges
 }
 
@@ -7651,7 +7289,7 @@ func (s *HeadPublicShareOK) GetLastModified() time.Time {
 }
 
 // SetAcceptRanges sets the value of AcceptRanges.
-func (s *HeadPublicShareOK) SetAcceptRanges(val HeadPublicShareOKAcceptRanges) {
+func (s *HeadPublicShareOK) SetAcceptRanges(val DownloadFileLegacyPartialContentAcceptRanges) {
 	s.AcceptRanges = val
 }
 
@@ -7676,40 +7314,6 @@ func (s *HeadPublicShareOK) SetLastModified(val time.Time) {
 }
 
 func (*HeadPublicShareOK) headPublicShareRes() {}
-
-type HeadPublicShareOKAcceptRanges string
-
-const (
-	HeadPublicShareOKAcceptRangesBytes HeadPublicShareOKAcceptRanges = "bytes"
-)
-
-// AllValues returns all HeadPublicShareOKAcceptRanges values.
-func (HeadPublicShareOKAcceptRanges) AllValues() []HeadPublicShareOKAcceptRanges {
-	return []HeadPublicShareOKAcceptRanges{
-		HeadPublicShareOKAcceptRangesBytes,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s HeadPublicShareOKAcceptRanges) MarshalText() ([]byte, error) {
-	switch s {
-	case HeadPublicShareOKAcceptRangesBytes:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *HeadPublicShareOKAcceptRanges) UnmarshalText(data []byte) error {
-	switch HeadPublicShareOKAcceptRanges(data) {
-	case HeadPublicShareOKAcceptRangesBytes:
-		*s = HeadPublicShareOKAcceptRangesBytes
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
 
 type HeadPublicShareServiceUnavailable ErrorEnvelope
 
@@ -8087,6 +7691,7 @@ func (*Job) createJobRes()          {}
 func (*Job) createUploadImportRes() {}
 func (*Job) getJobRes()             {}
 func (*Job) retryJobRes()           {}
+func (*Job) runPeriodicJobRes()     {}
 
 type JobArgs map[string]jx.Raw
 
@@ -9745,6 +9350,52 @@ func (o OptFileBulkMoveRequestConflictPolicy) Or(d FileBulkMoveRequestConflictPo
 	return d
 }
 
+// NewOptFileContentRequestOptionsD returns new OptFileContentRequestOptionsD with value set to v.
+func NewOptFileContentRequestOptionsD(v FileContentRequestOptionsD) OptFileContentRequestOptionsD {
+	return OptFileContentRequestOptionsD{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptFileContentRequestOptionsD is optional FileContentRequestOptionsD.
+type OptFileContentRequestOptionsD struct {
+	Value FileContentRequestOptionsD
+	Set   bool
+}
+
+// IsSet returns true if OptFileContentRequestOptionsD was set.
+func (o OptFileContentRequestOptionsD) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptFileContentRequestOptionsD) Reset() {
+	var v FileContentRequestOptionsD
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptFileContentRequestOptionsD) SetTo(v FileContentRequestOptionsD) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptFileContentRequestOptionsD) Get() (v FileContentRequestOptionsD, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptFileContentRequestOptionsD) Or(d FileContentRequestOptionsD) FileContentRequestOptionsD {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptFileContentRequestOptionsDownload returns new OptFileContentRequestOptionsDownload with value set to v.
 func NewOptFileContentRequestOptionsDownload(v FileContentRequestOptionsDownload) OptFileContentRequestOptionsDownload {
 	return OptFileContentRequestOptionsDownload{
@@ -11073,6 +10724,52 @@ func (o OptUUID) Get() (v UUID, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptUUID) Or(d UUID) UUID {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptUploadCompleteRequest returns new OptUploadCompleteRequest with value set to v.
+func NewOptUploadCompleteRequest(v UploadCompleteRequest) OptUploadCompleteRequest {
+	return OptUploadCompleteRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptUploadCompleteRequest is optional UploadCompleteRequest.
+type OptUploadCompleteRequest struct {
+	Value UploadCompleteRequest
+	Set   bool
+}
+
+// IsSet returns true if OptUploadCompleteRequest was set.
+func (o OptUploadCompleteRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptUploadCompleteRequest) Reset() {
+	var v UploadCompleteRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptUploadCompleteRequest) SetTo(v UploadCompleteRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptUploadCompleteRequest) Get() (v UploadCompleteRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptUploadCompleteRequest) Or(d UploadCompleteRequest) UploadCompleteRequest {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -12410,6 +12107,18 @@ func (*RevokeShareNotFound) revokeShareRes() {}
 type RevokeShareUnauthorized ErrorEnvelope
 
 func (*RevokeShareUnauthorized) revokeShareRes() {}
+
+type RunPeriodicJobForbidden ErrorEnvelope
+
+func (*RunPeriodicJobForbidden) runPeriodicJobRes() {}
+
+type RunPeriodicJobNotFound ErrorEnvelope
+
+func (*RunPeriodicJobNotFound) runPeriodicJobRes() {}
+
+type RunPeriodicJobUnauthorized ErrorEnvelope
+
+func (*RunPeriodicJobUnauthorized) runPeriodicJobRes() {}
 
 type SearchUsersOKApplicationJSON []UserSearchResult
 

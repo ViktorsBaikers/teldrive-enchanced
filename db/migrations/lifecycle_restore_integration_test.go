@@ -182,7 +182,7 @@ func preCandidate(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000015" {
+		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000017" {
 			continue
 		}
 		b, err := migrations.Files.ReadFile(entry.Name())
@@ -197,7 +197,7 @@ func preCandidate(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
-	_, err = provider.UpTo(ctx, 14)
+	_, err = provider.UpTo(ctx, 16)
 	return err
 }
 
@@ -215,7 +215,7 @@ func modeledMigrationManifest() ([]modeledMigrationFile, string, error) {
 	var files []modeledMigrationFile
 	var manifest strings.Builder
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000015" {
+		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000017" {
 			continue
 		}
 		if !strings.HasPrefix(entry.Name(), fmt.Sprintf("%06d_", len(files)+1)) {
@@ -230,7 +230,7 @@ func modeledMigrationManifest() ([]modeledMigrationFile, string, error) {
 		files = append(files, file)
 		manifest.WriteString(file.SHA256 + "  " + file.Path + "\n")
 	}
-	if len(files) != 14 {
+	if len(files) != 16 {
 		return nil, "", errors.New("modeled migration count rejected")
 	}
 	h := sha256.Sum256([]byte(manifest.String()))
@@ -311,7 +311,7 @@ func validateModeledTriggers(retained, actual map[string]string) error {
 }
 
 func validateModeledSnapshot(v testpostgres.Snapshot, evidence legacyEvidence, run, source string) error {
-	if v.Version != 1 || v.MigrationVersion != 14 || run == "" || v.RunID != run || evidence.RunID != run ||
+	if v.Version != 1 || v.MigrationVersion != 16 || run == "" || v.RunID != run || evidence.RunID != run ||
 		v.SourceDatabase != source || evidence.Database != source || evidence.OID <= 0 || v.SourceOID != evidence.OID ||
 		v.Tools != evidence.Tools {
 		return errors.New("modeled snapshot source identity rejected")
@@ -459,7 +459,7 @@ func TestB2ModeledLegacyManifest(t *testing.T) {
 		snapshotEvidence.Database = "modeled-source"
 		snapshotEvidence.OID = 42
 		snapshot := testpostgres.Snapshot{Version: 1, RunID: template.RunID, SourceDatabase: snapshotEvidence.Database,
-			SourceOID: snapshotEvidence.OID, MigrationVersion: 14}
+			SourceOID: snapshotEvidence.OID, MigrationVersion: 16}
 		if err := validateModeledSnapshot(snapshot, snapshotEvidence, template.RunID, snapshotEvidence.Database); err != nil {
 			t.Fatal(err)
 		}
@@ -467,7 +467,7 @@ func TestB2ModeledLegacyManifest(t *testing.T) {
 			func(v *testpostgres.Snapshot) { v.SourceOID++ },
 			func(v *testpostgres.Snapshot) { v.SourceDatabase = "another-source" },
 			func(v *testpostgres.Snapshot) { v.RunID = "another-run" },
-			func(v *testpostgres.Snapshot) { v.MigrationVersion = 15 },
+			func(v *testpostgres.Snapshot) { v.MigrationVersion = 17 },
 		} {
 			bad := snapshot
 			change(&bad)
@@ -551,7 +551,7 @@ func seedModeledLegacy(ctx context.Context, pool *pgxpool.Pool, in testpostgres.
 	}
 	var version int64
 	var absent bool
-	if err := pool.QueryRow(ctx, `SELECT current_database(),(SELECT oid::bigint FROM pg_database WHERE datname=current_database()),(SELECT max(version_id) FROM teldrive.migrations WHERE is_applied),to_regclass('teldrive.remote_write_receipts') IS NULL`).Scan(&out.Database, &out.OID, &version, &absent); err != nil || version != 14 || !absent {
+	if err := pool.QueryRow(ctx, `SELECT current_database(),(SELECT oid::bigint FROM pg_database WHERE datname=current_database()),(SELECT max(version_id) FROM teldrive.migrations WHERE is_applied),to_regclass('teldrive.remote_write_receipts') IS NULL`).Scan(&out.Database, &out.OID, &version, &absent); err != nil || version != 16 || !absent {
 		return out, errors.New("modeled source schema rejected")
 	}
 	if in.Mode != "empty" {
@@ -824,7 +824,7 @@ func newRestoredFixture(t *testing.T, mode string) *restoredFixture {
 	}
 	source, err := root.CreateSource(ctx, preCandidate)
 	if err != nil {
-		t.Fatal("guarded actual pre000015 migration failed")
+		t.Fatal("guarded actual pre000017 migration failed")
 	}
 	cleanupRestoredDatabase(t, source, t.Name() == "TestB2LifecycleRestoredDatabase")
 	var old legacyEvidence
@@ -865,7 +865,7 @@ func newRestoredFixture(t *testing.T, mode string) *restoredFixture {
 	stem := strings.ReplaceAll(uuid.NewString(), "-", "")
 	snap, err := source.Dump(ctx, stem)
 	if err != nil || validateModeledSnapshot(*snap, old, a.RunID, in.SourceDatabase) != nil {
-		t.Fatal("real pre000015 pg_dump/source identity mismatch")
+		t.Fatal("real pre000017 pg_dump/source identity mismatch")
 	}
 	db, err := root.CloneSnapshot(ctx, filepath.Join(in.Directory, stem+".snapshot.json"), in.TargetDatabases[0])
 	if err != nil {
@@ -1290,7 +1290,7 @@ func (f *restoredFixture) cloneCandidate(t *testing.T) {
 	before := restoreRows(t, f.db.Pool, true)
 	stem := strings.ReplaceAll(uuid.NewString(), "-", "")
 	snap, err := f.db.Dump(context.Background(), stem)
-	if err != nil || snap.MigrationVersion != 15 {
+	if err != nil || snap.MigrationVersion != 17 {
 		t.Fatal("real candidate snapshot failed")
 	}
 	db, err := f.root.CloneSnapshot(context.Background(), filepath.Join(f.input.Directory, stem+".snapshot.json"), f.input.TargetDatabases[f.restores])
@@ -1323,7 +1323,7 @@ func (f *restoredFixture) blockedDown(t *testing.T) {
 		t.Fatal("blocked Down changed exact rows/events/parts/leases/reasons")
 	}
 	var version int64
-	if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 15 {
+	if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 17 {
 		t.Fatal("blocked Down changed migration version")
 	}
 	f.bytes(t)
@@ -2245,8 +2245,8 @@ func TestB2LifecycleRollbackEvidence(t *testing.T) {
 			t.Fatal("actual empty-evidence Down failed")
 		}
 		var version int64
-		if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 14 {
-			t.Fatal("empty Down did not restore version14")
+		if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 16 {
+			t.Fatal("empty Down did not restore version16")
 		}
 		f.up(t)
 		f.up(t)

@@ -107,6 +107,12 @@ buffer-size = "16MB"
 handle-caching = "5s"
 retries = 10
 
+[cache.images]
+# Private disk cache for resized images; empty disables persistence. Use a separate directory per Teldrive process.
+directory = "~/.teldrive/cache/images"
+max-size = "512MB"
+max-age = "168h"
+
 
 [events]
 batch-size = 100

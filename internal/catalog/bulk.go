@@ -131,7 +131,7 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 	if policy == "" {
 		policy = "fail"
 	}
-	if policy != "fail" && policy != "replace" && policy != "rename" {
+	if policy != "fail" && policy != "replace" && policy != "rename" && policy != "skip" {
 		return nil, ErrConflict
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -196,7 +196,66 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 		}
 	}
 
-	destination, err := queries.ListActiveDestinationEntries(ctx, sqlcgen.ListActiveDestinationEntriesParams{
+	if policy == "replace" || policy == "skip" {
+		// Moving both an ancestor and its descendant is ambiguous during a merge.
+		// Reject the whole request rather than potentially processing either twice.
+		for _, id := range ids {
+			ancestors, err := queries.ListFileAncestorIDs(ctx, sqlcgen.ListFileAncestorIDsParams{
+				FileID: dbtypes.UUID(id), UserID: userID,
+			})
+			if err != nil {
+				return nil, err
+			}
+			for _, ancestor := range ancestors {
+				ancestorID, ok := dbtypes.GoogleUUID(ancestor)
+				if _, selected := requested[ancestorID]; ok && selected && ancestorID != id {
+					return nil, ErrConflict
+				}
+			}
+		}
+		var invalidated []uuid.UUID
+		// Retiring a merge entry must terminalize uploads, imports and copies that target its subtree.
+		retire := func(id uuid.UUID) error {
+			if s.lifecycle == nil {
+				return ErrLifecycleUnavailable
+			}
+			subtree, err := queries.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: userID, RootIds: pgUUIDs([]uuid.UUID{id})})
+			if err != nil {
+				return err
+			}
+			subtreeIDs := make([]uuid.UUID, len(subtree))
+			for i, row := range subtree {
+				subtreeIDs[i] = uuid.UUID(row.Bytes)
+			}
+			if err := s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, subtreeIDs); err != nil {
+				return err
+			}
+			if err := queries.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: subtree}); err != nil {
+				return err
+			}
+			return trashMergeEntry(ctx, queries, userID, id)
+		}
+		destinations := make(map[uuid.UUID]map[string]uuid.UUID)
+		result := make([]*sqlcgen.File, 0, len(ids))
+		for _, id := range ids {
+			file := locked[id]
+			if expectedGeneration != nil && file.Generation != *expectedGeneration {
+				return nil, ErrPrecondition
+			}
+			moved, err := moveAndMerge(ctx, queries, userID, file, parentID, policy, requested, destinations, &invalidated, retire, 0)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, moved)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, classifyWriteError("commit merged move", err)
+		}
+		s.InvalidateFiles(ctx, userID, invalidated...)
+		return result, nil
+	}
+
+	destination, err := queries.LockActiveDestinationEntries(ctx, sqlcgen.LockActiveDestinationEntriesParams{
 		UserID: userID, ParentID: dbtypes.OptionalUUID(parentID),
 	})
 	if err != nil {
@@ -214,7 +273,6 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 	}
 
 	names := make([]string, len(ids))
-	replacedSet := make(map[uuid.UUID]struct{})
 	for index, id := range ids {
 		file := locked[id]
 		name := file.Name
@@ -227,17 +285,6 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 			switch policy {
 			case "fail":
 				return nil, ErrConflict
-			case "replace":
-				conflictID, exists := conflicts[name]
-				if !exists {
-					return nil, ErrConflict
-				}
-				if _, moving := requested[conflictID]; moving {
-					return nil, ErrConflict
-				}
-				replacedSet[conflictID] = struct{}{}
-				delete(usedNames, name)
-				delete(conflicts, name)
 			case "rename":
 				var renameErr error
 				name, renameErr = nextAvailableNameFromSet(file.Name, usedNames)
@@ -252,46 +299,6 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 	}
 
 	invalidated := make([]uuid.UUID, 0)
-	if len(replacedSet) > 0 {
-		replacedRoots := make([]uuid.UUID, 0, len(replacedSet))
-		for id := range replacedSet {
-			replacedRoots = append(replacedRoots, id)
-		}
-		replacedRows, err := queries.LoadFileSubtrees(ctx, sqlcgen.LoadFileSubtreesParams{
-			RootIds: pgUUIDs(replacedRoots), UserID: userID,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("load replaced subtrees: %w", err)
-		}
-		for _, row := range replacedRows {
-			if id, ok := dbtypes.GoogleUUID(row.ID); ok {
-				invalidated = append(invalidated, id)
-			}
-		}
-		if s.lifecycle == nil {
-			return nil, ErrLifecycleUnavailable
-		}
-		if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, invalidated); err != nil {
-			return nil, err
-		}
-		lockIDs := append(pgUUIDs(ids), pgUUIDs(invalidated)...)
-		if parentID != nil {
-			lockIDs = append(lockIDs, dbtypes.UUID(*parentID))
-		}
-		if err = queries.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: lockIDs}); err != nil {
-			return nil, err
-		}
-		if err := queries.MarkFileSubtreesDeletionPending(ctx, sqlcgen.MarkFileSubtreesDeletionPendingParams{
-			FileIds: pgUUIDs(replacedRoots), UserID: userID,
-		}); err != nil {
-			return nil, fmt.Errorf("mark replaced subtrees for deletion: %w", err)
-		}
-		if err := queries.RevokeSharesForFileSubtrees(ctx, sqlcgen.RevokeSharesForFileSubtreesParams{
-			UserID: userID, FileIds: pgUUIDs(replacedRoots),
-		}); err != nil {
-			return nil, fmt.Errorf("revoke replaced subtree shares: %w", err)
-		}
-	}
 	catalogIDs := append(pgUUIDs(ids), pgUUIDs(invalidated)...)
 	if parentID != nil {
 		catalogIDs = append(catalogIDs, dbtypes.UUID(*parentID))

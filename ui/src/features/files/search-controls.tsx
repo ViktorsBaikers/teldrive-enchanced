@@ -1,4 +1,4 @@
-import { Button, Checkbox, Input, Label, ListBox, Popover, Select, TextField } from "@heroui/react";
+import { Button, Input, Label, ListBox, Popover, Select, TextField } from "@heroui/react";
 import { useEffect, useState } from "react";
 import { useAppLocale } from "@/lib/locale";
 import { FolderPicker } from "./folder-picker";
@@ -33,6 +33,7 @@ export function SearchControls({
   const remove = (key: keyof SearchState) => onChange({ ...search, [key]: undefined });
   const filtered = Boolean(
     search.kind ||
+      search.encrypted !== undefined ||
       search.category?.length ||
       search.updatedAfter ||
       search.updatedBefore ||
@@ -115,28 +116,55 @@ export function SearchControls({
                     { value: "folder", label: t("search.typeFolder") },
                   ]}
                 />
-                <fieldset className="grid grid-cols-2 gap-2">
-                  <legend className="mb-2 text-sm">{t("search.categories")}</legend>
-                  {searchCategories.map((category) => (
-                    <Checkbox
-                      key={category}
-                      isSelected={draft.category?.includes(category) ?? false}
-                      onChange={(checked) =>
-                        setFilter(
-                          "category",
-                          checked
-                            ? [...(draft.category ?? []), category]
-                            : draft.category?.filter((value) => value !== category),
-                        )
-                      }
-                    >
-                      <Checkbox.Control>
-                        <Checkbox.Indicator />
-                      </Checkbox.Control>
-                      <Label className="capitalize">{category}</Label>
-                    </Checkbox>
-                  ))}
-                </fieldset>
+                <SearchSelect
+                  label={t("uploads.encryption")}
+                  value={
+                    draft.encrypted === undefined ? "all" : draft.encrypted ? "encrypted" : "plain"
+                  }
+                  onChange={(encryption) =>
+                    setFilter(
+                      "encrypted",
+                      encryption === "all" ? undefined : encryption === "encrypted",
+                    )
+                  }
+                  options={[
+                    { value: "all", label: t("search.encryptionAll") },
+                    { value: "encrypted", label: t("browser.encrypted") },
+                    { value: "plain", label: t("browser.notEncrypted") },
+                  ]}
+                />
+                <Select
+                  className="w-full"
+                  selectionMode="multiple"
+                  value={draft.category ?? []}
+                  onChange={(keys) =>
+                    setFilter(
+                      "category",
+                      searchCategories.filter((category) => keys.includes(category)),
+                    )
+                  }
+                >
+                  <Label className="text-sm">{t("search.categories")}</Label>
+                  <Select.Trigger>
+                    <Select.Value className="capitalize" />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      {searchCategories.map((category) => (
+                        <ListBox.Item
+                          key={category}
+                          id={category}
+                          textValue={category}
+                          className="capitalize"
+                        >
+                          {category}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      ))}
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
                 <div className="grid grid-cols-2 gap-3">
                   <TextField
                     value={draft.updatedAfter?.slice(0, 10) ?? ""}
@@ -215,6 +243,12 @@ export function SearchControls({
             <FilterChip
               label={t(search.kind === "file" ? "search.typeFile" : "search.typeFolder")}
               onRemove={() => remove("kind")}
+            />
+          )}
+          {search.encrypted !== undefined && (
+            <FilterChip
+              label={t(search.encrypted ? "browser.encrypted" : "browser.notEncrypted")}
+              onRemove={() => remove("encrypted")}
             />
           )}
           {search.category?.map((category) => (

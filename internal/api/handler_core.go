@@ -113,9 +113,13 @@ func (h *Handler) ListFiles(ctx context.Context, params gen.ListFilesParams) (ge
 	if err := decodeCursor(params.Cursor, &cursor); err != nil {
 		return nil, mapServiceError(uploads.ErrInvalidInput)
 	}
-	limit := params.Limit.Or(100)
+	limit := params.Limit.Value
 	scope := string(params.Scope.Or(gen.FileListQueryScopeFolder))
 	bookmarked := params.Bookmarked.Or(false)
+	var encrypted *bool
+	if value, ok := params.Encrypted.Get(); ok {
+		encrypted = &value
+	}
 	if bookmarked {
 		if params.Status.Or(gen.FileListQueryStatusActive) != gen.FileListQueryStatusActive {
 			return nil, mapServiceError(uploads.ErrInvalidInput)
@@ -150,7 +154,8 @@ func (h *Handler) ListFiles(ctx context.Context, params gen.ListFilesParams) (ge
 			Categories                                                   []gen.FileCategory
 			After, Before                                                string
 			Bookmarked                                                   bool
-		}{scope, folderCursor, params.Search.Or(""), searchType, sortBy, order, string(params.Kind.Or("")), string(params.Status.Or("")), params.Category, params.UpdatedAfter.Or(time.Time{}).Format(time.RFC3339Nano), params.UpdatedBefore.Or(time.Time{}).Format(time.RFC3339Nano), bookmarked})
+			Encrypted                                                    *bool
+		}{scope, folderCursor, params.Search.Or(""), searchType, sortBy, order, string(params.Kind.Or("")), string(params.Status.Or("")), params.Category, params.UpdatedAfter.Or(time.Time{}).Format(time.RFC3339Nano), params.UpdatedBefore.Or(time.Time{}).Format(time.RFC3339Nano), bookmarked, encrypted})
 		fingerprintSum := sha256.Sum256(fingerprintBytes)
 		fingerprint := hex.EncodeToString(fingerprintSum[:])
 		if cursor.ID != uuid.Nil && (cursor.Scope != scope || cursor.FolderID != folderCursor || cursor.Fingerprint != fingerprint) {
@@ -173,7 +178,7 @@ func (h *Handler) ListFiles(ctx context.Context, params gen.ListFilesParams) (ge
 	input := catalog.ListInput{
 		UserID: ownerID, Scope: scope, ParentID: parentID, Path: params.Path.Or(""),
 		Search: params.Search.Or(""), SearchType: searchType,
-		Sort: sortBy, Order: order, Limit: limit, Bookmarked: bookmarked,
+		Sort: sortBy, Order: order, Limit: limit, Bookmarked: bookmarked, Encrypted: encrypted,
 	}
 	if scope == "recursive" {
 		input.ScopeFolderID = parentID
@@ -475,7 +480,7 @@ func (h *Handler) ListUploads(ctx context.Context, params gen.ListUploadsParams)
 	if err := decodeCursor(params.Cursor, &cursor); err != nil {
 		return nil, mapServiceError(uploads.ErrInvalidInput)
 	}
-	input := uploads.ListInput{UserID: userID, Limit: params.Limit.Or(100)}
+	input := uploads.ListInput{UserID: userID, Limit: params.Limit.Value}
 	if value, ok := params.State.Get(); ok {
 		state := sqlcgen.UploadState(value)
 		input.State = &state
@@ -516,7 +521,7 @@ func (h *Handler) ListUploadParts(ctx context.Context, params gen.ListUploadPart
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
-	input := uploads.ListPartsInput{UserID: ownerID, UploadID: googleUUID(params.UploadId), Limit: params.Limit.Or(100)}
+	input := uploads.ListPartsInput{UserID: ownerID, UploadID: googleUUID(params.UploadId), Limit: params.Limit.Value}
 	if cursor.PartNo > 0 {
 		input.AfterPartNo = &cursor.PartNo
 	}
@@ -575,7 +580,7 @@ func (h *Handler) PutUploadPart(ctx context.Context, req gen.PutUploadPartReq, p
 	return &response, nil
 }
 
-func (h *Handler) CompleteUpload(ctx context.Context, req *gen.UploadCompleteRequest, params gen.CompleteUploadParams) (gen.CompleteUploadRes, error) {
+func (h *Handler) CompleteUpload(ctx context.Context, req gen.OptUploadCompleteRequest, params gen.CompleteUploadParams) (gen.CompleteUploadRes, error) {
 	if h.Uploads == nil {
 		return nil, mapServiceError(ErrOperationUnavailable)
 	}
@@ -583,12 +588,7 @@ func (h *Handler) CompleteUpload(ctx context.Context, req *gen.UploadCompleteReq
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
-	in := uploads.CompleteInput{UserID: ownerID, UploadID: googleUUID(params.UploadId), Size: req.Size}
-	if hash, ok := req.Hash.Get(); ok {
-		algorithm, value := string(hash.Algorithm), string(hash.Value)
-		in.HashAlgorithm, in.HashValue = &algorithm, &value
-	}
-	file, err := h.Uploads.Complete(ctx, in)
+	file, err := h.Uploads.Complete(ctx, completeInput(ownerID, googleUUID(params.UploadId), req))
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
@@ -606,6 +606,20 @@ func (h *Handler) CompleteUpload(ctx context.Context, req *gen.UploadCompleteReq
 	}
 	response := gen.CompleteUploadCreated(headers)
 	return &response, nil
+}
+
+// completeInput keeps vanilla clients working: a missing body completes without a manifest.
+func completeInput(ownerID int64, uploadID uuid.UUID, req gen.OptUploadCompleteRequest) uploads.CompleteInput {
+	body, ok := req.Get()
+	if !ok {
+		return uploads.CompleteInput{UserID: ownerID, UploadID: uploadID, NoManifest: true}
+	}
+	in := uploads.CompleteInput{UserID: ownerID, UploadID: uploadID, Size: body.Size}
+	if hash, ok := body.Hash.Get(); ok {
+		algorithm, value := string(hash.Algorithm), string(hash.Value)
+		in.HashAlgorithm, in.HashValue = &algorithm, &value
+	}
+	return in
 }
 
 func (h *Handler) AbortUpload(ctx context.Context, params gen.AbortUploadParams) (gen.AbortUploadRes, error) {
@@ -957,7 +971,7 @@ func (h *Handler) HeadFile(ctx context.Context, params gen.HeadFileParams) (gen.
 		return nil, mapServiceError(transfer.ErrInvalidDownload)
 	}
 	return &gen.HeadFileOK{
-		AcceptRanges: gen.HeadFileOKAcceptRanges("bytes"), ContentDisposition: contentDisposition(file.Name, false),
+		AcceptRanges: "bytes", ContentDisposition: contentDisposition(file.Name, false),
 		ContentLength: file.Size.Int64, Etag: contentETag(file), LastModified: file.ModTime.Time,
 	}, nil
 }
@@ -975,7 +989,7 @@ func (h *Handler) HeadFileLegacy(ctx context.Context, params gen.HeadFileLegacyP
 		return nil, mapServiceError(catalog.ErrNotFound)
 	}
 	return &gen.HeadFileLegacyOK{
-		AcceptRanges: gen.HeadFileLegacyOKAcceptRanges("bytes"), ContentDisposition: contentDisposition(file.Name, false),
+		AcceptRanges: "bytes", ContentDisposition: contentDisposition(file.Name, false),
 		ContentLength: file.Size.Int64, Etag: contentETag(file), LastModified: file.ModTime.Time,
 	}, nil
 }

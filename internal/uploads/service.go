@@ -420,7 +420,21 @@ func (s *Service) Get(ctx context.Context, userID int64, uploadID uuid.UUID) (*s
 		UserID:   userID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		completion, completionErr := s.queries.GetUploadCompletion(ctx, dbtypes.UUID(uploadID))
+		if errors.Is(completionErr, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		if completionErr != nil {
+			return nil, fmt.Errorf("get upload completion: %w", completionErr)
+		}
+		if completion.File.UserID != userID {
+			return nil, ErrNotFound
+		}
+		session = completedUploadSession(completion)
+		if err := s.validateDestination(ctx, s.queries, session); err != nil {
+			return nil, err
+		}
+		return session, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get upload: %w", err)
@@ -445,12 +459,38 @@ func (s *Service) GetAnyOwner(ctx context.Context, uploadID uuid.UUID) (*sqlcgen
 	}
 	session, err := s.queries.GetUploadSessionAnyOwner(ctx, dbtypes.UUID(uploadID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		completion, completionErr := s.queries.GetUploadCompletion(ctx, dbtypes.UUID(uploadID))
+		if errors.Is(completionErr, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		if completionErr != nil {
+			return nil, fmt.Errorf("get upload completion by id: %w", completionErr)
+		}
+		return completedUploadSession(completion), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get upload by id: %w", err)
 	}
 	return session, nil
+}
+
+// Completed uploads have no transfer rows. Reconstruct only the completion
+// response from the published file and its small receipt, so clients can resume
+// after losing the completion response. Keep the original destination for
+// shared-folder authorization even if the file has since moved.
+func completedUploadSession(completion *sqlcgen.GetUploadCompletionRow) *sqlcgen.UploadSession {
+	file := &completion.File
+	return &sqlcgen.UploadSession{
+		ID: completion.UploadID, UserID: file.UserID, ParentID: completion.ParentID,
+		Name: file.Name, ExpectedSize: file.Size.Int64,
+		ExpectedHashAlgorithm: file.HashAlgorithm, ExpectedHashValue: file.HashValue,
+		MimeType: file.MimeType, ModTime: file.ModTime,
+		Encryption: file.Encryption, EncryptionKeyVersion: file.EncryptionKeyVersion,
+		ConflictPolicy: sqlcgen.NameConflictPolicyFail, PartSize: completion.PartSize,
+		State: sqlcgen.UploadStateCompleted, FileID: file.ID,
+		ExpiresAt: completion.ExpiresAt, CreatedAt: file.CreatedAt,
+		UpdatedAt: file.CreatedAt, CompletedAt: file.CreatedAt,
+	}
 }
 
 // GetPart returns one upload part after verifying ownership of its session.
@@ -886,10 +926,15 @@ type CompleteInput struct {
 	Guarded             bool
 	Admission           *lifecycle.RequestAdmissionInput
 	RecoveryIncarnation uuid.UUID
+	// NoManifest marks a request without a completion body: Size is derived from the session or its stored parts.
+	NoManifest bool
 }
 
 func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File, error) {
 	if in.UserID <= 0 || in.UploadID == uuid.Nil || in.Size < 0 || (in.HashAlgorithm == nil) != (in.HashValue == nil) {
+		return nil, ErrInvalidInput
+	}
+	if in.NoManifest && (in.Guarded || in.HashAlgorithm != nil || in.Size != 0) {
 		return nil, ErrInvalidInput
 	}
 	if in.Guarded && (in.Admission == nil || in.RecoveryIncarnation == uuid.Nil || in.HashAlgorithm == nil) {
@@ -905,7 +950,7 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 	userID, uploadID := in.UserID, in.UploadID
 	proofSession, err := s.queries.GetUploadSessionForUser(ctx, sqlcgen.GetUploadSessionForUserParams{UserID: userID, UploadID: dbtypes.UUID(uploadID)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return completedFromReceipt(ctx, s.queries, in)
 	}
 	if err != nil {
 		return nil, err
@@ -922,6 +967,15 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 		proofParts, err = s.queries.ListUploadPartsByUploadIDs(ctx, []pgtype.UUID{proofSession.ID})
 		if err != nil {
 			return nil, err
+		}
+		if in.NoManifest {
+			in.Size = proofSession.ExpectedSize
+			if in.Size < 0 {
+				in.Size = 0
+				for _, part := range proofParts {
+					in.Size += part.PlainSize
+				}
+			}
 		}
 		hashAlgorithm, hashValue, err = validateStoredParts(proofSession, in, proofParts)
 		if err != nil {
@@ -957,7 +1011,7 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 	}
 	hint, err := q.GetUploadSessionForUser(ctx, sqlcgen.GetUploadSessionForUserParams{UserID: userID, UploadID: dbtypes.UUID(uploadID)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return completedFromReceipt(ctx, q, in)
 	}
 	if err != nil {
 		return nil, err
@@ -1003,7 +1057,7 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 		UserID:   userID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return completedFromReceipt(ctx, q, in)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lock upload: %w", err)
@@ -1026,13 +1080,7 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 		if err != nil {
 			return nil, fmt.Errorf("get completed file: %w", err)
 		}
-		if file.Status != sqlcgen.FileStatusActive {
-			return nil, ErrNotFound
-		}
-		if !file.Size.Valid || file.Size.Int64 != in.Size || (in.HashValue != nil && (!optionalTextEqual(file.HashAlgorithm, in.HashAlgorithm) || !optionalTextEqual(file.HashValue, in.HashValue))) {
-			return nil, ErrInvalidState
-		}
-		return file, nil
+		return completedReplay(file, in)
 	}
 	if s.lifecycle == nil {
 		return nil, ErrLifecycleUnavailable
@@ -1188,6 +1236,16 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 	}
 	if captured != int64(len(owned)) || retired != captured {
 		return nil, fmt.Errorf("completed origin transfer count: %w", ErrIncomplete)
+	}
+	if err := q.CreateUploadCompletionReceipt(ctx, sqlcgen.CreateUploadCompletionReceiptParams{
+		UploadID: dbtypes.UUID(uploadID), UserID: userID,
+	}); err != nil {
+		return nil, fmt.Errorf("record upload completion: %w", err)
+	}
+	if err := q.DeleteCompletedUploadSession(ctx, sqlcgen.DeleteCompletedUploadSessionParams{
+		UploadID: dbtypes.UUID(uploadID), UserID: userID,
+	}); err != nil {
+		return nil, fmt.Errorf("remove completed upload session: %w", err)
 	}
 	if err := s.commit(ctx, tx); err != nil {
 		return nil, fmt.Errorf("commit upload completion: %w", err)
@@ -2106,16 +2164,71 @@ func (s *Service) validateDestination(ctx context.Context, q *sqlcgen.Queries, s
 	}
 	return nil
 }
+
+// completedFromReceipt answers a completion replay after the ordinary session row was replaced by its receipt.
+func completedFromReceipt(ctx context.Context, q *sqlcgen.Queries, in CompleteInput) (*sqlcgen.File, error) {
+	if in.Guarded {
+		return nil, ErrNotFound
+	}
+	completion, err := q.GetUploadCompletion(ctx, dbtypes.UUID(in.UploadID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get upload completion: %w", err)
+	}
+	if completion.File.UserID != in.UserID {
+		return nil, ErrNotFound
+	}
+	return completedReplay(&completion.File, in)
+}
+
+func completedReplay(file *sqlcgen.File, in CompleteInput) (*sqlcgen.File, error) {
+	if file.Status != sqlcgen.FileStatusActive {
+		return nil, ErrNotFound
+	}
+	if in.NoManifest {
+		return file, nil
+	}
+	if !file.Size.Valid || file.Size.Int64 != in.Size || (in.HashValue != nil && (!optionalTextEqual(file.HashAlgorithm, in.HashAlgorithm) || !optionalTextEqual(file.HashValue, in.HashValue))) {
+		return nil, ErrInvalidState
+	}
+	return file, nil
+}
+
 func completedPart(ctx context.Context, q *sqlcgen.Queries, userID int64, uploadID uuid.UUID, partNo int32) (*sqlcgen.UploadPart, error) {
 	proof, err := q.GetCompletedUploadPartProof(ctx, sqlcgen.GetCompletedUploadPartProofParams{UserID: userID, UploadID: dbtypes.UUID(uploadID), PartNo: partNo})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return receiptPart(ctx, q, userID, uploadID, partNo)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get completed part proof: %w", err)
 	}
 	return projectCompletedPart(sqlcgen.ListCompletedUploadPartProofsRow(*proof)), nil
 }
+
+// receiptPart projects a published part of an upload whose session was replaced by its completion receipt.
+func receiptPart(ctx context.Context, q *sqlcgen.Queries, userID int64, uploadID uuid.UUID, partNo int32) (*sqlcgen.UploadPart, error) {
+	completed, err := q.GetCompletedUploadPart(ctx, sqlcgen.GetCompletedUploadPartParams{
+		UploadID: dbtypes.UUID(uploadID), UserID: userID, PartNo: partNo,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get completed upload part: %w", err)
+	}
+	published := &completed.FilePart
+	return &sqlcgen.UploadPart{
+		UploadID: dbtypes.UUID(uploadID), PartNo: published.PartNo,
+		ChannelID: published.ChannelID,
+		MessageID: pgtype.Int8{Int64: published.MessageID, Valid: true},
+		PlainSize: published.PlainSize.Int64, StoredSize: published.StoredSize,
+		Checksum: published.Checksum, Salt: published.Salt, BlockHashes: published.BlockHashes,
+		State: sqlcgen.UploadPartStateStored, CreatedAt: published.CreatedAt, UpdatedAt: published.CreatedAt,
+	}, nil
+}
+
 func projectCompletedPart(proof sqlcgen.ListCompletedUploadPartProofsRow) *sqlcgen.UploadPart {
 	return &sqlcgen.UploadPart{UploadID: proof.UploadID, PartNo: proof.PartNo, ChannelID: proof.ChannelID, MessageID: dbtypes.Int8(proof.MessageID), PlainSize: proof.PlainSize.Int64, StoredSize: proof.StoredSize, Checksum: proof.Checksum, Salt: proof.Salt, BlockHashes: proof.BlockHashes, State: sqlcgen.UploadPartStateStored, CreatedAt: proof.CreatedAt, UpdatedAt: proof.UpdatedAt}
 }

@@ -923,9 +923,16 @@ WHERE files.user_id = $1
   )
   AND (
     $6::text IS NULL
-    OR (name COLLATE /* TEMPLATE: schema */natural_name, id) > ($6::text COLLATE /* TEMPLATE: schema */natural_name, $7::uuid)
+    OR (
+      (kind <> 'folder', name COLLATE /* TEMPLATE: schema */natural_name, id) >
+      (
+        (SELECT cursor.kind <> 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = $7::uuid AND cursor.user_id = $1),
+        $6::text COLLATE /* TEMPLATE: schema */natural_name,
+        $7::uuid
+      )
+    )
   )
-ORDER BY name COLLATE /* TEMPLATE: schema */natural_name, id
+ORDER BY (kind <> 'folder'), name COLLATE /* TEMPLATE: schema */natural_name, id
 LIMIT $8
 `
 
@@ -992,12 +999,12 @@ WITH RECURSIVE scope_files AS (
   SELECT root.id
   FROM /* TEMPLATE: schema */files root
   WHERE $2::text IN ('drive', 'recursive')
-    AND $19::uuid IS NULL
+    AND $20::uuid IS NULL
     AND root.user_id = $1 AND root.parent_id IS NULL
   UNION ALL
   SELECT child.id
   FROM /* TEMPLATE: schema */files child
-  JOIN /* TEMPLATE: schema */files selected ON selected.id = $19::uuid
+  JOIN /* TEMPLATE: schema */files selected ON selected.id = $20::uuid
   WHERE $2::text = 'recursive'
     AND selected.user_id = $1
     AND selected.kind = 'folder' AND selected.status = 'active'
@@ -1037,25 +1044,26 @@ WHERE f.user_id = $1
     )
   )
   AND ($6::/* TEMPLATE: schema */file_kind IS NULL OR f.kind = $6::/* TEMPLATE: schema */file_kind)
+  AND ($7::boolean IS NULL OR f.encryption = $7::boolean)
   AND (
-    $7::text IS NULL
-    OR ($8::text = 'regex' AND f.name ~* $7::text)
+    $8::text IS NULL
+    OR ($9::text = 'regex' AND f.name ~* $8::text)
     OR (
-      $8::text = 'text'
+      $9::text = 'text'
       AND (
-        ($7::text !~ '[[:space:]]' AND f.name % $7::text)
-        OR f.name ILIKE '%' || $7::text || '%'
+        ($8::text !~ '[[:space:]]' AND f.name % $8::text)
+        OR f.name ILIKE '%' || $8::text || '%'
         OR (
           -- Seed candidates through files_name_search_idx before checking every term.
           f.name ILIKE (
             SELECT '%' || term.value || '%'
-            FROM regexp_split_to_table(trim($7::text), '[[:space:]]+') AS term(value)
+            FROM regexp_split_to_table(trim($8::text), '[[:space:]]+') AS term(value)
             ORDER BY length(term.value) DESC
             LIMIT 1
           )
           AND NOT EXISTS (
             SELECT 1
-            FROM regexp_split_to_table(trim($7::text), '[[:space:]]+') AS term(value)
+            FROM regexp_split_to_table(trim($8::text), '[[:space:]]+') AS term(value)
             WHERE f.name NOT ILIKE '%' || term.value || '%'
           )
         )
@@ -1063,7 +1071,7 @@ WHERE f.user_id = $1
     )
   )
   AND (
-    cardinality($9::text[]) = 0
+    cardinality($10::text[]) = 0
     OR (CASE
       WHEN f.kind = 'folder' THEN 'other'
       WHEN lower(COALESCE(f.mime_type, '')) LIKE 'image/%' THEN 'image'
@@ -1083,56 +1091,73 @@ WHERE f.user_id = $1
           'application/x-tar', 'application/gzip', 'application/x-bzip2', 'application/x-xz'
         ) OR lower(f.name) ~ '\.(zip|rar|7z|tar|gz|tgz|bz2|xz)$' THEN 'archive'
       ELSE 'other'
-    END) = ANY($9::text[])
+    END) = ANY($10::text[])
   )
-  AND ($10::timestamptz IS NULL OR f.updated_at >= $10::timestamptz)
-  AND ($11::timestamptz IS NULL OR f.updated_at < $11::timestamptz)
+  AND ($11::timestamptz IS NULL OR f.updated_at >= $11::timestamptz)
+  AND ($12::timestamptz IS NULL OR f.updated_at < $12::timestamptz)
   AND (
-    $12::uuid IS NULL
+    $13::uuid IS NULL
     OR (
-      $13::text = 'name'
-      AND $14::text IS NOT NULL
+      (SELECT cursor.kind = 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = $13::uuid AND cursor.user_id = $1)
       AND (
-        ($15::text = 'asc' AND (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) > ($14::text COLLATE /* TEMPLATE: schema */natural_name, $12::uuid))
-        OR ($15::text = 'desc' AND (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) < ($14::text COLLATE /* TEMPLATE: schema */natural_name, $12::uuid))
+        f.kind <> 'folder'
+        OR (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) >
+          (SELECT cursor.name COLLATE /* TEMPLATE: schema */natural_name, cursor.id FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = $13::uuid AND cursor.user_id = $1)
       )
     )
     OR (
-      $13::text = 'updatedAt'
-      AND $16::timestamptz IS NOT NULL
+      f.kind <> 'folder'
+      AND (SELECT cursor.kind <> 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = $13::uuid AND cursor.user_id = $1)
       AND (
-        ($15::text = 'asc' AND (f.updated_at, f.id) > ($16::timestamptz, $12::uuid))
-        OR ($15::text = 'desc' AND (f.updated_at, f.id) < ($16::timestamptz, $12::uuid))
+        (
+      $14::text = 'name'
+      AND $15::text IS NOT NULL
+      AND (
+        ($16::text = 'asc' AND (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) > ($15::text COLLATE /* TEMPLATE: schema */natural_name, $13::uuid))
+        OR ($16::text = 'desc' AND (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) < ($15::text COLLATE /* TEMPLATE: schema */natural_name, $13::uuid))
       )
-    )
-    OR (
-      $13::text = 'size'
-      AND $17::bigint IS NOT NULL
+        )
+        OR (
+      $14::text = 'updatedAt'
+      AND $17::timestamptz IS NOT NULL
       AND (
-        ($15::text = 'asc' AND (COALESCE(f.size, -1), f.id) > ($17::bigint, $12::uuid))
-        OR ($15::text = 'desc' AND (COALESCE(f.size, -1), f.id) < ($17::bigint, $12::uuid))
+        ($16::text = 'asc' AND (f.updated_at, f.id) > ($17::timestamptz, $13::uuid))
+        OR ($16::text = 'desc' AND (f.updated_at, f.id) < ($17::timestamptz, $13::uuid))
       )
-    )
-    OR (
-      $13::text = 'id'
+        )
+        OR (
+      $14::text = 'size'
+      AND $18::bigint IS NOT NULL
       AND (
-        ($15::text = 'asc' AND f.id > $12::uuid)
-        OR ($15::text = 'desc' AND f.id < $12::uuid)
+        ($16::text = 'asc' AND (COALESCE(f.size, -1), f.id) > ($18::bigint, $13::uuid))
+        OR ($16::text = 'desc' AND (COALESCE(f.size, -1), f.id) < ($18::bigint, $13::uuid))
+      )
+        )
+        OR (
+      $14::text = 'id'
+      AND (
+        ($16::text = 'asc' AND f.id > $13::uuid)
+        OR ($16::text = 'desc' AND f.id < $13::uuid)
+      )
+        )
       )
     )
   )
 ORDER BY
-  CASE WHEN $13::text = 'name' AND $15::text = 'asc' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name ASC,
-  CASE WHEN $13::text = 'name' AND $15::text = 'desc' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name DESC,
-  CASE WHEN $13::text = 'updatedAt' AND $15::text = 'asc' THEN f.updated_at END ASC,
-  CASE WHEN $13::text = 'updatedAt' AND $15::text = 'desc' THEN f.updated_at END DESC,
-  CASE WHEN $13::text = 'size' AND $15::text = 'asc' THEN COALESCE(f.size, -1) END ASC,
-  CASE WHEN $13::text = 'size' AND $15::text = 'desc' THEN COALESCE(f.size, -1) END DESC,
-  CASE WHEN $13::text = 'id' AND $15::text = 'asc' THEN f.id END ASC,
-  CASE WHEN $13::text = 'id' AND $15::text = 'desc' THEN f.id END DESC,
-  CASE WHEN $15::text = 'asc' THEN f.id END ASC,
-  CASE WHEN $15::text = 'desc' THEN f.id END DESC
-LIMIT $18
+  (f.kind <> 'folder'),
+  CASE WHEN f.kind = 'folder' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name ASC,
+  CASE WHEN f.kind = 'folder' THEN f.id END ASC,
+  CASE WHEN $14::text = 'name' AND $16::text = 'asc' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name ASC,
+  CASE WHEN $14::text = 'name' AND $16::text = 'desc' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name DESC,
+  CASE WHEN $14::text = 'updatedAt' AND $16::text = 'asc' THEN f.updated_at END ASC,
+  CASE WHEN $14::text = 'updatedAt' AND $16::text = 'desc' THEN f.updated_at END DESC,
+  CASE WHEN $14::text = 'size' AND $16::text = 'asc' THEN COALESCE(f.size, -1) END ASC,
+  CASE WHEN $14::text = 'size' AND $16::text = 'desc' THEN COALESCE(f.size, -1) END DESC,
+  CASE WHEN $14::text = 'id' AND $16::text = 'asc' THEN f.id END ASC,
+  CASE WHEN $14::text = 'id' AND $16::text = 'desc' THEN f.id END DESC,
+  CASE WHEN $16::text = 'asc' THEN f.id END ASC,
+  CASE WHEN $16::text = 'desc' THEN f.id END DESC
+LIMIT $19
 `
 
 type ListFilesAdvancedParams struct {
@@ -1142,6 +1167,7 @@ type ListFilesAdvancedParams struct {
 	Status         FileStatus         `json:"status"`
 	Bookmarked     bool               `json:"bookmarked"`
 	Kind           NullFileKind       `json:"kind"`
+	Encrypted      pgtype.Bool        `json:"encrypted"`
 	Search         pgtype.Text        `json:"search"`
 	SearchType     string             `json:"search_type"`
 	Categories     []string           `json:"categories"`
@@ -1165,6 +1191,7 @@ func (q *Queries) ListFilesAdvanced(ctx context.Context, arg ListFilesAdvancedPa
 		arg.Status,
 		arg.Bookmarked,
 		arg.Kind,
+		arg.Encrypted,
 		arg.Search,
 		arg.SearchType,
 		arg.Categories,

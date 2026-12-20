@@ -256,7 +256,7 @@ namespace PublicShares {
   @operationId("listPublicShareFiles")
   op listFiles(
     ...SharePasswordHeader,
-    ...CursorQuery,
+    ...FileCursorQuery,
     ...PublicShareListQuery,
     @path token: string,
   ):
@@ -506,7 +506,7 @@ namespace PublicShares {
     | ErrorResponse<422>
     | ErrorResponse<503>;
 
-  /** Publish with the required size/optional hash manifest. Current result access remains required on replay; terminal loss returns 409/upload_parent_unavailable. */
+  /** Publish with the optional size/hash manifest; without a body the size comes from the session or its stored parts. Current result access remains required on replay; terminal loss returns 409/upload_parent_unavailable. */
   @post
   @route("/{token}/uploads/{uploadId}/complete")
   @operationId("completePublicShareUpload")
@@ -515,7 +515,7 @@ namespace PublicShares {
     ...IdempotencyHeader,
     @path token: string,
     @path uploadId: Uuid,
-    @body body: UploadCompleteRequest,
+    @body body?: UploadCompleteRequest,
   ):
     | UploadCompletedResponse
     | ErrorResponse<400>

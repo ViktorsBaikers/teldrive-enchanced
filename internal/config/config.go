@@ -68,7 +68,7 @@ type Telegram struct {
 	NTP                  bool            `koanf:"ntp" default:"false" description:"Use an NTP-adjusted clock for Telegram without changing the system clock"`
 	NTPServer            string          `koanf:"ntp-server" default:"pool.ntp.org" validate:"required_if=NTP true" description:"NTP server queried once when the Telegram client factory starts; requires outbound UDP"`
 	UploadThreads        int             `koanf:"upload-threads" default:"8" validate:"min=1,max=32" description:"Concurrent Telegram upload workers"`
-	DownloadBots         int             `koanf:"download-bots" default:"0" validate:"min=0,max=32" description:"Maximum enabled bots used for download rotation; zero uses the authenticated user"`
+	DownloadBots         int             `koanf:"download-bots" default:"0" validate:"min=0" description:"Maximum enabled bots used for download rotation; zero uses the authenticated user"`
 	DownloadClientPool   bool            `koanf:"download-client-pool" default:"false" description:"Keep authenticated Telegram download clients warm between HTTP requests"`
 	DownloadReadBuffers  int             `koanf:"download-read-buffers" default:"32" validate:"min=1,max=256" description:"Number of prefetched Telegram download chunks buffered in memory per stream"`
 	DownloadReadParallel int             `koanf:"download-read-parallel" default:"4" validate:"min=1,max=32" description:"Concurrent Telegram chunk fetches per download stream"`
@@ -137,6 +137,13 @@ type MemoryCache struct {
 type Cache struct {
 	Memory MemoryCache `koanf:"memory"`
 	Disk   DiskCache   `koanf:"disk"`
+	Images ImageCache  `koanf:"images"`
+}
+
+type ImageCache struct {
+	Directory string        `koanf:"directory" default:"~/.teldrive/cache/images" description:"Private disk cache for resized images; empty disables persistence. Use a separate directory per Teldrive process"`
+	MaxSize   size.Size     `koanf:"max-size" default:"512MB" validate:"gt=0" description:"Maximum disk cache size for resized images"`
+	MaxAge    time.Duration `koanf:"max-age" default:"168h" validate:"gt=0" description:"Maximum age of a cached resized image"`
 }
 
 type DiskCache struct {

@@ -1984,7 +1984,7 @@ func pairModeledProvenance(old pairLegacyEvidence, template testpostgres.Modeled
 	var manifest strings.Builder
 	count := 0
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000015" {
+		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000017" {
 			continue
 		}
 		if count >= len(old.MigrationFiles) || !strings.HasPrefix(entry.Name(), fmt.Sprintf("%06d_", count+1)) {
@@ -2000,7 +2000,7 @@ func pairModeledProvenance(old pairLegacyEvidence, template testpostgres.Modeled
 		count++
 	}
 	digest = sha256.Sum256([]byte(manifest.String()))
-	if count != 14 || len(old.MigrationFiles) != count || old.MigrationSHA256 != hex.EncodeToString(digest[:]) {
+	if count != 16 || len(old.MigrationFiles) != count || old.MigrationSHA256 != hex.EncodeToString(digest[:]) {
 		return errors.New("modeled paired migration aggregate rejected")
 	}
 	return nil
@@ -2026,7 +2026,7 @@ func TestB2PairedModeledProvenance(t *testing.T) {
 	}
 	var manifest strings.Builder
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000015" {
+		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "000017" {
 			continue
 		}
 		data, err := migrations.Files.ReadFile(entry.Name())
@@ -2186,7 +2186,7 @@ func runPairLegacy(t *testing.T, binary string) {
 	pairJSON(t, snapshotPath, &snapshot)
 	var old pairLegacyEvidence
 	pairJSON(t, evidencePath, &old)
-	if snapshot.Version != 1 || snapshot.MigrationVersion != 14 || snapshot.SourceDatabase != input.SourceDatabase || snapshot.SourceOID != old.OID || old.OID <= 0 || snapshot.RunID != old.RunID || old.RunID != approval.RunID || old.Database != input.SourceDatabase || old.Tools != approval.Tools || snapshot.Tools != old.Tools {
+	if snapshot.Version != 1 || snapshot.MigrationVersion != 16 || snapshot.SourceDatabase != input.SourceDatabase || snapshot.SourceOID != old.OID || old.OID <= 0 || snapshot.RunID != old.RunID || old.RunID != approval.RunID || old.Database != input.SourceDatabase || old.Tools != approval.Tools || snapshot.Tools != old.Tools {
 		t.Fatal("modeled G11 source/dump/evidence identity mismatch")
 	}
 	if old.Config["schema"] != "teldrive" || old.Config["storage"] != "synthetic" || old.Config["workers_disabled"] != true || old.Config["content_key_version"] != float64(1) {

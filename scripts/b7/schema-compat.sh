@@ -316,7 +316,7 @@ if [[ "$MODE" == "anchor" ]]; then
     jq -S . | sha256sum | cut -d' ' -f1)"
   [[ "$IMAGE_ID" == "$PREVIOUS_IMAGE" ]] ||
     fail "observed image ID does not match the previous production identity"
-  [[ "$IMAGE_VERSION" == "2.0.12" ]] || fail "observed image version is not 2.0.12"
+  [[ "$IMAGE_VERSION" == "2.0.19" ]] || fail "observed image version is not 2.0.19"
 
   [[ -r "$B0_DOC" ]] || fail "B0 provenance document is missing"
   B0_JSON="$(awk '/^```json$/{f=1;next} /^```$/{if(f){exit}} f' "$B0_DOC")"

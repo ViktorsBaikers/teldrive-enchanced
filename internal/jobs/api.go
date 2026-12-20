@@ -91,17 +91,18 @@ func (r *Runtime) List(ctx context.Context, input ListInput) ([]Job, string, err
 	if r == nil || r.client == nil {
 		return nil, "", ErrRuntimeNotConfigured
 	}
-	if input.Limit <= 0 || input.Limit > 200 {
-		input.Limit = 100
-	}
 	beforeID, err := decodeCursor(input.Cursor)
 	if err != nil {
 		return nil, "", err
 	}
 
+	limit := int(input.Limit)
+	if limit <= 0 {
+		limit = 100
+	}
 	params := river.NewJobListParams().
 		OrderBy(river.JobListOrderByID, river.SortOrderDesc).
-		First(int(input.Limit) + 1)
+		First(limit + 1)
 	if input.UserID > 0 {
 		params = params.Where("COALESCE(args->>'user_id', metadata->>'user_id') = @user_id", river.NamedArgs{"user_id": strconv.FormatInt(input.UserID, 10)})
 	}
@@ -157,8 +158,8 @@ func (r *Runtime) List(ctx context.Context, input ListInput) ([]Job, string, err
 		})
 	}
 	var next string
-	if len(items) > int(input.Limit) {
-		items = items[:input.Limit]
+	if len(items) > limit {
+		items = items[:limit]
 		next = encodeCursor(items[len(items)-1].ID)
 	}
 	return items, next, nil

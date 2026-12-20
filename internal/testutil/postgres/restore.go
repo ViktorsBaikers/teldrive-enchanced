@@ -401,20 +401,20 @@ func (f *RestoreFixture) create(ctx context.Context, name string) (*RestoreFixtu
 
 // CreateSource initializes only the exact empty approved source. The callback must
 // use the actual embedded pre-candidate migration chain, never latest then delete.
-func (f *RestoreFixture) CreateSource(ctx context.Context, migrateThrough14 func(context.Context, *pgxpool.Pool) error) (*RestoreFixture, error) {
-	if f.Name != "" || migrateThrough14 == nil {
+func (f *RestoreFixture) CreateSource(ctx context.Context, migrateThrough16 func(context.Context, *pgxpool.Pool) error) (*RestoreFixture, error) {
+	if f.Name != "" || migrateThrough16 == nil {
 		return nil, errIsolation
 	}
 	source, err := f.create(ctx, f.input.SourceDatabase)
 	if err != nil {
 		return nil, err
 	}
-	if err := source.Mutate(ctx, migrateThrough14); err != nil {
+	if err := source.Mutate(ctx, migrateThrough16); err != nil {
 		source.Close()
 		return nil, err
 	}
 	var version int64
-	if source.Pool.QueryRow(ctx, "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 14 {
+	if source.Pool.QueryRow(ctx, "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 16 {
 		source.Close()
 		return nil, errIsolation
 	}
@@ -466,7 +466,7 @@ func (f *RestoreFixture) Dump(ctx context.Context, stem string) (*Snapshot, erro
 	var snap Snapshot
 	err := f.Mutate(ctx, func(ctx context.Context, pool *pgxpool.Pool) error {
 		var version int64
-		if pool.QueryRow(ctx, "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || (version != 14 && version != 15) {
+		if pool.QueryRow(ctx, "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || (version != 16 && version != 17) {
 			return errIsolation
 		}
 		path := filepath.Join(f.input.Directory, stem+".dump")
@@ -514,7 +514,7 @@ func (f *RestoreFixture) CloneSnapshot(ctx context.Context, snapshotPath, target
 	}
 	if snap.Version != 1 || snap.RunID != f.approval.RunID || snap.SystemIdentifier != f.approval.SystemIdentifier || snap.Role != f.approval.Role ||
 		snap.Tools != f.approval.Tools || !idPattern.MatchString(snap.SHA256) || filepath.Dir(snap.Dump) != f.input.Directory || snap.Size <= 0 ||
-		(snap.MigrationVersion != 14 && snap.MigrationVersion != 15) {
+		(snap.MigrationVersion != 16 && snap.MigrationVersion != 17) {
 		return nil, errIsolation
 	}
 	sourceAllowed := snap.SourceDatabase == f.input.SourceDatabase

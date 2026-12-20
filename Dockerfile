@@ -20,6 +20,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=ui-build /src/ui/dist ./ui/dist
+RUN mkdir -p /out/cache/images
 RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
     -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE} -X main.snapshot=${SNAPSHOT} -X main.dirty=${DIRTY}" \
     -o /out/teldrive ./cmd/teldrive
@@ -37,6 +38,8 @@ LABEL org.opencontainers.image.revision=$COMMIT \
       org.opencontainers.image.base.digest=$DISTROLESS_DIGEST \
       io.enchanced.source.snapshot=$SNAPSHOT \
       io.enchanced.source.dirty=$DIRTY
+COPY --from=build --chown=65532:65532 /out/cache/ /var/cache/teldrive/
+ENV TELDRIVE_CACHE_IMAGES_DIRECTORY=/var/cache/teldrive/images
 COPY --from=build /out/teldrive /usr/bin/teldrive
 EXPOSE 8080
 USER nonroot:nonroot

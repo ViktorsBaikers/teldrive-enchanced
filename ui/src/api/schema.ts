@@ -766,7 +766,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Stream complete or partial file content. The filename path segment gives command-line clients a useful output name. */
+        /** @description Stream original content or, with w or h, return a WebP image fitted without cropping or upscaling. The omitted dimension is capped at 2048. Resizing requires authentication and cannot be combined with range or attachment requests. */
         get: operations["downloadFile"];
         put?: never;
         post?: never;
@@ -784,7 +784,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Stream file content using the legacy URL without a filename segment. */
+        /** @description Stream or resize file content using the legacy URL without a filename segment. */
         get: operations["downloadFileLegacy"];
         put?: never;
         post?: never;
@@ -1136,6 +1136,7 @@ export interface paths {
         put?: never;
         /**
          * @description Validate the current-attempt size/hash against every stored part and atomically publish.
+         *     The body is optional: without it the size comes from the session or its stored parts.
          *     Contradictory completed replays fail; agreeing replays return the original file.
          *     Current result access remains required, including after moves, revocation, trash or purge.
          *     Terminal destination loss returns 409/upload_parent_unavailable with message
@@ -1440,7 +1441,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Publish with the required size/optional hash manifest. Current result access remains required on replay; terminal loss returns 409/upload_parent_unavailable. */
+        /** @description Publish with the optional size/hash manifest; without a body the size comes from the session or its stored parts. Current result access remains required on replay; terminal loss returns 409/upload_parent_unavailable. */
         post: operations["completePublicShareUpload"];
         delete?: never;
         options?: never;
@@ -1672,6 +1673,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/periodic-jobs/{periodicJobId}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["runPeriodicJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/periodic-jobs/{periodicJobId}/pause": {
         parameters: {
             query?: never;
@@ -1835,6 +1852,15 @@ export interface components {
         FileBrowserPreferences: {
             sort: components["schemas"]["FileBrowserSort"];
             order: components["schemas"]["SortOrder"];
+            /** @description Show image thumbnails in grid view. Enabled by default. */
+            thumbnails: boolean;
+            /**
+             * Format: int32
+             * @description Standard-density image width; high-DPI images use twice this width. Default 208.
+             */
+            thumbnailWidth: number;
+            /** @description Show a lock icon next to encrypted files in list and grid views. Enabled by default. */
+            showEncryptionIndicator: boolean;
         };
         /** @enum {string} */
         ThemePreference: "system" | "light" | "dark";
@@ -1906,6 +1932,10 @@ export interface components {
         FileBrowserPreferencesUpdate: {
             sort?: components["schemas"]["FileBrowserSort"];
             order?: components["schemas"]["SortOrder"];
+            thumbnails?: boolean;
+            /** Format: int32 */
+            thumbnailWidth?: number;
+            showEncryptionIndicator?: boolean;
         };
         AppearancePreferencesUpdate: {
             theme?: components["schemas"]["ThemePreference"];
@@ -2117,10 +2147,15 @@ export interface components {
             /** Format: date-time */
             modTime?: string;
         };
+        /**
+         * @description Move conflicts are resolved consistently throughout a folder merge.
+         * @enum {string}
+         */
+        MoveConflictPolicy: "fail" | "replace" | "rename" | "skip";
         FileMoveRequest: {
             parentId?: components["schemas"]["Uuid"];
             /** @default fail */
-            conflictPolicy: components["schemas"]["NameConflictPolicy"];
+            conflictPolicy: components["schemas"]["MoveConflictPolicy"];
         };
         /** Format: uri */
         Uri: string;
@@ -2166,7 +2201,7 @@ export interface components {
             fileIds: components["schemas"]["Uuid"][];
             parentId?: components["schemas"]["Uuid"];
             /** @default fail */
-            conflictPolicy: components["schemas"]["NameConflictPolicy"];
+            conflictPolicy: components["schemas"]["MoveConflictPolicy"];
         };
         FileBulkTrashRequest: {
             fileIds: components["schemas"]["Uuid"][];
@@ -2730,6 +2765,8 @@ export interface components {
         RefreshCookie: string;
         "CursorQuery.cursor": components["schemas"]["Cursor"];
         "CursorQuery.limit": number;
+        "FileCursorQuery.cursor": components["schemas"]["Cursor"];
+        "FileCursorQuery.limit": number;
         "FileListQuery.scope": components["schemas"]["FileListScope"];
         "FileListQuery.parentId": components["schemas"]["Uuid"];
         /** @description Resolve the listing root relative to the user's drive root. */
@@ -2746,11 +2783,21 @@ export interface components {
         "FileListQuery.order": components["schemas"]["SortOrder"];
         /** @description Restrict results to the authenticated user's bookmarked files and folders. */
         "FileListQuery.bookmarked": boolean;
+        /** @description Restrict results by encryption: true for encrypted items only, false for non-encrypted items only. Absent returns both. */
+        "FileListQuery.encrypted": boolean;
         OptionalIfMatchHeader: components["schemas"]["ETag"];
         "FileContentRequestOptions.range": string;
         "FileContentRequestOptions.ifNoneMatch": components["schemas"]["ETag"];
         /** @description Force a browser download instead of inline display. */
         "FileContentRequestOptions.download": "1";
+        /** @description Alias for download=1. */
+        "FileContentRequestOptions.d": "1";
+        /** @description WebP quality (1–100, default 85); requires w or h. */
+        "ImageResizeOptions.q": number;
+        /** @description Fit an image within this width in pixels (1–2048). */
+        "ImageResizeOptions.w": number;
+        /** @description Fit an image within this height in pixels (1–2048). */
+        "ImageResizeOptions.h": number;
         /** @description Current recovery incarnation; a mismatch returns 412/upload_recovery_changed. */
         RecoveryIncarnationHeader: components["schemas"]["Uuid"];
         "UploadPartHeaders.contentLength": number;
@@ -4762,8 +4809,8 @@ export interface operations {
     listFiles: {
         parameters: {
             query?: {
-                cursor?: components["parameters"]["CursorQuery.cursor"];
-                limit?: components["parameters"]["CursorQuery.limit"];
+                cursor?: components["parameters"]["FileCursorQuery.cursor"];
+                limit?: components["parameters"]["FileCursorQuery.limit"];
                 scope?: components["parameters"]["FileListQuery.scope"];
                 parentId?: components["parameters"]["FileListQuery.parentId"];
                 /** @description Resolve the listing root relative to the user's drive root. */
@@ -4780,6 +4827,8 @@ export interface operations {
                 order?: components["parameters"]["FileListQuery.order"];
                 /** @description Restrict results to the authenticated user's bookmarked files and folders. */
                 bookmarked?: components["parameters"]["FileListQuery.bookmarked"];
+                /** @description Restrict results by encryption: true for encrypted items only, false for non-encrypted items only. Absent returns both. */
+                encrypted?: components["parameters"]["FileListQuery.encrypted"];
             };
             header?: never;
             path?: never;
@@ -5354,6 +5403,14 @@ export interface operations {
             query?: {
                 /** @description Force a browser download instead of inline display. */
                 download?: components["parameters"]["FileContentRequestOptions.download"];
+                /** @description Alias for download=1. */
+                d?: components["parameters"]["FileContentRequestOptions.d"];
+                /** @description WebP quality (1–100, default 85); requires w or h. */
+                q?: components["parameters"]["ImageResizeOptions.q"];
+                /** @description Fit an image within this width in pixels (1–2048). */
+                w?: components["parameters"]["ImageResizeOptions.w"];
+                /** @description Fit an image within this height in pixels (1–2048). */
+                h?: components["parameters"]["ImageResizeOptions.h"];
             };
             header?: {
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
@@ -5371,7 +5428,7 @@ export interface operations {
             200: {
                 headers: {
                     "Content-Length": number;
-                    "Accept-Ranges": "bytes";
+                    "Accept-Ranges": "bytes" | "none";
                     Etag: components["schemas"]["ETag"];
                     "Last-Modified": string;
                     "Content-Disposition": string;
@@ -5403,6 +5460,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Access is unauthorized. */
             401: {
                 headers: {
@@ -5414,6 +5480,24 @@ export interface operations {
             };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5499,6 +5583,14 @@ export interface operations {
             query?: {
                 /** @description Force a browser download instead of inline display. */
                 download?: components["parameters"]["FileContentRequestOptions.download"];
+                /** @description Alias for download=1. */
+                d?: components["parameters"]["FileContentRequestOptions.d"];
+                /** @description WebP quality (1–100, default 85); requires w or h. */
+                q?: components["parameters"]["ImageResizeOptions.q"];
+                /** @description Fit an image within this width in pixels (1–2048). */
+                w?: components["parameters"]["ImageResizeOptions.w"];
+                /** @description Fit an image within this height in pixels (1–2048). */
+                h?: components["parameters"]["ImageResizeOptions.h"];
             };
             header?: {
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
@@ -5515,7 +5607,7 @@ export interface operations {
             200: {
                 headers: {
                     "Content-Length": number;
-                    "Accept-Ranges": "bytes";
+                    "Accept-Ranges": "bytes" | "none";
                     Etag: components["schemas"]["ETag"];
                     "Last-Modified": string;
                     "Content-Disposition": string;
@@ -5547,6 +5639,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Access is unauthorized. */
             401: {
                 headers: {
@@ -5558,6 +5659,24 @@ export interface operations {
             };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7131,7 +7250,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["UploadCompleteRequest"];
             };
@@ -7800,8 +7919,8 @@ export interface operations {
     listPublicShareFiles: {
         parameters: {
             query?: {
-                cursor?: components["parameters"]["CursorQuery.cursor"];
-                limit?: components["parameters"]["CursorQuery.limit"];
+                cursor?: components["parameters"]["FileCursorQuery.cursor"];
+                limit?: components["parameters"]["FileCursorQuery.limit"];
                 /** @description Folder path relative to the shared folder root. */
                 path?: components["parameters"]["PublicShareListQuery.path"];
                 search?: components["parameters"]["PublicShareListQuery.search"];
@@ -7880,6 +7999,8 @@ export interface operations {
             query?: {
                 /** @description Force a browser download instead of inline display. */
                 download?: components["parameters"]["FileContentRequestOptions.download"];
+                /** @description Alias for download=1. */
+                d?: components["parameters"]["FileContentRequestOptions.d"];
             };
             header?: {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
@@ -7901,7 +8022,7 @@ export interface operations {
             200: {
                 headers: {
                     "Content-Length": number;
-                    "Accept-Ranges": "bytes";
+                    "Accept-Ranges": "bytes" | "none";
                     Etag: components["schemas"]["ETag"];
                     "Last-Modified": string;
                     "Content-Disposition": string;
@@ -8070,6 +8191,8 @@ export interface operations {
             query?: {
                 /** @description Force a browser download instead of inline display. */
                 download?: components["parameters"]["FileContentRequestOptions.download"];
+                /** @description Alias for download=1. */
+                d?: components["parameters"]["FileContentRequestOptions.d"];
             };
             header?: {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
@@ -8090,7 +8213,7 @@ export interface operations {
             200: {
                 headers: {
                     "Content-Length": number;
-                    "Accept-Ranges": "bytes";
+                    "Accept-Ranges": "bytes" | "none";
                     Etag: components["schemas"]["ETag"];
                     "Last-Modified": string;
                     "Content-Disposition": string;
@@ -8258,6 +8381,8 @@ export interface operations {
             query?: {
                 /** @description Force a browser download instead of inline display. */
                 download?: components["parameters"]["FileContentRequestOptions.download"];
+                /** @description Alias for download=1. */
+                d?: components["parameters"]["FileContentRequestOptions.d"];
             };
             header?: {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
@@ -8278,7 +8403,7 @@ export interface operations {
             200: {
                 headers: {
                     "Content-Length": number;
-                    "Accept-Ranges": "bytes";
+                    "Accept-Ranges": "bytes" | "none";
                     Etag: components["schemas"]["ETag"];
                     "Last-Modified": string;
                     "Content-Disposition": string;
@@ -8446,6 +8571,8 @@ export interface operations {
             query?: {
                 /** @description Force a browser download instead of inline display. */
                 download?: components["parameters"]["FileContentRequestOptions.download"];
+                /** @description Alias for download=1. */
+                d?: components["parameters"]["FileContentRequestOptions.d"];
             };
             header?: {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
@@ -8465,7 +8592,7 @@ export interface operations {
             200: {
                 headers: {
                     "Content-Length": number;
-                    "Accept-Ranges": "bytes";
+                    "Accept-Ranges": "bytes" | "none";
                     Etag: components["schemas"]["ETag"];
                     "Last-Modified": string;
                     "Content-Disposition": string;
@@ -9073,7 +9200,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["UploadCompleteRequest"];
             };
@@ -9962,6 +10089,55 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    runPeriodicJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                periodicJobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

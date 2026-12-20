@@ -12,6 +12,7 @@ import { BackgroundUploadDialog } from "@/components/background-upload-dialog";
 import { AppDialog } from "@/components/dialogs/app-dialog";
 import { isPreviewable } from "@/components/file-preview-dialog";
 import { Page, PageContent } from "@/components/page";
+import { collectDroppedSources } from "@/features/uploads/drop";
 import { useUploadStore } from "@/features/uploads/store";
 import PasteIcon from "~icons/gravity-ui/arrow-right-to-square";
 import UploadIcon from "~icons/gravity-ui/arrow-up-from-line";
@@ -130,6 +131,7 @@ export function FileManagerPage({
   const [backgroundUploadOpen, setBackgroundUploadOpen] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [previewFile, setPreviewFile] = useState<FileEntry>();
+  const [previewFiles, setPreviewFiles] = useState<FileEntry[]>([]);
   const [renameFile, setRenameFile] = useState<FileEntry>();
   const [renameName, setRenameName] = useState("");
   const [destination, setDestination] = useState<{
@@ -431,7 +433,7 @@ export function FileManagerPage({
 
   const pasteClipboard = async (
     pane: PaneId,
-    cutConflictPolicy: "fail" | "rename" | "replace" = "fail",
+    cutConflictPolicy: "fail" | "rename" | "replace" | "skip" = "fail",
   ) => {
     if (!clipboardMode || clipboardItems.length === 0) return;
     const location = paneLocation(pane);
@@ -456,7 +458,11 @@ export function FileManagerPage({
       setPasteConflictPane(undefined);
       if (clipboardMode === "cut") clearClipboard();
       setPaneSelectedKeys(pane, new Set());
-      toast.success(t(count === 1 ? "manager.pastedOne" : "manager.pastedMany", { count, action }));
+      toast.success(
+        clipboardMode === "cut" && cutConflictPolicy === "skip"
+          ? t("manager.skippedMove")
+          : t(count === 1 ? "manager.pastedOne" : "manager.pastedMany", { count, action }),
+      );
     } catch (error) {
       const normalized = normalizeApiError(error);
       if (clipboardMode === "cut" && cutConflictPolicy === "fail" && normalized.status === 409) {
@@ -578,6 +584,7 @@ export function FileManagerPage({
       return;
     }
     if (isPreviewable(file)) {
+      setPreviewFiles(paneFiles(pane));
       setPreviewFile(file);
       return;
     }
@@ -808,6 +815,7 @@ export function FileManagerPage({
     const fileQuery = pane === "secondary" ? secondaryFileQuery : primaryFileQuery;
     const browser = (
       <FileBrowser
+        imagePreviews
         files={files}
         path={location.path}
         rootLabel={
@@ -920,10 +928,26 @@ export function FileManagerPage({
           getDropOperation={() => "copy"}
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden outline-none"
           onDrop={async (event) => {
-            const dropped = await Promise.all(
-              event.items.filter((item) => item.kind === "file").map((item) => item.getFile()),
-            );
-            if (dropped.length) enqueue(dropped, location.parentId, location.path);
+            // collectDroppedSources reads every entry defensively, so a
+            // rejection here means an unexpected failure; report it rather than
+            // let the drop vanish. Queueing is outside the guard, so it can
+            // never be misreported as a read failure.
+            const collected = await collectDroppedSources(event.items).catch(() => null);
+            if (!collected) {
+              toast.error(t("manager.dropFailed"));
+              return;
+            }
+            const { sources, skipped } = collected;
+            if (sources.length) enqueue(sources, location.parentId, location.path);
+            if (skipped > 0) {
+              toast.error(
+                t(skipped === 1 ? "manager.dropSkippedOne" : "manager.dropSkippedMany", {
+                  count: skipped,
+                }),
+              );
+            } else if (!sources.length && event.items.some((item) => item.kind === "directory")) {
+              toast.info(t("manager.dropEmpty"));
+            }
           }}
         >
           {({ isDropTarget }) => (
@@ -1055,6 +1079,8 @@ export function FileManagerPage({
         shareFile={shareFile}
         onShareClose={() => setShareFile(undefined)}
         previewFile={previewFile}
+        previewFiles={previewFiles}
+        onPreviewNavigate={setPreviewFile}
         onPreviewClose={() => setPreviewFile(undefined)}
       />
 
@@ -1064,14 +1090,29 @@ export function FileManagerPage({
           if (!open) setPasteConflictPane(undefined);
         }}
         title={t("manager.conflictTitle")}
-        description={t("manager.conflictDesc")}
+        description={t("manager.conflictHint")}
         size="md"
         footer={
-          <>
-            <Button variant="secondary" onPress={() => setPasteConflictPane(undefined)}>
+          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
+            <Button
+              className="h-auto min-h-10 whitespace-normal px-3 py-2"
+              variant="secondary"
+              onPress={() => setPasteConflictPane(undefined)}
+            >
               {t("dialog.cancel")}
             </Button>
             <Button
+              className="h-auto min-h-10 whitespace-normal px-3 py-2"
+              variant="secondary"
+              isDisabled={fileActions.pending || pasteConflictPane === undefined}
+              onPress={() => {
+                if (pasteConflictPane) void pasteClipboard(pasteConflictPane, "skip");
+              }}
+            >
+              {t("manager.conflictSkip")}
+            </Button>
+            <Button
+              className="h-auto min-h-10 whitespace-normal px-3 py-2"
               variant="secondary"
               isDisabled={fileActions.pending || pasteConflictPane === undefined}
               onPress={() => {
@@ -1081,6 +1122,7 @@ export function FileManagerPage({
               {t("manager.conflictKeep")}
             </Button>
             <Button
+              className="h-auto min-h-10 whitespace-normal px-3 py-2"
               variant="danger"
               isDisabled={fileActions.pending || pasteConflictPane === undefined}
               onPress={() => {
@@ -1089,10 +1131,11 @@ export function FileManagerPage({
             >
               {t("manager.conflictReplace")}
             </Button>
-          </>
+          </div>
         }
       >
-        <p className="text-sm text-muted">{t("manager.conflictHint")}</p>
+        <p className="text-sm text-muted">{t("manager.conflictDesc")}</p>
+        <p className="text-sm text-muted">{t("manager.conflictSkipHint")}</p>
       </AppDialog>
     </Page>
   );
