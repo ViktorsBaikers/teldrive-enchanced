@@ -7,7 +7,7 @@ description: Configure PostgreSQL schema, pooling, migrations, and connectivity.
 
 You can place [PgDog](https://docs.pgdog.dev/) between Teldrive and PostgreSQL to manage database connections. It is optional; direct PostgreSQL connections remain the simplest setup.
 
-This setup uses transaction pooling, passthrough authentication, and pub/sub. PgDog is not covered by Teldrive integration tests; validate the complete setup before using it in production.
+This setup uses session pooling, passthrough authentication, and pub/sub. Use session mode, not transaction mode: channel rollover holds a session advisory lock, which transaction-mode poolers do not keep, so replicas behind them can create duplicate channels (see the [production deployment guide](/deployment/production)). PgDog is not covered by Teldrive integration tests; validate the complete setup before using it in production.
 
 ### 1. Prepare PostgreSQL and the network
 
@@ -24,7 +24,7 @@ Save this as `pgdog.toml` on the host or inside the container running PgDog:
 host = "0.0.0.0"
 port = 6432
 default_pool_size = 10
-pooler_mode = "transaction"
+pooler_mode = "session"
 passthrough_auth = "enabled_plain"
 pub_sub_channel_size = 4096
 
@@ -45,7 +45,7 @@ Replace `postgres` with the PostgreSQL hostname reachable **from PgDog**. `name`
 
 Passthrough authentication uses the client's PostgreSQL username/password to create pools automatically, so this example does not need a static user entry in `users.toml`. `enabled_plain` requests password authentication; TLS protects that password in transit. Provide a certificate and private key readable by the PgDog process, mounting them into the container if applicable. The TLS settings above protect **Teldrive → PgDog**; configure **PgDog → PostgreSQL** TLS separately for your network using the [PgDog general configuration reference](https://docs.pgdog.dev/configuration/pgdog.toml/general/).
 
-`pub_sub_channel_size` enables PgDog's pub/sub support. Teldrive and River/RiverPro use `LISTEN`/`NOTIFY`, so do not omit this setting when testing transaction pooling.
+`pub_sub_channel_size` enables PgDog's pub/sub support. Teldrive and River/RiverPro use `LISTEN`/`NOTIFY`, so do not omit this setting.
 
 `default_pool_size = 10` is a starting point, not a global connection limit: pools are created per user/database. Budget the total against PostgreSQL capacity and leave room for administration and notification connections. Route Teldrive to the primary; do not enable sharding or read-replica routing without testing.
 
@@ -85,7 +85,7 @@ teldrive run
 - Verify live events update the UI and periodic jobs fire; successful connections alone do not validate pub/sub.
 - If running multiple replicas, test concurrent startup and budget their client pools together.
 
-If authentication fails, check the PostgreSQL credentials and authentication rules. If TLS fails, check certificate paths and hostname trust. If live events or background jobs stall, check PgDog pub/sub and transaction-pooling behavior; use a direct PostgreSQL connection while investigating.
+If authentication fails, check the PostgreSQL credentials and authentication rules. If TLS fails, check certificate paths and hostname trust. If live events or background jobs stall, check PgDog pub/sub and confirm `pooler_mode` is `session`; use a direct PostgreSQL connection while investigating.
 
 ## Configuration
 
