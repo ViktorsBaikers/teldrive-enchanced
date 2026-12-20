@@ -672,10 +672,10 @@ test("upload settings use an encryption switch and normalize chunk size", async 
 
   await partSize.fill("3000");
   await partSize.blur();
-  await expect(partSize).toHaveValue("2,048");
+  await expect(partSize).toHaveValue("2,000");
   await expect
     .poll(() => preferences.patches.at(-1))
-    .toEqual({ uploads: { preferredPartSize: 2048 * 1024 * 1024 } });
+    .toEqual({ uploads: { preferredPartSize: 2000 * 1024 * 1024 } });
 });
 
 test("upload settings retain an existing valid chunk choice", async ({ page }) => {
