@@ -2,6 +2,10 @@ package jobs
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -99,21 +103,81 @@ func TestRuntimeRejectsMissingDependencies(t *testing.T) {
 	}
 }
 
-// Workers that call Telegram or walk a channel must outlive River's 1-minute default JobTimeout.
+// Every worker registered with River must be classified: workers that call Telegram or
+// walk a channel must outlive River's 1-minute default JobTimeout.
 func TestLongRunningWorkersDeclareTimeout(t *testing.T) {
 	t.Parallel()
-	for name, timeout := range map[string]time.Duration{
-		UploadSourceKind:       (&UploadSourceWorker{}).Timeout(nil),
-		UploadBatchKind:        (&UploadBatchWorker{}).Timeout(nil),
-		PurgeSweepKind:         (&PendingFilePurgeWorker{}).Timeout(nil),
-		TrashCleanupSweepKind:  (&TrashCleanupWorker{}).Timeout(nil),
-		OrphanCleanupKind:      (&OrphanedTelegramPartsCleanupWorker{}).Timeout(nil),
-		UploadCleanupSweepKind: (&UploadCleanupWorker{}).Timeout(nil),
-		BotProvisionKind:       (&BotProvisionWorker{}).Timeout(nil),
-		BotHealthKind:          (&BotHealthWorker{}).Timeout(nil),
-	} {
+	longRunning := map[string]time.Duration{
+		"UploadSourceWorker":                 (&UploadSourceWorker{}).Timeout(nil),
+		"UploadBatchWorker":                  (&UploadBatchWorker{}).Timeout(nil),
+		"PendingFilePurgeWorker":             (&PendingFilePurgeWorker{}).Timeout(nil),
+		"TrashCleanupWorker":                 (&TrashCleanupWorker{}).Timeout(nil),
+		"OrphanedTelegramPartsCleanupWorker": (&OrphanedTelegramPartsCleanupWorker{}).Timeout(nil),
+		"UploadCleanupWorker":                (&UploadCleanupWorker{}).Timeout(nil),
+		"BotProvisionWorker":                 (&BotProvisionWorker{}).Timeout(nil),
+		"BotHealthWorker":                    (&BotHealthWorker{}).Timeout(nil),
+	}
+	exceptions := map[string]struct {
+		got, want time.Duration
+		reason    string
+	}{
+		"ReceiptCleanupWorker": {(&ReceiptCleanupWorker{}).Timeout(nil), 5 * time.Second, "deletes run inside a fixed 5s RecoverWithinBudget budget; unfinished receipts are re-queued"},
+	}
+	shortDBOnly := map[string]bool{"ReceiptDiscoverySweepWorker": true, "EventCleanupWorker": true, "FolderSizeRollupWorker": true}
+
+	classified := map[string]int{}
+	for name, timeout := range longRunning {
+		classified[name]++
 		if timeout <= time.Minute {
 			t.Errorf("%s Timeout() = %s, want > %s", name, timeout, time.Minute)
 		}
 	}
+	for name, e := range exceptions {
+		classified[name]++
+		if e.got != e.want {
+			t.Errorf("%s Timeout() = %s, want exactly %s (%s)", name, e.got, e.want, e.reason)
+		}
+	}
+	for name := range shortDBOnly {
+		classified[name]++
+	}
+	registered := registeredWorkerConstructors(t)
+	for name := range registered {
+		if classified[name] != 1 {
+			t.Errorf("registered worker %s is classified %d times, want exactly once", name, classified[name])
+		}
+	}
+	for name := range classified {
+		if !registered[name] {
+			t.Errorf("classified worker %s is not registered with River", name)
+		}
+	}
+}
+
+// registeredWorkerConstructors lists the New<X>Worker constructors passed to
+// river.AddWorker/AddWorkerSafely in this package's production sources.
+func registeredWorkerConstructors(t *testing.T) map[string]bool {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(`river\.AddWorker(?:Safely)?\(\s*\w+,\s*New(\w+Worker)\(`)
+	registered := map[string]bool{}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range pattern.FindAllSubmatch(source, -1) {
+			registered[string(match[1])] = true
+		}
+	}
+	if len(registered) == 0 {
+		t.Fatal("no registered River workers found")
+	}
+	return registered
 }
