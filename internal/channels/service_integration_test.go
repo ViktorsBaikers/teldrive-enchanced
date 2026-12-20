@@ -7,13 +7,13 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/channels"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
-	"github.com/tgdrive/teldrive/v2/internal/testutil/querytrace"
 )
 
 func TestResolveSelectedAndExplicitChannels(t *testing.T) {
@@ -86,35 +86,60 @@ func TestConcurrentRolloverCreatesOneChannel(t *testing.T) {
 	}
 }
 
-// Transaction-pooling proxies release session advisory locks when they check a
-// server connection back in, so rollover must use a transaction-scoped lock.
-func TestRolloverUsesTransactionScopedAdvisoryLock(t *testing.T) {
-	t.Skip("fork keeps the session-scoped allocation lock so Telegram channel creation runs outside a database transaction; requires a direct PostgreSQL connection, not a transaction-pooling proxy")
+// Replicas have separate in-process gates, so only the session advisory lock
+// serializes their rollovers. This holds on a direct PostgreSQL connection;
+// transaction-mode poolers do not keep session locks (see deployment docs).
+func TestConcurrentReplicaRolloverCreatesOneChannel(t *testing.T) {
 	db := testpostgres.New(t)
 	seedChannelOwner(t, db.Pool, 1001)
-	ctx := context.Background()
-	tracer := &querytrace.Counter{}
-	config, err := pgxpool.ParseConfig(db.URL)
-	if err != nil {
-		t.Fatal(err)
+	insertChannel(t, db.Pool, 1001, 9001, true)
+	insertStoredPart(t, db.Pool, 1001, 9001, 1)
+	creator := &fakeCreator{nextID: 9100, delay: 50 * time.Millisecond}
+	const replicas = 4
+	services := make([]*channels.Service, replicas)
+	for i := range services {
+		pool, err := pgxpool.New(context.Background(), db.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		services[i] = channels.NewService(pool, creator, channels.Config{PartLimit: 1, AutoCreate: true, NamePrefix: "rollover"})
 	}
-	config.ConnConfig.Tracer = tracer
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatal(err)
+	results := make(chan int64, replicas*3)
+	errs := make(chan error, replicas*3)
+	var wg sync.WaitGroup
+	for _, svc := range services {
+		for range 3 {
+			wg.Go(func() {
+				id, err := svc.Resolve(context.Background(), 1001, 0)
+				if err != nil {
+					errs <- err
+					return
+				}
+				results <- id
+			})
+		}
 	}
-	t.Cleanup(pool.Close)
-
-	creator := &fakeCreator{nextID: 9100}
-	svc := channels.NewService(pool, creator, channels.Config{PartLimit: 1, AutoCreate: true})
-	if _, err := svc.Resolve(ctx, 1001, 0); err != nil {
+	wg.Wait()
+	close(results)
+	close(errs)
+	for err := range errs {
 		t.Fatalf("Resolve() error = %v", err)
 	}
-	if got := tracer.Count("AcquireAdvisoryTransactionLock"); got != 1 {
-		t.Fatalf("AcquireAdvisoryTransactionLock queries = %d, want 1", got)
+	for id := range results {
+		if id != 9101 {
+			t.Fatalf("resolved channel = %d, want 9101", id)
+		}
 	}
-	if got := tracer.Count("AcquireAdvisoryLock"); got != 0 {
-		t.Fatalf("AcquireAdvisoryLock queries = %d, want 0", got)
+	if creator.createCalls() != 1 {
+		t.Fatalf("created %d channels, want 1", creator.createCalls())
+	}
+	var channelCount int
+	if err := db.Pool.QueryRow(context.Background(), "SELECT count(*) FROM channels WHERE user_id = $1", 1001).Scan(&channelCount); err != nil {
+		t.Fatal(err)
+	}
+	if channelCount != 2 {
+		t.Fatalf("channel rows = %d, want 2", channelCount)
 	}
 }
 
@@ -225,9 +250,11 @@ type fakeCreator struct {
 	fixedID int64
 	creates int
 	deletes int
+	delay   time.Duration
 }
 
 func (f *fakeCreator) Create(_ context.Context, _ int64, name string) (channels.RemoteChannel, error) {
+	time.Sleep(f.delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.creates++

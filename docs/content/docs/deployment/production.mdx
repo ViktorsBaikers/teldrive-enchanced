@@ -45,6 +45,8 @@ Keep recovery keys separate from PostgreSQL backups.
 - restrict network access;
 - monitor connection limits.
 
+Connect TelDrive to PostgreSQL directly or through a session-mode pooler. Channel rollover holds a session advisory lock while it creates the Telegram channel, so that two TelDrive replicas do not both create one. Transaction-mode poolers (PgBouncer `pool_mode=transaction`, PgDog) do not keep session locks, so replicas behind them can create duplicate channels. A single TelDrive process is still serialized by its in-process lock.
+
 See [Backup and restore](/deployment/backup-and-restore).
 
 ## Telegram rate limiting
