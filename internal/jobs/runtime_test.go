@@ -98,3 +98,22 @@ func TestRuntimeRejectsMissingDependencies(t *testing.T) {
 		t.Fatalf("InsertCleanup() error = %v", err)
 	}
 }
+
+// Workers that call Telegram or walk a channel must outlive River's 1-minute default JobTimeout.
+func TestLongRunningWorkersDeclareTimeout(t *testing.T) {
+	t.Parallel()
+	for name, timeout := range map[string]time.Duration{
+		UploadSourceKind:       (&UploadSourceWorker{}).Timeout(nil),
+		UploadBatchKind:        (&UploadBatchWorker{}).Timeout(nil),
+		PurgeSweepKind:         (&PendingFilePurgeWorker{}).Timeout(nil),
+		TrashCleanupSweepKind:  (&TrashCleanupWorker{}).Timeout(nil),
+		OrphanCleanupKind:      (&OrphanedTelegramPartsCleanupWorker{}).Timeout(nil),
+		UploadCleanupSweepKind: (&UploadCleanupWorker{}).Timeout(nil),
+		BotProvisionKind:       (&BotProvisionWorker{}).Timeout(nil),
+		BotHealthKind:          (&BotHealthWorker{}).Timeout(nil),
+	} {
+		if timeout <= time.Minute {
+			t.Errorf("%s Timeout() = %s, want > %s", name, timeout, time.Minute)
+		}
+	}
+}
