@@ -37,9 +37,10 @@ func TestImageResizeGeneratedServer(t *testing.T) {
 			cat := catalog.NewService(db.Pool, nil)
 			up := uploads.NewService(db.Pool)
 			storage := &apiMemoryStorage{}
+			receipts := bindAPIReceiptPolicy(t, db.Pool, storage, cat, up)
 			keys := transfer.StaticKeyProvider{1: "resize-test-secret"}
 			downloader := transfer.NewDownloader(cat, storage, keys)
-			handler := api.NewHandler(cat, up, transfer.NewPipeline(up, apiFixedResolver(9001), storage, keys, transfer.Config{}), downloader, nil, 1, nil)
+			handler := api.NewHandler(cat, up, transfer.NewPipeline(up, apiFixedResolver(9001), storage, keys, transfer.Config{Receipts: receipts}), downloader, nil, 1, nil)
 			service, err := images.New(t.TempDir(), 1<<20, time.Hour)
 			if err != nil {
 				t.Fatal(err)

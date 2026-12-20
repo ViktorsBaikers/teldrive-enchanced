@@ -248,10 +248,14 @@ type listingAuthenticator struct{}
 func TestFileListingPageSize(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
-	if _, err := db.Pool.Exec(ctx, `INSERT INTO users (user_id) VALUES (2002);
+	// The seed emits one event per row; take the bulk event lane like catalog bulk writes.
+	if _, err := db.Pool.Exec(ctx, `BEGIN;
+SET LOCAL teldrive.event_bulk = 'on';
+INSERT INTO users (user_id) VALUES (2002);
 INSERT INTO files (id,user_id,name,kind,mime_type,size,status,mod_time,updated_at)
 SELECT gen_random_uuid(),2002,'file-' || lpad(n::text,4,'0'),'file','text/plain',1,'active',now(),now()
-FROM generate_series(1,2001) AS n`); err != nil {
+FROM generate_series(1,2001) AS n;
+COMMIT`); err != nil {
 		t.Fatal(err)
 	}
 	handler := api.NewHandler(catalog.NewService(db.Pool, nil), uploads.NewService(db.Pool), nil, nil, health.NewService("test", db.Pool), 0, nil)
