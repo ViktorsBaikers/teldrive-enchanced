@@ -626,6 +626,10 @@ func TestB2CompletedUploadPurge(t *testing.T) {
 		if _, err = service.Complete(ctx, uploads.CompleteInput{UserID: 1001, UploadID: uuid.UUID(session.ID.Bytes), Size: 0}); err != nil {
 			t.Fatal(err)
 		}
+		var completed int
+		if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM upload_completion_receipts WHERE upload_id=$1", session.ID).Scan(&completed); err != nil || completed != 1 {
+			t.Fatalf("zero-byte completion receipt=%d %v", completed, err)
+		}
 		if _, err = f.catalog.Trash(ctx, 1001, f.parent); err != nil {
 			t.Fatal(err)
 		}
@@ -635,10 +639,10 @@ func TestB2CompletedUploadPurge(t *testing.T) {
 		if err = f.service.PurgeMany(ctx, 1001, []uuid.UUID{f.parent}); err != nil {
 			t.Fatal(err)
 		}
-		var parent *uuid.UUID
-		var state string
-		if err = f.pool.QueryRow(ctx, "SELECT parent_id,state::text FROM upload_sessions WHERE id=$1", session.ID).Scan(&parent, &state); err != nil || parent != nil || state != "completed" {
-			t.Fatalf("zero-byte completed parent retention: %v %s %v", parent, state, err)
+		// The completed session became a receipt; purging its file removes that receipt by cascade.
+		var sessions, receipts int
+		if err = f.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM upload_sessions WHERE id=$1),(SELECT count(*) FROM upload_completion_receipts WHERE upload_id=$1)", session.ID).Scan(&sessions, &receipts); err != nil || sessions != 0 || receipts != 0 {
+			t.Fatalf("zero-byte completed purge left sessions=%d receipts=%d %v", sessions, receipts, err)
 		}
 		var events int
 		if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM user_events WHERE event_type='file.purged' AND resource_id=$1", uuid.UUID(file.ID.Bytes).String()).Scan(&events); err != nil || events != 1 {
