@@ -431,7 +431,7 @@ func TestB2UploadAdmissionDomain(t *testing.T) {
 }
 
 func TestB2ImportAttemptAssociation(t *testing.T) {
-	for _, name := range []string{"q_rollback", "q_lost_ack", "q_to_a_loss", "a_folder_rollback", "a_child_rollback", "a_lost_ack", "a_to_s_loss", "s_rollback", "s_lost_ack", "s_to_b_loss", "b_rollback", "b_lost_ack", "selected_once", "compatible_resume", "stale_candidate", "incompatible_candidate", "materialized_missing", "result_replay", "wrong_owner_job", "changed_prefix", "root_empty_dispatch", "removed_job_replay", "legacy_unknown_candidate"} {
+	for _, name := range []string{"q_rollback", "q_lost_ack", "q_to_a_loss", "a_folder_rollback", "a_child_rollback", "a_lost_ack", "a_to_s_loss", "s_rollback", "s_lost_ack", "s_to_b_loss", "b_rollback", "b_lost_ack", "selected_once", "compatible_resume", "stale_candidate", "incompatible_candidate", "materialized_missing", "result_replay", "wrong_owner_job", "changed_prefix", "root_empty_dispatch", "removed_job_replay", "legacy_unknown_candidate", "completed_before_parent_trash"} {
 		t.Run(name, func(t *testing.T) {
 			f := newB2Domain(t)
 			ctx := context.Background()
@@ -773,6 +773,24 @@ func TestB2ImportAttemptAssociation(t *testing.T) {
 				}
 				if _, err = f.service.Create(ctx, create); !errors.Is(err, ErrNotFound) {
 					t.Fatalf("materialized missing recreated %v", err)
+				}
+				return
+			}
+			if name == "completed_before_parent_trash" {
+				if _, err = f.service.Complete(ctx, CompleteInput{UserID: 1001, UploadID: create.ID, Size: 0}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = hierarchy.Trash(ctx, 1001, parent); err != nil {
+					t.Fatal(err)
+				}
+				var result *uuid.UUID
+				var attemptCode, batchCode *string
+				if err = f.pool.QueryRow(ctx, `SELECT a.result_file_id,a.terminal_failure_code,b.terminal_failure_code FROM import_job_attempts a
+ JOIN import_batches b ON b.user_id=a.user_id AND b.batch_id=a.batch_id WHERE a.attempt_id=$1`, attemptID).Scan(&result, &attemptCode, &batchCode); err != nil {
+					t.Fatal(err)
+				}
+				if result != nil || attemptCode != nil || batchCode != nil {
+					t.Fatalf("completed import terminalized: result=%v attempt=%v batch=%v", result, attemptCode, batchCode)
 				}
 				return
 			}
