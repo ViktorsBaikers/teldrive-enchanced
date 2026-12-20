@@ -53,6 +53,7 @@ func TestMoveMergesFolders(t *testing.T) {
 				replaced := add(&destNested, "duplicate.txt", "file")
 				empty := add(&source, "empty", "folder")
 				svc := catalog.NewService(db.Pool, nil)
+				bindCatalogMutationFixture(t, db.Pool, svc)
 				if bulk {
 					items, err := svc.BulkMove(ctx, 1001, []uuid.UUID{source}, &to, policy)
 					if err != nil || len(items) != 1 || items[0].ID != dbtypes.UUID(destination) {
@@ -178,7 +179,7 @@ func TestMergeMoveSafetyChecks(t *testing.T) {
 	if _, err := svc.MoveWithPolicy(ctx, 1001, nestedSame, nil, nil, "replace"); !errors.Is(err, catalog.ErrCycle) {
 		t.Fatalf("merge into ancestor = %v", err)
 	}
-	if _, err := svc.MoveWithPolicy(ctx, 1001, source, &foreign, nil, "replace"); !errors.Is(err, catalog.ErrInvalidParent) {
+	if _, err := svc.MoveWithPolicy(ctx, 1001, source, &foreign, nil, "replace"); !errors.Is(err, catalog.ErrParentUnavailable) {
 		t.Fatalf("foreign destination = %v", err)
 	}
 	if _, err := svc.MoveWithPolicy(ctx, 1002, source, &foreign, nil, "replace"); !errors.Is(err, catalog.ErrNotFound) {

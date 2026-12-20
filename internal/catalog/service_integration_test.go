@@ -189,7 +189,7 @@ FROM generate_series(1, 500) AS value`); err != nil {
 	if len(moved) != len(fileIDs) {
 		t.Fatalf("moved files = %d, want %d", len(moved), len(fileIDs))
 	}
-	for _, name := range []string{"ListActiveFilesForLifecycle", "ListFileAncestorIDs", "ListActiveDestinationEntries", "MoveFilesWithNames"} {
+	for _, name := range []string{"ListActiveFilesForLifecycle", "ListFileAncestorIDs", "LockActiveDestinationEntries", "MoveFilesWithNames"} {
 		if got := tracer.Count(name); got != 1 {
 			t.Fatalf("%s queries = %d, want 1", name, got)
 		}

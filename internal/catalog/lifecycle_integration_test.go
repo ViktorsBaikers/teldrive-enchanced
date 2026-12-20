@@ -143,16 +143,17 @@ func TestB2AncestorDeletion(t *testing.T) {
 				target = childID
 			}
 			if mode == "replace" {
+				// Folder collisions merge and retire the emptied source, so the
+				// pending destination itself is the merge source here.
 				outside, err := service.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "outside"})
 				if err != nil {
 					t.Fatal(err)
 				}
 				outsideID := uuid.UUID(outside.ID.Bytes)
-				replacement, err := service.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, ParentID: &outsideID, Name: "root"})
-				if err != nil {
+				if _, err = service.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, ParentID: &outsideID, Name: "child"}); err != nil {
 					t.Fatal(err)
 				}
-				_, err = service.MoveWithPolicy(ctx, 1001, uuid.UUID(replacement.ID.Bytes), nil, nil, "replace")
+				_, err = service.MoveWithPolicy(ctx, 1001, childID, &outsideID, nil, "replace")
 			} else if mode == "bulk_overlap" {
 				_, err = service.BulkTrash(ctx, 1001, []uuid.UUID{rootID, childID})
 			} else {
