@@ -140,7 +140,9 @@ test("encryption filter limits search results to encrypted or plain items", asyn
   await page.getByRole("button", { name: "Apply filters" }).click();
   await expect(page.getByRole("row", { name: /secret\.txt/ })).toBeVisible();
   await expect(page.getByRole("row", { name: /alpha\.txt/ })).toHaveCount(0);
-  await expect(page.getByText("Encrypted", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Active filters" }).getByText("Encrypted", { exact: true }),
+  ).toBeVisible();
   expect(state.requests.at(-1)?.searchParams.get("encrypted")).toBe("true");
 
   await page.getByRole("button", { name: "Filters", exact: true }).click();
