@@ -229,6 +229,65 @@ func TestUploadPartRenewsLeaseDuringTransfer(t *testing.T) {
 	}
 }
 
+func TestUploadPartSurvivesTransientRenewFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog := newLeaseCatalog()
+		catalog.renewResult = func(n int) error {
+			if n == 1 {
+				return errors.New("db")
+			}
+			return nil
+		}
+		pipeline := NewPipeline(catalog, fixedChannelResolver(9), &leaseStorage{waitForRenewal: catalog.renewed}, nil, Config{Receipts: &unitUploadReceipts{}})
+
+		result, err := pipeline.UploadPart(context.Background(), UploadPartRequest{
+			UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Body: bytes.NewBufferString("data"),
+		})
+		if err != nil {
+			t.Fatalf("UploadPart() error = %v", err)
+		}
+		if result.Part.State != sqlcgen.UploadPartStateStored || catalog.renewCount() != 2 {
+			t.Fatalf("result = %#v, renewals = %d", result, catalog.renewCount())
+		}
+	})
+}
+
+func TestUploadPartCancelsOnLeaseLost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog := newLeaseCatalog()
+		catalog.renewResult = func(int) error { return uploads.ErrLeaseLost }
+		pipeline := NewPipeline(catalog, fixedChannelResolver(9), &leaseStorage{waitForRenewal: catalog.renewed}, nil, Config{Receipts: &unitUploadReceipts{}})
+
+		_, err := pipeline.UploadPart(context.Background(), UploadPartRequest{
+			UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Body: bytes.NewBufferString("data"),
+		})
+		if !errors.Is(err, uploads.ErrLeaseLost) || catalog.renewCount() != 1 {
+			t.Fatalf("UploadPart() error = %v, renewals = %d, want ErrLeaseLost after 1", err, catalog.renewCount())
+		}
+	})
+}
+
+func TestUploadPartCancelsWhenLeaseCannotBeRenewedInTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog := newLeaseCatalog()
+		renewErr := errors.New("db")
+		catalog.renewResult = func(int) error { return renewErr }
+		storage := &leaseStorage{waitForRenewal: catalog.renewed}
+		pipeline := NewPipeline(catalog, fixedChannelResolver(9), storage, nil, Config{Receipts: &unitUploadReceipts{}})
+		start := time.Now()
+
+		_, err := pipeline.UploadPart(context.Background(), UploadPartRequest{
+			UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Body: bytes.NewBufferString("data"),
+		})
+		if !errors.Is(err, renewErr) {
+			t.Fatalf("UploadPart() error = %v, want %v", err, renewErr)
+		}
+		if elapsed := time.Since(start); elapsed != uploads.LeaseTTL-10*time.Second || catalog.renewCount() < 2 {
+			t.Fatalf("cancelled after %v and %d renewals, want %v", elapsed, catalog.renewCount(), uploads.LeaseTTL-10*time.Second)
+		}
+	})
+}
+
 func TestUploadPartFinalizesPublishedMessageAfterRequestCancellation(t *testing.T) {
 	t.Parallel()
 	catalog := newLeaseCatalog()
@@ -260,6 +319,7 @@ type leaseCatalog struct {
 	renewed          chan struct{}
 	renewOnce        sync.Once
 	renewals         int
+	renewResult      func(int) error
 	storeContextErr  error
 	storeHadDeadline bool
 }
@@ -280,7 +340,13 @@ func (c *leaseCatalog) ClaimPart(context.Context, uploads.ClaimPartInput) (*uplo
 func (c *leaseCatalog) RenewPart(context.Context, uploads.RenewPartInput) error {
 	c.mu.Lock()
 	c.renewals++
+	n := c.renewals
 	c.mu.Unlock()
+	if c.renewResult != nil {
+		if err := c.renewResult(n); err != nil {
+			return err
+		}
+	}
 	c.renewOnce.Do(func() { close(c.renewed) })
 	return nil
 }

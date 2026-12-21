@@ -36,6 +36,10 @@ var (
 
 const partCleanupTimeout = 5 * time.Second
 const defaultLeaseRenewInterval = 20 * time.Second
+const leaseRenewRetryDelay = 3 * time.Second
+
+// leaseRenewDeadline leaves a margin before the server-side lease expires.
+const leaseRenewDeadline = uploads.LeaseTTL - 10*time.Second
 
 // UploadCatalog is the durable upload-session boundary required by Pipeline.
 type UploadCatalog interface {
@@ -478,28 +482,46 @@ func samePartProof(left, right *sqlcgen.UploadPart) bool {
 func (p *Pipeline) renewPartLease(ctx context.Context, cancel context.CancelCauseFunc, request UploadPartRequest, leaseToken uuid.UUID) <-chan error {
 	errorsCh := make(chan error, 1)
 	go func() {
-		ticker := time.NewTicker(p.config.LeaseRenewInterval)
-		defer ticker.Stop()
+		lastSuccess := time.Now()
+		timer := time.NewTimer(p.config.LeaseRenewInterval)
+		defer timer.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
-				renewCtx, stop := partCleanupContext(ctx)
-				err := p.catalog.RenewPart(renewCtx, uploads.RenewPartInput{
-					UploadID: request.UploadID, PartNo: request.PartNo, LeaseToken: leaseToken,
-					Guarded: request.Guarded, RecoveryIncarnation: request.RecoveryIncarnation,
-				})
-				stop()
-				if err != nil {
-					errorsCh <- err
-					cancel(err)
-					return
-				}
+			case <-timer.C:
 			}
+			renewCtx, stop := partCleanupContext(ctx)
+			err := p.catalog.RenewPart(renewCtx, uploads.RenewPartInput{
+				UploadID: request.UploadID, PartNo: request.PartNo, LeaseToken: leaseToken,
+				Guarded: request.Guarded, RecoveryIncarnation: request.RecoveryIncarnation,
+			})
+			stop()
+			if err == nil {
+				lastSuccess = time.Now()
+				timer.Reset(p.config.LeaseRenewInterval)
+				continue
+			}
+			if terminalRenewError(err) || time.Since(lastSuccess) >= leaseRenewDeadline {
+				errorsCh <- err
+				cancel(err)
+				return
+			}
+			slog.WarnContext(ctx, "upload.lease_renew_failed", "upload_id", request.UploadID, "part", request.PartNo, "error", err)
+			timer.Reset(leaseRenewRetryDelay)
 		}
 	}()
 	return errorsCh
+}
+
+// terminalRenewError reports renewal outcomes that a retry cannot change.
+func terminalRenewError(err error) bool {
+	for _, target := range []error{uploads.ErrLeaseLost, uploads.ErrRecoveryChanged, uploads.ErrGuardConflict, uploads.ErrGuardedRouteRequired, uploads.ErrInvalidState, uploads.ErrInvalidInput} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
 }
 
 func pendingRenewError(errorsCh <-chan error) error {

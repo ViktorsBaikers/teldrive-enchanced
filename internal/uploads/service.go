@@ -32,7 +32,8 @@ const (
 	// Telegram's default non-Premium limit is 4000 parts of 512 KiB each.
 	maxPartSize       int64 = 2000 * 1024 * 1024
 	defaultSessionTTL       = 7 * 24 * time.Hour
-	defaultLeaseTTL         = time.Minute
+	// LeaseTTL is how long a claimed or renewed upload part lease stays valid.
+	LeaseTTL = time.Minute
 )
 
 var (
@@ -81,7 +82,7 @@ func NewService(pool *pgxpool.Pool, sessionTTLs ...time.Duration) *Service {
 		queries:    sqlcgen.New(pool),
 		now:        time.Now,
 		sessionTTL: sessionTTL,
-		leaseTTL:   defaultLeaseTTL,
+		leaseTTL:   LeaseTTL,
 		commit:     func(ctx context.Context, tx pgx.Tx) error { return tx.Commit(ctx) },
 	}
 }
