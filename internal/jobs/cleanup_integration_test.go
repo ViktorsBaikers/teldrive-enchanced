@@ -106,9 +106,11 @@ func (c *cleanupSweepTrace) arguments(name string) [][]any {
 func assertSweepSecondCursor(t testing.TB, trace *cleanupSweepTrace, name string, start int, id uuid.UUID) {
 	t.Helper()
 	args := trace.arguments(name)[start:]
-	if len(args) != 2 {
+	if len(args) < 2 {
 		t.Fatalf("%s cursor pages=%d, want 2", name, len(args))
 	}
+	args = args[:2] // later calls belong to the purge sweep's fresh-cutoff probe
+
 	var fixed []time.Time
 	for _, arg := range args[0] {
 		if value, ok := arg.(pgtype.Timestamptz); ok && value.Valid {

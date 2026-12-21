@@ -110,7 +110,7 @@ func (w *PendingFilePurgeWorker) Timeout(*river.Job[PurgeSweepArgs]) time.Durati
 func (w *PendingFilePurgeWorker) Work(ctx context.Context, job *river.Job[PurgeSweepArgs]) (workErr error) {
 	output := PurgeSweepOutput{}
 	defer func() {
-		output.Incomplete = workErr != nil && !output.Rerun
+		output.Incomplete = (workErr != nil && !output.Rerun) || output.FailedBatches > 0
 		workErr = errors.Join(workErr, recordCleanupOutput(ctx, job != nil && job.JobRow != nil, output))
 	}()
 	if w == nil || w.pool == nil || w.service == nil {
@@ -165,19 +165,18 @@ func (w *PendingFilePurgeWorker) Work(ctx context.Context, job *river.Job[PurgeS
 			break
 		}
 	}
-	if err := failures.err(); err != nil {
-		return err
-	}
+	// Probe even after failed batches: a final failing attempt would otherwise discard the job
+	// and strand roots that arrived behind the cursor until the next periodic sweep.
 	arrived, err := w.workArrived(ctx, attempted)
 	if err != nil {
-		return err
+		return errors.Join(failures.err(), err)
 	}
 	if arrived {
 		// Snoozing keeps the job unique (scheduled), so purges requested meanwhile stay coalesced into this re-run.
 		output.Rerun = true
 		return river.JobSnooze(0)
 	}
-	return nil
+	return failures.err()
 }
 
 // workArrived reports a deletion-pending root this pass did not attempt, such as one
