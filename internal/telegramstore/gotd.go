@@ -18,6 +18,7 @@ import (
 	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
 
 const (
@@ -593,10 +594,13 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 				result.err = fmt.Errorf("download Telegram document chunk at %d: %w", plan.offset, err)
 			} else if file, ok := response.(*tg.UploadFile); !ok {
 				result.err = fmt.Errorf("unexpected Telegram download response %T", response)
-			} else if end := plan.skip + plan.length; len(file.Bytes) < end {
-				result.err = io.ErrUnexpectedEOF
 			} else {
-				result.payload = file.Bytes[plan.skip:end]
+				metrics.AddTelegramDownloadBytes(len(file.Bytes))
+				if end := plan.skip + plan.length; len(file.Bytes) < end {
+					result.err = io.ErrUnexpectedEOF
+				} else {
+					result.payload = file.Bytes[plan.skip:end]
+				}
 			}
 			select {
 			case completed <- result:

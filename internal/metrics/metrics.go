@@ -3,6 +3,7 @@ package metrics
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -38,6 +39,26 @@ var (
 		Name:      "auth_failures_total",
 		Help:      "TelDrive authentication failures by reason.",
 	}, []string{"reason"})
+
+	telegramRPCs = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "teldrive",
+		Name:      "telegram_rpc_total",
+		Help:      "Completed Telegram requests by method and outcome. Retries and redirects belong to one request; migrate is a request redirected to another DC.",
+	}, []string{"method", "outcome"})
+
+	telegramRPCDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Namespace: "teldrive",
+		Name:      "telegram_rpc_duration_seconds",
+		Help:      "Telegram request duration in seconds by method, including retries, redirects, and flood waits.",
+		// Flood waits and retries outlast the 10 s default ceiling.
+		Buckets: append(slices.Clone(prometheus.DefBuckets), 30, 60, 300),
+	}, []string{"method"})
+
+	telegramDownloadBytes = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: "teldrive",
+		Name:      "telegram_download_bytes_total",
+		Help:      "File bytes received from Telegram by content downloads, including alignment bytes.",
+	})
 )
 
 func init() {
@@ -48,6 +69,9 @@ func init() {
 		httpDuration,
 		streamFailures,
 		authFailures,
+		telegramRPCs,
+		telegramRPCDuration,
+		telegramDownloadBytes,
 	)
 }
 
@@ -77,4 +101,16 @@ func ObserveStreamFailure(completion, errorKind string) {
 // ObserveAuthFailure records an authentication failure reason without secrets.
 func ObserveAuthFailure(reason string) {
 	authFailures.WithLabelValues(reason).Inc()
+}
+
+// ObserveTelegramRPC records one completed Telegram request. Method must be a
+// TL type name and outcome one of ok, flood_wait, migrate, canceled, error.
+func ObserveTelegramRPC(method, outcome string, elapsed time.Duration) {
+	telegramRPCs.WithLabelValues(method, outcome).Inc()
+	telegramRPCDuration.WithLabelValues(method).Observe(elapsed.Seconds())
+}
+
+// AddTelegramDownloadBytes records file bytes received from Telegram.
+func AddTelegramDownloadBytes(n int) {
+	telegramDownloadBytes.Add(float64(n))
 }

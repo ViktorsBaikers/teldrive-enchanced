@@ -17,10 +17,12 @@ import (
 	contribclock "github.com/gotd/contrib/clock"
 	"github.com/gotd/contrib/middleware/ratelimit"
 	"github.com/gotd/log"
+	"github.com/gotd/td/bin"
 	"github.com/gotd/td/clock"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"github.com/gotd/td/transport"
 	"github.com/iyear/connectproxy"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -31,6 +33,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	"github.com/tgdrive/teldrive/v2/internal/telethonsession"
@@ -289,6 +292,34 @@ func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 	return append(middleware, limiter)
 }
 
+// observeRPCs records one metrics sample per request. It must be the outermost
+// middleware of a client; migratingPool records for pooled requests itself,
+// because its chain runs once per DC.
+var observeRPCs = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFunc {
+	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		start := time.Now()
+		err := next.Invoke(ctx, input, output)
+		observeRPC(input, start, false, err)
+		return err
+	}
+})
+
+// observeRPC records how a request ended. migrated marks one that was
+// redirected to another DC; a failure there keeps its own outcome.
+func observeRPC(input bin.Encoder, start time.Time, migrated bool, err error) {
+	outcome := "error"
+	if _, flood := tgerr.AsFloodWait(err); flood {
+		outcome = "flood_wait"
+	} else if errors.Is(err, context.Canceled) {
+		outcome = "canceled"
+	} else if (err == nil && migrated) || tgerr.Is(err, "FILE_MIGRATE", "STATS_MIGRATE") {
+		outcome = "migrate"
+	} else if err == nil {
+		outcome = "ok"
+	}
+	metrics.ObserveTelegramRPC(rpcType(input), outcome, time.Since(start))
+}
+
 func (f *Factory) floodGate(accountID int64) *floodGate {
 	if accountID <= 0 {
 		return newFloodGate(accountID, f.floodClock, f.config.FloodWaitMaxWait)
@@ -366,7 +397,7 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 		MaxRetries:     f.config.MaxRetries,
 		Device:         f.config.Device,
 		Resolver:       f.resolver,
-		Middlewares:    f.accountMiddleware(accountID),
+		Middlewares:    append([]telegram.Middleware{observeRPCs}, f.accountMiddleware(accountID)...),
 		Logger:         f.config.Logger,
 		Clock:          f.clock,
 		RetryInterval:  2 * time.Second,

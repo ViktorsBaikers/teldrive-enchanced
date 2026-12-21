@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +16,8 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
 
 func TestFactoryNTPIsOptInAndShared(t *testing.T) {
@@ -201,5 +206,174 @@ func TestFactoryPooledMigrationRetainsConnectionCountAndReusesDCs(t *testing.T) 
 				t.Fatal("home and target pools must all close exactly once")
 			}
 		})
+	}
+}
+
+func scrapeMetrics(t *testing.T) string {
+	t.Helper()
+	response := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
+	return response.Body.String()
+}
+
+func metricSamples(t *testing.T, prefix string) map[string]float64 {
+	t.Helper()
+	samples := make(map[string]float64)
+	for line := range strings.Lines(scrapeMetrics(t)) {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		name, raw, _ := strings.Cut(strings.TrimSpace(line), " ")
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		samples[name] = value
+	}
+	return samples
+}
+
+func TestTelegramRPCMetricsCountOutcomes(t *testing.T) {
+	flood, premium := tgerr.New(420, "FLOOD_WAIT_1"), tgerr.New(420, "FLOOD_PREMIUM_WAIT_1")
+	redirect, transient := tgerr.New(303, "FILE_MIGRATE_4"), tgerr.New(500, "RPC_CALL_FAIL")
+	for _, test := range []struct {
+		name    string
+		home    []error // replies in order, the last one repeats
+		target  error   // reply of DC 4 in the pool
+		client  string
+		pool    string
+		minimum time.Duration
+	}{
+		{name: "ok", home: []error{nil}, client: "ok", pool: "ok"},
+		{name: "flood wait", home: []error{flood}, client: "flood_wait", pool: "flood_wait"},
+		{name: "premium flood wait", home: []error{premium}, client: "flood_wait", pool: "flood_wait"},
+		{name: "flood wait then ok", home: []error{flood, nil}, client: "ok", pool: "ok", minimum: 20 * time.Millisecond},
+		{name: "retry then ok", home: []error{transient, nil}, client: "ok", pool: "ok"},
+		{name: "migrate", home: []error{redirect}, client: "migrate", pool: "migrate"},
+		{name: "migrate then flood wait", home: []error{redirect}, target: flood, client: "migrate", pool: "flood_wait"},
+		{name: "migrate then error", home: []error{redirect}, target: errors.New("x"), client: "migrate", pool: "error"},
+		{name: "canceled", home: []error{context.Canceled}, client: "canceled", pool: "canceled"},
+		{name: "error", home: []error{errors.New("x")}, client: "error", pool: "error"},
+	} {
+		for _, path := range []string{"client", "pool"} {
+			t.Run(test.name+"/"+path, func(t *testing.T) {
+				factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", MaxRetries: 1, FloodWaitMaxRetries: 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				factory.floodClock = newFakeFloodClock().clock()
+				advance := factory.floodClock.sleep
+				factory.floodClock.sleep = func(ctx context.Context, d time.Duration) error {
+					time.Sleep(20 * time.Millisecond)
+					return advance(ctx, d)
+				}
+				calls := 0
+				home := &testDCPool{InvokeFunc: func(context.Context, bin.Encoder, bin.Decoder) error {
+					calls++
+					return test.home[min(calls, len(test.home))-1]
+				}}
+				var invoker tg.Invoker = observeRPCs.Handle(factory.wrapInvoker(1, home))
+				want := test.client
+				if path == "pool" {
+					want = test.pool
+					api, closePool, err := factory.pooledAPI(&recordingDCPoolClient{home: home, openDC: func(context.Context, int, int64) (telegram.CloseInvoker, error) {
+						return &testDCPool{InvokeFunc: func(context.Context, bin.Encoder, bin.Decoder) error { return test.target }}, nil
+					}}, 1, 2)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer closePool()
+					invoker = api.Invoker()
+				}
+				before := metricSamples(t, "teldrive_telegram_rpc_")
+				_ = invoker.Invoke(context.Background(), &tg.UploadGetFileRequest{}, &tg.UploadFileBox{})
+				after := metricSamples(t, "teldrive_telegram_rpc_")
+				for _, outcome := range []string{"ok", "flood_wait", "migrate", "canceled", "error"} {
+					wantCount := 0.0
+					if outcome == want {
+						wantCount = 1
+					}
+					key := `teldrive_telegram_rpc_total{method="upload.getFile",outcome="` + outcome + `"}`
+					if got := after[key] - before[key]; got != wantCount {
+						t.Errorf("%s samples = %v, want %v", outcome, got, wantCount)
+					}
+				}
+				const duration = `teldrive_telegram_rpc_duration_seconds`
+				if got := after[duration+`_count{method="upload.getFile"}`] - before[duration+`_count{method="upload.getFile"}`]; got != 1 {
+					t.Errorf("duration samples = %v, want 1", got)
+				}
+				if got := after[duration+`_sum{method="upload.getFile"}`] - before[duration+`_sum{method="upload.getFile"}`]; got < test.minimum.Seconds()*0.99 {
+					t.Errorf("duration = %vs, want the flood-gate wait of at least %s", got, test.minimum)
+				}
+			})
+		}
+	}
+}
+
+func TestTelegramRPCMetricsCoverFactoryClients(t *testing.T) {
+	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the flood gate rejects the request before any network access
+	bound, err := factory.NewForAccount(&session.StorageMemory{}, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unbound, err := factory.New(&session.StorageMemory{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = `teldrive_telegram_rpc_total{method="upload.getFile",outcome="canceled"}`
+	for name, client := range map[string]*telegram.Client{"account": bound, "unbound": unbound} {
+		before := metricSamples(t, key)[key]
+		if _, err := client.API().UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s client: %v", name, err)
+		}
+		if got := metricSamples(t, key)[key] - before; got != 1 {
+			t.Fatalf("%s client samples = %v, want 1", name, got)
+		}
+	}
+}
+
+func TestTelegramRPCMetricsHaveNoIDs(t *testing.T) {
+	const channelID, messageID, documentID, fileName = 7700112233, 88002211, 9900334455, "private-holiday.mkv"
+	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, closePool, err := factory.pooledAPI(&recordingDCPoolClient{home: &testDCPool{InvokeFunc: func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+		if _, ok := input.(*tg.ChannelsGetMessagesRequest); ok {
+			return fmt.Errorf("channel %d message %d file %s", channelID, messageID, fileName)
+		}
+		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: make([]byte, input.(*tg.UploadGetFileRequest).Limit)}
+		return nil
+	}}}, channelID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closePool()
+	_, _ = api.ChannelsGetMessages(context.Background(), &tg.ChannelsGetMessagesRequest{
+		Channel: &tg.InputChannel{ChannelID: channelID}, ID: []tg.InputMessageClass{&tg.InputMessageID{ID: messageID}},
+	})
+	const downloaded = "teldrive_telegram_download_bytes_total"
+	before := metricSamples(t, downloaded)[downloaded]
+	reader := &telegramRangeReader{buffers: make(chan *telegramRangeBuffer, 1), parallel: 1, attempts: 1, timeout: time.Second}
+	if err := reader.fill(context.Background(), api, &tg.InputDocumentFileLocation{ID: documentID}, 0, 1000, nil); err != nil {
+		t.Fatal(err)
+	}
+	limit := planTelegramReads(0, 1000, 1)[0].limit
+	if got := metricSamples(t, downloaded)[downloaded] - before; got != float64(limit) {
+		t.Fatalf("download bytes = %v, want the %d received from Telegram", got, limit)
+	}
+	body := scrapeMetrics(t)
+	if !strings.Contains(body, `teldrive_telegram_rpc_total{method="channels.getMessages",outcome="error"}`) {
+		t.Fatal("channels.getMessages is not counted")
+	}
+	for _, private := range []string{strconv.Itoa(channelID), strconv.Itoa(messageID), strconv.Itoa(documentID), fileName} {
+		if strings.Contains(body, private) {
+			t.Errorf("metrics expose %q", private)
+		}
 	}
 }

@@ -30,3 +30,24 @@ func TestHandlerExposesRecordedMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestTelegramRPCMetricsExposed(t *testing.T) {
+	telegramRPCs.Reset()
+	telegramRPCDuration.Reset()
+	ObserveTelegramRPC("upload.getFile", "ok", 25*time.Second)
+	AddTelegramDownloadBytes(1536)
+
+	response := httptest.NewRecorder()
+	Handler().ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
+	body := response.Body.String()
+	for _, want := range []string{
+		`teldrive_telegram_rpc_total{method="upload.getFile",outcome="ok"} 1` + "\n",
+		`teldrive_telegram_rpc_duration_seconds_count{method="upload.getFile"} 1` + "\n",
+		`teldrive_telegram_rpc_duration_seconds_bucket{method="upload.getFile",le="30"} 1` + "\n",
+		"\nteldrive_telegram_download_bytes_total ",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics body missing %q", want)
+		}
+	}
+}

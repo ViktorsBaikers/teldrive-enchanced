@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
@@ -39,18 +40,21 @@ func newMigratingPool(home telegram.CloseInvoker, open func(context.Context, int
 	return &migratingPool{home: home, api: wrap(home), open: open, wrap: wrap, pools: make(map[int]*dcPoolEntry)}
 }
 
-func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) (err error) {
+	start, migrated := time.Now(), false
+	defer func() { observeRPC(input, start, migrated, err) }()
 	p.mu.Lock()
 	closed := p.closed
 	p.mu.Unlock()
 	if closed {
 		return errMigratingPoolClosed
 	}
-	err := p.api.Invoke(ctx, input, output)
+	err = p.api.Invoke(ctx, input, output)
 	rpcErr, ok := tgerr.As(err)
 	if !ok || !rpcErr.IsOneOf("FILE_MIGRATE", "STATS_MIGRATE") || rpcErr.Argument <= 0 {
 		return err
 	}
+	migrated = true
 	return p.invokeSub(ctx, rpcErr.Argument, input, output)
 }
 
