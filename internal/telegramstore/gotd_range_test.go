@@ -301,7 +301,7 @@ func TestTelegramRangeReaderDoesNotResendDuringFloodWait(t *testing.T) {
 		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: make([]byte, input.(*tg.UploadGetFileRequest).Limit)}
 		return nil
 	})
-	gate := newFloodGate(1, clock.clock())
+	gate := newFloodGate(1, clock.clock(), 5*time.Minute)
 	api := tg.NewClient(gate.Middleware(5*time.Minute, 5, slog.Default()).Handle(upstream))
 	reader := newTelegramRangeReader(ctx, cancel, 2, 1)
 

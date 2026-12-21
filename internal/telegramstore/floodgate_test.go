@@ -35,7 +35,10 @@ func (c *fakeFloodClock) sleep(ctx context.Context, d time.Duration) error {
 	return ctx.Err()
 }
 
-func (c *fakeFloodClock) clock() floodClock { return floodClock{now: c.now, sleep: c.sleep} }
+// jitter always takes the cap, so wake-ups stay deterministic.
+func (c *fakeFloodClock) clock() floodClock {
+	return floodClock{now: c.now, sleep: c.sleep, jitter: func(limit time.Duration) time.Duration { return limit }}
+}
 
 type floodRecords struct {
 	mu      sync.Mutex
@@ -105,7 +108,7 @@ func TestAccountFloodGateSharesWaitAcrossClients(t *testing.T) {
 
 func TestFloodGateStopsAtMaxWait(t *testing.T) {
 	clock := newFakeFloodClock()
-	gate := newFloodGate(1, clock.clock())
+	gate := newFloodGate(1, clock.clock(), 5*time.Minute)
 	calls := 0
 	next := telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
 		calls++
@@ -118,5 +121,59 @@ func TestFloodGateStopsAtMaxWait(t *testing.T) {
 	}
 	if calls != 1 || len(clock.sleeps) != 0 {
 		t.Fatalf("calls = %d, sleeps = %v, want one call and no sleep", calls, clock.sleeps)
+	}
+}
+
+func TestFloodGateRecordsWaitAboveMaxWait(t *testing.T) {
+	records := &floodRecords{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(records))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", FloodWaitMaxWait: 5 * time.Minute, FloodWaitMaxRetries: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newFakeFloodClock()
+	factory.floodClock = clock.clock()
+	calls := 0
+	upstream := func(err error) tg.Invoker {
+		return telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+			calls++
+			return err
+		})
+	}
+	ctx := context.Background()
+	flood := tgerr.New(420, "FLOOD_WAIT_600")
+	for _, step := range []struct {
+		account int64
+		input   bin.Encoder
+	}{{1, &tg.UploadGetFileRequest{}}, {2, &tg.ChannelsDeleteMessagesRequest{}}} {
+		calls = 0
+		if err := factory.wrapInvoker(step.account, upstream(flood)).Invoke(ctx, step.input, &tg.UploadFileBox{}); !tgerr.Is(err, "FLOOD_WAIT") {
+			t.Fatalf("account %d first error = %v, want FLOOD_WAIT", step.account, err)
+		}
+		err := factory.wrapInvoker(step.account, upstream(nil)).Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{})
+		if d, ok := tgerr.AsFloodWait(err); !ok || d != 600*time.Second {
+			t.Fatalf("account %d second client error = %v, want noted FLOOD_WAIT_600", step.account, err)
+		}
+		if calls != 1 || len(clock.sleeps) != 0 {
+			t.Fatalf("account %d upstream calls = %d, sleeps = %v, want 1 call and no sleep", step.account, calls, clock.sleeps)
+		}
+		if len(records.records) != int(step.account) {
+			t.Fatalf("account %d telegram.flood_wait records = %d, want %d", step.account, len(records.records), step.account)
+		}
+	}
+}
+
+func TestFloodGateJittersWakeUp(t *testing.T) {
+	clock := newFakeFloodClock()
+	gate := newFloodGate(1, clock.clock(), 0)
+	gate.Note(30 * time.Second)
+	if err := gate.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(clock.sleeps) != 1 || clock.sleeps[0] != 31*time.Second {
+		t.Fatalf("sleeps = %v, want 30s plus 1s jitter cap", clock.sleeps)
 	}
 }

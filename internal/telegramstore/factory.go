@@ -291,13 +291,16 @@ func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 
 func (f *Factory) floodGate(accountID int64) *floodGate {
 	if accountID <= 0 {
-		return newFloodGate(accountID, f.floodClock)
+		return newFloodGate(accountID, f.floodClock, f.config.FloodWaitMaxWait)
 	}
 	f.limitersMu.Lock()
 	defer f.limitersMu.Unlock()
+	if f.gates == nil {
+		f.gates = make(map[int64]*floodGate)
+	}
 	gate, ok := f.gates[accountID]
 	if !ok {
-		gate = newFloodGate(accountID, f.floodClock)
+		gate = newFloodGate(accountID, f.floodClock, f.config.FloodWaitMaxWait)
 		f.gates[accountID] = gate
 	}
 	return gate

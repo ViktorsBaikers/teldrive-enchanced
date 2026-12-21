@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,8 +16,9 @@ import (
 )
 
 type floodClock struct {
-	now   func() time.Time
-	sleep func(context.Context, time.Duration) error
+	now    func() time.Time
+	sleep  func(context.Context, time.Duration) error
+	jitter func(limit time.Duration) time.Duration
 }
 
 func (c floodClock) orSystem() floodClock {
@@ -25,6 +27,9 @@ func (c floodClock) orSystem() floodClock {
 	}
 	if c.sleep == nil {
 		c.sleep = sleepContext
+	}
+	if c.jitter == nil {
+		c.jitter = func(limit time.Duration) time.Duration { return rand.N(limit + 1) }
 	}
 	return c
 }
@@ -46,35 +51,42 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 type floodGate struct {
 	accountID int64
 	clock     floodClock
+	maxWait   time.Duration // zero: no limit
 	mu        sync.Mutex
 	until     time.Time
+	cause     error // the FLOOD_WAIT that set until
 }
 
-func newFloodGate(accountID int64, clock floodClock) *floodGate {
-	return &floodGate{accountID: accountID, clock: clock.orSystem()}
+func newFloodGate(accountID int64, clock floodClock, maxWait time.Duration) *floodGate {
+	return &floodGate{accountID: accountID, clock: clock.orSystem(), maxWait: maxWait}
 }
 
-func (g *floodGate) remaining() time.Duration {
+func (g *floodGate) remaining() (time.Duration, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.until.Sub(g.clock.now())
+	return g.until.Sub(g.clock.now()), g.cause
 }
 
-// Wait blocks until the account's flood wait has passed. It returns
-// context.DeadlineExceeded at once when ctx would expire before that.
+// Wait blocks until the account's flood wait has passed, plus a small jitter so
+// waiters do not wake together. A wait above maxWait fails at once with the
+// noted FLOOD_WAIT; one that would outlast ctx fails at once with
+// context.DeadlineExceeded.
 func (g *floodGate) Wait(ctx context.Context) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		d := g.remaining()
+		d, cause := g.remaining()
 		if d <= 0 {
 			return nil
+		}
+		if g.maxWait > 0 && d > g.maxWait {
+			return fmt.Errorf("telegram account flood wait %s left: %w", d.Round(time.Second), cause)
 		}
 		if deadline, ok := ctx.Deadline(); ok && deadline.Before(g.clock.now().Add(d)) {
 			return context.DeadlineExceeded
 		}
-		if err := g.clock.sleep(ctx, d); err != nil {
+		if err := g.clock.sleep(ctx, d+g.clock.jitter(min(time.Second, d/10))); err != nil {
 			return err
 		}
 	}
@@ -82,13 +94,17 @@ func (g *floodGate) Wait(ctx context.Context) error {
 
 // Note records a FLOOD_WAIT of d and reports whether it moved the deadline.
 func (g *floodGate) Note(d time.Duration) (extended bool) {
+	return g.note(d, tgerr.New(420, fmt.Sprintf("FLOOD_WAIT_%d", d/time.Second)))
+}
+
+func (g *floodGate) note(d time.Duration, cause error) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	until := g.clock.now().Add(d)
 	if !until.After(g.until) {
 		return false
 	}
-	g.until = until
+	g.until, g.cause = until, cause
 	return true
 }
 
@@ -111,17 +127,14 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 				if !ok {
 					return err
 				}
-				if (maxWait > 0 && d > maxWait) || (maxRetries > 0 && retries >= maxRetries) {
-					return err
-				}
-				if g.Note(d) {
+				if g.note(d, err) {
 					log.WarnContext(ctx, "telegram.flood_wait",
 						"account_id", g.accountID,
 						"wait_seconds", int64(d/time.Second),
 						"rpc_type", rpcType(input),
 					)
 				}
-				if isLifecycleRPC(input) {
+				if isLifecycleRPC(input) || (maxWait > 0 && d > maxWait) || (maxRetries > 0 && retries >= maxRetries) {
 					return err
 				}
 				last = err
