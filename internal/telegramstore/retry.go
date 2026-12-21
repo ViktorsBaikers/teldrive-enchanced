@@ -52,8 +52,7 @@ type receiptRetryBypass struct{ retry telegram.Middleware }
 func (m receiptRetryBypass) Handle(next tg.Invoker) telegram.InvokeFunc {
 	retrying := m.retry.Handle(next)
 	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
-		switch input.(type) {
-		case *tg.ChannelsDeleteMessagesRequest, *tg.ChannelsDeleteChannelRequest:
+		if isLifecycleRPC(input) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -61,6 +60,14 @@ func (m receiptRetryBypass) Handle(next tg.Invoker) telegram.InvokeFunc {
 		}
 		return retrying(ctx, input, output)
 	}
+}
+
+func isLifecycleRPC(input bin.Encoder) bool {
+	switch input.(type) {
+	case *tg.ChannelsDeleteMessagesRequest, *tg.ChannelsDeleteChannelRequest:
+		return true
+	}
+	return false
 }
 
 func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {

@@ -493,6 +493,7 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 
 	fetchCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	fetchCtx, floodGate := withFloodGateSlot(fetchCtx)
 	completed := make(chan readResult, r.parallel)
 	currentLocation := location
 	var locationMu sync.RWMutex
@@ -530,6 +531,10 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 			var response tg.UploadFileClass
 			var err error
 			for range r.attempts {
+				// A flood wait is not charged to the attempt timeout.
+				if err = floodGate.Wait(fetchCtx); err != nil {
+					break
+				}
 				attemptCtx, attemptCancel := context.WithTimeout(fetchCtx, r.timeout)
 				response, err = download(attemptCtx, usedLocation)
 				if _, expired := tgerr.AsType(err, "FILE_REFERENCE_EXPIRED"); expired && refresh != nil {

@@ -2,11 +2,13 @@ package telegramstore
 
 import (
 	"context"
+	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 )
@@ -282,4 +284,31 @@ func (i *rpcTimeoutThenSuccessDownloadInvoker) Invoke(_ context.Context, input b
 	box := output.(*tg.UploadFileBox)
 	box.File = &tg.UploadFile{Bytes: make([]byte, request.Limit)}
 	return nil
+}
+
+func TestTelegramRangeReaderDoesNotResendDuringFloodWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	clock := newFakeFloodClock()
+	start := clock.now()
+	var sentAt []time.Duration
+	upstream := telegram.InvokeFunc(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+		sentAt = append(sentAt, clock.now().Sub(start))
+		if len(sentAt) == 1 {
+			return tgerr.New(420, "FLOOD_WAIT_30")
+		}
+		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: make([]byte, input.(*tg.UploadGetFileRequest).Limit)}
+		return nil
+	})
+	gate := newFloodGate(1, clock.clock())
+	api := tg.NewClient(gate.Middleware(5*time.Minute, 5, slog.Default()).Handle(upstream))
+	reader := newTelegramRangeReader(ctx, cancel, 2, 1)
+
+	if err := reader.fill(ctx, api, &tg.InputDocumentFileLocation{}, 0, telegramReadAlign, nil); err != nil {
+		t.Fatalf("fill() error = %v", err)
+	}
+	if len(sentAt) != 2 || sentAt[1] < 30*time.Second {
+		t.Fatalf("upstream sends at %v, want exactly 2 with the second at >= 30s", sentAt)
+	}
 }

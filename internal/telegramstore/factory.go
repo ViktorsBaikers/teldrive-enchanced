@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,7 +15,6 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"github.com/google/uuid"
 	contribclock "github.com/gotd/contrib/clock"
-	"github.com/gotd/contrib/middleware/floodwait"
 	"github.com/gotd/contrib/middleware/ratelimit"
 	"github.com/gotd/log"
 	"github.com/gotd/td/clock"
@@ -67,8 +67,10 @@ type Factory struct {
 	clock      clock.Clock
 	middleware []telegram.Middleware
 
-	limitersMu sync.Mutex
+	limitersMu sync.Mutex // guards limiters and gates
 	limiters   map[int64]*ratelimit.RateLimiter
+	gates      map[int64]*floodGate
+	floodClock floodClock
 
 	transfersMu sync.Mutex
 	transfers   map[int64]*semaphore.Weighted
@@ -125,18 +127,12 @@ func newFactory(config FactoryConfig, newNTP func(...string) (clock.Clock, error
 			return nil, fmt.Errorf("create Telegram NTP clock: %w", err)
 		}
 	}
-	waiter := floodwait.NewSimpleWaiter()
-	if config.FloodWaitMaxWait > 0 {
-		waiter = waiter.WithMaxWait(config.FloodWaitMaxWait)
-	}
-	if config.FloodWaitMaxRetries > 0 {
-		waiter = waiter.WithMaxRetries(uint(config.FloodWaitMaxRetries))
-	}
 	return &Factory{
 		config: config, resolver: resolver,
 		clock:      clientClock,
-		middleware: []telegram.Middleware{receiptRetryBypass{waiter}, receiptRetryBypass{retry}},
+		middleware: []telegram.Middleware{receiptRetryBypass{retry}},
 		limiters:   make(map[int64]*ratelimit.RateLimiter),
+		gates:      make(map[int64]*floodGate),
 		transfers:  make(map[int64]*semaphore.Weighted),
 	}, nil
 }
@@ -271,14 +267,17 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int) (*tg
 }
 
 // accountMiddleware returns a fresh invoke middleware chain for one Telegram
-// account. A positive accountID shares its limiter with every other client of
-// that account; zero gets a limiter of its own.
+// account. A positive accountID shares its flood gate and limiter with every
+// other client of that account; zero gets its own.
 func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
+	middleware := append([]telegram.Middleware{
+		f.floodGate(accountID).Middleware(f.config.FloodWaitMaxWait, f.config.FloodWaitMaxRetries, slog.Default()),
+	}, f.middleware...)
 	if !f.config.RateLimit {
-		return slices.Clone(f.middleware)
+		return middleware
 	}
 	if accountID <= 0 {
-		return append(slices.Clip(f.middleware), f.newLimiter())
+		return append(middleware, f.newLimiter())
 	}
 	f.limitersMu.Lock()
 	limiter, ok := f.limiters[accountID]
@@ -287,7 +286,21 @@ func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 		f.limiters[accountID] = limiter
 	}
 	f.limitersMu.Unlock()
-	return append(slices.Clip(f.middleware), limiter)
+	return append(middleware, limiter)
+}
+
+func (f *Factory) floodGate(accountID int64) *floodGate {
+	if accountID <= 0 {
+		return newFloodGate(accountID, f.floodClock)
+	}
+	f.limitersMu.Lock()
+	defer f.limitersMu.Unlock()
+	gate, ok := f.gates[accountID]
+	if !ok {
+		gate = newFloodGate(accountID, f.floodClock)
+		f.gates[accountID] = gate
+	}
+	return gate
 }
 
 func (f *Factory) newLimiter() *ratelimit.RateLimiter {
