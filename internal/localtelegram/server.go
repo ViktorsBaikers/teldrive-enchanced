@@ -107,7 +107,7 @@ func (s *Server) Client() *tg.Client {
 	if s == nil {
 		return nil
 	}
-	return tg.NewClient(s)
+	return tg.NewClient(telegramstore.ObserveInvoker(s))
 }
 
 func (s *Server) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {

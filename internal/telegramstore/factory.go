@@ -271,16 +271,17 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int) (*tg
 
 // accountMiddleware returns a fresh invoke middleware chain for one Telegram
 // account. A positive accountID shares its flood gate and limiter with every
-// other client of that account; zero gets its own.
+// other client of that account; zero gets its own. observeAttempts stays
+// innermost, so it counts only what passes the gate, retries, and limiter.
 func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 	middleware := append([]telegram.Middleware{
 		f.floodGate(accountID).Middleware(f.config.FloodWaitMaxWait, f.config.FloodWaitMaxRetries, slog.Default()),
 	}, f.middleware...)
 	if !f.config.RateLimit {
-		return middleware
+		return append(middleware, observeAttempts)
 	}
 	if accountID <= 0 {
-		return append(middleware, f.newLimiter())
+		return append(middleware, f.newLimiter(), observeAttempts)
 	}
 	f.limitersMu.Lock()
 	limiter, ok := f.limiters[accountID]
@@ -289,7 +290,7 @@ func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 		f.limiters[accountID] = limiter
 	}
 	f.limitersMu.Unlock()
-	return append(middleware, limiter)
+	return append(middleware, limiter, observeAttempts)
 }
 
 // observeRPCs records one metrics sample per request. It must be the outermost
@@ -304,18 +305,43 @@ var observeRPCs = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeF
 	}
 })
 
+// observeAttempts records every attempt handed to the connection.
+var observeAttempts = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFunc {
+	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		err := next.Invoke(ctx, input, output)
+		metrics.ObserveTelegramRPCAttempt(rpcType(input), rpcOutcome(err))
+		return err
+	}
+})
+
+// ObserveInvoker counts requests and attempts of an invoker that has no
+// account middleware, such as the filesystem emulator.
+func ObserveInvoker(next tg.Invoker) tg.Invoker {
+	return observeRPCs.Handle(observeAttempts.Handle(next))
+}
+
+func rpcOutcome(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	if _, flood := tgerr.AsFloodWait(err); flood {
+		return "flood_wait"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	if tgerr.Is(err, "FILE_MIGRATE", "STATS_MIGRATE") {
+		return "migrate"
+	}
+	return "error"
+}
+
 // observeRPC records how a request ended. migrated marks one that was
 // redirected to another DC; a failure there keeps its own outcome.
 func observeRPC(input bin.Encoder, start time.Time, migrated bool, err error) {
-	outcome := "error"
-	if _, flood := tgerr.AsFloodWait(err); flood {
-		outcome = "flood_wait"
-	} else if errors.Is(err, context.Canceled) {
-		outcome = "canceled"
-	} else if (err == nil && migrated) || tgerr.Is(err, "FILE_MIGRATE", "STATS_MIGRATE") {
+	outcome := rpcOutcome(err)
+	if err == nil && migrated {
 		outcome = "migrate"
-	} else if err == nil {
-		outcome = "ok"
 	}
 	metrics.ObserveTelegramRPC(rpcType(input), outcome, time.Since(start))
 }

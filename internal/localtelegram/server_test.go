@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tgdrive/teldrive/v2/internal/localtelegram"
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
@@ -234,4 +238,61 @@ func assertRange(t *testing.T, storage telegramstore.Storage, part telegramstore
 	if !bytes.Equal(got, want) {
 		t.Fatalf("range mismatch: got %d bytes, want %d", len(got), len(want))
 	}
+}
+
+// Not parallel: the counters are process-wide.
+func TestTelegramRPCMetricsCoverEmulator(t *testing.T) {
+	ctx := context.Background()
+	server, err := localtelegram.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := localtelegram.NewRunner(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := telegramstore.NewGotdStorage(runner, nil)
+	channel, err := storage.CreateChannel(ctx, 1001, "metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 1024)
+	stored, err := storage.Upload(ctx, telegramstore.UploadRequest{
+		UserID: 1001, ChannelID: channel.ID, Name: "metrics.bin",
+		Reader: bytes.NewReader(payload), Size: int64(len(payload)), Threads: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{
+		`teldrive_telegram_rpc_total{method="upload.getFile",outcome="ok"}`:          1,
+		`teldrive_telegram_rpc_attempts_total{method="upload.getFile",outcome="ok"}`: 1,
+		`teldrive_telegram_rpc_duration_seconds_count{method="upload.getFile"}`:      1,
+		`teldrive_telegram_download_bytes_total`:                                     float64(len(payload)),
+	}
+	before := scrapeSamples(t)
+	assertRange(t, storage, stored, 0, int64(len(payload)), payload)
+	after := scrapeSamples(t)
+	for name, count := range want {
+		if got := after[name] - before[name]; got != count {
+			t.Errorf("%s grew by %v, want %v", name, got, count)
+		}
+	}
+}
+
+func scrapeSamples(t *testing.T) map[string]float64 {
+	t.Helper()
+	response := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
+	samples := make(map[string]float64)
+	for line := range strings.Lines(response.Body.String()) {
+		if name, raw, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.HasPrefix(name, "teldrive_telegram_") {
+			value, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			samples[name] = value
+		}
+	}
+	return samples
 }

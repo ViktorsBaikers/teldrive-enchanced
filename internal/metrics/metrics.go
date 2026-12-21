@@ -43,7 +43,13 @@ var (
 	telegramRPCs = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "teldrive",
 		Name:      "telegram_rpc_total",
-		Help:      "Completed Telegram requests by method and outcome. Retries and redirects belong to one request; migrate is a request redirected to another DC.",
+		Help:      "Completed Telegram requests by method and outcome. Retries and redirects belong to one request; migrate is a request redirected to another DC. With download-read-parallel=1 gotd follows redirects internally and they are not visible.",
+	}, []string{"method", "outcome"})
+
+	telegramRPCAttempts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "teldrive",
+		Name:      "telegram_rpc_attempts_total",
+		Help:      "Telegram request attempts by method and the outcome of that attempt. Each retry, flood wait, and redirected resend is its own attempt; migrate is an attempt answered with a redirect. With download-read-parallel=1 gotd follows redirects internally and they are not visible.",
 	}, []string{"method", "outcome"})
 
 	telegramRPCDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -70,6 +76,7 @@ func init() {
 		streamFailures,
 		authFailures,
 		telegramRPCs,
+		telegramRPCAttempts,
 		telegramRPCDuration,
 		telegramDownloadBytes,
 	)
@@ -108,6 +115,12 @@ func ObserveAuthFailure(reason string) {
 func ObserveTelegramRPC(method, outcome string, elapsed time.Duration) {
 	telegramRPCs.WithLabelValues(method, outcome).Inc()
 	telegramRPCDuration.WithLabelValues(method).Observe(elapsed.Seconds())
+}
+
+// ObserveTelegramRPCAttempt records one attempt of a Telegram request, with the
+// same method and outcome values as ObserveTelegramRPC.
+func ObserveTelegramRPCAttempt(method, outcome string) {
+	telegramRPCAttempts.WithLabelValues(method, outcome).Inc()
 }
 
 // AddTelegramDownloadBytes records file bytes received from Telegram.

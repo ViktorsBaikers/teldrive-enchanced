@@ -243,17 +243,19 @@ func TestTelegramRPCMetricsCountOutcomes(t *testing.T) {
 		client  string
 		pool    string
 		minimum time.Duration
+		// attempts by outcome; poolAttempts nil means the same as clientAttempts
+		clientAttempts, poolAttempts map[string]float64
 	}{
-		{name: "ok", home: []error{nil}, client: "ok", pool: "ok"},
-		{name: "flood wait", home: []error{flood}, client: "flood_wait", pool: "flood_wait"},
-		{name: "premium flood wait", home: []error{premium}, client: "flood_wait", pool: "flood_wait"},
-		{name: "flood wait then ok", home: []error{flood, nil}, client: "ok", pool: "ok", minimum: 20 * time.Millisecond},
-		{name: "retry then ok", home: []error{transient, nil}, client: "ok", pool: "ok"},
-		{name: "migrate", home: []error{redirect}, client: "migrate", pool: "migrate"},
-		{name: "migrate then flood wait", home: []error{redirect}, target: flood, client: "migrate", pool: "flood_wait"},
-		{name: "migrate then error", home: []error{redirect}, target: errors.New("x"), client: "migrate", pool: "error"},
-		{name: "canceled", home: []error{context.Canceled}, client: "canceled", pool: "canceled"},
-		{name: "error", home: []error{errors.New("x")}, client: "error", pool: "error"},
+		{name: "ok", home: []error{nil}, client: "ok", pool: "ok", clientAttempts: map[string]float64{"ok": 1}},
+		{name: "flood wait", home: []error{flood}, client: "flood_wait", pool: "flood_wait", clientAttempts: map[string]float64{"flood_wait": 2}},
+		{name: "premium flood wait", home: []error{premium}, client: "flood_wait", pool: "flood_wait", clientAttempts: map[string]float64{"flood_wait": 2}},
+		{name: "flood wait then ok", home: []error{flood, nil}, client: "ok", pool: "ok", minimum: 20 * time.Millisecond, clientAttempts: map[string]float64{"flood_wait": 1, "ok": 1}},
+		{name: "retry then ok", home: []error{transient, nil}, client: "ok", pool: "ok", clientAttempts: map[string]float64{"error": 1, "ok": 1}},
+		{name: "migrate", home: []error{redirect}, client: "migrate", pool: "migrate", clientAttempts: map[string]float64{"migrate": 1}, poolAttempts: map[string]float64{"migrate": 1, "ok": 1}},
+		{name: "migrate then flood wait", home: []error{redirect}, target: flood, client: "migrate", pool: "flood_wait", clientAttempts: map[string]float64{"migrate": 1}, poolAttempts: map[string]float64{"migrate": 1, "flood_wait": 2}},
+		{name: "migrate then error", home: []error{redirect}, target: errors.New("x"), client: "migrate", pool: "error", clientAttempts: map[string]float64{"migrate": 1}, poolAttempts: map[string]float64{"migrate": 1, "error": 1}},
+		{name: "canceled", home: []error{context.Canceled}, client: "canceled", pool: "canceled", clientAttempts: map[string]float64{"canceled": 1}},
+		{name: "error", home: []error{errors.New("x")}, client: "error", pool: "error", clientAttempts: map[string]float64{"error": 1}},
 	} {
 		for _, path := range []string{"client", "pool"} {
 			t.Run(test.name+"/"+path, func(t *testing.T) {
@@ -273,9 +275,12 @@ func TestTelegramRPCMetricsCountOutcomes(t *testing.T) {
 					return test.home[min(calls, len(test.home))-1]
 				}}
 				var invoker tg.Invoker = observeRPCs.Handle(factory.wrapInvoker(1, home))
-				want := test.client
+				want, wantAttempts := test.client, test.clientAttempts
 				if path == "pool" {
 					want = test.pool
+					if test.poolAttempts != nil {
+						wantAttempts = test.poolAttempts
+					}
 					api, closePool, err := factory.pooledAPI(&recordingDCPoolClient{home: home, openDC: func(context.Context, int, int64) (telegram.CloseInvoker, error) {
 						return &testDCPool{InvokeFunc: func(context.Context, bin.Encoder, bin.Decoder) error { return test.target }}, nil
 					}}, 1, 2)
@@ -297,6 +302,10 @@ func TestTelegramRPCMetricsCountOutcomes(t *testing.T) {
 					if got := after[key] - before[key]; got != wantCount {
 						t.Errorf("%s samples = %v, want %v", outcome, got, wantCount)
 					}
+					key = `teldrive_telegram_rpc_attempts_total{method="upload.getFile",outcome="` + outcome + `"}`
+					if got := after[key] - before[key]; got != wantAttempts[outcome] {
+						t.Errorf("%s attempts = %v, want %v", outcome, got, wantAttempts[outcome])
+					}
 				}
 				const duration = `teldrive_telegram_rpc_duration_seconds`
 				if got := after[duration+`_count{method="upload.getFile"}`] - before[duration+`_count{method="upload.getFile"}`]; got != 1 {
@@ -307,6 +316,42 @@ func TestTelegramRPCMetricsCountOutcomes(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestTelegramRPCMetricsSkipUnsentAttempts(t *testing.T) {
+	const attempts = "teldrive_telegram_rpc_attempts_total"
+	total := func() (sum float64) {
+		for _, value := range metricSamples(t, attempts) {
+			sum += value
+		}
+		return sum
+	}
+	factory, err := NewFactory(FactoryConfig{
+		AppID: 1, AppHash: "test", FloodWaitMaxWait: time.Second,
+		RateLimit: true, RateInterval: time.Hour, RateBurst: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	factory.floodGate(1).Note(tg.UploadGetFileRequestTypeID, time.Hour)
+	const flooded = `teldrive_telegram_rpc_total{method="upload.getFile",outcome="flood_wait"}`
+	before, floodedBefore := total(), metricSamples(t, flooded)[flooded]
+	err = observeRPCs.Handle(factory.wrapInvoker(1, nopInvoker{})).Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{})
+	if !tgerr.Is(err, "FLOOD_WAIT") || total() != before || metricSamples(t, flooded)[flooded]-floodedBefore != 1 {
+		t.Fatalf("gate fast-fail: err=%v attempts=%v, want one flood_wait request and no attempt", err, total()-before)
+	}
+	limited := factory.wrapInvoker(2, nopInvoker{})
+	if err := limited.Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := limited.Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{}); err == nil {
+		t.Fatal("second request passed an exhausted rate limit")
+	}
+	if got := total() - before; got != 1 {
+		t.Fatalf("attempts = %v, want only the request the rate limiter let through", got)
 	}
 }
 
