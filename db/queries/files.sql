@@ -249,6 +249,23 @@ WHERE user_id = sqlc.arg(user_id)
   AND name = sqlc.arg(name)
   AND status = 'active';
 
+-- name: GetActiveChildByParent :one
+-- Plain equality (not IS NOT DISTINCT FROM) keeps files_unique_active_child_name_idx usable, also in generic plans.
+SELECT *
+FROM /* TEMPLATE: schema */files
+WHERE user_id = sqlc.arg(user_id)
+  AND parent_id = sqlc.arg(parent_id)::uuid
+  AND name = sqlc.arg(name)
+  AND status = 'active';
+
+-- name: GetActiveRootChild :one
+SELECT *
+FROM /* TEMPLATE: schema */files
+WHERE user_id = sqlc.arg(user_id)
+  AND parent_id IS NULL
+  AND name = sqlc.arg(name)
+  AND status = 'active';
+
 -- name: ListFilesAdvanced :many
 WITH RECURSIVE scope_files AS (
   SELECT root.id

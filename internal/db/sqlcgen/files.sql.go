@@ -178,6 +178,47 @@ func (q *Queries) DeleteFileCatalogRowsByIDs(ctx context.Context, arg DeleteFile
 	return result.RowsAffected(), nil
 }
 
+const getActiveChildByParent = `-- name: GetActiveChildByParent :one
+SELECT id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash_value, encryption, encryption_key_version, status, mod_time, generation, created_at, updated_at, deleted_at
+FROM /* TEMPLATE: schema */files
+WHERE user_id = $1
+  AND parent_id = $2::uuid
+  AND name = $3
+  AND status = 'active'
+`
+
+type GetActiveChildByParentParams struct {
+	UserID   int64       `json:"user_id"`
+	ParentID pgtype.UUID `json:"parent_id"`
+	Name     string      `json:"name"`
+}
+
+// Plain equality (not IS NOT DISTINCT FROM) keeps files_unique_active_child_name_idx usable, also in generic plans.
+func (q *Queries) GetActiveChildByParent(ctx context.Context, arg GetActiveChildByParentParams) (*File, error) {
+	row := q.db.QueryRow(ctx, getActiveChildByParent, arg.UserID, arg.ParentID, arg.Name)
+	var i File
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ParentID,
+		&i.Name,
+		&i.Kind,
+		&i.MimeType,
+		&i.Size,
+		&i.HashAlgorithm,
+		&i.HashValue,
+		&i.Encryption,
+		&i.EncryptionKeyVersion,
+		&i.Status,
+		&i.ModTime,
+		&i.Generation,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return &i, err
+}
+
 const getActiveFolderForUser = `-- name: GetActiveFolderForUser :one
 SELECT id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash_value, encryption, encryption_key_version, status, mod_time, generation, created_at, updated_at, deleted_at
 FROM /* TEMPLATE: schema */files
@@ -194,6 +235,45 @@ type GetActiveFolderForUserParams struct {
 
 func (q *Queries) GetActiveFolderForUser(ctx context.Context, arg GetActiveFolderForUserParams) (*File, error) {
 	row := q.db.QueryRow(ctx, getActiveFolderForUser, arg.FolderID, arg.UserID)
+	var i File
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ParentID,
+		&i.Name,
+		&i.Kind,
+		&i.MimeType,
+		&i.Size,
+		&i.HashAlgorithm,
+		&i.HashValue,
+		&i.Encryption,
+		&i.EncryptionKeyVersion,
+		&i.Status,
+		&i.ModTime,
+		&i.Generation,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return &i, err
+}
+
+const getActiveRootChild = `-- name: GetActiveRootChild :one
+SELECT id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash_value, encryption, encryption_key_version, status, mod_time, generation, created_at, updated_at, deleted_at
+FROM /* TEMPLATE: schema */files
+WHERE user_id = $1
+  AND parent_id IS NULL
+  AND name = $2
+  AND status = 'active'
+`
+
+type GetActiveRootChildParams struct {
+	UserID int64  `json:"user_id"`
+	Name   string `json:"name"`
+}
+
+func (q *Queries) GetActiveRootChild(ctx context.Context, arg GetActiveRootChildParams) (*File, error) {
+	row := q.db.QueryRow(ctx, getActiveRootChild, arg.UserID, arg.Name)
 	var i File
 	err := row.Scan(
 		&i.ID,

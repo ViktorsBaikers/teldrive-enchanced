@@ -10501,6 +10501,10 @@ func (s *Server) handleListFilesRequest(args [0]string, argsEscaped bool, w http
 					In:   "query",
 				}: params.Path,
 				{
+					Name: "name",
+					In:   "query",
+				}: params.Name,
+				{
 					Name: "kind",
 					In:   "query",
 				}: params.Kind,

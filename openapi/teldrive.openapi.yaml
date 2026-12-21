@@ -1721,6 +1721,7 @@ paths:
         - $ref: "#/components/parameters/FileListQuery.scope"
         - $ref: "#/components/parameters/FileListQuery.parentId"
         - $ref: "#/components/parameters/FileListQuery.path"
+        - $ref: "#/components/parameters/FileListQuery.name"
         - $ref: "#/components/parameters/FileListQuery.kind"
         - $ref: "#/components/parameters/FileListQuery.status"
         - $ref: "#/components/parameters/FileListQuery.search"
@@ -6870,6 +6871,18 @@ components:
       schema:
         type: string
         maxLength: 4096
+      explode: false
+    FileListQuery.name:
+      name: name
+      in: query
+      required: false
+      description: Exact, case-sensitive file name in the listed folder. Requires
+        scope=folder and parentId or path; returns at most one active item and
+        no cursor.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
       explode: false
     FileListQuery.kind:
       name: kind

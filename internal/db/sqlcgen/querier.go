@@ -66,8 +66,11 @@ type Querier interface {
 	FindResumableUploadSessions(ctx context.Context, arg FindResumableUploadSessionsParams) ([]*UploadSession, error)
 	GetActiveAPIKeyByHash(ctx context.Context, secretHash []byte) (*ApiKey, error)
 	GetActiveAPIKeyWithUser(ctx context.Context, secretHash []byte) (*GetActiveAPIKeyWithUserRow, error)
+	// Plain equality (not IS NOT DISTINCT FROM) keeps files_unique_active_child_name_idx usable, also in generic plans.
+	GetActiveChildByParent(ctx context.Context, arg GetActiveChildByParentParams) (*File, error)
 	GetActiveFileAnyOwner(ctx context.Context, fileID pgtype.UUID) (*File, error)
 	GetActiveFolderForUser(ctx context.Context, arg GetActiveFolderForUserParams) (*File, error)
+	GetActiveRootChild(ctx context.Context, arg GetActiveRootChildParams) (*File, error)
 	GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (*Session, error)
 	GetActiveShareByTokenHash(ctx context.Context, tokenHash []byte) (*GetActiveShareByTokenHashRow, error)
 	GetBot(ctx context.Context, arg GetBotParams) (*Bot, error)

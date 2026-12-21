@@ -2771,6 +2771,8 @@ export interface components {
         "FileListQuery.parentId": components["schemas"]["Uuid"];
         /** @description Resolve the listing root relative to the user's drive root. */
         "FileListQuery.path": string;
+        /** @description Exact, case-sensitive file name in the listed folder. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+        "FileListQuery.name": string;
         "FileListQuery.kind": components["schemas"]["FileKind"];
         "FileListQuery.status": components["schemas"]["FileStatus"];
         /** @description File-name search. Text search is case-insensitive; regex uses PostgreSQL-compatible regular expressions. */
@@ -4815,6 +4817,8 @@ export interface operations {
                 parentId?: components["parameters"]["FileListQuery.parentId"];
                 /** @description Resolve the listing root relative to the user's drive root. */
                 path?: components["parameters"]["FileListQuery.path"];
+                /** @description Exact, case-sensitive file name in the listed folder. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+                name?: components["parameters"]["FileListQuery.name"];
                 kind?: components["parameters"]["FileListQuery.kind"];
                 status?: components["parameters"]["FileListQuery.status"];
                 /** @description File-name search. Text search is case-insensitive; regex uses PostgreSQL-compatible regular expressions. */

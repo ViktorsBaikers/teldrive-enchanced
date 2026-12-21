@@ -141,6 +141,9 @@ func (h *Handler) ListFiles(ctx context.Context, params gen.ListFilesParams) (ge
 	}
 	parentID := optionalGoogleUUID(params.ParentId)
 	ownerID := userID
+	if name, ok := params.Name.Get(); ok {
+		return h.listExactName(ctx, params, userID, scope, parentID, name)
+	}
 	if cursor.ID != uuid.Nil && cursor.Scope != "" && cursor.Scope != scope {
 		return nil, mapServiceError(uploads.ErrInvalidInput)
 	}
@@ -252,6 +255,42 @@ func (h *Handler) ListFiles(ctx context.Context, params gen.ListFilesParams) (ge
 		})
 	}
 	return &response, nil
+}
+
+// listExactName implements the exact-name folder lookup (contract K1): at most
+// one active item, no cursor, and no other filters. Cursors never carry a name:
+// name with a cursor is rejected, so the cursor fingerprint needs no name field.
+func (h *Handler) listExactName(ctx context.Context, params gen.ListFilesParams, userID int64, scope string, parentID *uuid.UUID, name string) (gen.ListFilesRes, error) {
+	if scope != "folder" || len(name) > 255 || params.ParentId.IsSet() == params.Path.IsSet() ||
+		params.Cursor.IsSet() || params.Search.IsSet() || params.Kind.IsSet() || len(params.Category) > 0 ||
+		params.UpdatedAfter.IsSet() || params.UpdatedBefore.IsSet() || params.Encrypted.IsSet() ||
+		params.Status.Or(gen.FileListQueryStatusActive) != gen.FileListQueryStatusActive {
+		return nil, mapServiceError(uploads.ErrInvalidInput)
+	}
+	ownerID := userID
+	var err error
+	if parentID != nil {
+		access, err := h.resolveAuthenticatedFileAccess(ctx, *parentID, false)
+		if err != nil {
+			return nil, mapServiceError(err)
+		}
+		ownerID = access.OwnerID
+	} else if parentID, err = h.Catalog.ResolveFolderPath(ctx, userID, nil, params.Path.Value); err != nil {
+		return nil, mapServiceError(err)
+	}
+	file, err := h.Catalog.GetActiveChild(ctx, ownerID, parentID, name)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	items := []gen.FileEntry{}
+	if file != nil {
+		entry, err := fileEntry(file)
+		if err != nil {
+			return nil, mapServiceError(err)
+		}
+		items = append(items, entry)
+	}
+	return &gen.ListFilesOK{Items: items}, nil
 }
 
 func (h *Handler) BookmarkFiles(ctx context.Context, req *gen.BookmarkFilesRequest) (gen.BookmarkFilesRes, error) {

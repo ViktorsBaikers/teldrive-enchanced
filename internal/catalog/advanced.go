@@ -61,6 +61,28 @@ func (s *Service) ResolveFolderPath(ctx context.Context, userID int64, rootID *u
 	return current, nil
 }
 
+// GetActiveChild returns the active child of parentID (nil: drive root) whose
+// name equals name byte for byte, or nil when there is none.
+func (s *Service) GetActiveChild(ctx context.Context, userID int64, parentID *uuid.UUID, name string) (*sqlcgen.File, error) {
+	if userID <= 0 {
+		return nil, ErrInvalidOwner
+	}
+	var file *sqlcgen.File
+	var err error
+	if parentID == nil {
+		file, err = s.queries.GetActiveRootChild(ctx, sqlcgen.GetActiveRootChildParams{UserID: userID, Name: name})
+	} else {
+		file, err = s.queries.GetActiveChildByParent(ctx, sqlcgen.GetActiveChildByParentParams{UserID: userID, ParentID: dbtypes.UUID(*parentID), Name: name})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get active child: %w", err)
+	}
+	return file, nil
+}
+
 // EnsureFolderPath resolves a slash-separated folder path and creates missing folders.
 func (s *Service) EnsureFolderPath(ctx context.Context, userID int64, rootID *uuid.UUID, rawPath string) (*uuid.UUID, error) {
 	if userID <= 0 {

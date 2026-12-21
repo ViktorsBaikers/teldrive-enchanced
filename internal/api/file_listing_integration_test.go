@@ -310,6 +310,132 @@ COMMIT`); err != nil {
 	}
 }
 
+func TestListFilesExactName(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (2002)"); err != nil {
+		t.Fatal(err)
+	}
+	parent, other := uuid.New(), uuid.New()
+	odd := "50%_a\\b ?#é.mkv"
+	if _, err := db.Pool.Exec(ctx, `
+INSERT INTO files (id,user_id,parent_id,name,kind,mime_type,size,status,mod_time,updated_at,deleted_at) VALUES
+($1,2002,NULL,'Parent','folder',NULL,NULL,'active',now(),now(),NULL),
+($2,2002,NULL,'Other','folder',NULL,NULL,'active',now(),now(),NULL),
+(gen_random_uuid(),2002,$1,'Foo.txt','file','text/plain',1,'active',now(),now(),NULL),
+(gen_random_uuid(),2002,$1,'foo.txt','file','text/plain',1,'active',now(),now(),NULL),
+(gen_random_uuid(),2002,$1,'Foo.txt.bak','file','text/plain',1,'active',now(),now(),NULL),
+(gen_random_uuid(),2002,$1,$3,'file','video/x-matroska',1,'active',now(),now(),NULL),
+(gen_random_uuid(),2002,$1,'50a','file','text/plain',1,'active',now(),now(),NULL),
+(gen_random_uuid(),2002,$2,'Foo.txt','file','text/plain',1,'trashed',now(),now(),now())
+`, parent, other, odd); err != nil {
+		t.Fatal(err)
+	}
+	handler := api.NewHandler(catalog.NewService(db.Pool, nil), uploads.NewService(db.Pool), nil, nil, health.NewService("test", db.Pool), 0, nil)
+	server, err := api.NewServer(handler, api.NewSecurity(listingAuthenticator{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type listing struct {
+		Items []struct {
+			Name     string `json:"name"`
+			ParentID string `json:"parentId"`
+		} `json:"items"`
+		NextCursor string `json:"nextCursor"`
+	}
+	list := func(params url.Values, wantStatus int) listing {
+		t.Helper()
+		response := performRequest(t, server, http.MethodGet, "/v1/files?"+params.Encode(), nil, map[string]string{"Authorization": "Bearer user-2002"})
+		if response.Code != wantStatus {
+			t.Fatalf("params=%v status=%d, want %d; body=%s", params, response.Code, wantStatus, response.Body.String())
+		}
+		var got listing
+		if wantStatus == http.StatusOK {
+			if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return got
+	}
+	for _, tc := range []struct {
+		params url.Values
+		want   string
+	}{
+		{url.Values{"parentId": {parent.String()}, "name": {"Foo.txt"}}, "Foo.txt"},
+		{url.Values{"parentId": {parent.String()}, "name": {odd}, "limit": {"1"}}, odd},
+		{url.Values{"path": {"/Parent"}, "name": {"Foo.txt"}, "scope": {"folder"}}, "Foo.txt"},
+		{url.Values{"path": {"/"}, "name": {"Parent"}}, "Parent"},
+		{url.Values{"parentId": {parent.String()}, "name": {"FOO.TXT"}}, ""},
+		{url.Values{"parentId": {parent.String()}, "name": {"50%"}}, ""},
+		{url.Values{"parentId": {parent.String()}, "name": {"Foo.tx_"}}, ""},
+		{url.Values{"parentId": {other.String()}, "name": {"Foo.txt"}}, ""},
+	} {
+		got := list(tc.params, http.StatusOK)
+		if got.NextCursor != "" {
+			t.Fatalf("params=%v returned cursor %q", tc.params, got.NextCursor)
+		}
+		if tc.want == "" {
+			if len(got.Items) != 0 {
+				t.Fatalf("params=%v items=%+v, want none", tc.params, got.Items)
+			}
+			continue
+		}
+		if len(got.Items) != 1 || got.Items[0].Name != tc.want {
+			t.Fatalf("params=%v items=%+v, want exactly %q", tc.params, got.Items, tc.want)
+		}
+	}
+	for _, params := range []url.Values{
+		{"scope": {"recursive"}, "parentId": {parent.String()}, "name": {"x"}},
+		{"scope": {"drive"}, "name": {"x"}},
+		{"name": {"x"}},
+		{"parentId": {parent.String()}, "name": {"x"}, "bookmarked": {"true"}},
+		{"parentId": {parent.String()}, "name": {"x"}, "status": {"trashed"}},
+		{"parentId": {parent.String()}, "name": {"x"}, "search": {"x"}},
+		{"parentId": {parent.String()}, "name": {strings.Repeat("é", 128)}},
+	} {
+		list(params, http.StatusUnprocessableEntity)
+	}
+	if got := list(url.Values{"parentId": {parent.String()}, "name": {strings.Repeat("a", 255)}}, http.StatusOK); len(got.Items) != 0 {
+		t.Fatalf("255-byte name items=%+v", got.Items)
+	}
+
+	// A forced generic plan proves the index serves cached prepared statements, not only custom plans.
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, statement := range []string{
+		"SET LOCAL plan_cache_mode = force_generic_plan",
+		"PREPARE exact_name(bigint, uuid, text) AS SELECT * FROM files WHERE user_id = $1 AND parent_id = $2::uuid AND name = $3 AND status = 'active'",
+	} {
+		if _, err := tx.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var plan strings.Builder
+	rows, err := tx.Query(ctx, "EXPLAIN EXECUTE exact_name(2002, '"+parent.String()+"', 'Foo.txt')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line + "\n")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "DEALLOCATE exact_name"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.String(), "files_unique_active_child_name_idx") {
+		t.Fatalf("exact name plan does not use files_unique_active_child_name_idx:\n%s", plan.String())
+	}
+}
+
 func (listingAuthenticator) AuthenticateBearer(_ context.Context, token string) (api.Identity, error) {
 	switch token {
 	case "user-2001":

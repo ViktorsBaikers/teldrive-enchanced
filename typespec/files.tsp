@@ -119,6 +119,12 @@ model FileListQuery {
   @maxLength(4096)
   path?: string;
 
+  /** Exact, case-sensitive file name in the listed folder. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+  @query
+  @minLength(1)
+  @maxLength(255)
+  name?: string;
+
   @query
   kind?: FileKind;
 

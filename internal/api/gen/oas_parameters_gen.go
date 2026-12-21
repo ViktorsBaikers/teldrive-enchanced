@@ -8159,7 +8159,10 @@ type ListFilesParams struct {
 	Scope    OptFileListQueryScope `json:",omitempty,omitzero"`
 	ParentId OptUUID               `json:",omitempty,omitzero"`
 	// Resolve the listing root relative to the user's drive root.
-	Path   OptString              `json:",omitempty,omitzero"`
+	Path OptString `json:",omitempty,omitzero"`
+	// Exact, case-sensitive file name in the listed folder. Requires scope=folder and parentId or path;
+	// returns at most one active item and no cursor.
+	Name   OptString              `json:",omitempty,omitzero"`
 	Kind   OptFileKind            `json:",omitempty,omitzero"`
 	Status OptFileListQueryStatus `json:",omitempty,omitzero"`
 	// File-name search. Text search is case-insensitive; regex uses PostgreSQL-compatible regular
@@ -8222,6 +8225,15 @@ func unpackListFilesParams(packed middleware.Parameters) (params ListFilesParams
 		}
 		if v, ok := packed[key]; ok {
 			params.Path = v.(OptString)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "name",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Name = v.(OptString)
 		}
 	}
 	{
@@ -8620,6 +8632,74 @@ func decodeListFilesParams(args [0]string, argsEscaped bool, r *http.Request) (p
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "path",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Decode query: name.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "name",
+			Style:   uri.QueryStyleForm,
+			Explode: false,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotNameVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotNameVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Name.SetTo(paramsDotNameVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.Name.Get(); ok {
+					if err := func() error {
+						if err := (validate.String{
+							MinLength:     1,
+							MinLengthSet:  true,
+							MaxLength:     255,
+							MaxLengthSet:  true,
+							Email:         false,
+							Hostname:      false,
+							Regex:         nil,
+							MinNumeric:    0,
+							MinNumericSet: false,
+							MaxNumeric:    0,
+							MaxNumericSet: false,
+						}).Validate(string(value)); err != nil {
+							return errors.Wrap(err, "string")
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "name",
 			In:   "query",
 			Err:  err,
 		}
