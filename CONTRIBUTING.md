@@ -109,6 +109,34 @@ The UI uses TypeScript 7.0.2, whose package does not expose that API; the curren
 `generate:api` recipe fails with `createKeywordTypeNode` undefined. Do not patch
 the generated schema or downgrade the application compiler to work around this.
 
+## Migration numbering (fork)
+
+goose identifies a migration by its version number only. To keep fork and upstream
+numbers from colliding:
+
+- Versions below `900000` belong to upstream. Upstream migrations keep their numbers;
+  the fork never adds or edits one. Fork migrations stay in `9000xx`
+  (`900017_lifecycle_receipts.sql` through `900020_rollup_and_cleanup_indexes.sql`).
+- `TestMigrationNumberingReservesForkRange` in `db/migrations/migrations_test.go`
+  enforces this without a database: it pins upstream files by name and SHA-256, pins
+  the fork file list, and requires upstream versions to be contiguous from 1. When an
+  upstream merge adds migrations, update the upstream pin from upstream's own files.
+  A new fork migration takes the next `9000xx` number and is added to the fork pin.
+- The goose provider runs with `WithAllowOutofOrder(true)`. Without it, a fork database
+  already at `900020` would refuse a new upstream `000017` as a missing migration.
+  The current version reported by goose stays the highest applied version (for example
+  `900020`), so compare applied version sets or row order, not only the maximum.
+- Consequence: on an existing fork database, a new upstream migration runs after the
+  fork's migrations, not before them as in upstream's own ordering. On every upstream
+  merge, review each new upstream migration against fork objects (triggers, functions,
+  views such as `lifecycle_receipt_status`, constraints and indexes from the `9000xx`
+  files) and prove it on a database migrated to the fork head before release. Down
+  follows applied order, so it rolls back that upstream migration first.
+- `migrations.Up` and `migrations.Down` refuse two retired numbering states: the
+  pre-merge fork numbering (`remote_write_receipts` without
+  `upload_completion_receipts`) and an interim build that recorded the fork migrations
+  as `17`–`20`.
+
 After generating OpenAPI, run the browser generator in an isolated, pinned tool
 directory. The install below uses the package registry; approve network access
 first in restricted environments. Run from the repository root:

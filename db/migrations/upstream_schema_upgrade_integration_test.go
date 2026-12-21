@@ -65,7 +65,7 @@ func appliedVersion(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema str
 	return version
 }
 
-func TestUpstreamSchema16UpgradesTo20(t *testing.T) {
+func TestUpstreamSchema16UpgradesToForkHead(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
 	sqlDB := stdlib.OpenDBFromPool(db.Pool)
@@ -91,8 +91,8 @@ INSERT INTO upstream16.upload_sessions(id,user_id,parent_id,name,expected_size,m
 	if err := migrations.Up(ctx, sqlDB, schema); err != nil {
 		t.Fatal(err)
 	}
-	if v := appliedVersion(t, ctx, sqlDB, schema); v != 20 {
-		t.Fatalf("upgraded version = %d, want 20", v)
+	if v := appliedVersion(t, ctx, sqlDB, schema); v != 900020 {
+		t.Fatalf("upgraded version = %d, want 900020", v)
 	}
 	var receipts int
 	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM upstream16.upload_completion_receipts
@@ -157,7 +157,85 @@ INSERT INTO oldfork.migrations(version_id,is_applied) VALUES (15,true),(16,true)
 	}
 }
 
-// legacyRows digests the version-16 catalog rows that a 000017 Down/re-up must keep.
+func TestUpRefusesPreReleaseForkNumbering(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	sqlDB := stdlib.OpenDBFromPool(db.Pool)
+	defer sqlDB.Close()
+	const schema = "interim"
+	// An interim build registered the fork migrations as 17-20 after upstream 16.
+	upstreamSchema(t, ctx, sqlDB, schema, 16)
+	if _, err := sqlDB.ExecContext(ctx, `
+CREATE TABLE interim.remote_write_receipts (id UUID PRIMARY KEY);
+INSERT INTO interim.migrations(version_id,is_applied) VALUES (17,true),(18,true),(19,true),(20,true);
+`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Up(ctx, sqlDB, schema); !errors.Is(err, migrations.ErrPreReleaseForkNumbering) {
+		t.Fatalf("Up on pre-release fork numbering = %v", err)
+	}
+	if err := migrations.Down(ctx, sqlDB, schema); !errors.Is(err, migrations.ErrPreReleaseForkNumbering) {
+		t.Fatalf("Down on pre-release fork numbering = %v", err)
+	}
+	var rows int
+	if err := sqlDB.QueryRowContext(ctx, "SELECT count(*) FROM interim.migrations WHERE version_id >= 17").Scan(&rows); err != nil || rows != 4 {
+		t.Fatalf("refused migration changed versions: %d %v", rows, err)
+	}
+}
+
+// A future upstream migration numbered below the fork range must still apply on a
+// database already at the fork head, and roll back first.
+func TestFutureUpstreamMigrationAppliesAfterForkHead(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	sqlDB := stdlib.OpenDBFromPool(db.Pool)
+	defer sqlDB.Close()
+	const schema = "outoforder"
+	if _, err := sqlDB.ExecContext(ctx, "CREATE SCHEMA outoforder"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Up(ctx, sqlDB, schema); err != nil {
+		t.Fatal(err)
+	}
+	provider, err := migrations.ProviderWith(sqlDB, schema, fstest.MapFS{"000017_future_upstream.sql": {Data: []byte(`-- +goose Up
+CREATE TABLE /* TEMPLATE: schema */future_upstream (id int);
+-- +goose Down
+DROP TABLE /* TEMPLATE: schema */future_upstream;
+`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := provider.Up(ctx)
+	if err != nil || len(results) != 1 || results[0].Source.Version != 17 {
+		t.Fatalf("Up with future upstream migration = %v %v", results, err)
+	}
+	if current, err := provider.GetDBVersion(ctx); err != nil || current != 900020 {
+		t.Fatalf("current version = %d %v, want max 900020", current, err)
+	}
+	var order string
+	if err := sqlDB.QueryRowContext(ctx, `SELECT string_agg(version_id::text, ',' ORDER BY id DESC)
+FROM (SELECT * FROM outoforder.migrations ORDER BY id DESC LIMIT 6) m`).Scan(&order); err != nil || order != "17,900020,900019,900018,900017,16" {
+		t.Fatalf("applied order = %q %v", order, err)
+	}
+	var created bool
+	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('outoforder.future_upstream') IS NOT NULL").Scan(&created); err != nil || !created {
+		t.Fatalf("future upstream table: %v %v", created, err)
+	}
+	if res, err := provider.Down(ctx); err != nil || res.Source.Version != 17 {
+		t.Fatalf("Down = %v %v, want version 17", res, err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('outoforder.future_upstream') IS NOT NULL").Scan(&created); err != nil || created {
+		t.Fatalf("Down left future upstream table: %v %v", created, err)
+	}
+	if _, err := provider.Down(ctx); err == nil || !strings.Contains(err.Error(), "900020_rollup_and_cleanup_indexes is forward-only") {
+		t.Fatalf("next Down = %v, want 900020 forward-only refusal", err)
+	}
+	if err := migrations.Up(ctx, sqlDB, schema); err != nil {
+		t.Fatalf("production Up after future rollback = %v", err)
+	}
+}
+
+// legacyRows digests the version-16 catalog rows that a 900017 Down/re-up must keep.
 func legacyRows(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema string) string {
 	t.Helper()
 	var digest string
@@ -172,7 +250,7 @@ func legacyRows(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema string)
 	return digest
 }
 
-func TestLifecycleDownGuardAt17(t *testing.T) {
+func TestLifecycleDownGuardAtFirstForkMigration(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
 	sqlDB := stdlib.OpenDBFromPool(db.Pool)
@@ -197,8 +275,8 @@ INSERT INTO %[1]s.upload_sessions(id,user_id,parent_id,name,expected_size,mod_ti
 				t.Fatal(err)
 			}
 			legacy := legacyRows(t, ctx, sqlDB, tc.schema)
-			provider := schemaProvider(t, sqlDB, tc.schema, 17)
-			if _, err := provider.UpTo(ctx, 17); err != nil {
+			provider := schemaProvider(t, sqlDB, tc.schema, 900017)
+			if _, err := provider.UpTo(ctx, 900017); err != nil {
 				t.Fatal(err)
 			}
 			if tc.evidence {
@@ -216,7 +294,7 @@ VALUES ('00000000-0000-0000-0000-0000000000e1','message_attempt',1001,9001,101,'
 				if err := sqlDB.QueryRowContext(ctx, "SELECT count(*) FROM "+s+".remote_write_receipts").Scan(&receipts); err != nil || receipts != 1 {
 					t.Fatalf("refused Down changed evidence: %d %v", receipts, err)
 				}
-				if v := appliedVersion(t, ctx, sqlDB, tc.schema); v != 17 {
+				if v := appliedVersion(t, ctx, sqlDB, tc.schema); v != 900017 {
 					t.Fatalf("refused Down changed version to %d", v)
 				}
 				if got := legacyRows(t, ctx, sqlDB, tc.schema); got != legacy {
@@ -232,16 +310,16 @@ VALUES ('00000000-0000-0000-0000-0000000000e1','message_attempt',1001,9001,101,'
 			}
 			var fork bool
 			if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", tc.schema+".remote_write_receipts").Scan(&fork); err != nil || fork {
-				t.Fatalf("Down left 000017 objects: %v %v", fork, err)
+				t.Fatalf("Down left 900017 objects: %v %v", fork, err)
 			}
 			if got := legacyRows(t, ctx, sqlDB, tc.schema); got != legacy {
 				t.Fatal("empty-evidence Down changed legacy rows")
 			}
-			if _, err := provider.UpTo(ctx, 17); err != nil {
+			if _, err := provider.UpTo(ctx, 900017); err != nil {
 				t.Fatal(err)
 			}
-			if v := appliedVersion(t, ctx, sqlDB, tc.schema); v != 17 {
-				t.Fatalf("re-up reached %d, want 17", v)
+			if v := appliedVersion(t, ctx, sqlDB, tc.schema); v != 900017 {
+				t.Fatalf("re-up reached %d, want 900017", v)
 			}
 			if got := legacyRows(t, ctx, sqlDB, tc.schema); got != legacy {
 				t.Fatal("Down/re-up changed legacy rows")

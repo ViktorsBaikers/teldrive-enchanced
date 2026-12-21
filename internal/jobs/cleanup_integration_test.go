@@ -640,7 +640,7 @@ func TestMigratedUnknownDestinationSessionIsRetained(t *testing.T) {
 	f := newCleanupFixture(t)
 	ctx := context.Background()
 	id, receipt := uuid.New(), uuid.New()
-	// Pre-000017 shape: an unfinished detached session with no recorded reason.
+	// Pre-900017 shape: an unfinished detached session with no recorded reason.
 	if _, err := f.pool.Exec(ctx, `INSERT INTO upload_sessions(id,user_id,name,expected_size,mod_time,part_size,state,expires_at,created_at)
  VALUES($1,1001,'legacy-detached',4,'2000-01-01',16777216,'open',clock_timestamp()-interval '1 day','2000-01-01')`, id); err != nil {
 		t.Fatal(err)
@@ -654,13 +654,13 @@ func TestMigratedUnknownDestinationSessionIsRetained(t *testing.T) {
 	if err := f.storage.Seed(fixture.Message{UserID: 1001, ChannelID: 9001, MessageID: 4100, Bytes: body, Preserve: true}); err != nil {
 		t.Fatal(err)
 	}
-	migration, err := migrations.Files.ReadFile("000017_lifecycle_receipts.sql")
+	migration, err := migrations.Files.ReadFile("900017_lifecycle_receipts.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	mark := "UPDATE /* TEMPLATE: schema */upload_sessions\nSET terminal_failure_code = 'upload_destination_unknown'\nWHERE parent_id IS NULL AND state <> 'completed';"
 	if !strings.Contains(string(migration), mark) {
-		t.Fatal("000017 no longer marks detached unfinished sessions")
+		t.Fatal("900017 no longer marks detached unfinished sessions")
 	}
 	if _, err = f.pool.Exec(ctx, strings.ReplaceAll(mark, "/* TEMPLATE: schema */", "")); err != nil {
 		t.Fatal(err)

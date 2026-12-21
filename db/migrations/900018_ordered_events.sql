@@ -1,6 +1,6 @@
 -- +goose Up
 
--- 000018 is forward-only. Existing user_events keep their identity, payload and
+-- 900018 is forward-only. Existing user_events keep their identity, payload and
 -- recorded history. Legacy rows stay unpositioned and without a location; commit
 -- order and historical locations are never reconstructed.
 ALTER TABLE /* TEMPLATE: schema */user_events
@@ -712,6 +712,6 @@ $$;
 -- +goose Down
 -- +goose StatementBegin
 DO $$ BEGIN
-    RAISE EXCEPTION '000018_ordered_events is forward-only; recover forward instead of dropping ordered event state';
+    RAISE EXCEPTION '900018_ordered_events is forward-only; recover forward instead of dropping ordered event state';
 END $$;
 -- +goose StatementEnd

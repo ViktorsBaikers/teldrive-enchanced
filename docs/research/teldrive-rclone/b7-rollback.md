@@ -39,7 +39,7 @@ The B6 candidate is not the rollback anchor. The anchor is the observed producti
 
 ## Known limits after the 2.0.19 merge
 
-- The measurement above is for application schema 14. It does not cover migrations 000017–000020.
+- The measurement above is for application schema 14. It does not cover migrations 900017–900020 (fork migrations, formerly numbered 17–20 on this branch).
 - `scripts/b7/schema-compat.sh compat` proves only that the previous image runs `check`, reports `/health/ready`, and lists the root, with `jobs.run-workers=false`.
 - Running the previous image against the forward schema is not safe for catalog bulk operations over 512 rows (SQLSTATE 54000), for completing fork-guarded uploads, or with workers on (event retention, upload and orphan cleanup).
 - Rollback safety is therefore not verified. Step 8's upload round trip is expected to fail for fork-guarded sessions.

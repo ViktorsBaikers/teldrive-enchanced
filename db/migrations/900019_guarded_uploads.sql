@@ -271,6 +271,6 @@ CREATE TRIGGER guarded_upload_completion
 -- publication receipt. Recover forward with a new migration instead.
 -- +goose StatementBegin
 DO $$ BEGIN
-    RAISE EXCEPTION '000019_guarded_uploads is forward-only; recover forward instead of dropping guarded upload evidence';
+    RAISE EXCEPTION '900019_guarded_uploads is forward-only; recover forward instead of dropping guarded upload evidence';
 END $$;
 -- +goose StatementEnd

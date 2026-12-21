@@ -19,7 +19,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
-CANDIDATE_SCHEMA_VERSION=20
+CANDIDATE_SCHEMA_VERSION=900020
 PREVIOUS_IMAGE="sha256:2da643bae3c9a3f3d3d66834a02c9ea65dcc33f6550ef65cbe93187084b25889"
 POSTGRES_IMAGE="postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
 BOOTSTRAP_USER="b7bootstrap"
@@ -486,6 +486,9 @@ APP_ROLE="${APP_ROLE:-unknown}"
 
 BEFORE_APP="$(psql_bootstrap "$APP_DB" \
   "SELECT COALESCE(max(version_id), 0) FROM \"$SCHEMA\".migrations")"
+# Out-of-order goose can apply a version below the max; row ids catch it.
+BEFORE_APP_ID="$(psql_bootstrap "$APP_DB" \
+  "SELECT COALESCE(max(id), 0) FROM \"$SCHEMA\".migrations")"
 BEFORE_RIVER="$(psql_bootstrap "$APP_DB" \
   "SELECT COALESCE(json_agg(json_build_object('line', line, 'version', v) ORDER BY line), '[]'::json)
    FROM (SELECT line, max(version) AS v FROM \"$SCHEMA\".river_migration GROUP BY line) s")"
@@ -576,6 +579,8 @@ fi
 
 AFTER_APP="$(psql_bootstrap "$APP_DB" \
   "SELECT COALESCE(max(version_id), 0) FROM \"$SCHEMA\".migrations")"
+AFTER_APP_ID="$(psql_bootstrap "$APP_DB" \
+  "SELECT COALESCE(max(id), 0) FROM \"$SCHEMA\".migrations")"
 AFTER_RIVER="$(psql_bootstrap "$APP_DB" \
   "SELECT COALESCE(json_agg(json_build_object('line', line, 'version', v) ORDER BY line), '[]'::json)
    FROM (SELECT line, max(version) AS v FROM \"$SCHEMA\".river_migration GROUP BY line) s")"
@@ -591,7 +596,7 @@ LOG_EXCERPT="$(tail -n 40 "$CHECK_LOG" 2>/dev/null |
 
 APPLIED_MIGRATIONS="$(psql_bootstrap "$APP_DB" \
   "SELECT COALESCE(json_agg(json_build_object('version_id', version_id) ORDER BY version_id), '[]'::json)
-   FROM \"$SCHEMA\".migrations WHERE version_id > $BEFORE_APP")"
+   FROM \"$SCHEMA\".migrations WHERE id > $BEFORE_APP_ID")"
 
 IRREVERSIBLE="$(jq -n \
   --argjson applied "$APPLIED_MIGRATIONS" \
@@ -604,7 +609,8 @@ IRREVERSIBLE="$(jq -n \
        | {kind: "river-migration", line: $a.line, from: ($b // 0), to: $a.version} ])')"
 
 if [[ "$CHECK_EXIT" != "0" || "$CHECK_MARKER" != true || "$SERVE_READY" != true ||
-  "$ROOT_LIST_STATUS" != "200" || "$AFTER_APP" != "$BEFORE_APP" ]]; then
+  "$ROOT_LIST_STATUS" != "200" || "$AFTER_APP" != "$BEFORE_APP" ||
+  "$AFTER_APP_ID" != "$BEFORE_APP_ID" ]]; then
   CLASSIFICATION="FAIL"
 elif [[ "$AFTER_RIVER" == "$BEFORE_RIVER" ]]; then
   CLASSIFICATION="PASS"
