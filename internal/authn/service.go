@@ -863,7 +863,13 @@ func (s *Service) SetUserDisabled(ctx context.Context, userID int64, disabled bo
 	if userID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	row, err := s.queries.SetUserDisabled(ctx, sqlcgen.SetUserDisabledParams{Disabled: disabled, UserID: userID})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin set user disabled: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+	row, err := q.SetUserDisabled(ctx, sqlcgen.SetUserDisabledParams{Disabled: disabled, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrSessionNotFound
 	}
@@ -871,12 +877,15 @@ func (s *Service) SetUserDisabled(ctx context.Context, userID int64, disabled bo
 		return nil, fmt.Errorf("set user disabled: %w", err)
 	}
 	if disabled {
-		if _, err := s.queries.RevokeAllSessionsForUser(ctx, userID); err != nil {
+		if _, err := q.RevokeAllSessionsForUser(ctx, userID); err != nil {
 			return nil, fmt.Errorf("revoke disabled user sessions: %w", err)
 		}
-		if _, err := s.queries.RevokeAllAPIKeysForUser(ctx, userID); err != nil {
+		if _, err := q.RevokeAllAPIKeysForUser(ctx, userID); err != nil {
 			return nil, fmt.Errorf("revoke disabled user API keys: %w", err)
 		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit set user disabled: %w", err)
 	}
 	return row, nil
 }

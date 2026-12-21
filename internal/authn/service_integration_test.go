@@ -699,3 +699,69 @@ CREATE TRIGGER reject_touch BEFORE UPDATE OF last_used_at ON api_keys FOR EACH R
 		t.Fatalf("renewal within the interval touched again: %v", got)
 	}
 }
+
+func TestSetUserDisabledIsAtomic(t *testing.T) {
+	db, service, _, _, token := newTracedSession(t)
+	ctx := context.Background()
+	key, err := service.CreateAPIKey(ctx, 1001, "atomic", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials := map[string]func() error{
+		"bearer":          func() error { _, err := service.AuthenticateBearer(ctx, token); return err },
+		"API key":         func() error { _, err := service.AuthenticateAPIKey(ctx, key.Secret); return err },
+		"ordered bearer":  func() error { _, err := service.AuthenticateOrderedBearer(ctx, token); return err },
+		"ordered API key": func() error { _, err := service.AuthenticateOrderedAPIKey(ctx, key.Secret); return err },
+	}
+	state := func() (disabled bool, active int) {
+		t.Helper()
+		if err := db.Pool.QueryRow(ctx, `
+SELECT disabled_at IS NOT NULL,
+       (SELECT count(*) FROM sessions WHERE user_id = 1001 AND revoked_at IS NULL)
+     + (SELECT count(*) FROM api_keys WHERE user_id = 1001 AND revoked_at IS NULL)
+FROM users WHERE user_id = 1001`).Scan(&disabled, &active); err != nil {
+			t.Fatal(err)
+		}
+		return disabled, active
+	}
+	if _, err := db.Pool.Exec(ctx, `
+CREATE FUNCTION reject_revoke() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'revoke rejected'; END $$;
+CREATE TRIGGER reject_revoke BEFORE UPDATE OF revoked_at ON api_keys FOR EACH ROW EXECUTE FUNCTION reject_revoke();`); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := service.SetUserDisabled(ctx, 1001, true); err == nil || row != nil {
+		t.Fatalf("SetUserDisabled() = %#v, %v, want the revoke error", row, err)
+	}
+	if disabled, active := state(); disabled || active != 2 {
+		t.Fatalf("after a failed disable: disabled = %v, active credentials = %d, want false and 2", disabled, active)
+	}
+	for name, authenticate := range credentials {
+		if err := authenticate(); err != nil {
+			t.Fatalf("%s after a failed disable: %v", name, err)
+		}
+	}
+
+	if _, err := db.Pool.Exec(ctx, "DROP TRIGGER reject_revoke ON api_keys"); err != nil {
+		t.Fatal(err)
+	}
+	row, err := service.SetUserDisabled(ctx, 1001, true)
+	if err != nil || !row.DisabledAt.Valid {
+		t.Fatalf("SetUserDisabled() = %#v, %v", row, err)
+	}
+	if disabled, active := state(); !disabled || active != 0 {
+		t.Fatalf("after a disable: disabled = %v, active credentials = %d, want true and 0", disabled, active)
+	}
+	for name, authenticate := range credentials {
+		if err := authenticate(); !errors.Is(err, ErrInvalidCredential) {
+			t.Fatalf("%s after a disable: error = %v", name, err)
+		}
+	}
+
+	row, err = service.SetUserDisabled(ctx, 1001, false)
+	if err != nil || row.DisabledAt.Valid {
+		t.Fatalf("SetUserDisabled(false) = %#v, %v", row, err)
+	}
+	if disabled, active := state(); disabled || active != 0 {
+		t.Fatalf("after an enable: disabled = %v, active credentials = %d, want false and 0", disabled, active)
+	}
+}
