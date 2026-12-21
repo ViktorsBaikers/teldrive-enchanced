@@ -47,15 +47,16 @@ type Config struct {
 const apiKeyTouchInterval = time.Minute
 
 type Service struct {
-	pool        *pgxpool.Pool
-	queries     *sqlcgen.Queries
-	cipher      *secureblob.Cipher
-	login       TelegramLogin
-	config      Config
-	random      io.Reader
-	now         func() time.Time
-	touchMu     sync.Mutex
-	touchedKeys map[uuid.UUID]time.Time
+	pool            *pgxpool.Pool
+	queries         *sqlcgen.Queries
+	cipher          *secureblob.Cipher
+	login           TelegramLogin
+	config          Config
+	random          io.Reader
+	now             func() time.Time
+	touchMu         sync.Mutex
+	touchedKeys     map[uuid.UUID]time.Time
+	touchedSessions map[uuid.UUID]time.Time
 }
 
 type FlowResult struct {
@@ -423,7 +424,7 @@ func (s *Service) RenewAccess(ctx context.Context, refreshToken string) (*Access
 	if err != nil {
 		return nil, err
 	}
-	_ = s.queries.TouchSession(ctx, sessionRow.ID)
+	s.touchSession(ctx, sessionRow.ID)
 	return &AccessRenewal{AccessToken: access, ExpiresIn: ttlSeconds(s.config.AccessTokenTTL)}, nil
 }
 
@@ -484,17 +485,18 @@ func (s *Service) AuthenticateBearer(ctx context.Context, raw string) (principal
 	if err != nil {
 		return principal.Identity{}, ErrInvalidCredential
 	}
-	if _, err := s.queries.GetActiveSession(ctx, sqlcgen.GetActiveSessionParams{SessionID: dbtypes.UUID(claims.SessionID), UserID: userID}); errors.Is(err, pgx.ErrNoRows) {
+	row, err := s.queries.GetActiveSessionWithUser(ctx, sqlcgen.GetActiveSessionWithUserParams{SessionID: dbtypes.UUID(claims.SessionID), UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return principal.Identity{}, ErrInvalidCredential
-	} else if err != nil {
-		return principal.Identity{}, err
 	}
-	_ = s.queries.TouchSession(ctx, dbtypes.UUID(claims.SessionID))
-	roles, err := s.rolesForUser(ctx, userID)
 	if err != nil {
 		return principal.Identity{}, err
 	}
-	return principal.Identity{UserID: userID, SessionID: claims.SessionID, Roles: roles, Source: "bearer"}, nil
+	if row.DisabledAt.Valid {
+		return principal.Identity{}, ErrInvalidCredential
+	}
+	s.touchSession(ctx, row.ID)
+	return principal.Identity{UserID: userID, SessionID: claims.SessionID, Roles: rolesForRole(row.Role), Source: "bearer"}, nil
 }
 
 const orderedValidationTimeout = 2 * time.Second
@@ -670,32 +672,49 @@ func (s *Service) AuthenticateAPIKey(ctx context.Context, raw string) (principal
 // range requests do not contend on the same api_keys row. Revocation is still
 // checked on every request by GetActiveAPIKeyWithUser.
 func (s *Service) touchAPIKey(ctx context.Context, id pgtype.UUID) {
-	keyID, ok := dbtypes.GoogleUUID(id)
+	s.touch(ctx, &s.touchedKeys, id, s.queries.TouchAPIKey)
+}
+
+// touchSession is touchAPIKey for sessions. Revocation, expiry and disabled
+// users are still checked on every request by GetActiveSessionWithUser.
+func (s *Service) touchSession(ctx context.Context, id pgtype.UUID) {
+	s.touch(ctx, &s.touchedSessions, id, s.queries.TouchSession)
+}
+
+func (s *Service) touch(ctx context.Context, touched *map[uuid.UUID]time.Time, id pgtype.UUID, write func(context.Context, pgtype.UUID) error) {
+	key, ok := dbtypes.GoogleUUID(id)
 	if !ok {
 		return
 	}
 	now := s.now()
 	s.touchMu.Lock()
-	if s.touchedKeys == nil {
-		s.touchedKeys = make(map[uuid.UUID]time.Time)
+	if *touched == nil {
+		*touched = make(map[uuid.UUID]time.Time)
 	}
-	if len(s.touchedKeys) > 1024 {
-		for key, seen := range s.touchedKeys {
+	if len(*touched) > 1024 {
+		for other, seen := range *touched {
 			if now.Sub(seen) >= apiKeyTouchInterval {
-				delete(s.touchedKeys, key)
+				delete(*touched, other)
 			}
 		}
 	}
-	if last, exists := s.touchedKeys[keyID]; exists && now.Sub(last) < apiKeyTouchInterval {
+	if last, exists := (*touched)[key]; exists && now.Sub(last) < apiKeyTouchInterval {
 		s.touchMu.Unlock()
 		return
 	}
-	s.touchedKeys[keyID] = now
+	(*touched)[key] = now
 	s.touchMu.Unlock()
 
 	touchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	_ = s.queries.TouchAPIKey(touchCtx, id)
+	if err := write(touchCtx, id); err != nil {
+		// Nothing was recorded, so the next request must try again.
+		s.touchMu.Lock()
+		if (*touched)[key].Equal(now) {
+			delete(*touched, key)
+		}
+		s.touchMu.Unlock()
+	}
 }
 
 func (s *Service) GetUser(ctx context.Context, userID int64) (*sqlcgen.User, error) {

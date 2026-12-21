@@ -290,6 +290,34 @@ func (q *Queries) GetActiveSession(ctx context.Context, arg GetActiveSessionPara
 	return &i, err
 }
 
+const getActiveSessionWithUser = `-- name: GetActiveSessionWithUser :one
+SELECT sessions.id, users.role, users.disabled_at
+FROM /* TEMPLATE: schema */sessions
+JOIN /* TEMPLATE: schema */users ON users.user_id = sessions.user_id
+WHERE sessions.id = $1
+  AND sessions.user_id = $2
+  AND sessions.revoked_at IS NULL
+  AND sessions.expires_at > now()
+`
+
+type GetActiveSessionWithUserParams struct {
+	SessionID pgtype.UUID `json:"session_id"`
+	UserID    int64       `json:"user_id"`
+}
+
+type GetActiveSessionWithUserRow struct {
+	ID         pgtype.UUID        `json:"id"`
+	Role       UserRole           `json:"role"`
+	DisabledAt pgtype.Timestamptz `json:"disabled_at"`
+}
+
+func (q *Queries) GetActiveSessionWithUser(ctx context.Context, arg GetActiveSessionWithUserParams) (*GetActiveSessionWithUserRow, error) {
+	row := q.db.QueryRow(ctx, getActiveSessionWithUser, arg.SessionID, arg.UserID)
+	var i GetActiveSessionWithUserRow
+	err := row.Scan(&i.ID, &i.Role, &i.DisabledAt)
+	return &i, err
+}
+
 const getLatestActiveSessionForUser = `-- name: GetLatestActiveSessionForUser :one
 SELECT id, user_id, telegram_session, refresh_token_hash, expires_at, last_used_at, revoked_at, created_at
 FROM /* TEMPLATE: schema */sessions

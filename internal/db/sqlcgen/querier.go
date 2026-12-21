@@ -72,6 +72,7 @@ type Querier interface {
 	GetActiveFolderForUser(ctx context.Context, arg GetActiveFolderForUserParams) (*File, error)
 	GetActiveRootChild(ctx context.Context, arg GetActiveRootChildParams) (*File, error)
 	GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (*Session, error)
+	GetActiveSessionWithUser(ctx context.Context, arg GetActiveSessionWithUserParams) (*GetActiveSessionWithUserRow, error)
 	GetActiveShareByTokenHash(ctx context.Context, tokenHash []byte) (*GetActiveShareByTokenHashRow, error)
 	GetBot(ctx context.Context, arg GetBotParams) (*Bot, error)
 	GetChannelDeletionIntent(ctx context.Context, channelID int64) (*ChannelDeletionIntent, error)

@@ -245,6 +245,15 @@ WHERE id = sqlc.arg(session_id)
   AND revoked_at IS NULL
   AND expires_at > now();
 
+-- name: GetActiveSessionWithUser :one
+SELECT sessions.id, users.role, users.disabled_at
+FROM /* TEMPLATE: schema */sessions
+JOIN /* TEMPLATE: schema */users ON users.user_id = sessions.user_id
+WHERE sessions.id = sqlc.arg(session_id)
+  AND sessions.user_id = sqlc.arg(user_id)
+  AND sessions.revoked_at IS NULL
+  AND sessions.expires_at > now();
+
 -- name: GetLatestActiveSessionForUser :one
 SELECT *
 FROM /* TEMPLATE: schema */sessions

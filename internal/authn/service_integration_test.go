@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -13,11 +14,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
+	"github.com/tgdrive/teldrive/v2/internal/testutil/querytrace"
 )
 
 func TestLoginRefreshAPIKeyAndLogoutAgainstRealPostgres(t *testing.T) {
@@ -494,4 +497,181 @@ func (f *fakeQRLogin) PollQR(context.Context, []byte) (LoginStep, error) {
 
 func containsRole(roles []string, target string) bool {
 	return slices.Contains(roles, target)
+}
+
+func newTracedSession(t *testing.T) (*testpostgres.Database, *Service, *querytrace.Counter, uuid.UUID, string) {
+	t.Helper()
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	cipher, err := secureblob.NewWithKey(bytes.Repeat([]byte{6}, 32), bytes.NewReader(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer := &querytrace.Counter{}
+	config := db.Pool.Config()
+	config.ConnConfig.Tracer = tracer
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	service, err := NewService(pool, cipher, &fakeTelegramLogin{}, Config{
+		SigningKey: "0123456789abcdef0123456789abcdef", Issuer: "test",
+		AccessTokenTTL: time.Hour, RefreshTokenTTL: 24 * time.Hour, LoginFlowTTL: 10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id, role) VALUES (1001, 'user'), (2002, 'user')"); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := uuid.New()
+	if _, err := service.queries.CreateSession(ctx, sqlcgen.CreateSessionParams{
+		ID: dbtypes.UUID(sessionID), UserID: 1001, TelegramSession: []byte("x"),
+		RefreshTokenHash: hashToken("refresh"), ExpiresAt: dbtypes.Time(time.Now().Add(time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := service.issueAccessToken(ctx, 1001, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer.Take()
+	return db, service, tracer, sessionID, token
+}
+
+func TestBearerAuthenticationQueryCount(t *testing.T) {
+	db, service, tracer, sessionID, token := newTracedSession(t)
+	ctx := context.Background()
+	now := time.Now()
+	service.now = func() time.Time { return now }
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantCounts := func(want map[string]int) {
+		t.Helper()
+		if got := tracer.Take(); !maps.Equal(got, want) {
+			t.Fatalf("statements = %v, want %v", got, want)
+		}
+	}
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			identity, err := service.AuthenticateBearer(ctx, token)
+			if err != nil || identity.UserID != 1001 || identity.SessionID != sessionID || identity.Source != "bearer" || !slices.Equal(identity.Roles, []string{"user"}) {
+				t.Errorf("AuthenticateBearer() = %#v, %v", identity, err)
+			}
+		})
+	}
+	wg.Wait()
+	wantCounts(map[string]int{"GetActiveSessionWithUser": 10, "TouchSession": 1})
+
+	now = now.Add(apiKeyTouchInterval)
+	exec("UPDATE sessions SET last_used_at = now() - interval '1 hour'")
+	exec("UPDATE users SET role = 'admin' WHERE user_id = 1001")
+	identity, err := service.AuthenticateBearer(ctx, token)
+	if err != nil || !slices.Equal(identity.Roles, []string{"user", "admin"}) {
+		t.Fatalf("role must come from the user row: %#v, %v", identity, err)
+	}
+	wantCounts(map[string]int{"GetActiveSessionWithUser": 1, "TouchSession": 1})
+	var recent bool
+	if err := db.Pool.QueryRow(ctx, "SELECT last_used_at > now() - interval '1 minute' FROM sessions WHERE id = $1", sessionID).Scan(&recent); err != nil || !recent {
+		t.Fatalf("last_used_at was not refreshed: %v, %v", recent, err)
+	}
+
+	foreign, err := service.issueAccessToken(ctx, 2002, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown, err := service.issueAccessToken(ctx, 1001, uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer.Take()
+	rejected := func(name, token string) {
+		t.Helper()
+		if identity, err := service.AuthenticateBearer(ctx, token); !errors.Is(err, ErrInvalidCredential) || identity.UserID != 0 {
+			t.Fatalf("%s: AuthenticateBearer() = %#v, %v", name, identity, err)
+		}
+		wantCounts(map[string]int{"GetActiveSessionWithUser": 1})
+	}
+	accepted := func() {
+		t.Helper()
+		if _, err := service.AuthenticateBearer(ctx, token); err != nil {
+			t.Fatal(err)
+		}
+		tracer.Take()
+	}
+	rejected("session of another user", foreign)
+	rejected("unknown session", unknown)
+	exec("UPDATE sessions SET revoked_at = now()")
+	rejected("revoked session", token)
+	exec("UPDATE sessions SET revoked_at = NULL")
+	accepted()
+	exec("UPDATE users SET disabled_at = now() WHERE user_id = 1001")
+	rejected("disabled user", token)
+	exec("UPDATE users SET disabled_at = NULL")
+	accepted()
+	exec("UPDATE sessions SET expires_at = now() - interval '1 second'")
+	rejected("expired session", token)
+	exec("UPDATE sessions SET expires_at = now() + interval '1 hour'")
+	accepted()
+	exec("DELETE FROM users WHERE user_id = 1001")
+	rejected("deleted user", token)
+}
+
+func TestSessionTouchFailureAndCancellation(t *testing.T) {
+	db, service, tracer, sessionID, token := newTracedSession(t)
+	ctx := context.Background()
+	now := time.Now()
+	service.now = func() time.Time { return now }
+	if _, err := db.Pool.Exec(ctx, `
+CREATE FUNCTION reject_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'touch rejected'; END $$;
+CREATE TRIGGER reject_touch BEFORE UPDATE OF last_used_at ON sessions FOR EACH ROW EXECUTE FUNCTION reject_touch();`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AuthenticateBearer(ctx, token); err != nil {
+		t.Fatalf("a failed touch failed the request: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, "DROP TRIGGER reject_touch ON sessions"); err != nil {
+		t.Fatal(err)
+	}
+	tracer.Take()
+
+	touched := func() (used bool) {
+		t.Helper()
+		if err := db.Pool.QueryRow(ctx, "SELECT last_used_at IS NOT NULL FROM sessions WHERE id = $1", sessionID).Scan(&used); err != nil {
+			t.Fatal(err)
+		}
+		return used
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := service.AuthenticateBearer(canceled, token); !errors.Is(err, context.Canceled) {
+		t.Fatalf("AuthenticateBearer(canceled) error = %v", err)
+	}
+	if touched() {
+		t.Fatal("a request canceled before validation touched the session")
+	}
+	service.touchSession(canceled, dbtypes.UUID(sessionID))
+	if !touched() {
+		t.Fatal("touch was lost after a failed write or a canceled request")
+	}
+	if _, err := service.AuthenticateBearer(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	if got := tracer.Take(); got["TouchSession"] != 1 {
+		t.Fatalf("statements = %v, want one TouchSession", got)
+	}
+
+	if _, err := service.RenewAccess(ctx, "refresh"); err != nil {
+		t.Fatalf("RenewAccess() error = %v", err)
+	}
+	if got := tracer.Take(); got["TouchSession"] != 0 {
+		t.Fatalf("renewal within the interval touched again: %v", got)
+	}
 }
