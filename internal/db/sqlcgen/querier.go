@@ -294,7 +294,9 @@ type Querier interface {
 	SelectImportUpload(ctx context.Context, arg SelectImportUploadParams) (*ImportJobAttempt, error)
 	SetUploadGuardConflict(ctx context.Context, arg SetUploadGuardConflictParams) (int64, error)
 	SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) (*User, error)
-	StageReceiptCleanup(ctx context.Context, arg StageReceiptCleanupParams) (*RemoteWriteReceipt, error)
+	// One statement for the whole set: per-receipt round trips overran the event transaction budget.
+	// The correlated status lookup keeps the view keyed by r.id; a join over ANY(ids) rescans the whole view per row.
+	StageReceiptCleanups(ctx context.Context, arg StageReceiptCleanupsParams) ([]*RemoteWriteReceipt, error)
 	SumFilePartSizes(ctx context.Context, fileID pgtype.UUID) (*SumFilePartSizesRow, error)
 	TerminalizeCopyOperation(ctx context.Context, arg TerminalizeCopyOperationParams) (int64, error)
 	TerminalizeDispatchedImportBatches(ctx context.Context, arg TerminalizeDispatchedImportBatchesParams) (int64, error)

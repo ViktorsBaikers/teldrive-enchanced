@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
@@ -667,6 +669,49 @@ func TestB2ReferenceFence(t *testing.T) {
 		}
 	})
 }
+
+// stagingTx counts staging statements; markPurge's whole subtree must fit the event budget.
+type stagingTx struct {
+	pgx.Tx
+	stages int
+}
+
+func (c *stagingTx) count(sql string) {
+	if strings.Contains(sql, "-- name: StageReceiptCleanup") {
+		c.stages++
+	}
+}
+func (c *stagingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.count(sql)
+	return c.Tx.Exec(ctx, sql, args...)
+}
+func (c *stagingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	c.count(sql)
+	return c.Tx.Query(ctx, sql, args...)
+}
+func (c *stagingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	c.count(sql)
+	return c.Tx.QueryRow(ctx, sql, args...)
+}
+
+func TestB2StageCleanupIsOneStatement(t *testing.T) {
+	f := newLedger(t)
+	ids := make([]uuid.UUID, 5)
+	for i := range ids {
+		ids[i] = receipt(t, f, 9001, int64(81+i))
+		abandon(t, f, ids[i])
+	}
+	c := &stagingTx{}
+	transaction(t, f.pool, func(tx pgx.Tx) error {
+		c.Tx = tx
+		return f.svc.StageCleanupTx(context.Background(), c, lifecycle.StageCleanupInput{UserID: 1001, ReceiptIDs: ids, PrimaryCode: "remote_write_failed"})
+	})
+	var staged int
+	if err := f.pool.QueryRow(context.Background(), "SELECT count(*) FROM remote_write_receipts WHERE id=ANY($1) AND state='cleanup_pending' AND job_id IS NOT NULL", ids).Scan(&staged); err != nil || c.stages != 1 || staged != len(ids) {
+		t.Fatalf("staging statements=%d staged=%d: %v", c.stages, staged, err)
+	}
+}
+
 func TestB2ReceiptBudget(t *testing.T) {
 	f := newLedger(t)
 	ctx := context.Background()

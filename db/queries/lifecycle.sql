@@ -189,7 +189,9 @@ SELECT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts
 -- name: GetReceiptEligibility :one
 SELECT * FROM /* TEMPLATE: schema */lifecycle_receipt_status WHERE id = sqlc.arg(receipt_id)::uuid;
 
--- name: StageReceiptCleanup :one
+-- One statement for the whole set: per-receipt round trips overran the event transaction budget.
+-- The correlated status lookup keeps the view keyed by r.id; a join over ANY(ids) rescans the whole view per row.
+-- name: StageReceiptCleanups :many
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = CASE
         WHEN r.state = 'deleting' AND r.next_attempt_at > clock_timestamp() THEN 'deleting'
@@ -198,10 +200,10 @@ SET state = CASE
     primary_code = COALESCE(r.primary_code,sqlc.narg(primary_code)::text),
     cleanup_code = CASE WHEN r.message_id IS NULL THEN COALESCE(r.cleanup_code,'remote_outcome_unknown') ELSE r.cleanup_code END,
     next_attempt_at = COALESCE(r.next_attempt_at,clock_timestamp()),updated_at = clock_timestamp()
-FROM /* TEMPLATE: schema */lifecycle_receipt_status status
-WHERE r.id = sqlc.arg(receipt_id)::uuid AND r.user_id = sqlc.arg(user_id)::bigint AND status.id = r.id
+WHERE r.id = ANY(sqlc.arg(receipt_ids)::uuid[]) AND r.user_id = sqlc.arg(user_id)::bigint
   AND r.row_kind = 'message_attempt' AND r.state NOT IN ('deleted','exhausted')
-  AND status.origin_eligible AND NOT status.has_references
+  AND (SELECT status.origin_eligible AND NOT status.has_references
+       FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
 RETURNING r.*;
 
 -- name: AssignReceiptCleanupJob :execrows

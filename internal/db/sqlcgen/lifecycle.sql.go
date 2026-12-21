@@ -1481,7 +1481,7 @@ func (q *Queries) ReserveMessageReceipt(ctx context.Context, arg ReserveMessageR
 	return &i, err
 }
 
-const stageReceiptCleanup = `-- name: StageReceiptCleanup :one
+const stageReceiptCleanups = `-- name: StageReceiptCleanups :many
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = CASE
         WHEN r.state = 'deleting' AND r.next_attempt_at > clock_timestamp() THEN 'deleting'
@@ -1490,53 +1490,68 @@ SET state = CASE
     primary_code = COALESCE(r.primary_code,$1::text),
     cleanup_code = CASE WHEN r.message_id IS NULL THEN COALESCE(r.cleanup_code,'remote_outcome_unknown') ELSE r.cleanup_code END,
     next_attempt_at = COALESCE(r.next_attempt_at,clock_timestamp()),updated_at = clock_timestamp()
-FROM /* TEMPLATE: schema */lifecycle_receipt_status status
-WHERE r.id = $2::uuid AND r.user_id = $3::bigint AND status.id = r.id
+WHERE r.id = ANY($2::uuid[]) AND r.user_id = $3::bigint
   AND r.row_kind = 'message_attempt' AND r.state NOT IN ('deleted','exhausted')
-  AND status.origin_eligible AND NOT status.has_references
+  AND (SELECT status.origin_eligible AND NOT status.has_references
+       FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
 RETURNING r.id, r.row_kind, r.user_id, r.channel_id, r.message_id, r.origin_kind, r.upload_id, r.part_no, r.lease_token, r.operation_id, r.result_file_id, r.destination_parent_id, r.destination_is_root, r.terminal_failure_code, r.terminal_at, r.published_at, r.origin_part_created_at, r.origin_part_updated_at, r.state, r.lease_expires_at, r.next_attempt_at, r.attempts, r.primary_code, r.cleanup_code, r.job_id, r.wakeup_job_id, r.created_at, r.updated_at
 `
 
-type StageReceiptCleanupParams struct {
-	PrimaryCode pgtype.Text `json:"primary_code"`
-	ReceiptID   pgtype.UUID `json:"receipt_id"`
-	UserID      int64       `json:"user_id"`
+type StageReceiptCleanupsParams struct {
+	PrimaryCode pgtype.Text   `json:"primary_code"`
+	ReceiptIds  []pgtype.UUID `json:"receipt_ids"`
+	UserID      int64         `json:"user_id"`
 }
 
-func (q *Queries) StageReceiptCleanup(ctx context.Context, arg StageReceiptCleanupParams) (*RemoteWriteReceipt, error) {
-	row := q.db.QueryRow(ctx, stageReceiptCleanup, arg.PrimaryCode, arg.ReceiptID, arg.UserID)
-	var i RemoteWriteReceipt
-	err := row.Scan(
-		&i.ID,
-		&i.RowKind,
-		&i.UserID,
-		&i.ChannelID,
-		&i.MessageID,
-		&i.OriginKind,
-		&i.UploadID,
-		&i.PartNo,
-		&i.LeaseToken,
-		&i.OperationID,
-		&i.ResultFileID,
-		&i.DestinationParentID,
-		&i.DestinationIsRoot,
-		&i.TerminalFailureCode,
-		&i.TerminalAt,
-		&i.PublishedAt,
-		&i.OriginPartCreatedAt,
-		&i.OriginPartUpdatedAt,
-		&i.State,
-		&i.LeaseExpiresAt,
-		&i.NextAttemptAt,
-		&i.Attempts,
-		&i.PrimaryCode,
-		&i.CleanupCode,
-		&i.JobID,
-		&i.WakeupJobID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return &i, err
+// One statement for the whole set: per-receipt round trips overran the event transaction budget.
+// The correlated status lookup keeps the view keyed by r.id; a join over ANY(ids) rescans the whole view per row.
+func (q *Queries) StageReceiptCleanups(ctx context.Context, arg StageReceiptCleanupsParams) ([]*RemoteWriteReceipt, error) {
+	rows, err := q.db.Query(ctx, stageReceiptCleanups, arg.PrimaryCode, arg.ReceiptIds, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*RemoteWriteReceipt{}
+	for rows.Next() {
+		var i RemoteWriteReceipt
+		if err := rows.Scan(
+			&i.ID,
+			&i.RowKind,
+			&i.UserID,
+			&i.ChannelID,
+			&i.MessageID,
+			&i.OriginKind,
+			&i.UploadID,
+			&i.PartNo,
+			&i.LeaseToken,
+			&i.OperationID,
+			&i.ResultFileID,
+			&i.DestinationParentID,
+			&i.DestinationIsRoot,
+			&i.TerminalFailureCode,
+			&i.TerminalAt,
+			&i.PublishedAt,
+			&i.OriginPartCreatedAt,
+			&i.OriginPartUpdatedAt,
+			&i.State,
+			&i.LeaseExpiresAt,
+			&i.NextAttemptAt,
+			&i.Attempts,
+			&i.PrimaryCode,
+			&i.CleanupCode,
+			&i.JobID,
+			&i.WakeupJobID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const terminalizeCopyOperation = `-- name: TerminalizeCopyOperation :execrows

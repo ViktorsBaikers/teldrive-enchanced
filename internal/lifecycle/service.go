@@ -395,37 +395,54 @@ func (s *Service) StageCleanupTx(ctx context.Context, tx pgx.Tx, in StageCleanup
 }
 func (s *Service) stageRowsTx(ctx context.Context, tx pgx.Tx, in StageCleanupInput, rows []*sqlcgen.RemoteWriteReceipt) error {
 	q := sqlcgen.New(tx)
-	enqueue := make([]uuid.UUID, 0, len(rows))
-	now, err := q.LifecycleDatabaseTime(ctx)
-	if err != nil {
-		return err
+	type step struct {
+		id    uuid.UUID
+		stage bool
 	}
+	steps := make([]step, 0, len(rows))
+	stageIDs := make([]pgtype.UUID, 0, len(rows))
 	for _, r := range rows {
 		if r.State == "deleted" || (r.State == "unresolved" && r.JobID.Valid) || r.PublishedAt.Valid {
 			continue
 		}
 		if r.State == "exhausted" {
 			if !r.JobID.Valid {
-				enqueue = append(enqueue, uuid.UUID(r.ID.Bytes))
+				steps = append(steps, step{id: uuid.UUID(r.ID.Bytes)})
 			}
 			continue
 		}
 		if r.RowKind == "copy_operation" {
 			if r.TerminalAt.Valid && !r.JobID.Valid {
-				enqueue = append(enqueue, uuid.UUID(r.ID.Bytes))
+				steps = append(steps, step{id: uuid.UUID(r.ID.Bytes)})
 			}
 			continue
 		}
-		staged, e := q.StageReceiptCleanup(ctx, sqlcgen.StageReceiptCleanupParams{ReceiptID: r.ID, UserID: in.UserID, PrimaryCode: dbtypes.Text(in.PrimaryCode)})
-		if errors.Is(e, pgx.ErrNoRows) {
+		steps = append(steps, step{id: uuid.UUID(r.ID.Bytes), stage: true})
+		stageIDs = append(stageIDs, r.ID)
+	}
+	staged := make(map[uuid.UUID]*sqlcgen.RemoteWriteReceipt, len(stageIDs))
+	if len(stageIDs) > 0 {
+		now, err := q.LifecycleDatabaseTime(ctx)
+		if err != nil {
+			return err
+		}
+		out, err := q.StageReceiptCleanups(ctx, sqlcgen.StageReceiptCleanupsParams{ReceiptIds: stageIDs, UserID: in.UserID, PrimaryCode: dbtypes.Text(in.PrimaryCode)})
+		if err != nil {
+			return fmt.Errorf("stage receipt cleanup: %w", err)
+		}
+		for _, r := range out {
+			if r.JobID.Valid && (r.State != "cleanup_pending" || (r.NextAttemptAt.Valid && r.NextAttemptAt.Time.After(now.Time))) {
+				continue
+			}
+			staged[uuid.UUID(r.ID.Bytes)] = r
+		}
+	}
+	enqueue := make([]uuid.UUID, 0, len(steps))
+	for _, st := range steps {
+		if st.stage && staged[st.id] == nil {
 			continue
 		}
-		if e != nil {
-			return fmt.Errorf("stage receipt cleanup: %w", e)
-		}
-		if !staged.JobID.Valid || (staged.State == "cleanup_pending" && (!staged.NextAttemptAt.Valid || !staged.NextAttemptAt.Time.After(now.Time))) {
-			enqueue = append(enqueue, uuid.UUID(r.ID.Bytes))
-		}
+		enqueue = append(enqueue, st.id)
 	}
 	if len(enqueue) == 0 {
 		return nil
@@ -814,14 +831,14 @@ func (s *Service) DiscoverRecoveryCandidate(ctx context.Context, candidateID uui
 		}
 		return tx.Commit(budget)
 	}
-	staged, err := q.StageReceiptCleanup(budget, sqlcgen.StageReceiptCleanupParams{UserID: r.UserID, ReceiptID: r.ID, PrimaryCode: dbtypes.Text("remote_write_abandoned")})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
+	out, err := q.StageReceiptCleanups(budget, sqlcgen.StageReceiptCleanupsParams{UserID: r.UserID, ReceiptIds: []pgtype.UUID{r.ID}, PrimaryCode: dbtypes.Text("remote_write_abandoned")})
 	if err != nil {
 		return err
 	}
-	if !staged.JobID.Valid || staged.State == "cleanup_pending" || staged.State == "deleting" {
+	if len(out) == 0 {
+		return nil
+	}
+	if staged := out[0]; !staged.JobID.Valid || staged.State == "cleanup_pending" || staged.State == "deleting" {
 		if err = s.enqueueTx(budget, tx, r.UserID, []uuid.UUID{candidateID}); err != nil {
 			return err
 		}
