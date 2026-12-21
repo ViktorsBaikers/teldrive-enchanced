@@ -97,6 +97,8 @@ func mapServiceError(err error) error {
 		return problem(http.StatusConflict, "conflict", "operation conflicts with current state", err)
 	case errors.Is(err, context.Canceled):
 		return err
+	case databaseErrorKind(err) == ErrorKindDBConnectFailed: // may be a connect timeout, which is not the request's deadline
+		return problem(http.StatusServiceUnavailable, "service_unavailable", "database is temporarily unavailable", err)
 	case errors.Is(err, context.DeadlineExceeded):
 		return problem(http.StatusGatewayTimeout, "request_timeout", "request timed out", err)
 	case errors.Is(err, authn.ErrPasswordInvalid):
@@ -148,16 +150,34 @@ func mapServiceError(err error) error {
 	}
 }
 
-// dbUnavailable reports a lost or refused PostgreSQL connection, which a retry may outlive.
+// databaseErrorKind names a refused or lost PostgreSQL connection, which a retry may outlive, or returns "".
 // A bare io.ErrUnexpectedEOF stays out: pgx returns it untyped, so it looks the same as a cut upload or Telegram read.
-func dbUnavailable(err error) bool {
+func databaseErrorKind(err error) string {
 	var connectErr *pgconn.ConnectError
-	if errors.As(err, &connectErr) || errors.Is(err, pgconn.ErrConnClosed) {
-		return true
+	if errors.As(err, &connectErr) {
+		return ErrorKindDBConnectFailed
 	}
+	state := sqlState(err)
+	if errors.Is(err, pgconn.ErrConnClosed) || strings.HasPrefix(state, "08") || state == "57P01" || state == "57P02" || state == "57P03" {
+		return ErrorKindDBConnectionLost
+	}
+	return ""
+}
+
+func dbUnavailable(err error) bool { return databaseErrorKind(err) != "" }
+
+func sqlState(err error) string {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) &&
-		(strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" || pgErr.Code == "57P03")
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+	return ""
+}
+
+// isPgxError recognises server errors and pgconn's unexported ones, which share only the SafeToRetry method.
+func isPgxError(err error) bool {
+	var driverErr interface{ SafeToRetry() bool }
+	return sqlState(err) != "" || errors.As(err, &driverErr)
 }
 
 func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, err error) {
@@ -236,7 +256,11 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 		w.Header().Set("Retry-After", "1")
 	}
 	if status >= http.StatusInternalServerError {
-		slog.ErrorContext(ctx, "api.request_failed", "status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err))
+		attrs := []any{"status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err)}
+		if state := sqlState(err); state != "" {
+			attrs = append(attrs, "sqlstate", state)
+		}
+		slog.ErrorContext(ctx, "api.request_failed", attrs...)
 	}
 	if status == http.StatusUnauthorized {
 		reason := authFailureReason(err)

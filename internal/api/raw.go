@@ -238,7 +238,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 const streamFirstRead = 64 << 10
 
 // mapStreamError is the response for a stream that failed before its first byte: errors with
-// their own status keep it, anything else is Telegram (the storage behind the request) failing.
+// their own status and database errors keep it, anything else is Telegram (the storage behind the request) failing.
 // The details, which name Telegram messages, stay in the log.
 func mapStreamError(err error) error {
 	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) {
@@ -250,7 +250,7 @@ func mapStreamError(err error) error {
 	}
 	mapped := mapServiceError(err)
 	var p *Problem
-	if errors.As(mapped, &p) && p.Status == http.StatusInternalServerError {
+	if errors.As(mapped, &p) && p.Status == http.StatusInternalServerError && !isPgxError(err) {
 		return problem(http.StatusBadGateway, "telegram_read_failed", "reading this file from Telegram failed", err)
 	}
 	return mapped

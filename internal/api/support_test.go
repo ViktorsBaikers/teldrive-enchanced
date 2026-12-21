@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
@@ -294,7 +295,7 @@ func cutPostgres(t *testing.T, end func(*net.TCPConn)) string {
 			}()
 		}
 	}()
-	return "postgres://u:p@" + listener.Addr().String() + "/x?sslmode=disable"
+	return "postgres://planted_user:planted_password@" + listener.Addr().String() + "/planted_db?sslmode=disable"
 }
 
 func TestDBUnavailableClassification(t *testing.T) {
@@ -342,7 +343,79 @@ func TestDBUnavailableClassification(t *testing.T) {
 		{"request_deadline", context.DeadlineExceeded, http.StatusGatewayTimeout, "request_timeout", "1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "conn_busy" {
+				assertErrorResponse(t, ctx, mapStreamError(fmt.Errorf("open stream: %w", tc.err)), tc.status, tc.code, tc.retryAfter)
+			}
 			assertErrorResponse(t, ctx, mapServiceError(fmt.Errorf("list files: %w", tc.err)), tc.status, tc.code, tc.retryAfter)
 		})
 	}
+}
+
+// assertDatabaseLog checks the api.request_failed record and that it names no user, host or database.
+func assertDatabaseLog(t *testing.T, err error, kind, sqlstate string, planted ...string) {
+	t.Helper()
+	capture := &captureRecords{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(capture))
+	defer slog.SetDefault(previous)
+	assertErrorResponse(t, context.Background(), mapServiceError(err), http.StatusServiceUnavailable, "service_unavailable", "1")
+	if len(capture.records) != 1 {
+		t.Fatalf("records = %d, want 1", len(capture.records))
+	}
+	attrs := map[string]string{}
+	capture.records[0].Attrs(func(attr slog.Attr) bool {
+		attrs[attr.Key] = attr.Value.String()
+		return true
+	})
+	if attrs["error_kind"] != kind || attrs["sqlstate"] != sqlstate {
+		t.Fatalf("error_kind %q sqlstate %q, want %q %q", attrs["error_kind"], attrs["sqlstate"], kind, sqlstate)
+	}
+	record := capture.records[0].Message + fmt.Sprint(attrs)
+	for _, value := range planted {
+		if value == "" || strings.Contains(record, value) {
+			t.Fatalf("record %q must not contain %q", record, value)
+		}
+	}
+}
+
+func TestDatabaseUnavailableLog(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	planted := []string{"planted_user", "planted_password", "planted_db", "127.0.0.1"}
+
+	_, refused := pgx.Connect(ctx, "postgres://planted_user:planted_password@127.0.0.1:1/planted_db?sslmode=disable")
+	conn, err := pgx.Connect(ctx, cutPostgres(t, func(conn *net.TCPConn) { _ = conn.Close() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	_, lost := conn.Exec(ctx, "SELECT 1", pgx.QueryExecModeSimpleProtocol)
+
+	t.Run("refused", func(t *testing.T) { assertDatabaseLog(t, refused, "database_connect_failed", "", planted...) })
+	t.Run("lost", func(t *testing.T) { assertDatabaseLog(t, lost, "database_connection_lost", "", planted...) })
+}
+
+func TestDatabaseConnectTimeoutIs503(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	pool, err := pgxpool.New(context.Background(), "postgres://planted_user:planted_password@"+listener.Addr().String()+"/planted_db?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	_, timedOut := pool.Exec(context.Background(), "SELECT 1")
+	var connectErr *pgconn.ConnectError
+	if !errors.As(timedOut, &connectErr) || !errors.Is(timedOut, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want a ConnectError caused by a deadline", timedOut)
+	}
+	assertDatabaseLog(t, timedOut, "database_connect_failed", "", "planted_user", "planted_password", "planted_db", "127.0.0.1")
+
+	expired, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, own := pool.Exec(expired, "SELECT 1")
+	assertErrorResponse(t, expired, mapServiceError(own), http.StatusGatewayTimeout, "request_timeout", "1")
 }

@@ -239,12 +239,21 @@ func TestOrderedAuthInternalTimeoutIs503(t *testing.T) {
 			assertErrorResponse(t, expired, &ogenerrors.SecurityError{Err: call(expired)}, http.StatusGatewayTimeout, "request_timeout", "1")
 		})
 	}
+	t.Run("real_service", func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		security, token := cutAuthn(t, func(*net.TCPConn) { <-release })
+		_, err := security.HandleBearerAuth(live, gen.StreamEventsOperation, gen.BearerAuth{Token: token})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("error = %v, want the internal validation timeout", err)
+		}
+		assertAuthResponse(t, err, http.StatusServiceUnavailable, "auth_unavailable", "1")
+	})
 }
 
-// TestSecurityLostConnectionIsNotUnauthorized cuts the connection during the real credential
-// queries: pgx then returns errors without a database type, which must stay transient.
-func TestSecurityLostConnectionIsNotUnauthorized(t *testing.T) {
-	t.Parallel()
+// cutAuthn returns the real authn service on a cutPostgres server, and a valid bearer token for it.
+func cutAuthn(t *testing.T, end func(*net.TCPConn)) (*Security, string) {
+	t.Helper()
 	const key = "0123456789abcdef0123456789abcdef"
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"iss": "test", "sub": "1001", "sid": uuid.NewString(), "exp": time.Now().Add(time.Hour).Unix(),
@@ -256,6 +265,24 @@ func TestSecurityLostConnectionIsNotUnauthorized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pool, err := pgxpool.New(context.Background(), cutPostgres(t, end))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	service, err := authn.NewService(pool, cipher, unusedLogin{}, authn.Config{
+		SigningKey: key, Issuer: "test", AccessTokenTTL: time.Hour, RefreshTokenTTL: time.Hour, LoginFlowTTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewSecurity(service), token
+}
+
+// TestSecurityLostConnectionIsNotUnauthorized cuts the connection during the real credential
+// queries: pgx then returns errors without a database type, which must stay transient.
+func TestSecurityLostConnectionIsNotUnauthorized(t *testing.T) {
+	t.Parallel()
 	var opErr *net.OpError
 	for _, tc := range []struct {
 		name  string
@@ -266,18 +293,7 @@ func TestSecurityLostConnectionIsNotUnauthorized(t *testing.T) {
 		{"net_op_error", func(conn *net.TCPConn) { _ = conn.SetLinger(0); _ = conn.Close() }, func(err error) bool { return errors.As(err, &opErr) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pool, err := pgxpool.New(context.Background(), cutPostgres(t, tc.end))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer pool.Close()
-			service, err := authn.NewService(pool, cipher, unusedLogin{}, authn.Config{
-				SigningKey: key, Issuer: "test", AccessTokenTTL: time.Hour, RefreshTokenTTL: time.Hour, LoginFlowTTL: time.Minute,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			security := NewSecurity(service)
+			security, token := cutAuthn(t, tc.end)
 			_, bearerErr := security.HandleBearerAuth(context.Background(), gen.ListFilesOperation, gen.BearerAuth{Token: token})
 			_, apiKeyErr := security.HandleExternalApiKeyAuth(context.Background(), gen.ListFilesOperation, gen.ExternalApiKeyAuth{APIKey: "tdk_unknown"})
 			for _, err := range []error{bearerErr, apiKeyErr} {

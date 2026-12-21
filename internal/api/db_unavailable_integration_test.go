@@ -5,7 +5,6 @@ package api
 import (
 	"context"
 	"errors"
-	"net/http"
 	"testing"
 	"time"
 
@@ -45,17 +44,27 @@ func TestDBUnavailableClassificationPostgres(t *testing.T) {
 	if !errors.As(terminated, &pgErr) || pgErr.Code != "57P01" {
 		t.Fatalf("terminated error = %v, want SQLSTATE 57P01", terminated)
 	}
-	assertErrorResponse(t, ctx, mapServiceError(terminated), http.StatusServiceUnavailable, "service_unavailable", "1")
+	assertDatabaseLog(t, terminated, "database_connection_lost", "57P01")
 
-	config, err := pgx.ParseConfig(db.URL)
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name, sqlstate string
+		change         func(*pgx.ConnConfig)
+	}{
+		{"wrong_password", "28P01", func(config *pgx.ConnConfig) { config.Password = "planted_password" }},
+		{"missing_database", "3D000", func(config *pgx.ConnConfig) { config.Database = "planted_db" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, err := pgx.ParseConfig(db.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.change(config)
+			_, refused := pgx.ConnectConfig(ctx, config)
+			var connectErr *pgconn.ConnectError
+			if !errors.As(refused, &connectErr) {
+				t.Fatalf("refused error = %v, want a ConnectError", refused)
+			}
+			assertDatabaseLog(t, refused, "database_connect_failed", tc.sqlstate, config.User, config.Password, config.Database, config.Host)
+		})
 	}
-	config.Database += "_missing"
-	_, refused := pgx.ConnectConfig(ctx, config)
-	var connectErr *pgconn.ConnectError
-	if !errors.As(refused, &connectErr) || !errors.As(refused, &pgErr) {
-		t.Fatalf("refused error = %v, want a ConnectError with a server error", refused)
-	}
-	assertErrorResponse(t, ctx, mapServiceError(refused), http.StatusServiceUnavailable, "service_unavailable", "1")
 }

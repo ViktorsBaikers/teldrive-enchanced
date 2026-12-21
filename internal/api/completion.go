@@ -28,6 +28,8 @@ const (
 	ErrorKindConnectionReset  = "connection_reset"
 	ErrorKindMessageMissing   = "telegram_message_missing"
 	ErrorKindStreamTruncated  = "stream_truncated"
+	ErrorKindDBConnectFailed  = "database_connect_failed"
+	ErrorKindDBConnectionLost = "database_connection_lost"
 	ErrorKindUpstream         = "upstream"
 )
 
@@ -74,6 +76,8 @@ func ErrorKind(err error) string {
 		return ""
 	case errors.Is(err, context.Canceled):
 		return ErrorKindCanceled
+	case dbUnavailable(err):
+		return databaseErrorKind(err)
 	case errors.Is(err, context.DeadlineExceeded):
 		return ErrorKindDeadlineExceeded
 	case errors.Is(err, syscall.EPIPE):
