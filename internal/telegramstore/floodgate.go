@@ -193,5 +193,5 @@ func (s *floodGateSlot) Wait(ctx context.Context, key uint32) error {
 	if g := s.gate.Load(); g != nil {
 		return g.Wait(ctx, key)
 	}
-	return nil
+	return ctx.Err()
 }

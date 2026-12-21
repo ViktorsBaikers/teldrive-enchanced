@@ -446,7 +446,7 @@ func (r *telegramRangeReader) Read(p []byte) (int, error) {
 	if r.cur == nil || r.cur.empty() {
 		var buf *telegramRangeBuffer
 		var ok bool
-		// A finished fill wins over a done context, so the owner's Close reads as EOF.
+		// Buffered bytes win over a done context.
 		select {
 		case buf, ok = <-r.buffers:
 		default:
@@ -466,14 +466,17 @@ func (r *telegramRangeReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// endErr is EOF only for a complete fill or one stopped by this reader's context; a cancel
-// from the Telegram session while the reader is alive is a truncated range, not its end.
+// endErr is EOF only for a complete fill. Once this reader's context is done it is that context's
+// error; a cancel from the Telegram session while the reader is alive is a truncated range.
 func (r *telegramRangeReader) endErr() error {
 	r.mu.Lock()
 	err := r.readErr
 	r.mu.Unlock()
+	if ctxErr := r.ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
 	switch {
-	case err == nil || r.ctx.Err() != nil:
+	case err == nil:
 		return io.EOF
 	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("telegram session closed: %w", io.ErrUnexpectedEOF)

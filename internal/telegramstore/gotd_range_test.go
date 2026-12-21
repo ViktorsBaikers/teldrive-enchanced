@@ -474,7 +474,7 @@ func TestTelegramRangeReaderReportsSessionCancel(t *testing.T) {
 	}
 }
 
-func TestTelegramRangeReaderOwnCloseIsEOF(t *testing.T) {
+func TestTelegramRangeReaderOwnCloseIsNotEOF(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	reader := newTelegramRangeReader(ctx, cancel, 1, 1)
@@ -482,8 +482,40 @@ func TestTelegramRangeReaderOwnCloseIsEOF(t *testing.T) {
 	_ = reader.Close()
 
 	for range 100 {
-		if _, err := reader.Read(make([]byte, 8)); err != io.EOF {
-			t.Fatalf("Read() error = %v, want io.EOF", err)
+		if _, err := reader.Read(make([]byte, 8)); err != context.Canceled {
+			t.Fatalf("Read() error = %v, want context.Canceled", err)
 		}
+	}
+}
+
+func TestTelegramRangeReaderReportsDeadlineNotEOF(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	reader := newTelegramRangeReader(ctx, cancel, 1, 1)
+	reader.buffers <- &telegramRangeBuffer{buf: []byte("read")}
+	reader.finish(ctx.Err())
+
+	got, err := io.ReadAll(reader)
+	if !errors.Is(err, context.DeadlineExceeded) || string(got) != "read" {
+		t.Fatalf("ReadAll() = %q, %v, want the buffered bytes and context.DeadlineExceeded", got, err)
+	}
+}
+
+func TestTelegramRangeReaderSendsNothingAfterCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	sent := make(chan struct{}, 4)
+	api := tg.NewClient(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+		sent <- struct{}{}
+		return context.Canceled
+	}))
+	reader := newTelegramRangeReader(ctx, cancel, 4, 4)
+	if err := reader.fill(ctx, api, &tg.InputDocumentFileLocation{}, 0, 4*telegramReadChunk, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("fill() error = %v, want context.Canceled", err)
+	}
+	select {
+	case <-sent:
+		t.Fatal("a cancelled read-ahead still sent a request")
+	case <-time.After(50 * time.Millisecond):
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -407,5 +408,117 @@ func (s *deadSessionStorage) OpenRange(context.Context, telegramstore.RangeReque
 		return io.NopCloser(bytes.NewReader(nil)), nil
 	default:
 		return nil, errors.New("reopened for ever")
+	}
+}
+
+func singlePartFixture(size int64) (*downloadCatalog, DownloadRequest) {
+	fileID := uuid.New()
+	return &downloadCatalog{
+		file: &sqlcgen.File{
+			ID: pgtype.UUID{Bytes: fileID, Valid: true}, UserID: 7, Name: "film.mkv",
+			Kind: sqlcgen.FileKindFile, Size: pgtype.Int8{Int64: size, Valid: true}, Status: sqlcgen.FileStatusActive,
+		},
+		parts: []*sqlcgen.FilePart{{
+			PartNo: 1, ChannelID: 11, MessageID: 101,
+			PlainSize: pgtype.Int8{Int64: size, Valid: true}, StoredSize: pgtype.Int8{Int64: size, Valid: true},
+		}},
+	}, DownloadRequest{UserID: 7, FileID: fileID, Length: -1}
+}
+
+// cutStorage ends its first range after cut bytes with err; later ranges are whole.
+type cutStorage struct {
+	downloadStorage
+	cut   int64
+	onCut func()
+	err   error
+	opens atomic.Int32
+}
+
+func (s *cutStorage) OpenDownloadSession(context.Context, int64) (telegramstore.DownloadSession, error) {
+	return storageDownloadSession{storage: s}, nil
+}
+
+func (s *cutStorage) OpenRange(ctx context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+	reader, err := s.downloadStorage.OpenRange(ctx, request)
+	if err != nil || s.opens.Add(1) > 1 {
+		return reader, err
+	}
+	return io.NopCloser(io.MultiReader(io.LimitReader(reader, s.cut), readerFunc(func([]byte) (int, error) {
+		if s.onCut != nil {
+			s.onCut()
+		}
+		return 0, s.err
+	}))), nil
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestDownloadReaderDoesNotReopenAfterCancel(t *testing.T) {
+	payload := []byte("0123456789abcdefghij")
+	for name, cause := range map[string]error{
+		"range ends early":         io.EOF,
+		"range fails in decrypter": errors.New("failed to authenticate decrypted block"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			catalog, request := singlePartFixture(int64(len(payload)))
+			storage := &cutStorage{downloadStorage: downloadStorage{data: map[int64][]byte{101: payload}}, cut: 10, onCut: cancel, err: cause}
+			download, err := NewDownloader(catalog, storage, nil).Open(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer download.Reader.Close()
+			got, err := io.ReadAll(download.Reader)
+			if err != context.Canceled || !bytes.Equal(got, payload[:10]) {
+				t.Fatalf("ReadAll() = %q, %v, want the first 10 bytes and context.Canceled", got, err)
+			}
+			if n, err := download.Reader.Read(make([]byte, 4)); n != 0 || err != context.Canceled {
+				t.Fatalf("Read() after cancel = %d, %v", n, err)
+			}
+			if n, err := download.Reader.ReadAt(make([]byte, 4), 0); n != 0 || err != context.Canceled {
+				t.Fatalf("ReadAt() after cancel = %d, %v", n, err)
+			}
+			if opens := storage.opens.Load(); opens != 1 {
+				t.Fatalf("range opens = %d, want 1", opens)
+			}
+		})
+	}
+}
+
+func TestDownloadReaderReopensWhileRequestIsAlive(t *testing.T) {
+	payload := []byte("0123456789abcdefghij")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	catalog, request := singlePartFixture(int64(len(payload)))
+	storage := &cutStorage{downloadStorage: downloadStorage{data: map[int64][]byte{101: payload}}, cut: 10, err: io.EOF}
+	download, err := NewDownloader(catalog, storage, nil).Open(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.Reader.Close()
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(download.Reader, got); err != nil || !bytes.Equal(got, payload) || storage.opens.Load() != 2 {
+		t.Fatalf("ReadFull() = %q, %v after %d opens, want the whole file after 2", got, err, storage.opens.Load())
+	}
+	cancel()
+	if _, err := download.Reader.Read(got); err != io.EOF {
+		t.Fatalf("Read() after the last byte = %v, want io.EOF", err)
+	}
+}
+
+func TestDownloadReaderKeepsInnerDeadline(t *testing.T) {
+	inner := fmt.Errorf("download chunk: %w", context.DeadlineExceeded)
+	catalog, request := singlePartFixture(20)
+	storage := &cutStorage{downloadStorage: downloadStorage{data: map[int64][]byte{101: make([]byte, 20)}}, cut: 10, err: inner}
+	download, err := NewDownloader(catalog, storage, nil).Open(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.Reader.Close()
+	if got, err := io.ReadAll(download.Reader); err != inner || len(got) != 10 {
+		t.Fatalf("ReadAll() = %d bytes, %v, want 10 and the inner error", len(got), err)
 	}
 }

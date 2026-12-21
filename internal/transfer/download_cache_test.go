@@ -328,3 +328,15 @@ func TestDownloadCacheDecryptsAndChecksKeysOnHits(t *testing.T) {
 		t.Fatalf("warm cache bypassed missing encryption key: %v", err)
 	}
 }
+
+func TestDownloadCacheDoesNotKeepACutStreamAsComplete(t *testing.T) {
+	payload := []byte("abcdefghij")
+	for _, cause := range []error{io.EOF, context.Canceled, context.DeadlineExceeded} {
+		catalog, request := singlePartFixture(int64(len(payload)))
+		storage := &cutStorage{downloadStorage: downloadStorage{data: map[int64][]byte{101: payload}}, cut: 2, err: cause}
+		downloader := NewDownloader(catalog, storage, nil).WithCache(newTestDownloadCache(t, t.TempDir()))
+		for range 2 {
+			readCachedDownload(t, downloader, request, string(payload))
+		}
+	}
+}

@@ -287,6 +287,9 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 	}
 	read := 0
 	for read < len(p) && r.pos < r.length {
+		if err := r.ctx.Err(); err != nil {
+			return read, err
+		}
 		opened := false
 		if r.reader == nil {
 			segment, segmentStart, err := r.segmentAt(r.pos)
@@ -296,7 +299,7 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 			segmentOffset := r.pos - segmentStart
 			r.reader, err = r.openPartReader(segment, segment.offset+segmentOffset, segment.length-segmentOffset)
 			if err != nil {
-				return read, err
+				return read, r.endErr(err)
 			}
 			opened = true
 		}
@@ -308,12 +311,12 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 			r.reader = nil
 			// A range opened here that ends before r.length without a byte would be reopened for ever.
 			if opened && n == 0 {
-				return read, io.ErrUnexpectedEOF
+				return read, r.endErr(io.ErrUnexpectedEOF)
 			}
 			continue
 		}
 		if err != nil {
-			return read, err
+			return read, r.endErr(err)
 		}
 		if n == 0 {
 			return read, io.ErrNoProgress
@@ -323,6 +326,15 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	return read, nil
+}
+
+// endErr prefers the request's own end over its symptoms, such as a cut encrypted block that
+// fails authentication. An inner context that ends while the request is alive keeps its error.
+func (r *downloadReader) endErr(err error) error {
+	if ctxErr := r.ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	return err
 }
 
 func (r *downloadReader) ReadAt(p []byte, off int64) (int, error) {
@@ -348,6 +360,9 @@ func (r *downloadReader) ReadAt(p []byte, off int64) (int, error) {
 
 	read := 0
 	for read < want {
+		if err := r.ctx.Err(); err != nil {
+			return read, err
+		}
 		segment, segmentStart, err := r.segmentAt(off + int64(read))
 		if err != nil {
 			return read, err
@@ -357,7 +372,7 @@ func (r *downloadReader) ReadAt(p []byte, off int64) (int, error) {
 		n, err := r.readSegmentAt(p[read:read+int(span)], segment, segmentOffset)
 		read += n
 		if err != nil {
-			return read, err
+			return read, r.endErr(err)
 		}
 		if n != int(span) {
 			return read, io.ErrUnexpectedEOF
