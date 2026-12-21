@@ -891,11 +891,7 @@ func (w *UploadSourceWorker) openSource(ctx context.Context, source *UploadFileS
 	if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
 		return nil, errInvalidUploadSource
 	}
-	applyUploadHeaders(request.Header, source.Headers)
-	for _, name := range []string{"Range", "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"} {
-		request.Header.Del(name)
-	}
-	request.Header.Set("Accept-Encoding", "identity")
+	prepareSourceRequest(request, source.Headers)
 	response, err := w.httpClient.Do(request)
 	if err != nil {
 		return nil, errors.New("open HTTP upload source failed")
@@ -1225,7 +1221,7 @@ func inspectHTTPSource(ctx context.Context, client *http.Client, source UploadSo
 	if err != nil {
 		return UploadFileSource{}, err
 	}
-	applyUploadHeaders(request.Header, headers)
+	prepareSourceRequest(request, headers)
 	request.Header.Set("Range", "bytes=0-0")
 	response, err := client.Do(request)
 	if err != nil {
@@ -1297,6 +1293,15 @@ func applyUploadHeaders(target http.Header, values map[string]string) {
 		}
 		target.Set(key, value)
 	}
+}
+
+// prepareSourceRequest applies user headers without letting them change which representation is fetched.
+func prepareSourceRequest(req *http.Request, headers map[string]string) {
+	applyUploadHeaders(req.Header, headers)
+	for _, name := range []string{"If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"} {
+		req.Header.Del(name)
+	}
+	req.Header.Set("Accept-Encoding", "identity")
 }
 
 func cleanDestinationPath(value string) string {
@@ -1385,16 +1390,50 @@ func NewUploadHTTPClient() *http.Client {
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
-		if len(via) > 0 && !strings.EqualFold(request.URL.Host, via[len(via)-1].URL.Host) {
+		if len(via) > 0 && uploadRedirectLeavesOrigin(via[len(via)-1].URL, request.URL) {
 			request.Header.Del("Authorization")
 			request.Header.Del("Cookie")
 			request.Header.Del("Proxy-Authorization")
+			// Redirects copy the initial request's headers; only server-set ones may cross origins.
+			for name := range via[0].Header {
+				if name != "Range" && name != "Accept-Encoding" {
+					request.Header.Del(name)
+				}
+			}
 		}
 		return nil
 	}
 	return client
 }
 
+func uploadRedirectLeavesOrigin(from, to *url.URL) bool {
+	return !strings.EqualFold(uploadHostPort(from), uploadHostPort(to)) || (from.Scheme == "https" && to.Scheme != "https")
+}
+
+func uploadHostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
+
+// IANA special-purpose ranges that are not public unicast but pass the netip predicates.
+var blockedUploadPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+}
+
 func safeUploadAddress(address netip.Addr) bool {
+	address = address.Unmap()
+	for _, prefix := range blockedUploadPrefixes {
+		if prefix.Contains(address) {
+			return false
+		}
+	}
 	return address.IsValid() && !address.IsUnspecified() && !address.IsLoopback() && !address.IsPrivate() && !address.IsLinkLocalUnicast() && !address.IsLinkLocalMulticast() && !address.IsMulticast()
 }

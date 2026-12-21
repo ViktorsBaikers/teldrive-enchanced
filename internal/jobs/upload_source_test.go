@@ -92,6 +92,73 @@ func TestB1HTTPSourcePolicy(t *testing.T) {
 	}
 }
 
+func TestInspectHTTPSourceStripsConditionalHeaders(t *testing.T) {
+	var got http.Header
+	client := &http.Client{Transport: uploadRoundTripper(func(r *http.Request) (*http.Response, error) {
+		got = r.Header.Clone()
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: 4, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("body"))}, nil
+	})}
+	conditional := []string{"If-None-Match", "If-Range", "If-Match", "If-Modified-Since", "If-Unmodified-Since"}
+	headers := map[string]string{"Accept-Encoding": "gzip", "X-Api-Key": "k"}
+	for _, name := range conditional {
+		headers[name] = "user"
+	}
+	if _, err := inspectHTTPSource(context.Background(), client, UploadSource{URL: "http://synthetic.invalid/file.bin", Headers: headers}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range conditional {
+		if got.Get(name) != "" {
+			t.Fatalf("%s forwarded to probe", name)
+		}
+	}
+	if got.Get("Accept-Encoding") != "identity" || got.Get("Range") != "bytes=0-0" || got.Get("X-Api-Key") != "k" {
+		t.Fatalf("probe headers = %#v", got)
+	}
+}
+
+func TestUploadRedirectDropsUserHeadersAcrossHosts(t *testing.T) {
+	client := NewUploadHTTPClient()
+	for _, test := range []struct {
+		from, to string
+		keep     bool
+	}{
+		{"https://first.invalid/a", "https://second.invalid/b", false},
+		{"https://first.invalid/a", "https://first.invalid:8443/b", false},
+		{"https://first.invalid/a", "http://first.invalid/b", false},
+		{"https://first.invalid/a", "https://FIRST.invalid/b", true},
+		{"https://first.invalid/a", "https://first.invalid:443/b", true},
+		{"http://first.invalid/a", "https://first.invalid/b", false},
+	} {
+		from, _ := url.Parse(test.from)
+		to, _ := url.Parse(test.to)
+		initial := &http.Request{URL: from, Header: http.Header{}}
+		prepareSourceRequest(initial, map[string]string{"X-Api-Key": "secret"})
+		initial.Header.Set("Range", "bytes=0-0")
+		request := &http.Request{URL: to, Header: initial.Header.Clone()}
+		if err := client.CheckRedirect(request, []*http.Request{initial}); err != nil {
+			t.Fatal(err)
+		}
+		if (request.Header.Get("X-Api-Key") != "") != test.keep {
+			t.Fatalf("%s -> %s: X-Api-Key kept=%v, want %v", test.from, test.to, !test.keep, test.keep)
+		}
+		if request.Header.Get("Range") != "bytes=0-0" || request.Header.Get("Accept-Encoding") != "identity" {
+			t.Fatalf("%s -> %s: server headers dropped", test.from, test.to)
+		}
+	}
+}
+
+func TestSafeUploadAddressBlocksSharedAndTranslationRanges(t *testing.T) {
+	for address, want := range map[string]bool{
+		"100.64.0.1": false, "198.18.0.1": false, "192.0.0.1": false, "0.1.2.3": false,
+		"64:ff9b::7f00:1": false, "64:ff9b:1::1": false, "::ffff:127.0.0.1": false, "::ffff:100.64.0.1": false,
+		"1.1.1.1": true, "2606:4700:4700::1111": true,
+	} {
+		if got := safeUploadAddress(netip.MustParseAddr(address)); got != want {
+			t.Fatalf("safeUploadAddress(%s) = %v, want %v", address, got, want)
+		}
+	}
+}
+
 func TestNormalizeUploadChunkSizeMatchesRclone(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
