@@ -549,7 +549,7 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 			var err error
 			for range r.attempts {
 				// A flood wait is not charged to the attempt timeout.
-				if err = floodGate.Wait(fetchCtx); err != nil {
+				if err = floodGate.Wait(fetchCtx, tg.UploadGetFileRequestTypeID); err != nil {
 					break
 				}
 				attemptCtx, attemptCancel := context.WithTimeout(fetchCtx, r.timeout)

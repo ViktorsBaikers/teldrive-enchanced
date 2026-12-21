@@ -90,7 +90,7 @@ func TestAccountFloodGateSharesWaitAcrossClients(t *testing.T) {
 	if other != 0 {
 		t.Fatalf("account 2 sent after %v, want no delay", other)
 	}
-	if err := factory.wrapInvoker(1, reachedAt(&second, nil)).Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{}); err != nil {
+	if err := factory.wrapInvoker(1, reachedAt(&second, nil)).Invoke(ctx, &tg.ChannelsDeleteMessagesRequest{}, &tg.MessagesAffectedMessages{}); err != nil {
 		t.Fatal(err)
 	}
 	if second < 5*time.Second {
@@ -153,7 +153,7 @@ func TestFloodGateRecordsWaitAboveMaxWait(t *testing.T) {
 		if err := factory.wrapInvoker(step.account, upstream(flood)).Invoke(ctx, step.input, &tg.UploadFileBox{}); !tgerr.Is(err, "FLOOD_WAIT") {
 			t.Fatalf("account %d first error = %v, want FLOOD_WAIT", step.account, err)
 		}
-		err := factory.wrapInvoker(step.account, upstream(nil)).Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{})
+		err := factory.wrapInvoker(step.account, upstream(nil)).Invoke(ctx, step.input, &tg.UploadFileBox{})
 		if d, ok := tgerr.AsFloodWait(err); !ok || d != 600*time.Second {
 			t.Fatalf("account %d second client error = %v, want noted FLOOD_WAIT_600", step.account, err)
 		}
@@ -169,11 +169,64 @@ func TestFloodGateRecordsWaitAboveMaxWait(t *testing.T) {
 func TestFloodGateJittersWakeUp(t *testing.T) {
 	clock := newFakeFloodClock()
 	gate := newFloodGate(1, clock.clock(), 0)
-	gate.Note(30 * time.Second)
-	if err := gate.Wait(context.Background()); err != nil {
+	gate.Note(tg.UploadGetFileRequestTypeID, 30*time.Second)
+	if err := gate.Wait(context.Background(), tg.UploadGetFileRequestTypeID); err != nil {
 		t.Fatal(err)
 	}
 	if len(clock.sleeps) != 1 || clock.sleeps[0] != 31*time.Second {
 		t.Fatalf("sleeps = %v, want 30s plus 1s jitter cap", clock.sleeps)
+	}
+}
+
+func TestFloodGateScopesWaitToFloodedMethod(t *testing.T) {
+	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", FloodWaitMaxWait: 5 * time.Minute, FloodWaitMaxRetries: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newFakeFloodClock()
+	factory.floodClock = clock.clock()
+	invoke := func(ctx context.Context, account int64, input bin.Encoder, upstreamErr error) (time.Duration, error) {
+		start := clock.now()
+		var sent time.Duration
+		err := factory.wrapInvoker(account, telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+			sent = clock.now().Sub(start)
+			return upstreamErr
+		})).Invoke(ctx, input, &tg.UploadFileBox{})
+		return sent, err
+	}
+	// A deadline shorter than the wait makes the flooded request fail without advancing the clock.
+	short := func() context.Context {
+		ctx, cancel := context.WithDeadline(context.Background(), clock.now().Add(time.Second))
+		t.Cleanup(cancel)
+		return ctx
+	}
+	ctx := context.Background()
+
+	if _, err := invoke(short(), 1, &tg.UploadSaveBigFilePartRequest{}, tgerr.New(420, "FLOOD_PREMIUM_WAIT_5")); err == nil {
+		t.Fatal("flooded saveBigFilePart succeeded")
+	}
+	if sent, err := invoke(ctx, 1, &tg.UploadGetFileRequest{}, nil); err != nil || sent != 0 {
+		t.Fatalf("getFile after saveBigFilePart flood: sent after %v, err %v; want no delay", sent, err)
+	}
+
+	if _, err := invoke(short(), 2, &tg.UploadGetFileRequest{}, tgerr.New(420, "FLOOD_WAIT_5")); err == nil {
+		t.Fatal("flooded getFile succeeded")
+	}
+	if sent, err := invoke(ctx, 2, &tg.UploadGetFileRequest{}, nil); err != nil || sent < 5*time.Second {
+		t.Fatalf("getFile after getFile flood: sent after %v, err %v; want >= 5s", sent, err)
+	}
+
+	if _, err := invoke(ctx, 3, &tg.UploadSaveBigFilePartRequest{}, tgerr.New(420, "FLOOD_WAIT_600")); !tgerr.Is(err, "FLOOD_WAIT") {
+		t.Fatalf("over-max-wait flood error = %v, want FLOOD_WAIT", err)
+	}
+	if sent, err := invoke(ctx, 3, &tg.UploadGetFileRequest{}, nil); err != nil || sent != 0 {
+		t.Fatalf("getFile after over-max-wait saveBigFilePart flood: sent after %v, err %v; want no delay", sent, err)
+	}
+	calls := 0
+	if err := factory.wrapInvoker(3, telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+		calls++
+		return nil
+	})).Invoke(ctx, &tg.UploadSaveBigFilePartRequest{}, &tg.UploadFileBox{}); !tgerr.Is(err, "FLOOD_WAIT") || calls != 0 {
+		t.Fatalf("saveBigFilePart during over-max-wait flood: err %v, calls %d; want noted FLOOD_WAIT and no send", err, calls)
 	}
 }

@@ -45,38 +45,59 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// floodGate holds one Telegram account's FLOOD_WAIT deadline. Every client
-// and pooled invoker of the account waits on it, so no request of the account
-// is sent before Telegram's wait has passed.
+type floodDeadline struct {
+	until time.Time
+	cause error // the FLOOD_WAIT that set until
+}
+
+// floodGate holds one Telegram account's FLOOD_WAIT deadlines, one per RPC
+// method TypeID, as Telegram scopes the wait to the method. Every client and
+// pooled invoker of the account waits on it, so no request of a flooded method
+// is sent before Telegram's wait has passed, while other methods proceed.
 type floodGate struct {
 	accountID int64
 	clock     floodClock
 	maxWait   time.Duration // zero: no limit
 	mu        sync.Mutex
-	until     time.Time
-	cause     error // the FLOOD_WAIT that set until
+	deadlines map[uint32]floodDeadline // only methods whose wait has not passed
 }
 
 func newFloodGate(accountID int64, clock floodClock, maxWait time.Duration) *floodGate {
-	return &floodGate{accountID: accountID, clock: clock.orSystem(), maxWait: maxWait}
+	return &floodGate{accountID: accountID, clock: clock.orSystem(), maxWait: maxWait, deadlines: make(map[uint32]floodDeadline)}
 }
 
-func (g *floodGate) remaining() (time.Duration, error) {
+// rpcKey is the method TypeID a flood wait applies to.
+func rpcKey(input bin.Encoder) uint32 {
+	if typed, ok := input.(interface{ TypeID() uint32 }); ok {
+		return typed.TypeID()
+	}
+	return 0
+}
+
+func (g *floodGate) remaining(key uint32) (time.Duration, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.until.Sub(g.clock.now()), g.cause
+	entry, ok := g.deadlines[key]
+	if !ok {
+		return 0, nil
+	}
+	d := entry.until.Sub(g.clock.now())
+	if d <= 0 {
+		delete(g.deadlines, key)
+	}
+	return d, entry.cause
 }
 
-// Wait blocks until the account's flood wait has passed, plus a small jitter so
+// Wait blocks until the method's flood wait has passed, plus a small jitter so
 // waiters do not wake together. A wait above maxWait fails at once with the
 // noted FLOOD_WAIT; one that would outlast ctx fails at once with
 // context.DeadlineExceeded.
-func (g *floodGate) Wait(ctx context.Context) error {
+func (g *floodGate) Wait(ctx context.Context, key uint32) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		d, cause := g.remaining()
+		d, cause := g.remaining(key)
 		if d <= 0 {
 			return nil
 		}
@@ -93,18 +114,24 @@ func (g *floodGate) Wait(ctx context.Context) error {
 }
 
 // Note records a FLOOD_WAIT of d and reports whether it moved the deadline.
-func (g *floodGate) Note(d time.Duration) (extended bool) {
-	return g.note(d, tgerr.New(420, fmt.Sprintf("FLOOD_WAIT_%d", d/time.Second)))
+func (g *floodGate) Note(key uint32, d time.Duration) (extended bool) {
+	return g.note(key, d, tgerr.New(420, fmt.Sprintf("FLOOD_WAIT_%d", d/time.Second)))
 }
 
-func (g *floodGate) note(d time.Duration, cause error) bool {
+func (g *floodGate) note(key uint32, d time.Duration, cause error) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	until := g.clock.now().Add(d)
-	if !until.After(g.until) {
+	now := g.clock.now()
+	for k, entry := range g.deadlines {
+		if !entry.until.After(now) {
+			delete(g.deadlines, k)
+		}
+	}
+	until := now.Add(d)
+	if !until.After(g.deadlines[key].until) {
 		return false
 	}
-	g.until, g.cause = until, cause
+	g.deadlines[key] = floodDeadline{until: until, cause: cause}
 	return true
 }
 
@@ -117,9 +144,10 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 			if slot, ok := ctx.Value(floodGateSlotKey{}).(*floodGateSlot); ok {
 				slot.gate.Store(g)
 			}
+			key := rpcKey(input)
 			var last error // the FLOOD_WAIT being waited out
 			for retries := 0; ; retries++ {
-				if err := g.Wait(ctx); err != nil {
+				if err := g.Wait(ctx, key); err != nil {
 					return deadlineWithCause(err, last)
 				}
 				err := next.Invoke(ctx, input, output)
@@ -127,7 +155,7 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 				if !ok {
 					return err
 				}
-				if g.note(d, err) {
+				if g.note(key, d, err) {
 					log.WarnContext(ctx, "telegram.flood_wait",
 						"account_id", g.accountID,
 						"wait_seconds", int64(d/time.Second),
@@ -153,7 +181,7 @@ func rpcType(input bin.Encoder) string {
 type floodGateSlotKey struct{}
 
 // floodGateSlot learns the gate of the account that served a request, so a
-// caller can wait for a flood outside its per-attempt timeout.
+// caller can wait for a method's flood outside its per-attempt timeout.
 type floodGateSlot struct{ gate atomic.Pointer[floodGate] }
 
 func withFloodGateSlot(ctx context.Context) (context.Context, *floodGateSlot) {
@@ -161,9 +189,9 @@ func withFloodGateSlot(ctx context.Context) (context.Context, *floodGateSlot) {
 	return context.WithValue(ctx, floodGateSlotKey{}, slot), slot
 }
 
-func (s *floodGateSlot) Wait(ctx context.Context) error {
+func (s *floodGateSlot) Wait(ctx context.Context, key uint32) error {
 	if g := s.gate.Load(); g != nil {
-		return g.Wait(ctx)
+		return g.Wait(ctx, key)
 	}
 	return nil
 }
