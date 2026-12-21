@@ -17,6 +17,7 @@ import (
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
@@ -464,7 +465,10 @@ func (s *Server) getFile(ctx context.Context, request *tg.UploadGetFileRequest) 
 	if !exists || document.AccessHash != location.AccessHash {
 		return nil, fmt.Errorf("local Telegram document %d does not exist", location.ID)
 	}
-	if request.Offset < 0 || request.Limit < 0 || request.Offset > document.Size {
+	if !validGetFileLimit(request) {
+		return nil, tgerr.New(400, "LIMIT_INVALID")
+	}
+	if request.Offset < 0 || request.Offset > document.Size {
 		return nil, errors.New("invalid local Telegram file range")
 	}
 	if err := ctx.Err(); err != nil {
@@ -486,6 +490,16 @@ func (s *Server) getFile(ctx context.Context, request *tg.UploadGetFileRequest) 
 		}
 	}
 	return &tg.UploadFile{Type: &tg.StorageFileUnknown{}, Mtime: document.CreatedAt, Bytes: payload}, nil
+}
+
+// validGetFileLimit applies https://core.telegram.org/api/files#downloading-files,
+// with 4 KiB instead of 1 KiB alignment for precise requests, as the reader promises.
+func validGetFileLimit(request *tg.UploadGetFileRequest) bool {
+	const align, chunk = 4 << 10, 1 << 20
+	offset, limit := request.Offset, int64(request.Limit)
+	return limit > 0 && limit <= chunk && offset%align == 0 && limit%align == 0 &&
+		(request.Precise || chunk%limit == 0) &&
+		offset/chunk == (offset+limit-1)/chunk
 }
 
 func (s *Server) deleteMessages(request *tg.ChannelsDeleteMessagesRequest) (bin.Encoder, error) {

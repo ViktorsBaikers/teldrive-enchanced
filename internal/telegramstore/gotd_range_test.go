@@ -1,10 +1,15 @@
 package telegramstore
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,23 +96,165 @@ func TestPlanTelegramReadsAlignsArbitraryRange(t *testing.T) {
 }
 
 func TestPlanTelegramReadsStaysWithinTelegramBoundaries(t *testing.T) {
-	plans := planTelegramReads(1474560, 13926400, defaultTelegramReadParallel)
-	if len(plans) != defaultTelegramReadParallel {
-		t.Fatalf("plans = %d, want %d", len(plans), defaultTelegramReadParallel)
+	const start, length = int64(1474560 + 17), int64(13926400)
+	next := start
+	plans := planTelegramReads(start, length, 1000)
+	if want := int((start+length-1)/telegramReadChunk-start/telegramReadChunk) + 1; len(plans) != want {
+		t.Fatalf("plans = %d, want one per touched MiB, %d", len(plans), want)
 	}
 	for _, plan := range plans {
-		if plan.offset%telegramReadAlign != 0 {
-			t.Fatalf("unaligned offset: %+v", plan)
+		if plan.offset%telegramReadAlign != 0 || plan.limit%telegramReadAlign != 0 {
+			t.Fatalf("unaligned plan: %+v", plan)
 		}
-		if plan.limit < telegramReadAlign || telegramReadChunk%plan.limit != 0 {
+		if plan.limit <= 0 || plan.limit > telegramReadChunk {
 			t.Fatalf("invalid limit: %+v", plan)
 		}
 		end := plan.offset + int64(plan.limit) - 1
 		if plan.offset/telegramReadChunk != end/telegramReadChunk {
 			t.Fatalf("plan crosses 1 MiB boundary: %+v", plan)
 		}
+		if plan.offset+int64(plan.skip) != next || plan.length <= 0 || plan.skip+plan.length > plan.limit {
+			t.Fatalf("plan does not continue at %d: %+v", next, plan)
+		}
+		next += int64(plan.length)
+	}
+	if next != start+length {
+		t.Fatalf("plans end at %d, want %d", next, start+length)
 	}
 }
+
+func TestPlanTelegramReadsPreciseAfterSeek(t *testing.T) {
+	plans := planTelegramReads(4096, telegramReadChunk, 100)
+	want := []telegramReadPlan{
+		{offset: 4096, limit: telegramReadChunk - 4096, length: telegramReadChunk - 4096},
+		{offset: telegramReadChunk, limit: 4096, length: 4096},
+	}
+	if !slices.Equal(plans, want) {
+		t.Fatalf("plans = %+v, want %+v", plans, want)
+	}
+	plans = planTelegramReads(4096+17, 8192, 100)
+	if want := []telegramReadPlan{{offset: 4096, limit: 12288, skip: 17, length: 8192}}; !slices.Equal(plans, want) {
+		t.Fatalf("short range plans = %+v, want %+v", plans, want)
+	}
+}
+
+func isPowerOfTwoLimit(limit int) bool { return limit > 0 && telegramReadChunk%limit == 0 }
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &log
+}
+
+// Two readers have four precise requests rejected at the same moment.
+func TestPreciseRejectedFallsBack(t *testing.T) {
+	for _, code := range []string{"LIMIT_INVALID", "OFFSET_INVALID"} {
+		t.Run(code, func(t *testing.T) {
+			t.Cleanup(func() { preciseRejected.Store(false) })
+			log := captureLog(t)
+			source := make([]byte, 2*telegramReadChunk+10000)
+			rand.NewChaCha8([32]byte{1}).Read(source)
+			const rejections = 4
+			var rejected atomic.Int32
+			together := make(chan struct{})
+			api := tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+				request := input.(*tg.UploadGetFileRequest)
+				if !isPowerOfTwoLimit(request.Limit) {
+					if rejected.Add(1) == rejections {
+						close(together)
+					}
+					select {
+					case <-together:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					return tgerr.New(400, code)
+				}
+				end := min(request.Offset+int64(request.Limit), int64(len(source)))
+				output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: source[request.Offset:end]}
+				return nil
+			}))
+			read := func(offset int64) error {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				reader := newTelegramRangeReader(ctx, cancel, 32, 4)
+				reader.dc = 4
+				go func() {
+					reader.finish(reader.fill(ctx, api, &tg.InputDocumentFileLocation{}, offset, int64(len(source))-offset, nil))
+				}()
+				got, err := io.ReadAll(reader)
+				if err != nil {
+					return err
+				}
+				if !bytes.Equal(got, source[offset:]) {
+					return fmt.Errorf("range at %d differs from the source", offset)
+				}
+				return nil
+			}
+			errs := make(chan error, 2)
+			for range 2 {
+				go func() { errs <- read(4096 + 17) }()
+			}
+			for range 2 {
+				if err := <-errs; err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, plan := range planTelegramReads(4096, 2*telegramReadChunk, 100) {
+				if !isPowerOfTwoLimit(plan.limit) {
+					t.Fatalf("plan after rejection = %+v", plan)
+				}
+			}
+			if err := read(12288); err != nil {
+				t.Fatal(err)
+			}
+			if got := rejected.Load(); got != rejections {
+				t.Fatalf("rejected requests = %d, want %d", got, rejections)
+			}
+			if got := strings.Count(log.String(), "telegram.precise_limit_rejected"); got != 1 || !strings.Contains(log.String(), "dc=4 limit=") {
+				t.Fatalf("log records = %d, want 1: %s", got, log)
+			}
+		})
+	}
+}
+
+func TestPreciseFallbackKeepsOtherErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		err    error
+		offset int64
+	}{
+		{"flood wait", tgerr.New(420, "FLOOD_WAIT_30"), 4096},
+		{"migrate", tgerr.New(303, "FILE_MIGRATE_4"), 4096},
+		{"file reference", tgerr.New(400, "FILE_REFERENCE_INVALID"), 4096},
+		{"expired file reference", tgerr.New(400, "FILE_REFERENCE_EXPIRED"), 4096},
+		{"limit already a power of two", tgerr.New(400, "LIMIT_INVALID"), 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(func() { preciseRejected.Store(false) })
+			log := captureLog(t)
+			var calls atomic.Int32
+			api := tg.NewClient(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+				calls.Add(1)
+				return tt.err
+			}))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reader := newTelegramRangeReader(ctx, cancel, 1, 1)
+			err := reader.fill(ctx, api, &tg.InputDocumentFileLocation{}, tt.offset, telegramReadChunk-tt.offset, nil)
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("fill() error = %v, want %v", err, tt.err)
+			}
+			if calls.Load() != 1 || preciseRejected.Load() || log.Len() != 0 {
+				t.Fatalf("calls = %d, switched = %t, log = %q", calls.Load(), preciseRejected.Load(), log)
+			}
+		})
+	}
+}
+
 func TestTelegramRangeReaderBoundsReadAheadBehindSlowChunk(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

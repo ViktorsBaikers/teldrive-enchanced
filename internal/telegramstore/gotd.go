@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gotd/td/telegram/message"
@@ -154,11 +155,11 @@ func (s *GotdStorage) Metadata(ctx context.Context, request MetadataRequest) (St
 	}
 	var stored StoredPart
 	err := s.runner.Run(ctx, request.UserID, OperationDownload, func(runCtx context.Context, api *tg.Client) error {
-		_, size, err := fetchDocumentLocation(runCtx, api, request.ChannelID, request.MessageID, s.globalCache)
+		document, err := fetchDocumentLocation(runCtx, api, request.ChannelID, request.MessageID, s.globalCache)
 		if err != nil {
 			return err
 		}
-		stored = StoredPart{ChannelID: request.ChannelID, MessageID: request.MessageID, Size: size}
+		stored = StoredPart{ChannelID: request.ChannelID, MessageID: request.MessageID, Size: document.Size}
 		return nil
 	})
 	if err != nil {
@@ -191,30 +192,31 @@ func (s *GotdStorage) OpenRange(ctx context.Context, request RangeRequest) (io.R
 	reader := newTelegramRangeReader(streamCtx, cancel, s.downloadReadBuffers, s.downloadReadParallel)
 	go func() {
 		err := runWithConnections(streamCtx, s.runner, request.UserID, OperationDownload, s.downloadReadParallel, func(runCtx context.Context, api *tg.Client) error {
-			location, documentSize, err := fetchDocumentLocation(runCtx, api, request.ChannelID, request.MessageID, s.globalCache)
+			document, err := fetchDocumentLocation(runCtx, api, request.ChannelID, request.MessageID, s.globalCache)
 			if err != nil {
 				return err
 			}
 			refresh := func(refreshCtx context.Context) (*tg.InputDocumentFileLocation, error) {
-				refreshed, _, refreshErr := refreshDocumentLocation(refreshCtx, api, request.ChannelID, request.MessageID, s.globalCache)
-				return refreshed, refreshErr
+				refreshed, refreshErr := refreshDocumentLocation(refreshCtx, api, request.ChannelID, request.MessageID, s.globalCache)
+				return refreshed.Location, refreshErr
 			}
-			return fillRangeWithLocation(runCtx, api, request, reader, location, documentSize, refresh)
+			return fillRangeWithLocation(runCtx, api, request, reader, document, refresh)
 		})
 		reader.finish(err)
 	}()
 	return reader, nil
 }
 
-func fillRangeWithLocation(ctx context.Context, api *tg.Client, request RangeRequest, reader *telegramRangeReader, location *tg.InputDocumentFileLocation, documentSize int64, refresh func(context.Context) (*tg.InputDocumentFileLocation, error)) error {
-	if request.Offset > documentSize {
+func fillRangeWithLocation(ctx context.Context, api *tg.Client, request RangeRequest, reader *telegramRangeReader, document cachedDocumentLocation, refresh func(context.Context) (*tg.InputDocumentFileLocation, error)) error {
+	if request.Offset > document.Size {
 		return io.EOF
 	}
 	remaining := request.Length
-	if remaining < 0 || request.Offset+remaining > documentSize {
-		remaining = documentSize - request.Offset
+	if remaining < 0 || request.Offset+remaining > document.Size {
+		remaining = document.Size - request.Offset
 	}
-	return reader.fill(ctx, api, location, request.Offset, remaining, refresh)
+	reader.dc = document.DC
+	return reader.fill(ctx, api, document.Location, request.Offset, remaining, refresh)
 }
 
 type gotdDownloadSession struct {
@@ -238,28 +240,21 @@ type gotdDownloadSession struct {
 type cachedDocumentLocation struct {
 	Location *tg.InputDocumentFileLocation `msgpack:"location"`
 	Size     int64                         `msgpack:"size"`
+	DC       int                           `msgpack:"dc"`
 }
 
-func fetchDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (*tg.InputDocumentFileLocation, int64, error) {
+func fetchDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (cachedDocumentLocation, error) {
 	clientID, ok := ClientID(ctx)
 	if c == nil || !ok {
 		return documentLocation(ctx, api, channelID, messageID)
 	}
 	gk := cache.Key("telegram", "document", clientID, channelID, messageID)
-	result, err := cache.Fetch(ctx, c, gk, 4*time.Hour, func() (cachedDocumentLocation, error) {
-		loc, size, err := documentLocationCached(ctx, api, channelID, messageID, c)
-		if err != nil {
-			return cachedDocumentLocation{}, err
-		}
-		return cachedDocumentLocation{Location: loc, Size: size}, nil
+	return cache.Fetch(ctx, c, gk, 4*time.Hour, func() (cachedDocumentLocation, error) {
+		return documentLocationCached(ctx, api, channelID, messageID, c)
 	})
-	if err != nil {
-		return nil, 0, err
-	}
-	return result.Location, result.Size, nil
 }
 
-func refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (*tg.InputDocumentFileLocation, int64, error) {
+func refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (cachedDocumentLocation, error) {
 	clientID, ok := ClientID(ctx)
 	if c != nil && ok {
 		_ = c.Delete(ctx, cache.Key("telegram", "document", clientID, channelID, messageID))
@@ -318,11 +313,11 @@ func (s *gotdDownloadSession) Metadata(ctx context.Context, request MetadataRequ
 	if err != nil {
 		return StoredPart{}, err
 	}
-	_, size, err := s.documentLocation(ctx, api, request.ChannelID, request.MessageID)
+	document, err := s.documentLocation(ctx, api, request.ChannelID, request.MessageID)
 	if err != nil {
 		return StoredPart{}, err
 	}
-	return StoredPart{ChannelID: request.ChannelID, MessageID: request.MessageID, Size: size}, nil
+	return StoredPart{ChannelID: request.ChannelID, MessageID: request.MessageID, Size: document.Size}, nil
 }
 
 func (s *gotdDownloadSession) BatchMetadata(ctx context.Context, channelID int64, messageIDs []int64) (map[int64]int64, error) {
@@ -349,25 +344,25 @@ func (s *gotdDownloadSession) OpenRange(ctx context.Context, request RangeReques
 	streamCtx, cancel := context.WithCancel(ctx)
 	reader := newTelegramRangeReader(streamCtx, cancel, s.downloadReadBuffers, s.downloadReadParallel)
 	go func() {
-		location, size, locationErr := s.documentLocation(streamCtx, api, request.ChannelID, request.MessageID)
+		document, locationErr := s.documentLocation(streamCtx, api, request.ChannelID, request.MessageID)
 		if locationErr != nil {
 			reader.finish(locationErr)
 			return
 		}
 		refresh := func(refreshCtx context.Context) (*tg.InputDocumentFileLocation, error) {
-			refreshed, _, refreshErr := s.refreshDocumentLocation(refreshCtx, api, request.ChannelID, request.MessageID)
-			return refreshed, refreshErr
+			refreshed, refreshErr := s.refreshDocumentLocation(refreshCtx, api, request.ChannelID, request.MessageID)
+			return refreshed.Location, refreshErr
 		}
-		reader.finish(fillRangeWithLocation(streamCtx, api, request, reader, location, size, refresh))
+		reader.finish(fillRangeWithLocation(streamCtx, api, request, reader, document, refresh))
 	}()
 	return reader, nil
 }
 
-func (s *gotdDownloadSession) documentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64) (*tg.InputDocumentFileLocation, int64, error) {
+func (s *gotdDownloadSession) documentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64) (cachedDocumentLocation, error) {
 	return fetchDocumentLocation(WithClientID(ctx, s.clientID), api, channelID, messageID, s.globalCache)
 }
 
-func (s *gotdDownloadSession) refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64) (*tg.InputDocumentFileLocation, int64, error) {
+func (s *gotdDownloadSession) refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64) (cachedDocumentLocation, error) {
 	return refreshDocumentLocation(WithClientID(ctx, s.clientID), api, channelID, messageID, s.globalCache)
 }
 
@@ -399,6 +394,9 @@ func (s *gotdDownloadSession) Close() error {
 	return err
 }
 
+// preciseRejected is process-wide: Telegram applies the upload.getFile limits to every account alike.
+var preciseRejected atomic.Bool
+
 type telegramRangeReader struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -412,6 +410,7 @@ type telegramRangeReader struct {
 	parallel   int
 	timeout    time.Duration
 	attempts   int
+	dc         int
 }
 
 type telegramRangeBuffer struct {
@@ -517,6 +516,109 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 	var locationMu sync.RWMutex
 	var refreshMu sync.Mutex
 
+	fetch := func(plan telegramReadPlan) ([]byte, error) {
+		locationMu.RLock()
+		usedLocation := currentLocation
+		locationMu.RUnlock()
+
+		download := func(callCtx context.Context, loc *tg.InputDocumentFileLocation) (tg.UploadFileClass, error) {
+			return api.UploadGetFile(callCtx, &tg.UploadGetFileRequest{
+				Location: loc,
+				Offset:   plan.offset,
+				Limit:    plan.limit,
+				Precise:  true,
+			})
+		}
+
+		var response tg.UploadFileClass
+		var err error
+		for range r.attempts {
+			// A flood wait is not charged to the attempt timeout.
+			if err = floodGate.Wait(fetchCtx, tg.UploadGetFileRequestTypeID); err != nil {
+				break
+			}
+			attemptCtx, attemptCancel := context.WithTimeout(fetchCtx, r.timeout)
+			response, err = download(attemptCtx, usedLocation)
+			if _, expired := tgerr.AsType(err, "FILE_REFERENCE_EXPIRED"); expired && refresh != nil {
+				refreshMu.Lock()
+				locationMu.RLock()
+				latestLocation := currentLocation
+				locationMu.RUnlock()
+				if latestLocation == usedLocation {
+					refreshed, refreshErr := refresh(attemptCtx)
+					if refreshErr != nil {
+						err = refreshErr
+					} else {
+						locationMu.Lock()
+						currentLocation = refreshed
+						locationMu.Unlock()
+						latestLocation = refreshed
+					}
+				}
+				refreshMu.Unlock()
+				if latestLocation != nil && latestLocation != usedLocation {
+					usedLocation = latestLocation
+					response, err = download(attemptCtx, latestLocation)
+				}
+			}
+			attemptCancel()
+			if err == nil {
+				break
+			}
+			if fetchCtx.Err() != nil {
+				err = fetchCtx.Err()
+				break
+			}
+			if !errors.Is(err, context.DeadlineExceeded) && !isTransientTelegramError(err) {
+				break
+			}
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("download Telegram document chunk at %d: %w", plan.offset, err)
+		}
+		file, ok := response.(*tg.UploadFile)
+		if !ok {
+			return nil, fmt.Errorf("unexpected Telegram download response %T", response)
+		}
+		metrics.AddTelegramDownloadBytes(len(file.Bytes))
+		end := plan.skip + plan.length
+		if len(file.Bytes) < end {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return file.Bytes[plan.skip:end], nil
+	}
+
+	// fetchChunk repeats a chunk rejected for its precise limit with power-of-two limits.
+	fetchChunk := func(plan telegramReadPlan) ([]byte, error) {
+		payload, err := fetch(plan)
+		if !tgerr.Is(err, "LIMIT_INVALID", "OFFSET_INVALID") {
+			return payload, err
+		}
+		start, remaining := plan.offset+int64(plan.skip), int64(plan.length)
+		part := planTelegramRead(start, remaining, false)
+		if part == plan {
+			return nil, err
+		}
+		if preciseRejected.CompareAndSwap(false, true) {
+			slog.WarnContext(ctx, "telegram.precise_limit_rejected", "dc", r.dc, "limit", plan.limit)
+		}
+		payload = make([]byte, 0, plan.length)
+		for {
+			bytes, err := fetch(part)
+			if err != nil {
+				return nil, err
+			}
+			payload = append(payload, bytes...)
+			start += int64(len(bytes))
+			remaining -= int64(len(bytes))
+			if remaining == 0 {
+				return payload, nil
+			}
+			part = planTelegramRead(start, remaining, false)
+		}
+	}
+
 	nextOffset, nextRemaining := offset, remaining
 	var nextSeq int64
 	var emitSeq int64
@@ -532,76 +634,8 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 		nextRemaining -= int64(plan.length)
 		active++
 		go func() {
-			result := readResult{seq: seq}
-			locationMu.RLock()
-			usedLocation := currentLocation
-			locationMu.RUnlock()
-
-			download := func(callCtx context.Context, loc *tg.InputDocumentFileLocation) (tg.UploadFileClass, error) {
-				return api.UploadGetFile(callCtx, &tg.UploadGetFileRequest{
-					Location: loc,
-					Offset:   plan.offset,
-					Limit:    plan.limit,
-					Precise:  true,
-				})
-			}
-
-			var response tg.UploadFileClass
-			var err error
-			for range r.attempts {
-				// A flood wait is not charged to the attempt timeout.
-				if err = floodGate.Wait(fetchCtx, tg.UploadGetFileRequestTypeID); err != nil {
-					break
-				}
-				attemptCtx, attemptCancel := context.WithTimeout(fetchCtx, r.timeout)
-				response, err = download(attemptCtx, usedLocation)
-				if _, expired := tgerr.AsType(err, "FILE_REFERENCE_EXPIRED"); expired && refresh != nil {
-					refreshMu.Lock()
-					locationMu.RLock()
-					latestLocation := currentLocation
-					locationMu.RUnlock()
-					if latestLocation == usedLocation {
-						refreshed, refreshErr := refresh(attemptCtx)
-						if refreshErr != nil {
-							err = refreshErr
-						} else {
-							locationMu.Lock()
-							currentLocation = refreshed
-							locationMu.Unlock()
-							latestLocation = refreshed
-						}
-					}
-					refreshMu.Unlock()
-					if latestLocation != nil && latestLocation != usedLocation {
-						usedLocation = latestLocation
-						response, err = download(attemptCtx, latestLocation)
-					}
-				}
-				attemptCancel()
-				if err == nil {
-					break
-				}
-				if fetchCtx.Err() != nil {
-					err = fetchCtx.Err()
-					break
-				}
-				if !errors.Is(err, context.DeadlineExceeded) && !isTransientTelegramError(err) {
-					break
-				}
-			}
-
-			if err != nil {
-				result.err = fmt.Errorf("download Telegram document chunk at %d: %w", plan.offset, err)
-			} else if file, ok := response.(*tg.UploadFile); !ok {
-				result.err = fmt.Errorf("unexpected Telegram download response %T", response)
-			} else {
-				metrics.AddTelegramDownloadBytes(len(file.Bytes))
-				if end := plan.skip + plan.length; len(file.Bytes) < end {
-					result.err = io.ErrUnexpectedEOF
-				} else {
-					result.payload = file.Bytes[plan.skip:end]
-				}
-			}
+			payload, err := fetchChunk(plan)
+			result := readResult{seq: seq, payload: payload, err: err}
 			select {
 			case completed <- result:
 			case <-fetchCtx.Done():
@@ -648,27 +682,35 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 }
 
 func planTelegramReads(offset, remaining int64, count int) []telegramReadPlan {
+	precise := !preciseRejected.Load()
 	plans := make([]telegramReadPlan, 0, count)
 	for remaining > 0 && len(plans) < count {
-		requestOffset := offset / telegramReadAlign * telegramReadAlign
-		skip := int(offset - requestOffset)
-		boundaryRemaining := telegramReadChunk - int(requestOffset%telegramReadChunk)
-		maxLimit := telegramReadAlign
-		for maxLimit*2 <= boundaryRemaining {
-			maxLimit *= 2
-		}
-		length := int(min(remaining, int64(maxLimit-skip)))
-		limit := telegramReadAlign
-		for limit < skip+length {
-			limit *= 2
-		}
-		plans = append(plans, telegramReadPlan{
-			offset: requestOffset, limit: limit, skip: skip, length: length,
-		})
-		offset += int64(length)
-		remaining -= int64(length)
+		plan := planTelegramRead(offset, remaining, precise)
+		plans = append(plans, plan)
+		offset += int64(plan.length)
+		remaining -= int64(plan.length)
 	}
 	return plans
+}
+
+// planTelegramRead keeps a request within one 1 MiB block, as upload.getFile requires. A precise
+// limit is any multiple of 4 KiB; otherwise it is a power of two, which Telegram accepts either way.
+func planTelegramRead(offset, remaining int64, precise bool) telegramReadPlan {
+	requestOffset := offset / telegramReadAlign * telegramReadAlign
+	skip := int(offset - requestOffset)
+	boundaryRemaining := telegramReadChunk - int(requestOffset%telegramReadChunk)
+	pages := (int64(skip) + remaining + telegramReadAlign - 1) / telegramReadAlign
+	limit := int(min(int64(boundaryRemaining), pages*telegramReadAlign))
+	if !precise {
+		power := telegramReadAlign
+		for power < limit && power*2 <= boundaryRemaining {
+			power *= 2
+		}
+		limit = power
+	}
+	return telegramReadPlan{
+		offset: requestOffset, limit: limit, skip: skip, length: int(min(remaining, int64(limit-skip))),
+	}
 }
 
 func (b *telegramRangeBuffer) empty() bool {
@@ -685,7 +727,7 @@ func (s *GotdStorage) CopyPart(ctx context.Context, userID, sourceChannelID, sou
 	}
 	var copied StoredPart
 	err := s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
-		location, size, err := documentLocationCached(runCtx, api, sourceChannelID, sourceMessageID, s.globalCache)
+		source, err := documentLocationCached(runCtx, api, sourceChannelID, sourceMessageID, s.globalCache)
 		if err != nil {
 			return err
 		}
@@ -700,7 +742,7 @@ func (s *GotdStorage) CopyPart(ctx context.Context, userID, sourceChannelID, sou
 		response, err := api.MessagesSendMedia(runCtx, &tg.MessagesSendMediaRequest{
 			Silent:   true,
 			Peer:     &tg.InputPeerChannel{ChannelID: destination.ChannelID, AccessHash: destination.AccessHash},
-			Media:    &tg.InputMediaDocument{ID: &tg.InputDocument{ID: location.ID, AccessHash: location.AccessHash, FileReference: location.FileReference}},
+			Media:    &tg.InputMediaDocument{ID: &tg.InputDocument{ID: source.Location.ID, AccessHash: source.Location.AccessHash, FileReference: source.Location.FileReference}},
 			RandomID: int64(binary.BigEndian.Uint64(randomBytes[:])),
 		})
 		if err != nil {
@@ -714,8 +756,8 @@ func (s *GotdStorage) CopyPart(ctx context.Context, userID, sourceChannelID, sou
 			return ErrInvalidRequest
 		}
 		copied = StoredPart{ChannelID: destinationChannelID, MessageID: messageID, Size: copiedSize}
-		if copiedSize != size {
-			return fmt.Errorf("%w: copied %d, source %d", ErrSizeMismatch, copiedSize, size)
+		if copiedSize != source.Size {
+			return fmt.Errorf("%w: copied %d, source %d", ErrSizeMismatch, copiedSize, source.Size)
 		}
 		return nil
 	})
@@ -1037,35 +1079,35 @@ func uploadedDestinationMessage(response tg.UpdatesClass, destination int64) (in
 	return 0, 0, ErrMessageNotFound
 }
 
-func documentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64) (*tg.InputDocumentFileLocation, int64, error) {
+func documentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64) (cachedDocumentLocation, error) {
 	return documentLocationCached(ctx, api, channelID, messageID, nil)
 }
 
-func documentLocationCached(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (*tg.InputDocumentFileLocation, int64, error) {
+func documentLocationCached(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (cachedDocumentLocation, error) {
 	channel, err := inputChannelCached(ctx, api, channelID, c)
 	if err != nil {
-		return nil, 0, err
+		return cachedDocumentLocation{}, err
 	}
 	response, err := api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
 		Channel: channel,
 		ID:      []tg.InputMessageClass{&tg.InputMessageID{ID: int(messageID)}},
 	})
 	if err != nil {
-		return nil, 0, fmt.Errorf("get Telegram document message: %w", err)
+		return cachedDocumentLocation{}, fmt.Errorf("get Telegram document message: %w", err)
 	}
 	modified, ok := response.AsModified()
 	if !ok || len(modified.GetMessages()) == 0 {
-		return nil, 0, ErrMessageNotFound
+		return cachedDocumentLocation{}, ErrMessageNotFound
 	}
 	msg, ok := modified.GetMessages()[0].(*tg.Message)
 	if !ok {
-		return nil, 0, ErrMessageNotFound
+		return cachedDocumentLocation{}, ErrMessageNotFound
 	}
 	document, ok := messageDocument(msg)
 	if !ok {
-		return nil, 0, ErrDocumentNotFound
+		return cachedDocumentLocation{}, ErrDocumentNotFound
 	}
-	return document.AsInputDocumentFileLocation(""), document.Size, nil
+	return cachedDocumentLocation{Location: document.AsInputDocumentFileLocation(""), Size: document.Size, DC: document.DCID}, nil
 }
 
 func batchDocumentSizes(ctx context.Context, api *tg.Client, channelID int64, messageIDs []int64) (map[int64]int64, error) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"math/rand/v2"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -11,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/localtelegram"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
@@ -216,6 +220,101 @@ func TestServerSupportsBigFileUpload(t *testing.T) {
 		t.Fatalf("Upload(big) error = %v", err)
 	}
 	assertRange(t, storage, stored, int64(len(payload)-2048), 2048, payload[len(payload)-2048:])
+}
+
+func TestLocalTelegramEnforcesGetFileLimits(t *testing.T) {
+	ctx := context.Background()
+	server, storage, stored := storeDocument(t, make([]byte, 3<<20))
+	api := server.Client()
+	response, err := api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
+		Channel: &tg.InputChannel{ChannelID: stored.ChannelID, AccessHash: stored.ChannelID + 1_000_000},
+		ID:      []tg.InputMessageClass{&tg.InputMessageID{ID: int(stored.MessageID)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	media := response.(*tg.MessagesMessages).Messages[0].(*tg.Message).Media.(*tg.MessageMediaDocument)
+	location := media.Document.(*tg.Document).AsInputDocumentFileLocation("")
+	for _, tt := range []struct {
+		name    string
+		offset  int64
+		limit   int
+		precise bool
+		valid   bool
+	}{
+		{"precise to the next MiB", 4096, 1<<20 - 4096, true, true},
+		{"precise whole MiB", 1 << 20, 1 << 20, true, true},
+		{"precise crosses a MiB", 4096, 1 << 20, true, false},
+		{"precise limit 0", 0, 0, true, false},
+		{"precise limit above 1 MiB", 0, 1<<20 + 4096, true, false},
+		{"precise unaligned limit", 0, 5000, true, false},
+		{"precise unaligned offset", 1024, 4096, true, false},
+		{"power of two", 512 << 10, 512 << 10, false, true},
+		{"not a power of two", 0, 12288, false, false},
+		{"below 4 KiB", 0, 2048, false, false},
+		{"limit 0", 0, 0, false, false},
+		{"power of two crosses a MiB", 768 << 10, 512 << 10, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: location, Offset: tt.offset, Limit: tt.limit, Precise: tt.precise})
+			if tt.valid && err != nil || !tt.valid && !tgerr.Is(err, "LIMIT_INVALID") {
+				t.Fatalf("UploadGetFile() error = %v, valid = %t", err, tt.valid)
+			}
+		})
+	}
+	assertRange(t, storage, stored, 4097, 2<<20, make([]byte, 2<<20))
+}
+
+// Not parallel: the counters are process-wide.
+func TestRandomRangesMatchSource(t *testing.T) {
+	const failed = `teldrive_telegram_rpc_total{method="upload.getFile",outcome="error"}`
+	before := scrapeSamples(t)[failed]
+	seed := rand.Uint64()
+	t.Logf("seed %d", seed)
+	random := rand.New(rand.NewPCG(seed, 0))
+	for range 8 {
+		payload := make([]byte, 1+random.IntN(4<<20))
+		for i := range payload {
+			payload[i] = byte(random.Uint32())
+		}
+		_, storage, stored := storeDocument(t, payload, telegramstore.WithDownloadReadParallel(1+random.IntN(8)))
+		for range 25 {
+			offset := random.IntN(len(payload))
+			length := 1 + random.IntN(len(payload)-offset)
+			assertRange(t, storage, stored, int64(offset), int64(length), payload[offset:offset+length])
+		}
+		assertRange(t, storage, stored, int64(len(payload)-1), -1, payload[len(payload)-1:])
+	}
+	// The reader's fallback would otherwise hide a plan the emulator rejects.
+	if got := scrapeSamples(t)[failed] - before; got != 0 {
+		t.Fatalf("rejected upload.getFile requests = %v, want 0", got)
+	}
+}
+
+func storeDocument(t *testing.T, payload []byte, options ...telegramstore.GotdStorageOption) (*localtelegram.Server, *telegramstore.GotdStorage, telegramstore.StoredPart) {
+	t.Helper()
+	ctx := context.Background()
+	server, err := localtelegram.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := localtelegram.NewRunner(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := telegramstore.NewGotdStorage(runner, nil, options...)
+	channel, err := storage.CreateChannel(ctx, 1001, "ranges")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := storage.Upload(ctx, telegramstore.UploadRequest{
+		UserID: 1001, ChannelID: channel.ID, Name: "ranges.bin",
+		Reader: bytes.NewReader(payload), Size: int64(len(payload)), Threads: 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server, storage, stored
 }
 
 func assertRange(t *testing.T, storage telegramstore.Storage, part telegramstore.StoredPart, offset, length int64, want []byte) {
