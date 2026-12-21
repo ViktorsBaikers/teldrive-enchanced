@@ -6,11 +6,13 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/divyam234/gimg/process"
 	"github.com/gen2brain/vpx/webp"
 	"github.com/google/uuid"
 
@@ -88,5 +90,43 @@ func TestResizeImageHeadersValidationAndOriginal(t *testing.T) {
 	var p *Problem
 	if !errors.As(err, &p) || p.Status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized: %v", err)
+	}
+}
+
+func TestImageBusySendsRetryAfter(t *testing.T) {
+	service, err := images.New("", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	const slots = 32
+	opened, release, done := make(chan struct{}, slots), make(chan struct{}), make(chan struct{}, slots)
+	blocked := process.Source{Open: func(context.Context) (io.ReadCloser, error) {
+		opened <- struct{}{}
+		<-release
+		return nil, io.EOF
+	}}
+	for range slots {
+		go func() {
+			_ = service.Transform(context.Background(), io.Discard, blocked, 1, 1, 85)
+			done <- struct{}{}
+		}()
+	}
+	for range slots {
+		<-opened
+	}
+	defer func() {
+		close(release)
+		for range slots {
+			<-done
+		}
+	}()
+	file, parts := streamTestFile(1)
+	handler := &RawHandler{handler: &Handler{Images: service, Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{data: []byte{0}}, nil)}}
+	response := httptest.NewRecorder()
+	err = handler.resizeImage(context.Background(), response, uuid.UUID(file.ID.Bytes), file, gen.DownloadFileParams{W: gen.NewOptInt32(40)})
+	ErrorHandler(context.Background(), response, httptest.NewRequest(http.MethodGet, "/", nil), err)
+	if response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") != "1" {
+		t.Fatalf("status %d Retry-After %q err %v; want 429 with Retry-After 1", response.Code, response.Header().Get("Retry-After"), err)
 	}
 }

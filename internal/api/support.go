@@ -149,13 +149,15 @@ func mapServiceError(err error) error {
 }
 
 // dbUnavailable reports a lost or refused PostgreSQL connection, which a retry may outlive.
+// A bare io.ErrUnexpectedEOF stays out: pgx returns it untyped, so it looks the same as a cut upload or Telegram read.
 func dbUnavailable(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" || pgErr.Code == "57P03"
-	}
 	var connectErr *pgconn.ConnectError
-	return errors.As(err, &connectErr) || errors.Is(err, pgconn.ErrConnClosed) || pgconn.SafeToRetry(err)
+	if errors.As(err, &connectErr) || errors.Is(err, pgconn.ErrConnClosed) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) &&
+		(strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" || pgErr.Code == "57P03")
 }
 
 func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, err error) {
@@ -230,7 +232,7 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 			message = p.Message
 		}
 	}
-	if status == http.StatusServiceUnavailable && dbUnavailable(err) {
+	if status == http.StatusGatewayTimeout || (status == http.StatusServiceUnavailable && dbUnavailable(err)) {
 		w.Header().Set("Retry-After", "1")
 	}
 	if status >= http.StatusInternalServerError {

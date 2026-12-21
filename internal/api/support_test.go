@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,7 +15,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
@@ -252,6 +256,93 @@ func TestErrorHandlerMapsLostDatabaseTo503(t *testing.T) {
 			if response.Code != tc.status || body.Error.Code != tc.code || response.Header().Get("Retry-After") != tc.retryAfter {
 				t.Fatalf("status %d code %q Retry-After %q; want %d %q %q", response.Code, body.Error.Code, response.Header().Get("Retry-After"), tc.status, tc.code, tc.retryAfter)
 			}
+		})
+	}
+}
+
+// cutPostgres accepts PostgreSQL logins, then answers the first query by calling end.
+func cutPostgres(t *testing.T, end func(*net.TCPConn)) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				backend := pgproto3.NewBackend(conn, conn)
+				if _, err := backend.ReceiveStartupMessage(); err != nil {
+					return
+				}
+				backend.Send(&pgproto3.AuthenticationOk{})
+				backend.Send(&pgproto3.ParameterStatus{Name: "standard_conforming_strings", Value: "on"})
+				backend.Send(&pgproto3.ParameterStatus{Name: "client_encoding", Value: "UTF8"})
+				backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+				if backend.Flush() != nil {
+					return
+				}
+				if _, err := backend.Receive(); err != nil {
+					return
+				}
+				end(conn.(*net.TCPConn))
+			}()
+		}
+	}()
+	return "postgres://u:p@" + listener.Addr().String() + "/x?sslmode=disable"
+}
+
+func TestDBUnavailableClassification(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	release := make(chan struct{})
+	defer close(release)
+	busyConn, err := pgconn.Connect(ctx, cutPostgres(t, func(*net.TCPConn) { <-release }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busyConn.Conn().Close()
+	busyConn.Exec(ctx, "SELECT 1")
+	_, busy := busyConn.Exec(ctx, "SELECT 2").ReadAll()
+	if !pgconn.SafeToRetry(busy) || errors.Is(busy, pgconn.ErrConnClosed) {
+		t.Fatalf("busy error = %v, want a connection lock failure", busy)
+	}
+
+	cutConn, err := pgx.Connect(ctx, cutPostgres(t, func(conn *net.TCPConn) { _ = conn.Close() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cutConn.Close(ctx)
+	_, cut := cutConn.Exec(ctx, "SELECT 1", pgx.QueryExecModeSimpleProtocol)
+	if !errors.Is(cut, pgconn.ErrConnClosed) || pgconn.SafeToRetry(cut) {
+		t.Fatalf("cut error = %v, want ErrConnClosed during the query", cut)
+	}
+	_, next := cutConn.Exec(ctx, "SELECT 1", pgx.QueryExecModeSimpleProtocol)
+	if !errors.Is(next, pgconn.ErrConnClosed) || !pgconn.SafeToRetry(next) {
+		t.Fatalf("next error = %v, want a connection lock failure wrapping ErrConnClosed", next)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		err        error
+		status     int
+		code       string
+		retryAfter string
+	}{
+		{"conn_busy", busy, http.StatusInternalServerError, "internal_error", ""},
+		{"cut_mid_query", cut, http.StatusServiceUnavailable, "service_unavailable", "1"},
+		{"statement_after_cut", next, http.StatusServiceUnavailable, "service_unavailable", "1"},
+		{"bare_unexpected_eof", io.ErrUnexpectedEOF, http.StatusInternalServerError, "internal_error", ""},
+		{"request_deadline", context.DeadlineExceeded, http.StatusGatewayTimeout, "request_timeout", "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertErrorResponse(t, ctx, mapServiceError(fmt.Errorf("list files: %w", tc.err)), tc.status, tc.code, tc.retryAfter)
 		})
 	}
 }

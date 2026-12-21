@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -133,8 +135,13 @@ func TestSecurityTransientAuthErrorIsNotUnauthorized(t *testing.T) {
 
 func assertAuthResponse(t *testing.T, err error, status int, code, retryAfter string) {
 	t.Helper()
+	assertErrorResponse(t, context.Background(), &ogenerrors.SecurityError{Security: "BearerAuth", Err: err}, status, code, retryAfter)
+}
+
+func assertErrorResponse(t *testing.T, ctx context.Context, err error, status int, code, retryAfter string) {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	ErrorHandler(context.Background(), rec, httptest.NewRequest(http.MethodGet, "/", nil), &ogenerrors.SecurityError{Security: "BearerAuth", Err: err})
+	ErrorHandler(ctx, rec, httptest.NewRequest(http.MethodGet, "/", nil), err)
 	var body struct {
 		Error struct {
 			Code string `json:"code"`
@@ -204,4 +211,81 @@ func TestSecurityRealAuthnBearerClassification(t *testing.T) {
 	}
 	_, err = security.HandleExternalApiKeyAuth(context.Background(), gen.ListFilesOperation, gen.ExternalApiKeyAuth{APIKey: "tdk_unknown"})
 	assertAuthResponse(t, err, http.StatusServiceUnavailable, "auth_unavailable", "1")
+}
+
+func TestOrderedAuthInternalTimeoutIs503(t *testing.T) {
+	t.Parallel()
+	live := context.WithValue(context.Background(), streamQueryFactsKey{}, streamQueryFacts{modePresent: true, modeValid: true})
+	expired, cancel := context.WithDeadline(live, time.Unix(0, 0))
+	defer cancel()
+	fake := failingAuthenticator{err: context.DeadlineExceeded}
+	security := NewSecurity(fake, fake)
+	for name, call := range map[string]func(context.Context) error{
+		"bearer": func(ctx context.Context) error {
+			_, err := security.HandleBearerAuth(ctx, gen.StreamEventsOperation, gen.BearerAuth{Token: "t"})
+			return err
+		},
+		"api_key": func(ctx context.Context) error {
+			_, err := security.HandleExternalApiKeyAuth(ctx, gen.StreamEventsOperation, gen.ExternalApiKeyAuth{APIKey: "k"})
+			return err
+		},
+		"event_ticket": func(ctx context.Context) error {
+			_, err := security.HandleEventTicketAuth(ctx, gen.StreamEventsOperation, gen.EventTicketAuth{APIKey: "e"})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertErrorResponse(t, live, &ogenerrors.SecurityError{Err: call(live)}, http.StatusServiceUnavailable, "auth_unavailable", "1")
+			assertErrorResponse(t, expired, &ogenerrors.SecurityError{Err: call(expired)}, http.StatusGatewayTimeout, "request_timeout", "1")
+		})
+	}
+}
+
+// TestSecurityLostConnectionIsNotUnauthorized cuts the connection during the real credential
+// queries: pgx then returns errors without a database type, which must stay transient.
+func TestSecurityLostConnectionIsNotUnauthorized(t *testing.T) {
+	t.Parallel()
+	const key = "0123456789abcdef0123456789abcdef"
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"iss": "test", "sub": "1001", "sid": uuid.NewString(), "exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString([]byte(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secureblob.New("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opErr *net.OpError
+	for _, tc := range []struct {
+		name  string
+		end   func(*net.TCPConn)
+		match func(error) bool
+	}{
+		{"unexpected_eof", func(conn *net.TCPConn) { _ = conn.Close() }, func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
+		{"net_op_error", func(conn *net.TCPConn) { _ = conn.SetLinger(0); _ = conn.Close() }, func(err error) bool { return errors.As(err, &opErr) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, err := pgxpool.New(context.Background(), cutPostgres(t, tc.end))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			service, err := authn.NewService(pool, cipher, unusedLogin{}, authn.Config{
+				SigningKey: key, Issuer: "test", AccessTokenTTL: time.Hour, RefreshTokenTTL: time.Hour, LoginFlowTTL: time.Minute,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			security := NewSecurity(service)
+			_, bearerErr := security.HandleBearerAuth(context.Background(), gen.ListFilesOperation, gen.BearerAuth{Token: token})
+			_, apiKeyErr := security.HandleExternalApiKeyAuth(context.Background(), gen.ListFilesOperation, gen.ExternalApiKeyAuth{APIKey: "tdk_unknown"})
+			for _, err := range []error{bearerErr, apiKeyErr} {
+				if !tc.match(err) {
+					t.Fatalf("error = %v, want %s", err, tc.name)
+				}
+				assertAuthResponse(t, err, http.StatusServiceUnavailable, "auth_unavailable", "1")
+			}
+		})
+	}
 }
