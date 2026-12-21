@@ -772,6 +772,16 @@ FROM river_job WHERE kind = $1`, jobs.PurgeSweepKind).Scan(&available, &running)
 	if available, running := counts(); available != 0 || running != 1 {
 		t.Fatalf("insert while running available=%d running=%d, want 0/1", available, running)
 	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state = 'retryable', scheduled_at = now() + interval '1 hour' WHERE kind = $1", jobs.PurgeSweepKind); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.InsertPurge(ctx); err != nil {
+		t.Fatalf("InsertPurge() while retryable error = %v", err)
+	}
+	var total int
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind = $1", jobs.PurgeSweepKind).Scan(&total); err != nil || total != 1 {
+		t.Fatalf("insert while retryable jobs=%d err=%v, want 1", total, err)
+	}
 	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = $1", jobs.PurgeSweepKind); err != nil {
 		t.Fatal(err)
 	}
@@ -817,5 +827,75 @@ func TestStartMovesLegacyPurgePeriodicToSweepQueue(t *testing.T) {
 	}
 	if queue != jobs.SweepQueue {
 		t.Fatalf("purge periodic queue = %q, want %q", queue, jobs.SweepQueue)
+	}
+}
+
+func TestPurgeSweepRerunsForWorkArrivingMidSweep(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	firstID, lateID, stuckID := uuid.New(), uuid.New(), uuid.New()
+	if _, err := db.Pool.Exec(ctx, `
+INSERT INTO files (id, user_id, parent_id, name, kind, size, status, mod_time, deleted_at, created_at)
+VALUES ($1, 1001, NULL, 'first', 'file', 0, 'deletion_pending', now(), now(), now()),
+       ($2, 1001, NULL, 'stuck', 'file', 0, 'deletion_pending', now(), now(), now())`, firstID, stuckID); err != nil {
+		t.Fatal(err)
+	}
+	storage := fixture.NewStorage(t, []fixture.ChannelScope{{ChannelID: 9001, Actors: []int64{1001}}})
+	policy := lifecycle.NewService(db.Pool, storage)
+	var runtime *jobs.Runtime
+	var once sync.Once
+	service := &recordingPurgeService{after: func(ctx context.Context, userID int64, fileID uuid.UUID) error {
+		if fileID == stuckID {
+			return nil // success that leaves the root pending must not re-run the sweep forever
+		}
+		var err error
+		once.Do(func() {
+			// A purge requested mid-sweep for a root the cursor has already passed.
+			if _, err = db.Pool.Exec(ctx, `INSERT INTO files (id, user_id, parent_id, name, kind, size, status, mod_time, deleted_at, created_at)
+VALUES ($1, 1001, NULL, 'late', 'file', 0, 'deletion_pending', now(), now(), now() - interval '1 day')`, lateID); err == nil {
+				err = runtime.InsertPurge(ctx)
+			}
+		})
+		if err != nil {
+			return err
+		}
+		_, err = db.Pool.Exec(ctx, "DELETE FROM files WHERE user_id = $1 AND id = $2", userID, fileID)
+		return err
+	}}
+	runtime, err := jobs.NewRuntime(db.Pool, storage, policy, service)
+	if err != nil {
+		t.Fatalf("NewRuntime() error = %v", err)
+	}
+	if err := policy.BindReceiptEnqueuer(runtime); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.InsertPurge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Start(ctx); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	t.Cleanup(func() { _ = runtime.Stop(context.Background()) })
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var jobsTotal, completed, snoozes, late int
+		if err := db.Pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE state = 'completed'),
+COALESCE(max((metadata->>'snoozes')::int), 0), (SELECT count(*) FROM files WHERE id = $2)
+FROM river_job WHERE kind = $1`, jobs.PurgeSweepKind, lateID).Scan(&jobsTotal, &completed, &snoozes, &late); err != nil {
+			t.Fatal(err)
+		}
+		if completed == 1 {
+			if jobsTotal != 1 || snoozes != 1 || late != 0 {
+				t.Fatalf("jobs=%d snoozes=%d late file rows=%d, want 1/1/0", jobsTotal, snoozes, late)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sweep did not complete: jobs=%d completed=%d snoozes=%d late=%d", jobsTotal, completed, snoozes, late)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

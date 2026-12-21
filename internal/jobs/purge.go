@@ -33,6 +33,7 @@ type PurgeSweepOutput struct {
 	OwnerBatches  int       `json:"owner_batches"`
 	FailedBatches int       `json:"failed_batches"`
 	Incomplete    bool      `json:"incomplete"`
+	Rerun         bool      `json:"rerun"`
 }
 
 type purgeSweepFailure struct {
@@ -109,7 +110,7 @@ func (w *PendingFilePurgeWorker) Timeout(*river.Job[PurgeSweepArgs]) time.Durati
 func (w *PendingFilePurgeWorker) Work(ctx context.Context, job *river.Job[PurgeSweepArgs]) (workErr error) {
 	output := PurgeSweepOutput{}
 	defer func() {
-		output.Incomplete = workErr != nil
+		output.Incomplete = workErr != nil && !output.Rerun
 		workErr = errors.Join(workErr, recordCleanupOutput(ctx, job != nil && job.JobRow != nil, output))
 	}()
 	if w == nil || w.pool == nil || w.service == nil {
@@ -125,6 +126,7 @@ func (w *PendingFilePurgeWorker) Work(ctx context.Context, job *river.Job[PurgeS
 	output.Cutoff = cutoff.Time
 	params := sqlcgen.ListDeletionPendingRootsParams{PassCutoff: cutoff}
 	var failures purgeSweepFailure
+	attempted := make(map[uuid.UUID]struct{})
 	for {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(failures.err(), err)
@@ -135,7 +137,7 @@ func (w *PendingFilePurgeWorker) Work(ctx context.Context, job *river.Job[PurgeS
 			return errors.Join(failures.err(), fmt.Errorf("list deletion-pending roots: %w", err))
 		}
 		if len(rows) == 0 {
-			return failures.err()
+			break
 		}
 		byUser := make(map[int64][]uuid.UUID)
 		created, id := params.AfterCreatedAt, params.AfterID
@@ -145,6 +147,7 @@ func (w *PendingFilePurgeWorker) Work(ctx context.Context, job *river.Job[PurgeS
 			}
 			created, id = item.CreatedAt, item.FileID
 			byUser[item.UserID] = append(byUser[item.UserID], uuid.UUID(item.FileID.Bytes))
+			attempted[uuid.UUID(item.FileID.Bytes)] = struct{}{}
 		}
 		output.Roots += len(rows)
 		for _, userID := range slices.Sorted(maps.Keys(byUser)) {
@@ -159,7 +162,46 @@ func (w *PendingFilePurgeWorker) Work(ctx context.Context, job *river.Job[PurgeS
 		}
 		params.AfterCreatedAt, params.AfterID = created, id
 		if len(rows) < 1000 {
-			return failures.err()
+			break
 		}
+	}
+	if err := failures.err(); err != nil {
+		return err
+	}
+	arrived, err := w.workArrived(ctx, attempted)
+	if err != nil {
+		return err
+	}
+	if arrived {
+		// Snoozing keeps the job unique (scheduled), so purges requested meanwhile stay coalesced into this re-run.
+		output.Rerun = true
+		return river.JobSnooze(0)
+	}
+	return nil
+}
+
+// workArrived reports a deletion-pending root this pass did not attempt, such as one
+// marked behind the cursor mid-sweep. Excluding attempted roots bounds re-runs to new work.
+func (w *PendingFilePurgeWorker) workArrived(ctx context.Context, attempted map[uuid.UUID]struct{}) (bool, error) {
+	cutoff, err := w.queries.GetCleanupSweepCutoff(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read pending purge probe cutoff: %w", err)
+	}
+	params := sqlcgen.ListDeletionPendingRootsParams{PassCutoff: cutoff}
+	for {
+		rows, err := w.queries.ListDeletionPendingRoots(ctx, params)
+		if err != nil {
+			return false, fmt.Errorf("probe deletion-pending roots: %w", err)
+		}
+		for _, item := range rows {
+			if _, ok := attempted[uuid.UUID(item.FileID.Bytes)]; !ok {
+				return true, nil
+			}
+		}
+		if len(rows) < 1000 {
+			return false, nil
+		}
+		last := rows[len(rows)-1]
+		params.AfterCreatedAt, params.AfterID = last.CreatedAt, last.FileID
 	}
 }
