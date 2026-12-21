@@ -145,6 +145,15 @@ func TestUploadRedirectDropsUserHeadersAcrossHosts(t *testing.T) {
 			t.Fatalf("%s -> %s: server headers dropped", test.from, test.to)
 		}
 	}
+	// net/http re-copies the initial headers on every hop, so a second hop on the foreign host must drop them again.
+	first, _ := url.Parse("https://first.invalid/a")
+	second, _ := url.Parse("https://second.invalid/b")
+	third, _ := url.Parse("https://second.invalid/c")
+	initial := &http.Request{URL: first, Header: http.Header{"X-Api-Key": {"secret"}}}
+	request := &http.Request{URL: third, Header: initial.Header.Clone()}
+	if err := client.CheckRedirect(request, []*http.Request{initial, {URL: second, Header: http.Header{}}}); err != nil || request.Header.Get("X-Api-Key") != "" {
+		t.Fatalf("X-Api-Key leaked on second foreign hop: %v", err)
+	}
 }
 
 func TestSafeUploadAddressBlocksSharedAndTranslationRanges(t *testing.T) {

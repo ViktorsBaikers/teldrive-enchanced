@@ -1390,7 +1390,7 @@ func NewUploadHTTPClient() *http.Client {
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
-		if len(via) > 0 && uploadRedirectLeavesOrigin(via[len(via)-1].URL, request.URL) {
+		if len(via) > 0 && uploadRedirectLeavesOrigin(via[0].URL, request.URL) {
 			request.Header.Del("Authorization")
 			request.Header.Del("Cookie")
 			request.Header.Del("Proxy-Authorization")
