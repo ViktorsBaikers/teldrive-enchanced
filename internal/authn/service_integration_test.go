@@ -629,19 +629,29 @@ func TestSessionTouchFailureAndCancellation(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	service.now = func() time.Time { return now }
-	if _, err := db.Pool.Exec(ctx, `
-CREATE FUNCTION reject_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'touch rejected'; END $$;
-CREATE TRIGGER reject_touch BEFORE UPDATE OF last_used_at ON sessions FOR EACH ROW EXECUTE FUNCTION reject_touch();`); err != nil {
+	key, err := service.CreateAPIKey(ctx, 1001, "touch", nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.AuthenticateBearer(ctx, token); err != nil {
-		t.Fatalf("a failed touch failed the request: %v", err)
-	}
-	if _, err := db.Pool.Exec(ctx, "DROP TRIGGER reject_touch ON sessions"); err != nil {
+	if _, err := db.Pool.Exec(ctx, `
+CREATE FUNCTION reject_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'touch rejected'; END $$;
+CREATE TRIGGER reject_touch BEFORE UPDATE OF last_used_at ON sessions FOR EACH ROW EXECUTE FUNCTION reject_touch();
+CREATE TRIGGER reject_touch BEFORE UPDATE OF last_used_at ON api_keys FOR EACH ROW EXECUTE FUNCTION reject_touch();`); err != nil {
 		t.Fatal(err)
 	}
 	tracer.Take()
-
+	authenticate := func(wantTouches int) {
+		t.Helper()
+		if _, err := service.AuthenticateBearer(ctx, token); err != nil {
+			t.Fatalf("AuthenticateBearer() error = %v", err)
+		}
+		if _, err := service.AuthenticateAPIKey(ctx, key.Secret); err != nil {
+			t.Fatalf("AuthenticateAPIKey() error = %v", err)
+		}
+		if got := tracer.Take(); got["TouchSession"] != wantTouches || got["TouchAPIKey"] != wantTouches {
+			t.Fatalf("statements = %v, want %d of each touch", got, wantTouches)
+		}
+	}
 	touched := func() (used bool) {
 		t.Helper()
 		if err := db.Pool.QueryRow(ctx, "SELECT last_used_at IS NOT NULL FROM sessions WHERE id = $1", sessionID).Scan(&used); err != nil {
@@ -649,6 +659,26 @@ CREATE TRIGGER reject_touch BEFORE UPDATE OF last_used_at ON sessions FOR EACH R
 		}
 		return used
 	}
+	authenticate(1)
+	authenticate(0)
+	if _, err := db.Pool.Exec(ctx, "DROP TRIGGER reject_touch ON sessions; DROP TRIGGER reject_touch ON api_keys"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(apiKeyTouchInterval - time.Second)
+	authenticate(0)
+	if touched() {
+		t.Fatal("last_used_at was written although the touch failed")
+	}
+	now = now.Add(time.Second)
+	authenticate(1)
+	if !touched() {
+		t.Fatal("the touch after the interval was not written")
+	}
+
+	if _, err := db.Pool.Exec(ctx, "UPDATE sessions SET last_used_at = NULL"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(apiKeyTouchInterval)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := service.AuthenticateBearer(canceled, token); !errors.Is(err, context.Canceled) {
@@ -659,15 +689,9 @@ CREATE TRIGGER reject_touch BEFORE UPDATE OF last_used_at ON sessions FOR EACH R
 	}
 	service.touchSession(canceled, dbtypes.UUID(sessionID))
 	if !touched() {
-		t.Fatal("touch was lost after a failed write or a canceled request")
+		t.Fatal("touch was lost after the request was canceled")
 	}
-	if _, err := service.AuthenticateBearer(ctx, token); err != nil {
-		t.Fatal(err)
-	}
-	if got := tracer.Take(); got["TouchSession"] != 1 {
-		t.Fatalf("statements = %v, want one TouchSession", got)
-	}
-
+	tracer.Take()
 	if _, err := service.RenewAccess(ctx, "refresh"); err != nil {
 		t.Fatalf("RenewAccess() error = %v", err)
 	}

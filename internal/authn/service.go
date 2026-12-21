@@ -707,14 +707,9 @@ func (s *Service) touch(ctx context.Context, touched *map[uuid.UUID]time.Time, i
 
 	touchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	if err := write(touchCtx, id); err != nil {
-		// Nothing was recorded, so the next request must try again.
-		s.touchMu.Lock()
-		if (*touched)[key].Equal(now) {
-			delete(*touched, key)
-		}
-		s.touchMu.Unlock()
-	}
+	// The key stays marked after a failure: retrying at once would stall every
+	// request on a slow database, and last_used_at may lag one more interval.
+	_ = write(touchCtx, id)
 }
 
 func (s *Service) GetUser(ctx context.Context, userID int64) (*sqlcgen.User, error) {
