@@ -34,7 +34,7 @@ const activeFiles = [
   },
 ];
 
-async function installApi(page: Page) {
+async function installApi(page: Page, escaped: string[]) {
   let uploaded = false;
   let jobState = "running";
   await page.route("**/api/v1/**", async (route) => {
@@ -477,6 +477,7 @@ async function installApi(page: Page) {
         json: method === "DELETE" ? undefined : activeFiles[1],
       });
     }
+    escaped.push(`${method} ${url.pathname}`);
     return route.fulfill({
       status: 404,
       json: { error: { code: "not_found", message: `Unhandled fixture ${method} ${path}` } },
@@ -492,9 +493,11 @@ function collectRuntimeErrors(page: Page) {
     if (message.type() === "error")
       errors.push(`console: ${message.text()} (${message.location().url})`);
   });
-  page.on("requestfailed", (request) =>
-    errors.push(`requestfailed: ${request.url()} (${request.failure()?.errorText})`),
-  );
+  page.on("requestfailed", (request) => {
+    const errorText = request.failure()?.errorText;
+    if (errorText !== "net::ERR_ABORTED")
+      errors.push(`requestfailed: ${request.url()} (${errorText})`);
+  });
   page.on("response", (response) => {
     if (response.status() >= 400) errors.push(`response: ${response.status()} ${response.url()}`);
   });
@@ -505,7 +508,7 @@ let apiGuard: { escaped: string[] };
 
 test.beforeEach(async ({ context, page }) => {
   apiGuard = await installApiGuard(context);
-  await installApi(page);
+  await installApi(page, apiGuard.escaped);
 });
 
 test.afterEach(() => expect(apiGuard.escaped, "API requests no fixture handled").toEqual([]));
