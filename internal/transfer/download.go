@@ -287,6 +287,7 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 	}
 	read := 0
 	for read < len(p) && r.pos < r.length {
+		opened := false
 		if r.reader == nil {
 			segment, segmentStart, err := r.segmentAt(r.pos)
 			if err != nil {
@@ -297,6 +298,7 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 			if err != nil {
 				return read, err
 			}
+			opened = true
 		}
 		n, err := r.reader.Read(p[read:])
 		read += n
@@ -304,6 +306,10 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 		if errors.Is(err, io.EOF) {
 			_ = r.reader.Close()
 			r.reader = nil
+			// A range opened here that ends before r.length without a byte would be reopened for ever.
+			if opened && n == 0 {
+				return read, io.ErrUnexpectedEOF
+			}
 			continue
 		}
 		if err != nil {

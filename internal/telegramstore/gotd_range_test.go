@@ -2,6 +2,8 @@ package telegramstore
 
 import (
 	"context"
+	"errors"
+	"io"
 	"log/slog"
 	"sync/atomic"
 	"testing"
@@ -310,5 +312,31 @@ func TestTelegramRangeReaderDoesNotResendDuringFloodWait(t *testing.T) {
 	}
 	if len(sentAt) != 2 || sentAt[1] < 30*time.Second {
 		t.Fatalf("upstream sends at %v, want exactly 2 with the second at >= 30s", sentAt)
+	}
+}
+
+func TestTelegramRangeReaderReportsSessionCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reader := newTelegramRangeReader(ctx, cancel, 1, 1)
+	reader.finish(context.Canceled)
+
+	_, err := reader.Read(make([]byte, 8))
+	if errors.Is(err, io.EOF) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("Read() error = %v, want io.ErrUnexpectedEOF", err)
+	}
+}
+
+func TestTelegramRangeReaderOwnCloseIsEOF(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reader := newTelegramRangeReader(ctx, cancel, 1, 1)
+	reader.finish(context.Canceled)
+	_ = reader.Close()
+
+	for range 100 {
+		if _, err := reader.Read(make([]byte, 8)); err != io.EOF {
+			t.Fatalf("Read() error = %v, want io.EOF", err)
+		}
 	}
 }

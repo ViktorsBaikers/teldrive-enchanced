@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -151,4 +152,61 @@ func (s *streamTestStorage) Metadata(_ context.Context, request telegramstore.Me
 		return telegramstore.StoredPart{}, s.metadataErr
 	}
 	return telegramstore.StoredPart{ChannelID: request.ChannelID, MessageID: request.MessageID, Size: int64(len(s.data))}, nil
+}
+
+func TestStreamFileClientCancelIsNotAnError(t *testing.T) {
+	file, parts := streamTestFile(200 * 1024)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	storage := &cancelMidBodyStorage{streamTestStorage: streamTestStorage{data: make([]byte, 200*1024)}, cancel: cancel}
+	handler := &RawHandler{handler: &Handler{Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil)}}
+	fileID, _ := uuid.FromBytes(file.ID.Bytes[:])
+	capture := &captureRecords{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(capture))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	if err := handler.streamFile(ctx, httptest.NewRecorder(), file.UserID, fileID, file, gen.NewOptString("bytes=0-"), gen.OptETag{}, false); err != nil {
+		t.Fatalf("streamFile() = %v", err)
+	}
+	if len(capture.records) != 1 {
+		t.Fatalf("records = %d, want 1", len(capture.records))
+	}
+	record := capture.records[0]
+	completion := ""
+	record.Attrs(func(attr slog.Attr) bool {
+		if attr.Key == "completion" {
+			completion = attr.Value.String()
+		}
+		return true
+	})
+	if record.Level >= slog.LevelError || completion != CompletionClientCancel {
+		t.Fatalf("record = (%s, completion %q), want below error and %q", record.Level, completion, CompletionClientCancel)
+	}
+}
+
+// cancelMidBodyStorage serves the first read, then the request context is cancelled.
+type cancelMidBodyStorage struct {
+	streamTestStorage
+	cancel context.CancelFunc
+}
+
+func (s *cancelMidBodyStorage) OpenRange(ctx context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+	return io.NopCloser(&cancelAfterFirstRead{data: s.data[request.Offset:], cancel: s.cancel, ctx: ctx}), nil
+}
+
+type cancelAfterFirstRead struct {
+	data   []byte
+	served bool
+	cancel context.CancelFunc
+	ctx    context.Context
+}
+
+func (r *cancelAfterFirstRead) Read(p []byte) (int, error) {
+	if !r.served {
+		r.served = true
+		return copy(p, r.data[:streamFirstRead]), nil
+	}
+	r.cancel()
+	return 0, r.ctx.Err()
 }

@@ -357,3 +357,55 @@ func (s *downloadStorage) CreateChannel(context.Context, int64, string) (telegra
 }
 
 func (s *downloadStorage) DeleteChannel(context.Context, int64, int64) error { return nil }
+
+func TestDownloadReaderFailsOnEOFWithoutProgress(t *testing.T) {
+	fileID := uuid.New()
+	catalog := &downloadCatalog{
+		file: &sqlcgen.File{
+			ID: pgtype.UUID{Bytes: fileID, Valid: true}, UserID: 7, Name: "film.mkv",
+			Kind: sqlcgen.FileKindFile, Size: pgtype.Int8{Int64: 100, Valid: true}, Status: sqlcgen.FileStatusActive,
+		},
+		parts: []*sqlcgen.FilePart{{
+			PartNo: 1, ChannelID: 11, MessageID: 101,
+			PlainSize: pgtype.Int8{Int64: 100, Valid: true}, StoredSize: pgtype.Int8{Int64: 100, Valid: true},
+		}},
+	}
+	storage := &deadSessionStorage{}
+	download, err := NewDownloader(catalog, storage, nil).Open(context.Background(), DownloadRequest{UserID: 7, FileID: fileID, Length: -1})
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer download.Reader.Close()
+
+	got, err := io.ReadAll(download.Reader)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("ReadAll() error = %v, want io.ErrUnexpectedEOF", err)
+	}
+	if len(got) != 10 {
+		t.Fatalf("read %d bytes, want 10", len(got))
+	}
+	if opens := storage.opens.Load(); opens != 2 {
+		t.Fatalf("range opens = %d, want 2 (one reopen)", opens)
+	}
+}
+
+// deadSessionStorage serves 10 bytes then EOF; every reopen is a dead session: (0, io.EOF) for ever.
+type deadSessionStorage struct {
+	downloadStorage
+	opens atomic.Int32
+}
+
+func (s *deadSessionStorage) OpenDownloadSession(context.Context, int64) (telegramstore.DownloadSession, error) {
+	return storageDownloadSession{storage: s}, nil
+}
+
+func (s *deadSessionStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
+	switch s.opens.Add(1) {
+	case 1:
+		return io.NopCloser(bytes.NewReader(make([]byte, 10))), nil
+	case 2, 3, 4:
+		return io.NopCloser(bytes.NewReader(nil)), nil
+	default:
+		return nil, errors.New("reopened for ever")
+	}
+}
