@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,6 +33,7 @@ var (
 	ErrEncryptionKey       = errors.New("encryption key is unavailable")
 	ErrStoredSizeMismatch  = errors.New("stored Telegram part size mismatch")
 	ErrUploadNotConfigured = errors.New("upload pipeline is not configured")
+	errLeaseRenewDeadline  = errors.New("upload part lease renewal deadline passed")
 )
 
 const partCleanupTimeout = 5 * time.Second
@@ -481,8 +483,26 @@ func samePartProof(left, right *sqlcgen.UploadPart) bool {
 
 func (p *Pipeline) renewPartLease(ctx context.Context, cancel context.CancelCauseFunc, request UploadPartRequest, leaseToken uuid.UUID) <-chan error {
 	errorsCh := make(chan error, 1)
+	fail := func(err error) {
+		select {
+		case errorsCh <- err:
+		default:
+		}
+		cancel(err)
+	}
+	var mu sync.Mutex
+	lastErr := errLeaseRenewDeadline
+	// The server stamps expiry during the attempt, so the deadline counts from the attempt start
+	// and fires on its own even while a renewal call is still blocked.
+	lastSuccess := time.Now()
+	deadline := time.AfterFunc(leaseRenewDeadline, func() {
+		mu.Lock()
+		err := lastErr
+		mu.Unlock()
+		fail(errors.Join(uploads.ErrLeaseLost, err))
+	})
 	go func() {
-		lastSuccess := time.Now()
+		defer deadline.Stop()
 		timer := time.NewTimer(p.config.LeaseRenewInterval)
 		defer timer.Stop()
 		for {
@@ -491,24 +511,35 @@ func (p *Pipeline) renewPartLease(ctx context.Context, cancel context.CancelCaus
 				return
 			case <-timer.C:
 			}
+			attempt := time.Now()
 			renewCtx, stop := partCleanupContext(ctx)
+			renewCtx, stopDeadline := context.WithDeadline(renewCtx, lastSuccess.Add(leaseRenewDeadline))
 			err := p.catalog.RenewPart(renewCtx, uploads.RenewPartInput{
 				UploadID: request.UploadID, PartNo: request.PartNo, LeaseToken: leaseToken,
 				Guarded: request.Guarded, RecoveryIncarnation: request.RecoveryIncarnation,
 			})
+			stopDeadline()
 			stop()
 			if err == nil {
-				lastSuccess = time.Now()
+				lastSuccess = attempt
+				deadline.Reset(time.Until(lastSuccess.Add(leaseRenewDeadline)))
 				timer.Reset(p.config.LeaseRenewInterval)
 				continue
 			}
-			if terminalRenewError(err) || time.Since(lastSuccess) >= leaseRenewDeadline {
-				errorsCh <- err
-				cancel(err)
+			if terminalRenewError(err) {
+				fail(err)
 				return
 			}
+			remaining := time.Until(lastSuccess.Add(leaseRenewDeadline))
+			if remaining <= 0 {
+				fail(errors.Join(uploads.ErrLeaseLost, err))
+				return
+			}
+			mu.Lock()
+			lastErr = err
+			mu.Unlock()
 			slog.WarnContext(ctx, "upload.lease_renew_failed", "upload_id", request.UploadID, "part", request.PartNo, "error", err)
-			timer.Reset(leaseRenewRetryDelay)
+			timer.Reset(min(leaseRenewRetryDelay, remaining))
 		}
 	}()
 	return errorsCh
@@ -516,7 +547,7 @@ func (p *Pipeline) renewPartLease(ctx context.Context, cancel context.CancelCaus
 
 // terminalRenewError reports renewal outcomes that a retry cannot change.
 func terminalRenewError(err error) bool {
-	for _, target := range []error{uploads.ErrLeaseLost, uploads.ErrRecoveryChanged, uploads.ErrGuardConflict, uploads.ErrGuardedRouteRequired, uploads.ErrInvalidState, uploads.ErrInvalidInput} {
+	for _, target := range []error{uploads.ErrLeaseLost, uploads.ErrRecoveryChanged, uploads.ErrGuardConflict, uploads.ErrGuardedRouteRequired, uploads.ErrInvalidState, uploads.ErrInvalidInput, uploads.ErrExpired, uploads.ErrParentUnavailable} {
 		if errors.Is(err, target) {
 			return true
 		}
