@@ -7,13 +7,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ogen-go/ogen/ogenerrors"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/events"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
+	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 )
 
 type failingAuthenticator struct{ err error }
@@ -124,4 +129,79 @@ func TestSecurityTransientAuthErrorIsNotUnauthorized(t *testing.T) {
 			})
 		}
 	}
+}
+
+func assertAuthResponse(t *testing.T, err error, status int, code, retryAfter string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	ErrorHandler(context.Background(), rec, httptest.NewRequest(http.MethodGet, "/", nil), &ogenerrors.SecurityError{Security: "BearerAuth", Err: err})
+	var body struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
+		t.Fatalf("decode body: %v", decodeErr)
+	}
+	if rec.Code != status || body.Error.Code != code || rec.Header().Get("Retry-After") != retryAfter {
+		t.Fatalf("err=%v status=%d code=%q retry-after=%q, want %d %q %q", err, rec.Code, body.Error.Code, rec.Header().Get("Retry-After"), status, code, retryAfter)
+	}
+}
+
+type unusedLogin struct{ authn.TelegramLogin }
+
+// TestSecurityRealAuthnBearerClassification drives the real authn service; the
+// pool points at a closed port, so any credential that reaches the store is an outage.
+func TestSecurityRealAuthnBearerClassification(t *testing.T) {
+	t.Parallel()
+	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/x?connect_timeout=1&sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	cipher, err := secureblob.New("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "0123456789abcdef0123456789abcdef"
+	service, err := authn.NewService(pool, cipher, unusedLogin{}, authn.Config{
+		SigningKey: key, Issuer: "test", AccessTokenTTL: time.Hour, RefreshTokenTTL: time.Hour, LoginFlowTTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := func(signingKey string, exp time.Time) string {
+		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"iss": "test", "sub": "1001", "sid": uuid.NewString(), "exp": exp.Unix(),
+		}).SignedString([]byte(signingKey))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	ordered := context.WithValue(context.Background(), streamQueryFactsKey{}, streamQueryFacts{modePresent: true, modeValid: true})
+	cases := []struct {
+		name   string
+		token  string
+		status int
+		code   string
+		retry  string
+	}{
+		{"unknown_bearer", "missing-token", http.StatusUnauthorized, "unauthorized", ""},
+		{"malformed_jwt", "a.b.c", http.StatusUnauthorized, "unauthorized", ""},
+		{"expired_jwt", sign(key, time.Now().Add(-time.Hour)), http.StatusUnauthorized, "unauthorized", ""},
+		{"bad_signature", sign("ffffffffffffffffffffffffffffffff", time.Now().Add(time.Hour)), http.StatusUnauthorized, "unauthorized", ""},
+		{"store_outage", sign(key, time.Now().Add(time.Hour)), http.StatusServiceUnavailable, "auth_unavailable", "1"},
+	}
+	security := NewSecurity(service)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := security.HandleBearerAuth(context.Background(), gen.ListFilesOperation, gen.BearerAuth{Token: tc.token})
+			assertAuthResponse(t, err, tc.status, tc.code, tc.retry)
+			_, err = security.HandleBearerAuth(ordered, gen.StreamEventsOperation, gen.BearerAuth{Token: tc.token})
+			assertAuthResponse(t, err, tc.status, tc.code, tc.retry)
+		})
+	}
+	_, err = security.HandleExternalApiKeyAuth(context.Background(), gen.ListFilesOperation, gen.ExternalApiKeyAuth{APIKey: "tdk_unknown"})
+	assertAuthResponse(t, err, http.StatusServiceUnavailable, "auth_unavailable", "1")
 }

@@ -284,13 +284,13 @@ func (a pairAuthenticator) AuthenticateBearer(_ context.Context, token string) (
 		return api.Identity{UserID: owner, Roles: []string{"user"}}, nil
 	}
 	if token != "test-token" {
-		return api.Identity{}, errors.New("invalid synthetic token")
+		return api.Identity{}, authn.ErrInvalidCredential
 	}
 	return api.Identity{UserID: a.owner, Roles: []string{"user"}}, nil
 }
 func (a pairAuthenticator) AuthenticateAPIKey(_ context.Context, key string) (api.Identity, error) {
 	if key != "test-key" {
-		return api.Identity{}, errors.New("invalid synthetic key")
+		return api.Identity{}, authn.ErrInvalidCredential
 	}
 	return api.Identity{UserID: a.owner, Roles: []string{"user"}}, nil
 }

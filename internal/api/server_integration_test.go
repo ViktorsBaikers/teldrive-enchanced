@@ -23,6 +23,7 @@ import (
 
 	api "github.com/tgdrive/teldrive/v2/internal/api"
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
+	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/health"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
@@ -362,13 +363,13 @@ type apiAuthenticator struct{}
 
 func (apiAuthenticator) AuthenticateBearer(_ context.Context, token string) (api.Identity, error) {
 	if token != "test-token" {
-		return api.Identity{}, errors.New("invalid token")
+		return api.Identity{}, authn.ErrInvalidCredential
 	}
 	return api.Identity{UserID: 1001, Roles: []string{"user"}}, nil
 }
 func (apiAuthenticator) AuthenticateAPIKey(_ context.Context, key string) (api.Identity, error) {
 	if key != "test-key" {
-		return api.Identity{}, errors.New("invalid key")
+		return api.Identity{}, authn.ErrInvalidCredential
 	}
 	return api.Identity{UserID: 1001, Roles: []string{"user"}}, nil
 }

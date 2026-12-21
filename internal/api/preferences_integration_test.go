@@ -252,13 +252,13 @@ type tokenUserAuthenticator map[string]int64
 func (a tokenUserAuthenticator) AuthenticateBearer(_ context.Context, token string) (api.Identity, error) {
 	userID, ok := a[token]
 	if !ok {
-		return api.Identity{}, errors.New("invalid token")
+		return api.Identity{}, authn.ErrInvalidCredential
 	}
 	return api.Identity{UserID: userID, Roles: []string{"user"}}, nil
 }
 
 func (tokenUserAuthenticator) AuthenticateAPIKey(context.Context, string) (api.Identity, error) {
-	return api.Identity{}, errors.New("invalid key")
+	return api.Identity{}, authn.ErrInvalidCredential
 }
 
 type unusedTelegramLogin struct{}
