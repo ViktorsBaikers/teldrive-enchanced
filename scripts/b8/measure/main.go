@@ -1,0 +1,1219 @@
+// Command measure runs bounded read and load measurements against a TelDrive
+// server and summarizes them. Everything it prints or writes to the CSV is
+// built from numbers, validated labels and fixed reason codes, never from an
+// error text, because those contain file ids and names.
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/csv"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	mathrand "math/rand/v2"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+const (
+	hardMaxTime    = 180 * time.Second
+	hardMaxBytes   = 8 << 30
+	teardownTime   = 10 * time.Second
+	bulkBytes      = 64 << 20
+	loadReadBytes  = 4 << 20
+	loadMinReads   = 10
+	loadJumpEvery  = 5
+	firstReadBytes = 4096
+	settingsSuffix = ".settings.jsonl"
+)
+
+var (
+	idleInterval = 500 * time.Millisecond
+	settleLimit  = 15 * time.Second
+)
+
+// reason is an error that is safe to print and to store.
+type reason string
+
+func (r reason) Error() string { return string(r) }
+
+const (
+	errByteLimit  = reason("byte_limit")
+	errTimeLimit  = reason("time_limit")
+	errBackground = reason("background_activity")
+	errMismatch   = reason("sha256_mismatch")
+)
+
+func safeReason(err error) string {
+	var r reason
+	switch {
+	case errors.As(err, &r):
+		return string(r)
+	case errors.Is(err, context.Canceled):
+		return "interrupted"
+	default:
+		return "io_error"
+	}
+}
+
+// budget caps the file bytes of one run. It never lets more than max through.
+type budget struct {
+	mu        sync.Mutex
+	used, max int64
+	stop      context.CancelCauseFunc
+}
+
+func (b *budget) total() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used
+}
+
+func (b *budget) reader(in io.Reader) io.Reader { return &budgetReader{b, in} }
+
+type budgetReader struct {
+	*budget
+	in io.Reader
+}
+
+func (r *budgetReader) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	allowed := min(int64(len(p)), r.max-r.used)
+	r.used += allowed
+	r.mu.Unlock()
+	if allowed == 0 && len(p) > 0 {
+		r.stop(errByteLimit)
+		return 0, errByteLimit
+	}
+	n, err := r.in.Read(p[:allowed])
+	r.mu.Lock()
+	r.used -= allowed - int64(n)
+	r.mu.Unlock()
+	return n, err
+}
+
+type limits struct {
+	attempts int
+	maxBytes int64
+	maxTime  time.Duration
+}
+
+type sample struct {
+	metric string
+	value  float64
+	unit   string
+}
+
+type window struct {
+	layer   string
+	samples []sample
+	counters
+	sha string
+}
+
+type csvWriter struct {
+	out                    *csv.Writer
+	series, variant, layer string
+	needHeader             bool
+}
+
+func newCSV(out io.Writer, series, variant, layer string) *csvWriter {
+	return &csvWriter{out: csv.NewWriter(out), series: series, variant: variant, layer: layer, needHeader: true}
+}
+
+func (w *csvWriter) write(r row) error {
+	if w.needHeader {
+		_ = w.out.Write(csvHeader)
+		w.needHeader = false
+	}
+	r.series, r.variant = w.series, w.variant
+	if r.layer == "" {
+		r.layer = w.layer
+	}
+	_ = w.out.Write(r.record())
+	w.out.Flush()
+	return w.out.Error()
+}
+
+type attemptFunc func(ctx context.Context, attempt int, b *budget) ([]window, error)
+
+// runSeries repeats do until the attempts are done or the first limit is hit.
+// An attempt cut off by a limit is not measured: only its bytes appear, in the
+// stop_reason row. Failed attempts are recorded and do not enter the statistics.
+func runSeries(parent context.Context, l limits, first int, out *csvWriter, do attemptFunc) error {
+	ctx, cancel := context.WithTimeoutCause(parent, l.maxTime, errTimeLimit)
+	defer cancel()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	b := &budget{max: l.maxBytes, stop: stop}
+	failures := 0
+	for attempt := first; ; attempt++ {
+		finish := func(why string, used int64) error {
+			return out.write(row{attempt: attempt, metric: metricStop, value: why, counters: counters{body: used}})
+		}
+		if attempt == first+l.attempts {
+			attempt--
+			if err := finish("attempts_done", 0); err != nil {
+				return err
+			}
+			if failures > 0 {
+				return reason("attempts_failed")
+			}
+			return nil
+		}
+		used := b.total()
+		var windows []window
+		err := context.Cause(ctx)
+		if err == nil {
+			windows, err = do(ctx, attempt, b)
+		}
+		if err != nil {
+			if cause := context.Cause(ctx); cause != nil {
+				if errors.Is(cause, errByteLimit) || errors.Is(cause, errTimeLimit) {
+					return finish(safeReason(cause), b.total()-used)
+				}
+				return errors.Join(cause, finish(safeReason(cause), b.total()-used))
+			}
+			failures++
+			r := row{attempt: attempt, metric: metricFailed, value: safeReason(err), counters: counters{body: b.total() - used, errors: 1}}
+			if errors.Is(err, errMismatch) {
+				r.sha = "false"
+			}
+			if writeErr := out.write(r); writeErr != nil {
+				return writeErr
+			}
+			if errors.Is(err, errMismatch) {
+				return errors.Join(err, finish(string(errMismatch), 0))
+			}
+			continue
+		}
+		for _, w := range windows {
+			for _, s := range w.samples {
+				if err := out.write(row{attempt: attempt, layer: w.layer, metric: s.metric, unit: s.unit,
+					value: strconv.FormatFloat(s.value, 'g', -1, 64), counters: w.counters, sha: w.sha}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+}
+
+// meter scrapes the server-wide counters around a window.
+type meter struct {
+	url    string
+	client *http.Client
+}
+
+func (m *meter) scrape(ctx context.Context) (snapshot, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, m.url, nil)
+	if err != nil {
+		return snapshot{}, reason("metrics_unavailable")
+	}
+	response, err := m.client.Do(request)
+	if err != nil {
+		return snapshot{}, reason("metrics_unavailable")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return snapshot{}, reason("metrics_unavailable")
+	}
+	return parseMetrics(response.Body)
+}
+
+func (m *meter) settled(ctx context.Context) (snapshot, error) {
+	last, err := m.scrape(ctx)
+	for deadline := time.Now().Add(settleLimit); err == nil; {
+		var next snapshot
+		if next, err = m.afterIdle(ctx); err != nil || last.flat(next) {
+			return next, err
+		}
+		if time.Now().After(deadline) {
+			return next, errBackground
+		}
+		last = next
+	}
+	return last, err
+}
+
+func (m *meter) afterIdle(ctx context.Context) (snapshot, error) {
+	select {
+	case <-ctx.Done():
+		return snapshot{}, ctx.Err()
+	case <-time.After(idleInterval):
+		return m.scrape(ctx)
+	}
+}
+
+// begin waits for earlier work to finish and then requires one more flat interval.
+func (m *meter) begin(ctx context.Context) (snapshot, error) {
+	settled, err := m.settled(ctx)
+	if err != nil {
+		return settled, err
+	}
+	idle, err := m.afterIdle(ctx)
+	if err == nil && !settled.flat(idle) {
+		err = errBackground
+	}
+	return idle, err
+}
+
+// end returns what the window cost. own is the number of requests the harness
+// sent or forwarded in it; more on the server means that somebody else used it.
+func (m *meter) end(ctx context.Context, before snapshot, own int64) (counters, error) {
+	after, err := m.settled(ctx)
+	if err != nil {
+		return counters{}, err
+	}
+	c, err := delta(before, after)
+	if err == nil && c.httpRequests > own {
+		err = errBackground
+	}
+	return c, err
+}
+
+type target struct {
+	Alias  string `json:"alias"`
+	FileID string `json:"file_id"`
+	Path   string `json:"path"` // below the remote root, for vfs and load
+	Size   int64  `json:"size"`
+	Source string `json:"source"` // local original; reads are compared with it
+	// RangesSHA256 are pinned digests of the seven ranges, used without a source.
+	RangesSHA256 []string `json:"ranges_sha256"`
+	SHA256       string   `json:"sha256"` // whole file, for the download of load
+}
+
+type span struct{ offset, length int64 }
+
+// sevenRanges is the range sample of b0-protocol.md.
+func sevenRanges(size int64) []span {
+	const mib, block = 1 << 20, 64 << 10
+	return []span{{0, mib}, {size / 2, mib}, {size - mib, mib}, {block, block}, {size/2 + block, block}, {2 * block, block}, {size - 2*block, block}}
+}
+
+const sequenceBytes = 3*(1<<20) + 4*(64<<10)
+
+// verify compares read bytes with the original. It returns "unverified" when
+// the target has neither a source nor a pinned digest for the range.
+func (t *target) verify(s span, index int, body []byte) (string, error) {
+	got := sha256.Sum256(body)
+	want := make([]byte, 0, len(got))
+	switch {
+	case t.Source != "":
+		source, err := os.Open(t.Source)
+		if err != nil {
+			return "", reason("source_unreadable")
+		}
+		defer source.Close()
+		original := make([]byte, s.length)
+		if _, err := source.ReadAt(original, s.offset); err != nil && !errors.Is(err, io.EOF) {
+			return "", reason("source_unreadable")
+		}
+		sum := sha256.Sum256(original)
+		want = sum[:]
+	case index >= 0 && index < len(t.RangesSHA256):
+		want, _ = hex.DecodeString(t.RangesSHA256[index])
+	default:
+		return "unverified", nil
+	}
+	if !slices.Equal(got[:], want) {
+		return "", errMismatch
+	}
+	return "true", nil
+}
+
+func readPrivate(name string) ([]byte, error) {
+	info, err := os.Lstat(name)
+	if err != nil {
+		return nil, reason("private_file_unreadable")
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > 64<<10 {
+		return nil, reason("private_file_must_be_0600")
+	}
+	body, err := os.ReadFile(name)
+	if err != nil {
+		return nil, reason("private_file_unreadable")
+	}
+	return body, nil
+}
+
+var (
+	labelText    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	aliasText    = regexp.MustCompile(`^(normal-[a-z]|heavy|fixture-[0-9]+)$`)
+	settingText  = regexp.MustCompile(`^[a-z0-9._-]+=[A-Za-z0-9._-]+$`)
+	mountFlag    = regexp.MustCompile(`^--[a-z0-9-]+(=[A-Za-z0-9.,]+)?$`)
+	ownMountFlag = regexp.MustCompile(`teldrive-api|teldrive-upload-host|key|pass|secret|token|config|cache-dir|log-file|daemon|read-only`)
+)
+
+func loadTarget(name string) (*target, error) {
+	body, err := readPrivate(name)
+	if err != nil {
+		return nil, err
+	}
+	t := new(target)
+	if err := json.Unmarshal(body, t); err != nil {
+		return nil, reason("target_file_invalid")
+	}
+	clean := path.Clean("/" + t.Path)[1:]
+	if !aliasText.MatchString(t.Alias) || t.Size < 4<<20 || clean != t.Path ||
+		(len(t.RangesSHA256) != 0 && len(t.RangesSHA256) != 7) {
+		return nil, reason("target_file_invalid")
+	}
+	return t, nil
+}
+
+// checkMountFlags keeps flags printable and stops them from replacing the ones
+// the harness sets itself.
+func checkMountFlags(flags []string) error {
+	for _, f := range flags {
+		name, _, _ := strings.Cut(f, "=")
+		if !mountFlag.MatchString(f) || ownMountFlag.MatchString(name) {
+			return reason("mount_flag_not_allowed")
+		}
+	}
+	return nil
+}
+
+type options struct {
+	mode, series, variant string
+	limits
+	apiHost, apiKey string
+	targets         []*target
+	settings        []string
+	mountFlags      []string
+	out             string
+
+	rclone, rcloneConfig, remote, mountpoint, workDir, uploadDir string
+	uploadBytes                                                  int64
+	meter                                                        *meter
+}
+
+type list []string
+
+func (l *list) String() string     { return "" }
+func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+
+func parseBytes(text string) (int64, error) {
+	shift := 0
+	for suffix, s := range map[string]int{"GiB": 30, "MiB": 20, "KiB": 10} {
+		if number, ok := strings.CutSuffix(text, suffix); ok {
+			text, shift = number, s
+		}
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || n <= 0 || n > hardMaxBytes>>shift {
+		return 0, reason("byte_value_invalid")
+	}
+	return n << shift, nil
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		if !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(os.Stderr, "measure:", safeReason(err))
+		}
+		stop()
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 || !slices.Contains([]string{"http", "vfs", "load", "summarize"}, args[0]) {
+		fmt.Fprintln(stderr, "usage: measure http|vfs|load|summarize [flags] [-- mount flags | CSV files]")
+		return flag.ErrHelp
+	}
+	o := &options{mode: args[0]}
+	var keyFile, metricsURL, maxBytes, uploadBytes string
+	var maxSeconds int
+	var targetFiles, settings list
+	fs := flag.NewFlagSet(o.mode, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&o.series, "series", "", "series name; a filter in summarize")
+	fs.StringVar(&o.variant, "variant", "", "variant name; the CSV holds <alias>/<variant>")
+	fs.IntVar(&o.attempts, "attempts", 20, "attempts of this run")
+	fs.IntVar(&maxSeconds, "max-seconds", 180, "wall time limit of this run, at most 180")
+	fs.StringVar(&maxBytes, "max-bytes", "8GiB", "file byte limit of this run, at most 8GiB")
+	fs.StringVar(&o.out, "out", "", "CSV file; an existing one is appended to")
+	fs.StringVar(&o.apiHost, "api-host", "", "TelDrive base URL")
+	fs.StringVar(&metricsURL, "metrics-url", "", "defaults to <api-host>/metrics")
+	fs.StringVar(&keyFile, "api-key-file", "", "0600 file with the API key (http)")
+	fs.Var(&targetFiles, "target-file", "0600 JSON target; load takes several: readers use all but the last, the download uses the last")
+	fs.Var(&settings, "setting", "name=value recorded with the run; download-read-parallel is required")
+	fs.StringVar(&o.rclone, "rclone", "", "rclone binary (vfs, load)")
+	fs.StringVar(&o.rcloneConfig, "rclone-config", "", "0600 rclone config (vfs, load)")
+	fs.StringVar(&o.remote, "remote", "td:", "remote to mount (vfs, load)")
+	fs.StringVar(&o.mountpoint, "mountpoint", "", "empty directory to mount on (vfs, load)")
+	fs.StringVar(&o.workDir, "work-dir", "", "private directory for per-attempt caches and logs (vfs, load)")
+	fs.StringVar(&o.uploadDir, "upload-dir", "", "remote directory below __teldrive_audit_<random>/ (load)")
+	fs.StringVar(&uploadBytes, "upload-bytes", "256MiB", "size of the disposable upload (load)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return flag.ErrHelp
+	}
+	if o.mode == "summarize" {
+		return summarizeFiles(stdout, fs.Args(), o.series, o.variant)
+	}
+
+	var err error
+	o.settings, o.mountFlags = settings, fs.Args()
+	if o.maxBytes, err = parseBytes(maxBytes); err != nil {
+		return err
+	}
+	if o.uploadBytes, err = parseBytes(uploadBytes); err != nil {
+		return err
+	}
+	o.maxTime = time.Duration(maxSeconds) * time.Second
+	if o.attempts < 1 || o.maxTime <= 0 || o.maxTime > hardMaxTime {
+		return reason("limit_invalid")
+	}
+	host, err := url.Parse(o.apiHost)
+	if err != nil || host.Host == "" || o.out == "" || !labelText.MatchString(o.series) || !labelText.MatchString(o.variant) {
+		return reason("flags_invalid")
+	}
+	if !slices.ContainsFunc(o.settings, func(s string) bool { return strings.HasPrefix(s, "download-read-parallel=") }) ||
+		slices.ContainsFunc(o.settings, func(s string) bool { return !settingText.MatchString(s) }) {
+		return reason("setting_missing_or_invalid")
+	}
+	for _, name := range targetFiles {
+		t, err := loadTarget(name)
+		if err != nil {
+			return err
+		}
+		o.targets = append(o.targets, t)
+	}
+	if len(o.targets) == 0 || (o.mode != "load" && len(o.targets) != 1) {
+		return reason("target_count_invalid")
+	}
+	o.variant = o.targets[0].Alias + "/" + o.variant
+	if metricsURL == "" {
+		metricsURL = strings.TrimSuffix(o.apiHost, "/") + "/metrics"
+	}
+	o.meter = &meter{url: metricsURL, client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{}}}
+
+	var do attemptFunc
+	if o.mode == "http" {
+		key, err := readPrivate(keyFile)
+		if err != nil {
+			return err
+		}
+		o.apiKey = strings.TrimSpace(string(key))
+		if len(o.mountFlags) != 0 || o.targets[0].FileID == "" {
+			return reason("flags_invalid")
+		}
+		do = o.httpAttempt
+	} else {
+		if err := o.checkMount(); err != nil {
+			return err
+		}
+		o.maxTime -= min(teardownTime, o.maxTime/2)
+		do = o.vfsAttempt
+		if o.mode == "load" {
+			do = o.loadAttempt
+		}
+	}
+
+	csvFile, first, err := o.openCSV()
+	if err != nil {
+		return err
+	}
+	defer csvFile.Close()
+	out := newCSV(csvFile, o.series, o.variant, o.mode)
+	out.needHeader = first < 0
+	first = max(1, first)
+	if err := o.recordSettings(first); err != nil {
+		return err
+	}
+	err = runSeries(ctx, o.limits, first, out, do)
+	fmt.Fprintf(stdout, "%s %s %s: finished from attempt %d\n", o.mode, o.series, o.variant, first)
+	return err
+}
+
+// openCSV appends to the CSV. It returns the next attempt number of this series
+// and variant, or -1 when the file is new and still needs a header.
+func (o *options) openCSV() (*os.File, int, error) {
+	file, err := os.OpenFile(o.out, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, 0, reason("csv_unwritable")
+	}
+	info, err := file.Stat()
+	if err == nil && info.Size() == 0 {
+		return file, -1, nil
+	}
+	rows, err := readCSV(file)
+	if err != nil {
+		file.Close()
+		return nil, 0, reason("csv_invalid")
+	}
+	next := 1
+	for _, r := range rows {
+		if r.series == o.series && r.variant == o.variant {
+			next = max(next, r.attempt+1)
+		}
+	}
+	return file, next, nil
+}
+
+func (o *options) recordSettings(first int) error {
+	line, err := json.Marshal(struct {
+		Series        string   `json:"series"`
+		Variant       string   `json:"variant"`
+		Mode          string   `json:"mode"`
+		FirstAttempt  int      `json:"first_attempt"`
+		Attempts      int      `json:"attempts"`
+		MaxSeconds    float64  `json:"max_seconds"`
+		MaxBytes      int64    `json:"max_bytes"`
+		Settings      []string `json:"settings"`
+		MountFlags    []string `json:"mount_flags,omitempty"`
+		UploadBytes   int64    `json:"upload_bytes,omitempty"`
+		IdleMillis    int64    `json:"idle_ms"`
+		StartedAtUnix int64    `json:"started_at_unix"`
+	}{o.series, o.variant, o.mode, first, o.attempts, o.maxTime.Seconds(), o.maxBytes, o.settings, o.mountFlags,
+		map[bool]int64{true: o.uploadBytes}[o.mode == "load"], idleInterval.Milliseconds(), time.Now().Unix()})
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(o.out+settingsSuffix, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return reason("csv_unwritable")
+	}
+	_, err = file.Write(append(line, '\n'))
+	return errors.Join(err, file.Close())
+}
+
+func summarizeFiles(stdout io.Writer, files []string, series, variant string) error {
+	var rows []row
+	var settings []string
+	for _, name := range files {
+		body, err := os.Open(name)
+		if err != nil {
+			return reason("csv_unreadable")
+		}
+		more, err := readCSV(body)
+		body.Close()
+		if err != nil {
+			return reason("csv_invalid")
+		}
+		for _, r := range more {
+			if (series == "" || r.series == series) && (variant == "" || r.variant == variant) {
+				rows = append(rows, r)
+			}
+		}
+		if text, err := os.ReadFile(name + settingsSuffix); err == nil {
+			settings = append(settings, strings.Split(strings.TrimSpace(string(text)), "\n")...)
+		}
+	}
+	if len(rows) == 0 {
+		return reason("no_rows")
+	}
+	return summarize(stdout, rows, settings)
+}
+
+// httpAttempt measures the seven ranges and one 64 MiB range on a new
+// connection. The two windows have separate counters and separate layers.
+func (o *options) httpAttempt(ctx context.Context, _ int, b *budget) ([]window, error) {
+	t := o.targets[0]
+	transport := &http.Transport{DisableCompression: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	ranges := window{layer: "http", sha: "true"}
+	before, err := o.meter.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	used := b.total()
+	var bodies [][]byte
+	for i, s := range sevenRanges(t.Size) {
+		ttfb, _, body, err := o.get(ctx, client, t, s, b)
+		if err != nil {
+			return nil, err
+		}
+		metric := "http_seek_ttfb_ns"
+		if i == 0 {
+			metric = "http_ttfb_ns"
+		}
+		ranges.samples = append(ranges.samples, sample{metric, float64(ttfb), "ns"})
+		bodies = append(bodies, body)
+	}
+	if ranges.counters, err = o.meter.end(ctx, before, 7); err != nil {
+		return nil, err
+	}
+	ranges.body = b.total() - used
+	for i, s := range sevenRanges(t.Size) {
+		verdict, err := t.verify(s, i, bodies[i])
+		if err != nil {
+			return nil, err
+		}
+		ranges.sha = verdict
+	}
+	ranges.samples = append(ranges.samples, sample{"telegram_rpc_per_logical_mib", float64(ranges.rpcTotal) / (sequenceBytes / float64(1<<20)), "rpc_per_mib"})
+
+	bulk := window{layer: "http-bulk"}
+	s := span{t.Size / 4, min(bulkBytes, t.Size/2)}
+	if before, err = o.meter.begin(ctx); err != nil {
+		return nil, err
+	}
+	used = b.total()
+	_, elapsed, body, err := o.get(ctx, client, t, s, b)
+	if err != nil {
+		return nil, err
+	}
+	if bulk.counters, err = o.meter.end(ctx, before, 1); err != nil {
+		return nil, err
+	}
+	bulk.body = b.total() - used
+	if bulk.sha, err = t.verify(s, -1, body); err != nil {
+		return nil, err
+	}
+	bulk.samples = []sample{
+		{"http_throughput_bytes_per_second", float64(s.length) / elapsed.Seconds(), "bytes_per_second"},
+		{"telegram_rpc_per_logical_mib", float64(bulk.rpcTotal) / (float64(s.length) / (1 << 20)), "rpc_per_mib"},
+	}
+	return []window{ranges, bulk}, nil
+}
+
+func (o *options) get(ctx context.Context, client *http.Client, t *target, s span, b *budget) (ttfb, elapsed time.Duration, body []byte, err error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(o.apiHost, "/")+"/api/v1/files/"+url.PathEscape(t.FileID)+"/content", nil)
+	if err != nil {
+		return 0, 0, nil, reason("request_invalid")
+	}
+	request.Header.Set("X-Api-Key", o.apiKey)
+	request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", s.offset, s.offset+s.length-1))
+	body = make([]byte, s.length)
+	started := time.Now()
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, 0, nil, reason("request_failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusPartialContent || response.ContentLength != s.length ||
+		response.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", s.offset, s.offset+s.length-1, t.Size) {
+		return 0, 0, nil, reason("unexpected_response")
+	}
+	in := b.reader(response.Body)
+	if _, err = io.ReadFull(in, body[:1]); err == nil {
+		ttfb = time.Since(started)
+		_, err = io.ReadFull(in, body[1:])
+	}
+	elapsed = time.Since(started)
+	if err != nil {
+		return 0, 0, nil, reason("body_incomplete")
+	}
+	return ttfb, elapsed, body, nil
+}
+
+// gate is the loopback proxy between rclone and the server. It counts the file
+// bytes and content requests that the server metrics do not have, applies the
+// byte limit, and shows whether a request on the server was not ours.
+type gate struct {
+	url                        string
+	server                     *http.Server
+	requests, content, forward atomic.Int64
+	transport                  *http.Transport
+}
+
+func isContent(p string) bool { return strings.Contains(p, "/content") }
+
+func startGate(apiHost string, b *budget) (*gate, error) {
+	origin, err := url.Parse(apiHost)
+	if err != nil {
+		return nil, reason("flags_invalid")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, reason("gate_unavailable")
+	}
+	g := &gate{url: "http://" + listener.Addr().String(), transport: &http.Transport{DisableCompression: true, MaxIdleConnsPerHost: 64}}
+	proxy := &httputil.ReverseProxy{
+		Transport:     g.transport,
+		FlushInterval: -1,
+		ErrorLog:      log.New(io.Discard, "", 0),
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(origin)
+			if strings.Contains(r.In.URL.Path, "/events") {
+				return
+			}
+			g.requests.Add(1)
+			if isContent(r.In.URL.Path) {
+				g.content.Add(1)
+			} else if strings.Contains(r.In.URL.Path, "/parts/") && r.Out.Body != nil {
+				r.Out.Body = readCloser{b.reader(r.Out.Body), r.Out.Body}
+			}
+		},
+		ModifyResponse: func(r *http.Response) error {
+			if isContent(r.Request.URL.Path) {
+				r.Body = readCloser{io.TeeReader(b.reader(r.Body), (*countWriter)(&g.forward)), r.Body}
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) },
+	}
+	g.server = &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	go func() { _ = g.server.Serve(listener) }()
+	return g, nil
+}
+
+func (g *gate) close() {
+	_ = g.server.Close()
+	g.transport.CloseIdleConnections()
+}
+
+type readCloser struct {
+	io.Reader
+	io.Closer
+}
+
+type countWriter atomic.Int64
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	(*atomic.Int64)(c).Add(int64(len(p)))
+	return len(p), nil
+}
+
+func (o *options) checkMount() error {
+	if err := checkMountFlags(o.mountFlags); err != nil {
+		return err
+	}
+	if _, err := readPrivate(o.rcloneConfig); err != nil {
+		return err
+	}
+	if o.rclone == "" || o.workDir == "" || o.targets[0].Path == "" || !strings.Contains(o.remote, ":") {
+		return reason("flags_invalid")
+	}
+	entries, err := os.ReadDir(o.mountpoint)
+	if err != nil || len(entries) != 0 || mounted(o.mountpoint) {
+		return reason("mountpoint_not_empty")
+	}
+	if o.mode == "load" {
+		dir := path.Clean(o.uploadDir)
+		if !strings.HasPrefix(dir, "__teldrive_audit_") || dir != o.uploadDir {
+			return reason("upload_dir_not_allowed")
+		}
+	}
+	return nil
+}
+
+func mounted(dir string) bool {
+	var self, parent syscall.Stat_t
+	if syscall.Stat(dir, &self) != nil || syscall.Stat(filepath.Dir(filepath.Clean(dir)), &parent) != nil {
+		return true
+	}
+	return self.Dev != parent.Dev
+}
+
+// session is one rclone mount with its own empty cache directory.
+type session struct {
+	*options
+	gate    *gate
+	dir     string
+	mount   *exec.Cmd
+	exited  chan struct{}
+	disarm  func() bool
+	stopped bool
+}
+
+func (o *options) command(ctx context.Context, s *session, args ...string) *exec.Cmd {
+	args = append(args, "--config", o.rcloneConfig, "--teldrive-api-host", s.gate.url,
+		"--cache-dir", filepath.Join(s.dir, "cache"), "--log-file", filepath.Join(s.dir, "rclone.log"))
+	cmd := exec.CommandContext(ctx, o.rclone, args...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "RCLONE_") })
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
+	return cmd
+}
+
+func (o *options) startSession(ctx context.Context, b *budget) (*session, error) {
+	dir, err := os.MkdirTemp(o.workDir, "attempt-")
+	if err != nil {
+		return nil, reason("work_dir_unwritable")
+	}
+	s := &session{options: o, dir: dir, exited: make(chan struct{})}
+	if s.gate, err = startGate(o.apiHost, b); err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	s.mount = o.command(context.WithoutCancel(ctx), s, append([]string{"mount", o.remote, o.mountpoint, "--read-only"}, o.mountFlags...)...)
+	if err := s.mount.Start(); err != nil {
+		close(s.exited)
+		s.close()
+		return nil, reason("mount_failed")
+	}
+	go func() { _ = s.mount.Wait(); close(s.exited) }()
+	// A limit has to end reads that are blocked in the mount. The mount is
+	// read-only and its cache is disposable, so killing it loses nothing.
+	s.disarm = context.AfterFunc(ctx, func() { _ = s.mount.Process.Kill() })
+	for !mounted(o.mountpoint) {
+		select {
+		case <-ctx.Done():
+			s.close()
+			return nil, ctx.Err()
+		case <-s.exited:
+			s.close()
+			return nil, reason("mount_failed")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return s, nil
+}
+
+// unmount ends every request of the mount, so the scrape after it is complete.
+func (s *session) unmount() error {
+	if s.stopped {
+		return nil
+	}
+	s.stopped = true
+	if s.disarm != nil {
+		s.disarm()
+	}
+	for deadline := time.Now().Add(teardownTime); ; {
+		if mounted(s.mountpoint) {
+			_ = exec.Command("fusermount", "-u", s.mountpoint).Run()
+		}
+		select {
+		case <-s.exited:
+			if mounted(s.mountpoint) {
+				return reason("unmount_failed")
+			}
+			return nil
+		case <-time.After(100 * time.Millisecond):
+			if time.Now().After(deadline) {
+				_ = s.mount.Process.Kill()
+				return reason("unmount_failed")
+			}
+		}
+	}
+}
+
+func (s *session) close() {
+	_ = s.unmount()
+	s.gate.close()
+	if s.workDir != "" && !mounted(s.mountpoint) {
+		// Keep the log: it is private and explains failed attempts.
+		_ = os.Rename(filepath.Join(s.dir, "rclone.log"), s.dir+".log")
+		_ = os.RemoveAll(s.dir)
+	}
+}
+
+func (s *session) logErrors() (n int64) {
+	file, err := os.Open(filepath.Join(s.dir, "rclone.log"))
+	if err != nil {
+		return 0
+	}
+	defer file.Close()
+	for scanner := bufio.NewScanner(file); scanner.Scan(); {
+		if strings.Contains(scanner.Text(), " ERROR ") {
+			n++
+		}
+	}
+	return n
+}
+
+// resolve looks the file up before the window, so the measured open does not
+// include the directory listing.
+func (s *session) resolve(t *target) (string, error) {
+	name := filepath.Join(s.mountpoint, filepath.FromSlash(t.Path))
+	info, err := os.Stat(name)
+	if err != nil || info.Size() != t.Size {
+		return "", reason("target_not_found")
+	}
+	return name, nil
+}
+
+// readAt returns the time until the first 4 KiB arrived.
+func readAt(file *os.File, s span) (time.Duration, []byte, error) {
+	body := make([]byte, s.length)
+	started := time.Now()
+	if _, err := file.ReadAt(body[:firstReadBytes], s.offset); err != nil {
+		return 0, nil, reason("mount_read_failed")
+	}
+	first := time.Since(started)
+	if _, err := file.ReadAt(body[firstReadBytes:], s.offset+firstReadBytes); err != nil {
+		return 0, nil, reason("mount_read_failed")
+	}
+	return first, body, nil
+}
+
+// vfsAttempt reads the seven ranges through a new mount with an empty cache.
+// Ranges 4 to 7 lie inside the first three, so they measure the cache and get
+// their own metric; only ranges 2 and 3 are seeks to data that is not local.
+func (o *options) vfsAttempt(ctx context.Context, _ int, b *budget) ([]window, error) {
+	t := o.targets[0]
+	s, err := o.startSession(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	defer s.close()
+	name, err := s.resolve(t)
+	if err != nil {
+		return nil, err
+	}
+	before, err := o.meter.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	requests, content, forward := s.gate.requests.Load(), s.gate.content.Load(), s.gate.forward.Load()
+
+	w := window{layer: "vfs"}
+	var bodies [][]byte
+	started := time.Now()
+	file, err := os.Open(name)
+	if err != nil {
+		return nil, reason("mount_read_failed")
+	}
+	opened := time.Since(started)
+	for i, part := range sevenRanges(t.Size) {
+		first, body, err := readAt(file, part)
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			file.Close()
+			return nil, err
+		}
+		metric := "vfs_seek_ns"
+		switch {
+		case i == 0:
+			metric, first = "vfs_first_byte_ns", first+opened
+		case i > 2:
+			metric = "vfs_reread_ns"
+		}
+		w.samples = append(w.samples, sample{metric, float64(first), "ns"})
+		bodies = append(bodies, body)
+	}
+	file.Close()
+	if err := s.unmount(); err != nil {
+		return nil, err
+	}
+	if w.counters, err = o.meter.end(ctx, before, s.gate.requests.Load()-requests); err != nil {
+		return nil, err
+	}
+	w.body = s.gate.forward.Load() - forward
+	w.errors += s.logErrors()
+	for i, part := range sevenRanges(t.Size) {
+		if w.sha, err = t.verify(part, i, bodies[i]); err != nil {
+			return nil, err
+		}
+	}
+	w.samples = append(w.samples, ratios(sequenceBytes, s.gate.content.Load()-content, w.body, w.rpcTotal, sequenceBytes)...)
+	return []window{w}, nil
+}
+
+// ratios relates requests and bytes to what was read, and Telegram requests to
+// everything that was moved, uploads included.
+func ratios(logical, content, forwarded, rpc, moved int64) []sample {
+	return []sample{
+		{"origin_request_count_per_logical_byte", float64(content) / float64(logical), "requests_per_byte"},
+		{"origin_forwarded_bytes_per_logical_byte", float64(forwarded) / float64(logical), "bytes_per_byte"},
+		{"telegram_rpc_per_logical_mib", float64(rpc) / (float64(moved) / (1 << 20)), "rpc_per_mib"},
+	}
+}
+
+// loadAttempt runs four readers on one mount, one upload and one download at
+// the same time. A reader asks for 4 MiB every second and jumps every fifth
+// read; it goes on until both transfers are done. Transfer times are those of
+// the rclone process, so they include its start and the source hashing.
+func (o *options) loadAttempt(ctx context.Context, attempt int, b *budget) ([]window, error) {
+	s, err := o.startSession(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	defer s.close()
+	readers := o.targets[:max(1, len(o.targets)-1)]
+	download := o.targets[len(o.targets)-1]
+	names := make([]string, len(readers))
+	for i, t := range readers {
+		if names[i], err = s.resolve(t); err != nil {
+			return nil, err
+		}
+	}
+	upload, uploadSum, err := s.newSource(attempt)
+	if err != nil {
+		return nil, err
+	}
+	uploaded := o.remote + o.uploadDir + "/" + filepath.Base(s.dir) + ".bin"
+	before, err := o.meter.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	requests, content, forward, used := s.gate.requests.Load(), s.gate.content.Load(), s.gate.forward.Load(), b.total()
+
+	loadCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var mu sync.Mutex
+	w := window{layer: "load", sha: "true"}
+	var logical int64
+	add := func(verdict string, bytes int64, samples ...sample) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.samples = append(w.samples, samples...)
+		logical += bytes
+		if verdict != "true" {
+			w.sha = verdict
+		}
+	}
+	var transfers, all sync.WaitGroup
+	transfersDone := make(chan struct{})
+	transfer := func(metric string, size int64, from, to string) {
+		started := time.Now()
+		if err := o.command(loadCtx, s, "copyto", from, to).Run(); err != nil {
+			cancel(reason("transfer_failed"))
+			return
+		}
+		counted := size
+		if metric == "upload_bytes_per_second" {
+			counted = 0
+		}
+		add("true", counted, sample{metric, float64(size) / time.Since(started).Seconds(), "bytes_per_second"})
+	}
+	downloaded := filepath.Join(s.dir, "download.bin")
+	transfers.Go(func() { transfer("upload_bytes_per_second", o.uploadBytes, upload, uploaded) })
+	transfers.Go(func() {
+		transfer("http_throughput_bytes_per_second", download.Size, o.remote+download.Path, downloaded)
+	})
+	for reader := range 4 {
+		all.Go(func() {
+			t := readers[reader%len(readers)]
+			if err := playback(loadCtx, t, names[reader%len(readers)], uint64(attempt), uint64(reader), transfersDone, add); err != nil {
+				cancel(err)
+			}
+		})
+	}
+	transfers.Wait()
+	close(transfersDone)
+	all.Wait()
+	if err := context.Cause(loadCtx); err != nil {
+		return nil, err
+	}
+	if err := s.unmount(); err != nil {
+		return nil, err
+	}
+	if w.counters, err = o.meter.end(ctx, before, s.gate.requests.Load()-requests); err != nil {
+		return nil, err
+	}
+	w.body = b.total() - used
+	w.errors += s.logErrors()
+	w.samples = append(w.samples, ratios(logical, s.gate.content.Load()-content, s.gate.forward.Load()-forward, w.rpcTotal, logical+o.uploadBytes)...)
+
+	if download.SHA256 == "" {
+		w.sha = "unverified"
+	} else if err := checkFile(downloaded, download.SHA256); err != nil {
+		return nil, err
+	}
+	check := filepath.Join(s.dir, "uploaded.bin")
+	if err := o.command(ctx, s, "copyto", uploaded, check).Run(); err != nil {
+		return nil, reason("upload_check_failed")
+	}
+	if err := checkFile(check, uploadSum); err != nil {
+		return nil, err
+	}
+	return []window{w}, nil
+}
+
+func playback(ctx context.Context, t *target, name string, attempt, reader uint64, transfersDone <-chan struct{}, add func(string, int64, ...sample)) error {
+	file, err := os.Open(name)
+	if err != nil {
+		return reason("mount_read_failed")
+	}
+	defer file.Close()
+	random := mathrand.New(mathrand.NewPCG(attempt, reader))
+	var part span
+	for n := 0; ; n++ {
+		if n >= loadMinReads {
+			select {
+			case <-transfersDone:
+				return nil
+			default:
+			}
+		}
+		next := time.After(time.Second)
+		jump := n%loadJumpEvery == 0 || part.offset+2*loadReadBytes > t.Size
+		if jump {
+			part = span{random.Int64N(t.Size - loadReadBytes + 1), loadReadBytes}
+		} else {
+			part.offset += loadReadBytes
+		}
+		started := time.Now()
+		first, body, err := readAt(file, part)
+		if err != nil {
+			return err
+		}
+		samples := []sample{{"load_read_4mib_ns", float64(time.Since(started)), "ns"}}
+		if n == 0 {
+			samples = append(samples, sample{"vfs_first_byte_ns", float64(first), "ns"})
+		} else if jump {
+			samples = append(samples, sample{"vfs_seek_ns", float64(first), "ns"})
+		}
+		verdict, err := t.verify(part, -1, body)
+		if err != nil {
+			return err
+		}
+		add(verdict, part.length, samples...)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-next:
+		}
+	}
+}
+
+// newSource writes the disposable upload source and its manifest before the upload.
+func (s *session) newSource(attempt int) (string, string, error) {
+	name := filepath.Join(s.dir, "upload.bin")
+	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", "", reason("work_dir_unwritable")
+	}
+	hash := sha256.New()
+	_, err = io.CopyN(io.MultiWriter(file, hash), rand.Reader, s.uploadBytes)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return "", "", reason("work_dir_unwritable")
+	}
+	sum := hex.EncodeToString(hash.Sum(nil))
+	manifest, err := os.OpenFile(filepath.Join(s.workDir, "upload-manifest.sha256"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return "", "", reason("work_dir_unwritable")
+	}
+	_, err = fmt.Fprintf(manifest, "%s  %s.bin %d attempt %d\n", sum, filepath.Base(s.dir), s.uploadBytes, attempt)
+	if err = errors.Join(err, manifest.Close()); err != nil {
+		return "", "", reason("work_dir_unwritable")
+	}
+	return name, sum, nil
+}
+
+func checkFile(name, want string) error {
+	file, err := os.Open(name)
+	if err != nil {
+		return reason("download_unreadable")
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return reason("download_unreadable")
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != strings.ToLower(want) {
+		return errMismatch
+	}
+	return nil
+}
