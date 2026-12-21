@@ -1230,10 +1230,15 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 	if captured != int64(len(owned)) || retired != captured {
 		return nil, fmt.Errorf("completed origin transfer count: %w", ErrIncomplete)
 	}
-	if err := q.CreateUploadCompletionReceipt(ctx, sqlcgen.CreateUploadCompletionReceiptParams{
+	// Fork divergence: replay and superseded-attempt safety depend on the receipt.
+	recorded, err := q.CreateUploadCompletionReceipt(ctx, sqlcgen.CreateUploadCompletionReceiptParams{
 		UploadID: dbtypes.UUID(uploadID), UserID: userID,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("record upload completion: %w", err)
+	}
+	if recorded != 1 {
+		return nil, fmt.Errorf("record upload completion: %d receipts: %w", recorded, ErrIncomplete)
 	}
 	if err := q.DeleteCompletedUploadSession(ctx, sqlcgen.DeleteCompletedUploadSessionParams{
 		UploadID: dbtypes.UUID(uploadID), UserID: userID,

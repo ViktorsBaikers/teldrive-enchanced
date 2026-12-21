@@ -42,7 +42,7 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) (*Session, error)
 	CreateShareDownloadSession(ctx context.Context, arg CreateShareDownloadSessionParams) error
 	CreateTelegramLoginFlow(ctx context.Context, arg CreateTelegramLoginFlowParams) (*TelegramLoginFlow, error)
-	CreateUploadCompletionReceipt(ctx context.Context, arg CreateUploadCompletionReceiptParams) error
+	CreateUploadCompletionReceipt(ctx context.Context, arg CreateUploadCompletionReceiptParams) (int64, error)
 	CreateUploadSession(ctx context.Context, arg CreateUploadSessionParams) (*UploadSession, error)
 	DeleteAcknowledgedFileParts(ctx context.Context, arg DeleteAcknowledgedFilePartsParams) error
 	DeleteBot(ctx context.Context, arg DeleteBotParams) (int64, error)

@@ -54,7 +54,7 @@ FROM /* TEMPLATE: schema */upload_completion_receipts r
 JOIN /* TEMPLATE: schema */files f ON f.id = r.file_id
 WHERE r.upload_id = sqlc.arg(upload_id);
 
--- name: CreateUploadCompletionReceipt :exec
+-- name: CreateUploadCompletionReceipt :execrows
 INSERT INTO /* TEMPLATE: schema */upload_completion_receipts
     (upload_id, file_id, parent_id, part_size, expires_at)
 SELECT id, file_id, parent_id, part_size, expires_at

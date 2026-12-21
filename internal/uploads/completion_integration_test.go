@@ -103,38 +103,43 @@ VALUES ($1,1001,'destination','folder',0,false,'active',now())`, parentID); err 
 }
 
 func TestCompletionReceiptFailureRollsBackPublication(t *testing.T) {
-	db := testpostgres.New(t)
-	ctx := context.Background()
-	seedUploadOwner(t, db.Pool, 1001, 9001)
-	svc, policy := newUploadFixtureService(t, db.Pool)
-	session, err := svc.Create(ctx, uploads.CreateInput{
-		UserID: 1001, Name: "atomic.bin", ExpectedSize: 4, PartSize: 4,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	uploadID := mustUploadUUID(t, session.ID)
-	claimAndStore(t, ctx, svc, uploadID, 1, []byte("data"), 101, policy)
-	if _, err := db.Pool.Exec(ctx, `
+	// A silently skipped insert (0 rows) must fail like a raised error.
+	for name, body := range map[string]string{"raised": "RAISE EXCEPTION 'receipt persistence failed';", "skipped": "RETURN NULL;"} {
+		t.Run(name, func(t *testing.T) {
+			db := testpostgres.New(t)
+			ctx := context.Background()
+			seedUploadOwner(t, db.Pool, 1001, 9001)
+			svc, policy := newUploadFixtureService(t, db.Pool)
+			session, err := svc.Create(ctx, uploads.CreateInput{
+				UserID: 1001, Name: "atomic.bin", ExpectedSize: 4, PartSize: 4,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			uploadID := mustUploadUUID(t, session.ID)
+			claimAndStore(t, ctx, svc, uploadID, 1, []byte("data"), 101, policy)
+			if _, err := db.Pool.Exec(ctx, `
 CREATE FUNCTION reject_completion_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN RAISE EXCEPTION 'receipt persistence failed'; END $$;
+BEGIN `+body+` END $$;
 CREATE TRIGGER reject_receipt BEFORE INSERT ON upload_completion_receipts
 FOR EACH ROW EXECUTE FUNCTION reject_completion_receipt();`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Complete(ctx, uploads.CompleteInput{UserID: 1001, UploadID: uploadID, NoManifest: true}); err == nil {
-		t.Fatal("expected receipt insertion failure")
-	}
-	var files, parts, receipts int
-	if err := db.Pool.QueryRow(ctx, `SELECT
+				t.Fatal(err)
+			}
+			if _, err := svc.Complete(ctx, uploads.CompleteInput{UserID: 1001, UploadID: uploadID, NoManifest: true}); err == nil {
+				t.Fatal("expected receipt insertion failure")
+			}
+			var files, parts, receipts int
+			if err := db.Pool.QueryRow(ctx, `SELECT
  (SELECT count(*) FROM files),
  (SELECT count(*) FROM upload_parts WHERE upload_id=$1),
  (SELECT count(*) FROM upload_completion_receipts)`, uploadID).Scan(&files, &parts, &receipts); err != nil {
-		t.Fatal(err)
-	}
-	retained, err := svc.Get(ctx, 1001, uploadID)
-	if err != nil || retained.State != sqlcgen.UploadStateOpen || files != 0 || parts != 1 || receipts != 0 {
-		t.Fatalf("rollback: session=%+v err=%v files=%d parts=%d receipts=%d", retained, err, files, parts, receipts)
+				t.Fatal(err)
+			}
+			retained, err := svc.Get(ctx, 1001, uploadID)
+			if err != nil || retained.State != sqlcgen.UploadStateOpen || files != 0 || parts != 1 || receipts != 0 {
+				t.Fatalf("rollback: session=%+v err=%v files=%d parts=%d receipts=%d", retained, err, files, parts, receipts)
+			}
+		})
 	}
 }
 

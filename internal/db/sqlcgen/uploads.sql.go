@@ -242,7 +242,7 @@ func (q *Queries) CompleteUploadSession(ctx context.Context, arg CompleteUploadS
 	return &i, err
 }
 
-const createUploadCompletionReceipt = `-- name: CreateUploadCompletionReceipt :exec
+const createUploadCompletionReceipt = `-- name: CreateUploadCompletionReceipt :execrows
 INSERT INTO /* TEMPLATE: schema */upload_completion_receipts
     (upload_id, file_id, parent_id, part_size, expires_at)
 SELECT id, file_id, parent_id, part_size, expires_at
@@ -256,9 +256,12 @@ type CreateUploadCompletionReceiptParams struct {
 	UserID   int64       `json:"user_id"`
 }
 
-func (q *Queries) CreateUploadCompletionReceipt(ctx context.Context, arg CreateUploadCompletionReceiptParams) error {
-	_, err := q.db.Exec(ctx, createUploadCompletionReceipt, arg.UploadID, arg.UserID)
-	return err
+func (q *Queries) CreateUploadCompletionReceipt(ctx context.Context, arg CreateUploadCompletionReceiptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createUploadCompletionReceipt, arg.UploadID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const createUploadSession = `-- name: CreateUploadSession :one
