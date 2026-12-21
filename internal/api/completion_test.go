@@ -207,7 +207,7 @@ func TestStreamFailureLogFields(t *testing.T) {
 		bytes      int64
 	}{
 		{name: "backend failure", storage: shortStorage{}, ctx: context.Background(), level: slog.LevelError, completion: CompletionBackendError, errorKind: ErrorKindUpstream, bytes: 3},
-		{name: "client broken pipe", storage: pipeStorage{}, ctx: context.Background(), level: slog.LevelWarn, completion: CompletionClientCancel, errorKind: ErrorKindBrokenPipe, bytes: 3},
+		{name: "upstream broken pipe", storage: pipeStorage{}, ctx: context.Background(), level: slog.LevelError, completion: CompletionBackendError, errorKind: ErrorKindBrokenPipe, bytes: 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			downloader := transfer.NewDownloader(shortCatalog{file: file, parts: []*sqlcgen.FilePart{part}}, test.storage, nil)

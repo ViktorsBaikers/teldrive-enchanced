@@ -157,7 +157,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 		UserID:     userID, FileID: fileID, Offset: rangeSpec.Offset, Length: rangeSpec.Length,
 	})
 	if err != nil {
-		if isTelegramPartGone(err) {
+		if isTelegramPartGone(err) || ctx.Err() == nil && errors.Is(err, context.Canceled) {
 			// Opening asks Telegram for part sizes older uploads didn't record.
 			slog.WarnContext(ctx, "api.stream_unreadable", "file_id", fileID, "offset", rangeSpec.Offset, "length", rangeSpec.Length, "error", err)
 			return mapStreamError(err)
@@ -173,7 +173,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	if len(first) > 0 {
 		firstN, err = io.ReadAtLeast(download.Reader, first, 1)
 		if firstN == 0 {
-			if isExpectedStreamEnd(ctx, err) {
+			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			if errors.Is(err, io.EOF) {
@@ -208,13 +208,18 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	written := int64(n)
 	if err == nil {
 		var copied int64
-		copied, err = io.CopyN(w, download.Reader, rangeSpec.Length-int64(firstN))
+		copied, err = io.CopyN(w, sourceReader{download.Reader}, rangeSpec.Length-int64(firstN))
 		written += copied
 	}
 	if err != nil {
 		// Headers are already committed, so a JSON error response cannot replace
 		// this stream. The Content-Length mismatch tells the client it was truncated.
-		completion := ClassifyStream(ctx, written, rangeSpec.Length, err)
+		// Only the source ends with io.EOF or a sourceError; any other error is a failed write to the client.
+		completion := CompletionClientCancel
+		var upstream sourceError
+		if errors.Is(err, io.EOF) || errors.As(err, &upstream) {
+			completion = ClassifyStream(ctx, written, rangeSpec.Length, err)
+		}
 		metrics.ObserveStreamFailure(completion, ErrorKind(err))
 		level := slog.LevelError
 		if completion == CompletionClientCancel {
@@ -237,6 +242,21 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 // streamFirstRead is how much of a stream is read before the response status is sent.
 const streamFirstRead = 64 << 10
 
+// sourceError marks a failed read of the content, so that it isn't taken for a failed write to the client.
+type sourceError struct{ error }
+
+func (e sourceError) Unwrap() error { return e.error }
+
+type sourceReader struct{ io.Reader }
+
+func (r sourceReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		err = sourceError{err}
+	}
+	return n, err
+}
+
 // mapStreamError is the response for a stream that failed before its first byte: errors with
 // their own status and database errors keep it, anything else is Telegram (the storage behind the request) failing.
 // The details, which name Telegram messages, stay in the log.
@@ -247,6 +267,10 @@ func mapStreamError(err error) error {
 	}
 	if isTelegramPartGone(err) {
 		return problem(http.StatusBadGateway, "telegram_part_unavailable", "Telegram could not serve a part of this file", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		// ErrorHandler answers a bare cancel with nothing, which a live client reads as an empty 200.
+		return problem(http.StatusBadGateway, "telegram_read_failed", "reading this file from Telegram failed", err)
 	}
 	mapped := mapServiceError(err)
 	var p *Problem

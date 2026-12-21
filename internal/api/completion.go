@@ -60,7 +60,8 @@ func ClassifyStream(ctx context.Context, written, expected int64, err error) str
 		}
 		return CompletionComplete
 	}
-	if ctx.Err() != nil || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+	var upstream sourceError
+	if ctx.Err() != nil || !errors.As(err, &upstream) && (errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)) {
 		return CompletionClientCancel
 	}
 	if written == 0 {

@@ -130,3 +130,20 @@ func TestImageBusySendsRetryAfter(t *testing.T) {
 		t.Fatalf("status %d Retry-After %q err %v; want 429 with Retry-After 1", response.Code, response.Header().Get("Retry-After"), err)
 	}
 }
+
+func TestResizeImageMapsUpstreamCancel(t *testing.T) {
+	service, err := images.New("", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	file, parts := streamTestFile(1)
+	storage := &failingSessionStorage{err: context.Canceled}
+	handler := &RawHandler{handler: &Handler{Images: service, Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil)}}
+	response := httptest.NewRecorder()
+	err = handler.resizeImage(context.Background(), response, uuid.UUID(file.ID.Bytes), file, gen.DownloadFileParams{W: gen.NewOptInt32(40)})
+	ErrorHandler(context.Background(), response, httptest.NewRequest(http.MethodGet, "/", nil), err)
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("status %d, body %q; want 502", response.Code, response.Body)
+	}
+}

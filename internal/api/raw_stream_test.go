@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -385,4 +387,156 @@ func TestStreamFileIfRange(t *testing.T) {
 			t.Errorf("%s: 200 carries Content-Range %q", tc.name, recorder.Header().Get("Content-Range"))
 		}
 	}
+}
+
+func upstreamErrorServer(t *testing.T, storage telegramstore.Storage, http2 bool) *httptest.Server {
+	t.Helper()
+	file, parts := streamTestFile(300 << 10)
+	raw := &RawHandler{handler: &Handler{Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil)}}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := raw.streamFile(r.Context(), w, file.UserID, uuid.UUID(file.ID.Bytes), file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false); err != nil {
+			ErrorHandler(r.Context(), w, r, err)
+		}
+	}))
+	if http2 {
+		server.EnableHTTP2 = true
+		server.StartTLS()
+	} else {
+		server.Start()
+	}
+	t.Cleanup(server.Close)
+	return server
+}
+
+var upstreamDisconnects = map[string]error{
+	"reset":       fmt.Errorf("read tcp: %w", syscall.ECONNRESET),
+	"broken pipe": fmt.Errorf("write tcp: %w", syscall.EPIPE),
+	"canceled":    fmt.Errorf("telegram client: %w", context.Canceled),
+}
+
+func TestStreamFileMapsUpstreamDisconnectBeforeTheFirstByte(t *testing.T) {
+	for name, cause := range upstreamDisconnects {
+		for stage, storage := range map[string]telegramstore.Storage{
+			"read": &streamTestStorage{err: cause},
+			"open": &failingSessionStorage{err: cause},
+		} {
+			t.Run(stage+" "+name, func(t *testing.T) {
+				server := upstreamErrorServer(t, storage, false)
+				response, err := server.Client().Get(server.URL)
+				if err != nil {
+					t.Fatalf("GET: %v", err)
+				}
+				body, err := io.ReadAll(response.Body)
+				_ = response.Body.Close()
+				if response.StatusCode < http.StatusInternalServerError || err != nil {
+					t.Fatalf("client got %d, Content-Length %d, body %q, close %t, read error %v; want a 5xx", response.StatusCode, response.ContentLength, body, response.Close, err)
+				}
+			})
+		}
+	}
+}
+
+func TestStreamFileCutsTheResponseOnUpstreamDisconnect(t *testing.T) {
+	for name, cause := range upstreamDisconnects {
+		for _, http2 := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s http2=%t", name, http2), func(t *testing.T) {
+				capture := &captureRecords{}
+				previous := slog.Default()
+				slog.SetDefault(slog.New(capture))
+				t.Cleanup(func() { slog.SetDefault(previous) })
+				server := upstreamErrorServer(t, &cutMidBodyStorage{err: cause}, http2)
+				response, err := server.Client().Get(server.URL)
+				if err != nil {
+					t.Fatalf("GET: %v", err)
+				}
+				n, err := io.Copy(io.Discard, response.Body)
+				_ = response.Body.Close()
+				if response.StatusCode != http.StatusOK || (response.ProtoMajor == 2) != http2 || n >= response.ContentLength || err == nil {
+					t.Fatalf("client got %d with %d of %d bytes, read error %v; want a failed read", response.StatusCode, n, response.ContentLength, err)
+				}
+				server.Close()
+				completion, kind, level := streamFailure(capture)
+				if completion != CompletionBackendError || kind != ErrorKind(cause) || level != slog.LevelError {
+					t.Fatalf("logged %s %s %s, want %s %s ERROR", completion, kind, level, CompletionBackendError, ErrorKind(cause))
+				}
+			})
+		}
+	}
+}
+
+func TestStreamFileWriteErrorIsAClientCancel(t *testing.T) {
+	file, parts := streamTestFile(300 << 10)
+	handler := &RawHandler{handler: &Handler{Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{data: make([]byte, 300<<10)}, nil)}}
+	for _, cause := range []error{syscall.EPIPE, syscall.ECONNRESET, os.ErrDeadlineExceeded} {
+		for _, after := range []int{0, 1} {
+			t.Run(fmt.Sprintf("%v after %d writes", cause, after), func(t *testing.T) {
+				capture := &captureRecords{}
+				previous := slog.Default()
+				slog.SetDefault(slog.New(capture))
+				t.Cleanup(func() { slog.SetDefault(previous) })
+				w := &failingWriter{ResponseWriter: httptest.NewRecorder(), after: after, err: cause}
+				if err := handler.streamFile(context.Background(), w, file.UserID, uuid.UUID(file.ID.Bytes), file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false); err != nil {
+					t.Fatalf("streamFile() = %v", err)
+				}
+				if completion, _, level := streamFailure(capture); completion != CompletionClientCancel || level != slog.LevelWarn {
+					t.Fatalf("logged %s %s, want %s WARN", completion, level, CompletionClientCancel)
+				}
+			})
+		}
+	}
+}
+
+func streamFailure(capture *captureRecords) (completion, kind string, level slog.Level) {
+	capture.mu.Lock()
+	defer capture.mu.Unlock()
+	for _, record := range capture.records {
+		if record.Message != "api.stream_failed" {
+			continue
+		}
+		level = record.Level
+		record.Attrs(func(attr slog.Attr) bool {
+			switch attr.Key {
+			case "completion":
+				completion = attr.Value.String()
+			case "error_kind":
+				kind = attr.Value.String()
+			}
+			return true
+		})
+	}
+	return completion, kind, level
+}
+
+type failingWriter struct {
+	http.ResponseWriter
+	after int
+	err   error
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	if w.after == 0 {
+		return 0, w.err
+	}
+	w.after--
+	return w.ResponseWriter.Write(p)
+}
+
+// failingSessionStorage fails while the stream is being opened.
+type failingSessionStorage struct {
+	streamTestStorage
+	err error
+}
+
+func (s *failingSessionStorage) OpenDownloadSession(context.Context, int64) (telegramstore.DownloadSession, error) {
+	return nil, s.err
+}
+
+// cutMidBodyStorage serves 100 KiB, then fails.
+type cutMidBodyStorage struct {
+	streamTestStorage
+	err error
+}
+
+func (s *cutMidBodyStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
+	return io.NopCloser(io.MultiReader(bytes.NewReader(make([]byte, 100<<10)), failingReader{s.err})), nil
 }
