@@ -154,12 +154,31 @@ func TestUploadRedirectDropsUserHeadersAcrossHosts(t *testing.T) {
 	if err := client.CheckRedirect(request, []*http.Request{initial, {URL: second, Header: http.Header{}}}); err != nil || request.Header.Get("X-Api-Key") != "" {
 		t.Fatalf("X-Api-Key leaked on second foreign hop: %v", err)
 	}
+	// Once a hop has left the origin, returning to it must not restore the user headers.
+	back, _ := url.Parse("https://first.invalid/d")
+	request = &http.Request{URL: back, Header: initial.Header.Clone()}
+	if err := client.CheckRedirect(request, []*http.Request{initial, {URL: second, Header: http.Header{}}}); err != nil || request.Header.Get("X-Api-Key") != "" {
+		t.Fatalf("X-Api-Key restored after returning to origin: %v", err)
+	}
+	// net/http sets Referer to the previous URL, query included, before CheckRedirect runs.
+	signed, _ := url.Parse("https://first.invalid/a?token=secret")
+	initial = &http.Request{URL: signed, Header: http.Header{"Accept-Encoding": {"identity"}}}
+	request = &http.Request{URL: second, Header: http.Header{"Accept-Encoding": {"identity"}, "Referer": {signed.String()}}}
+	if err := client.CheckRedirect(request, []*http.Request{initial}); err != nil {
+		t.Fatal(err)
+	}
+	for name, values := range request.Header {
+		if name == "Referer" || strings.Contains(strings.Join(values, ","), "secret") {
+			t.Fatalf("source URL leaked to other host via %s", name)
+		}
+	}
 }
 
 func TestSafeUploadAddressBlocksSharedAndTranslationRanges(t *testing.T) {
 	for address, want := range map[string]bool{
 		"100.64.0.1": false, "198.18.0.1": false, "192.0.0.1": false, "0.1.2.3": false,
 		"64:ff9b::7f00:1": false, "64:ff9b:1::1": false, "::ffff:127.0.0.1": false, "::ffff:100.64.0.1": false,
+		"::7f00:1": false, "2002:7f00:1::1": false, "2001:0:7f00:1::1": false, "240.0.0.1": false, "::1": false, "::": false,
 		"1.1.1.1": true, "2606:4700:4700::1111": true,
 	} {
 		if got := safeUploadAddress(netip.MustParseAddr(address)); got != want {

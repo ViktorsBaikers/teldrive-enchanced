@@ -1390,7 +1390,8 @@ func NewUploadHTTPClient() *http.Client {
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
-		if len(via) > 0 && uploadRedirectLeavesOrigin(via[0].URL, request.URL) {
+		if len(via) > 0 && uploadRedirectChainLeftOrigin(request, via) {
+			request.Header.Del("Referer")
 			request.Header.Del("Authorization")
 			request.Header.Del("Cookie")
 			request.Header.Del("Proxy-Authorization")
@@ -1404,6 +1405,16 @@ func NewUploadHTTPClient() *http.Client {
 		return nil
 	}
 	return client
+}
+
+// uploadRedirectChainLeftOrigin reports whether the target or any earlier hop left the original origin.
+func uploadRedirectChainLeftOrigin(request *http.Request, via []*http.Request) bool {
+	for _, hop := range via[1:] {
+		if uploadRedirectLeavesOrigin(via[0].URL, hop.URL) {
+			return true
+		}
+	}
+	return uploadRedirectLeavesOrigin(via[0].URL, request.URL)
 }
 
 func uploadRedirectLeavesOrigin(from, to *url.URL) bool {
@@ -1426,6 +1437,10 @@ var blockedUploadPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
 }
 
 func safeUploadAddress(address netip.Addr) bool {
