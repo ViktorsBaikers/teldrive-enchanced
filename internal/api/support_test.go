@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
@@ -224,5 +225,33 @@ func TestErrorHandlerTooManyConnectionsSendsRetryAfter(t *testing.T) {
 	ErrorHandler(request.Context(), response, request, mapServiceError(events.ErrTooManyConnections))
 	if response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") != "1" {
 		t.Fatalf("status %d, Retry-After %q; want 429 with Retry-After 1", response.Code, response.Header().Get("Retry-After"))
+	}
+}
+
+func TestErrorHandlerMapsLostDatabaseTo503(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		status     int
+		code       string
+		retryAfter string
+	}{
+		{"admin_shutdown", fmt.Errorf("list files: %w", &pgconn.PgError{Code: "57P01"}), http.StatusServiceUnavailable, "service_unavailable", "1"},
+		{"connection_exception", fmt.Errorf("list files: %w", &pgconn.PgError{Code: "08006"}), http.StatusServiceUnavailable, "service_unavailable", "1"},
+		{"unique_violation", fmt.Errorf("create: %w", &pgconn.PgError{Code: "23505"}), http.StatusInternalServerError, "internal_error", ""},
+		{"generic", errors.New("boom"), http.StatusInternalServerError, "internal_error", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/api/files", nil)
+			response := httptest.NewRecorder()
+			ErrorHandler(request.Context(), response, request, mapServiceError(tc.err))
+			var body struct {
+				Error struct{ Code string } `json:"error"`
+			}
+			_ = json.NewDecoder(response.Body).Decode(&body)
+			if response.Code != tc.status || body.Error.Code != tc.code || response.Header().Get("Retry-After") != tc.retryAfter {
+				t.Fatalf("status %d code %q Retry-After %q; want %d %q %q", response.Code, body.Error.Code, response.Header().Get("Retry-After"), tc.status, tc.code, tc.retryAfter)
+			}
+		})
 	}
 }

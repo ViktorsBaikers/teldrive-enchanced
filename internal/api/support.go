@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/ogen-go/ogen/ogenerrors"
 
@@ -140,9 +141,21 @@ func mapServiceError(err error) error {
 		return problem(http.StatusUnprocessableEntity, "hash_mismatch", "content hash does not match", err)
 	case errors.Is(err, catalog.ErrInvalidName), errors.Is(err, catalog.ErrInvalidParent), errors.Is(err, catalog.ErrInvalidOwner), errors.Is(err, uploads.ErrInvalidInput), errors.Is(err, uploads.ErrInvalidParent), errors.Is(err, uploads.ErrInvalidChannel), errors.Is(err, uploads.ErrUnsupportedConflictPolicy), errors.Is(err, transfer.ErrInvalidUpload), errors.Is(err, transfer.ErrInvalidDownload), errors.Is(err, authn.ErrInvalidInput), errors.Is(err, authn.ErrCodeInvalid), errors.Is(err, bots.ErrInvalidInput), errors.Is(err, bots.ErrNotBot), errors.Is(err, shares.ErrInvalidInput), errors.Is(err, fileops.ErrInvalidInput):
 		return problem(http.StatusUnprocessableEntity, "invalid_request", "request is invalid", err)
+	case dbUnavailable(err):
+		return problem(http.StatusServiceUnavailable, "service_unavailable", "database is temporarily unavailable", err)
 	default:
 		return problem(http.StatusInternalServerError, "internal_error", "request failed", err)
 	}
+}
+
+// dbUnavailable reports a lost or refused PostgreSQL connection, which a retry may outlive.
+func dbUnavailable(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" || pgErr.Code == "57P03"
+	}
+	var connectErr *pgconn.ConnectError
+	return errors.As(err, &connectErr) || errors.Is(err, pgconn.ErrConnClosed) || pgconn.SafeToRetry(err)
 }
 
 func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, err error) {
@@ -216,6 +229,9 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 		if p.Message != "" {
 			message = p.Message
 		}
+	}
+	if status == http.StatusServiceUnavailable && dbUnavailable(err) {
+		w.Header().Set("Retry-After", "1")
 	}
 	if status >= http.StatusInternalServerError {
 		slog.ErrorContext(ctx, "api.request_failed", "status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err))
