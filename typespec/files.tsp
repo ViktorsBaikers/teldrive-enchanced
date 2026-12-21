@@ -274,6 +274,10 @@ model FileContentRequestOptions {
   @header("If-None-Match")
   ifNoneMatch?: ETag;
 
+  /** Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+  @header("If-Range")
+  ifRange?: string;
+
   /** Force a browser download instead of inline display. */
   @query
   download?: "1";

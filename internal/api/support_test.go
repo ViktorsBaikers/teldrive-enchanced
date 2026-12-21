@@ -16,6 +16,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
+	"github.com/tgdrive/teldrive/v2/internal/events"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
 )
@@ -214,5 +215,14 @@ func TestUploadSessionJSONPreservesSourceModTime(t *testing.T) {
 				t.Fatalf("client modTime = %s, want %s", client.ModTime.Format(time.RFC3339Nano), stamp)
 			}
 		})
+	}
+}
+
+func TestErrorHandlerTooManyConnectionsSendsRetryAfter(t *testing.T) {
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil)
+	ErrorHandler(request.Context(), response, request, mapServiceError(events.ErrTooManyConnections))
+	if response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") != "1" {
+		t.Fatalf("status %d, Retry-After %q; want 429 with Retry-After 1", response.Code, response.Header().Get("Retry-After"))
 	}
 }

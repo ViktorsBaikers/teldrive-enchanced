@@ -168,6 +168,11 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 		code = "auth_unavailable"
 		message = "authentication is temporarily unavailable"
 		w.Header().Set("Retry-After", "1")
+	case errors.Is(err, events.ErrTooManyConnections):
+		status = http.StatusTooManyRequests
+		code = "too_many_event_streams"
+		message = "too many event streams are open"
+		w.Header().Set("Retry-After", "1")
 	case errors.Is(err, context.DeadlineExceeded):
 		status = http.StatusGatewayTimeout
 		code = "request_timeout"

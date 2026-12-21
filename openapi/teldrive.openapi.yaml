@@ -2251,6 +2251,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - $ref: "#/components/parameters/ImageResizeOptions.q"
@@ -2463,6 +2464,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - $ref: "#/components/parameters/ImageResizeOptions.q"
@@ -4689,6 +4691,7 @@ paths:
         - $ref: "#/components/parameters/ShareDownloadCookie"
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - name: token
@@ -4911,6 +4914,7 @@ paths:
         - $ref: "#/components/parameters/ShareDownloadCookie"
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - name: token
@@ -5123,6 +5127,7 @@ paths:
         - $ref: "#/components/parameters/ShareDownloadCookie"
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - name: token
@@ -5335,6 +5340,7 @@ paths:
         - $ref: "#/components/parameters/ShareDownloadCookie"
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - name: token
@@ -6999,6 +7005,14 @@ components:
       required: false
       schema:
         $ref: "#/components/schemas/ETag"
+    FileContentRequestOptions.ifRange:
+      name: If-Range
+      in: header
+      required: false
+      description: Serve Range only while this equals the current strong ETag;
+        otherwise answer 200 with the full body.
+      schema:
+        type: string
     FileContentRequestOptions.download:
       name: download
       in: query

@@ -2642,6 +2642,8 @@ func decodeDeletePeriodicJobParams(args [1]string, argsEscaped bool, r *http.Req
 type DownloadFileParams struct {
 	Range       OptString `json:",omitempty,omitzero"`
 	IfNoneMatch OptETag   `json:",omitempty,omitzero"`
+	// Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body.
+	IfRange OptString `json:",omitempty,omitzero"`
 	// Force a browser download instead of inline display.
 	Download OptFileContentRequestOptionsDownload `json:",omitempty,omitzero"`
 	// Alias for download=1.
@@ -2673,6 +2675,15 @@ func unpackDownloadFileParams(packed middleware.Parameters) (params DownloadFile
 		}
 		if v, ok := packed[key]; ok {
 			params.IfNoneMatch = v.(OptETag)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "If-Range",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.IfRange = v.(OptString)
 		}
 	}
 	{
@@ -2821,6 +2832,45 @@ func decodeDownloadFileParams(args [2]string, argsEscaped bool, r *http.Request)
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "If-None-Match",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	// Decode header: If-Range.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "If-Range",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotIfRangeVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotIfRangeVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.IfRange.SetTo(paramsDotIfRangeVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "If-Range",
 			In:   "header",
 			Err:  err,
 		}
@@ -3239,6 +3289,8 @@ func decodeDownloadFileParams(args [2]string, argsEscaped bool, r *http.Request)
 type DownloadFileLegacyParams struct {
 	Range       OptString `json:",omitempty,omitzero"`
 	IfNoneMatch OptETag   `json:",omitempty,omitzero"`
+	// Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body.
+	IfRange OptString `json:",omitempty,omitzero"`
 	// Force a browser download instead of inline display.
 	Download OptFileContentRequestOptionsDownload `json:",omitempty,omitzero"`
 	// Alias for download=1.
@@ -3269,6 +3321,15 @@ func unpackDownloadFileLegacyParams(packed middleware.Parameters) (params Downlo
 		}
 		if v, ok := packed[key]; ok {
 			params.IfNoneMatch = v.(OptETag)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "If-Range",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.IfRange = v.(OptString)
 		}
 	}
 	{
@@ -3410,6 +3471,45 @@ func decodeDownloadFileLegacyParams(args [1]string, argsEscaped bool, r *http.Re
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "If-None-Match",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	// Decode header: If-Range.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "If-Range",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotIfRangeVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotIfRangeVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.IfRange.SetTo(paramsDotIfRangeVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "If-Range",
 			In:   "header",
 			Err:  err,
 		}
@@ -3785,6 +3885,8 @@ type DownloadPublicShareParams struct {
 	TeldriveShareDownload OptString `json:",omitempty,omitzero"`
 	Range                 OptString `json:",omitempty,omitzero"`
 	IfNoneMatch           OptETag   `json:",omitempty,omitzero"`
+	// Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body.
+	IfRange OptString `json:",omitempty,omitzero"`
 	// Force a browser download instead of inline display.
 	Download OptFileContentRequestOptionsDownload `json:",omitempty,omitzero"`
 	// Alias for download=1.
@@ -3828,6 +3930,15 @@ func unpackDownloadPublicShareParams(packed middleware.Parameters) (params Downl
 		}
 		if v, ok := packed[key]; ok {
 			params.IfNoneMatch = v.(OptETag)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "If-Range",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.IfRange = v.(OptString)
 		}
 	}
 	{
@@ -4028,6 +4139,45 @@ func decodeDownloadPublicShareParams(args [2]string, argsEscaped bool, r *http.R
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "If-None-Match",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	// Decode header: If-Range.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "If-Range",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotIfRangeVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotIfRangeVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.IfRange.SetTo(paramsDotIfRangeVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "If-Range",
 			In:   "header",
 			Err:  err,
 		}
@@ -4243,6 +4393,8 @@ type DownloadPublicShareFileParams struct {
 	TeldriveShareDownload OptString `json:",omitempty,omitzero"`
 	Range                 OptString `json:",omitempty,omitzero"`
 	IfNoneMatch           OptETag   `json:",omitempty,omitzero"`
+	// Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body.
+	IfRange OptString `json:",omitempty,omitzero"`
 	// Force a browser download instead of inline display.
 	Download OptFileContentRequestOptionsDownload `json:",omitempty,omitzero"`
 	// Alias for download=1.
@@ -4287,6 +4439,15 @@ func unpackDownloadPublicShareFileParams(packed middleware.Parameters) (params D
 		}
 		if v, ok := packed[key]; ok {
 			params.IfNoneMatch = v.(OptETag)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "If-Range",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.IfRange = v.(OptString)
 		}
 	}
 	{
@@ -4494,6 +4655,45 @@ func decodeDownloadPublicShareFileParams(args [3]string, argsEscaped bool, r *ht
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "If-None-Match",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	// Decode header: If-Range.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "If-Range",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotIfRangeVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotIfRangeVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.IfRange.SetTo(paramsDotIfRangeVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "If-Range",
 			In:   "header",
 			Err:  err,
 		}
@@ -4761,6 +4961,8 @@ type DownloadPublicShareFileLegacyParams struct {
 	TeldriveShareDownload OptString `json:",omitempty,omitzero"`
 	Range                 OptString `json:",omitempty,omitzero"`
 	IfNoneMatch           OptETag   `json:",omitempty,omitzero"`
+	// Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body.
+	IfRange OptString `json:",omitempty,omitzero"`
 	// Force a browser download instead of inline display.
 	Download OptFileContentRequestOptionsDownload `json:",omitempty,omitzero"`
 	// Alias for download=1.
@@ -4804,6 +5006,15 @@ func unpackDownloadPublicShareFileLegacyParams(packed middleware.Parameters) (pa
 		}
 		if v, ok := packed[key]; ok {
 			params.IfNoneMatch = v.(OptETag)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "If-Range",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.IfRange = v.(OptString)
 		}
 	}
 	{
@@ -5004,6 +5215,45 @@ func decodeDownloadPublicShareFileLegacyParams(args [2]string, argsEscaped bool,
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "If-None-Match",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	// Decode header: If-Range.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "If-Range",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotIfRangeVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotIfRangeVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.IfRange.SetTo(paramsDotIfRangeVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "If-Range",
 			In:   "header",
 			Err:  err,
 		}
@@ -5226,6 +5476,8 @@ type DownloadPublicShareLegacyParams struct {
 	TeldriveShareDownload OptString `json:",omitempty,omitzero"`
 	Range                 OptString `json:",omitempty,omitzero"`
 	IfNoneMatch           OptETag   `json:",omitempty,omitzero"`
+	// Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body.
+	IfRange OptString `json:",omitempty,omitzero"`
 	// Force a browser download instead of inline display.
 	Download OptFileContentRequestOptionsDownload `json:",omitempty,omitzero"`
 	// Alias for download=1.
@@ -5268,6 +5520,15 @@ func unpackDownloadPublicShareLegacyParams(packed middleware.Parameters) (params
 		}
 		if v, ok := packed[key]; ok {
 			params.IfNoneMatch = v.(OptETag)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "If-Range",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.IfRange = v.(OptString)
 		}
 	}
 	{
@@ -5461,6 +5722,45 @@ func decodeDownloadPublicShareLegacyParams(args [1]string, argsEscaped bool, r *
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "If-None-Match",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	// Decode header: If-Range.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "If-Range",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotIfRangeVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotIfRangeVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.IfRange.SetTo(paramsDotIfRangeVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "If-Range",
 			In:   "header",
 			Err:  err,
 		}

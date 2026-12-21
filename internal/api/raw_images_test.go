@@ -80,7 +80,7 @@ func TestResizeImageHeadersValidationAndOriginal(t *testing.T) {
 		t.Fatalf("changed: %d %v", changed.Code, err)
 	}
 	original := httptest.NewRecorder()
-	if err := handler.streamFile(context.Background(), original, file.UserID, id, file, gen.OptString{}, gen.OptETag{}, false); err != nil || !bytes.Equal(original.Body.Bytes(), input.Bytes()) {
+	if err := handler.streamFile(context.Background(), original, file.UserID, id, file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false); err != nil || !bytes.Equal(original.Body.Bytes(), input.Bytes()) {
 		t.Fatalf("original altered: %v", err)
 	}
 	file.Size.Int64 = images.MaxInputBytes + 1

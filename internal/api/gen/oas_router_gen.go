@@ -120,11 +120,11 @@ var (
 		"PATCH":  "Authorization,Content-Type,If-Match,X-Api-Key",
 	}
 	rn61AllowedHeaders = map[string]string{
-		"GET":  "Authorization,If-None-Match,Range,X-Api-Key",
+		"GET":  "Authorization,If-None-Match,If-Range,Range,X-Api-Key",
 		"HEAD": "Authorization,X-Api-Key",
 	}
 	rn60AllowedHeaders = map[string]string{
-		"GET":  "Authorization,If-None-Match,Range,X-Api-Key",
+		"GET":  "Authorization,If-None-Match,If-Range,Range,X-Api-Key",
 		"HEAD": "Authorization,X-Api-Key",
 	}
 	rn31AllowedHeaders = map[string]string{
@@ -225,11 +225,11 @@ var (
 		"GET": "X-Share-Password",
 	}
 	rn70AllowedHeaders = map[string]string{
-		"GET":  "If-None-Match,Range,X-Share-Password",
+		"GET":  "If-None-Match,If-Range,Range,X-Share-Password",
 		"HEAD": "X-Share-Password",
 	}
 	rn63AllowedHeaders = map[string]string{
-		"GET":  "If-None-Match,Range,X-Share-Password",
+		"GET":  "If-None-Match,If-Range,Range,X-Share-Password",
 		"HEAD": "X-Share-Password",
 	}
 	rn9AllowedHeaders = map[string]string{
@@ -243,11 +243,11 @@ var (
 		"PATCH":  "Content-Type,If-Match,X-Share-Password",
 	}
 	rn69AllowedHeaders = map[string]string{
-		"GET":  "If-None-Match,Range,X-Share-Password",
+		"GET":  "If-None-Match,If-Range,Range,X-Share-Password",
 		"HEAD": "X-Share-Password",
 	}
 	rn68AllowedHeaders = map[string]string{
-		"GET":  "If-None-Match,Range,X-Share-Password",
+		"GET":  "If-None-Match,If-Range,Range,X-Share-Password",
 		"HEAD": "X-Share-Password",
 	}
 	rn45AllowedHeaders = map[string]string{

@@ -48,12 +48,12 @@ func (h *RawHandler) DownloadFile(ctx context.Context, params gen.DownloadFilePa
 	if params.W.IsSet() || params.H.IsSet() || params.Q.IsSet() {
 		return h.resizeImage(ctx, w, fileID, file, params)
 	}
-	return h.streamFile(ctx, w, file.UserID, fileID, file, params.Range, params.IfNoneMatch, params.Download.IsSet() || params.D.IsSet())
+	return h.streamFile(ctx, w, file.UserID, fileID, file, params.Range, params.IfNoneMatch, params.IfRange, params.Download.IsSet() || params.D.IsSet())
 }
 
 func (h *RawHandler) DownloadFileLegacy(ctx context.Context, params gen.DownloadFileLegacyParams, w http.ResponseWriter) error {
 	return h.DownloadFile(ctx, gen.DownloadFileParams{
-		Range: params.Range, IfNoneMatch: params.IfNoneMatch, Download: params.Download, D: params.D, FileId: params.FileId,
+		Range: params.Range, IfNoneMatch: params.IfNoneMatch, IfRange: params.IfRange, Download: params.Download, D: params.D, FileId: params.FileId,
 		W: params.W, H: params.H, Q: params.Q,
 	}, w)
 }
@@ -86,12 +86,12 @@ func (h *RawHandler) DownloadPublicShare(ctx context.Context, params gen.Downloa
 	if !ok {
 		return mapServiceError(transfer.ErrInvalidDownload)
 	}
-	return h.streamFile(ctx, w, resolved.Share.OwnerID, fileID, file, params.Range, params.IfNoneMatch, params.Download.IsSet() || params.D.IsSet())
+	return h.streamFile(ctx, w, resolved.Share.OwnerID, fileID, file, params.Range, params.IfNoneMatch, params.IfRange, params.Download.IsSet() || params.D.IsSet())
 }
 
 func (h *RawHandler) DownloadPublicShareLegacy(ctx context.Context, params gen.DownloadPublicShareLegacyParams, w http.ResponseWriter) error {
 	return h.DownloadPublicShare(ctx, gen.DownloadPublicShareParams{
-		XSharePassword: params.XSharePassword, Range: params.Range, IfNoneMatch: params.IfNoneMatch,
+		XSharePassword: params.XSharePassword, Range: params.Range, IfNoneMatch: params.IfNoneMatch, IfRange: params.IfRange,
 		TeldriveShareDownload: params.TeldriveShareDownload,
 		Download:              params.Download, D: params.D, Token: params.Token,
 	}, w)
@@ -121,27 +121,31 @@ func (h *RawHandler) DownloadPublicShareFile(ctx context.Context, params gen.Dow
 	if err != nil {
 		return mapServiceError(err)
 	}
-	return h.streamFile(ctx, w, resolved.Share.OwnerID, fileID, resolved.File, params.Range, params.IfNoneMatch, params.Download.IsSet() || params.D.IsSet())
+	return h.streamFile(ctx, w, resolved.Share.OwnerID, fileID, resolved.File, params.Range, params.IfNoneMatch, params.IfRange, params.Download.IsSet() || params.D.IsSet())
 }
 
 func (h *RawHandler) DownloadPublicShareFileLegacy(ctx context.Context, params gen.DownloadPublicShareFileLegacyParams, w http.ResponseWriter) error {
 	return h.DownloadPublicShareFile(ctx, gen.DownloadPublicShareFileParams{
-		XSharePassword: params.XSharePassword, Range: params.Range, IfNoneMatch: params.IfNoneMatch,
+		XSharePassword: params.XSharePassword, Range: params.Range, IfNoneMatch: params.IfNoneMatch, IfRange: params.IfRange,
 		TeldriveShareDownload: params.TeldriveShareDownload,
 		Download:              params.Download, D: params.D, Token: params.Token, FileId: params.FileId,
 	}, w)
 }
 
-func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, userID int64, fileID uuid.UUID, file *sqlcgen.File, rangeValue gen.OptString, noneMatch gen.OptETag, attachment bool) error {
+func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, userID int64, fileID uuid.UUID, file *sqlcgen.File, rangeValue gen.OptString, noneMatch gen.OptETag, ifRange gen.OptString, attachment bool) error {
 	if file.Kind != sqlcgen.FileKindFile || file.Status != sqlcgen.FileStatusActive || !file.Size.Valid || file.Size.Int64 < 0 {
 		return mapServiceError(transfer.ErrInvalidDownload)
+	}
+	etag := contentETag(file)
+	if value, ok := ifRange.Get(); ok && strings.TrimSpace(value) != string(etag) {
+		// RFC 9110 13.1.5: a stale, weak or date validator turns the range request into a full 200.
+		rangeValue = gen.OptString{}
 	}
 	rangeSpec, partial, err := parseRange(rangeValue, file.Size.Int64)
 	if err != nil {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", file.Size.Int64))
 		return mapServiceError(err)
 	}
-	etag := contentETag(file)
 	if !partial && ifNoneMatch(noneMatch) == string(etag) {
 		w.Header().Set("ETag", string(etag))
 		w.WriteHeader(http.StatusNotModified)

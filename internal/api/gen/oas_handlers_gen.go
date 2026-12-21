@@ -5661,6 +5661,10 @@ func (s *Server) handleDownloadFileRequest(args [2]string, argsEscaped bool, w h
 					In:   "header",
 				}: params.IfNoneMatch,
 				{
+					Name: "If-Range",
+					In:   "header",
+				}: params.IfRange,
+				{
 					Name: "download",
 					In:   "query",
 				}: params.Download,
@@ -5847,6 +5851,10 @@ func (s *Server) handleDownloadFileLegacyRequest(args [1]string, argsEscaped boo
 					In:   "header",
 				}: params.IfNoneMatch,
 				{
+					Name: "If-Range",
+					In:   "header",
+				}: params.IfRange,
+				{
 					Name: "download",
 					In:   "query",
 				}: params.Download,
@@ -5955,6 +5963,10 @@ func (s *Server) handleDownloadPublicShareRequest(args [2]string, argsEscaped bo
 					In:   "header",
 				}: params.IfNoneMatch,
 				{
+					Name: "If-Range",
+					In:   "header",
+				}: params.IfRange,
+				{
 					Name: "download",
 					In:   "query",
 				}: params.Download,
@@ -6054,6 +6066,10 @@ func (s *Server) handleDownloadPublicShareFileRequest(args [3]string, argsEscape
 					Name: "If-None-Match",
 					In:   "header",
 				}: params.IfNoneMatch,
+				{
+					Name: "If-Range",
+					In:   "header",
+				}: params.IfRange,
 				{
 					Name: "download",
 					In:   "query",
@@ -6159,6 +6175,10 @@ func (s *Server) handleDownloadPublicShareFileLegacyRequest(args [2]string, args
 					In:   "header",
 				}: params.IfNoneMatch,
 				{
+					Name: "If-Range",
+					In:   "header",
+				}: params.IfRange,
+				{
 					Name: "download",
 					In:   "query",
 				}: params.Download,
@@ -6258,6 +6278,10 @@ func (s *Server) handleDownloadPublicShareLegacyRequest(args [1]string, argsEsca
 					Name: "If-None-Match",
 					In:   "header",
 				}: params.IfNoneMatch,
+				{
+					Name: "If-Range",
+					In:   "header",
+				}: params.IfRange,
 				{
 					Name: "download",
 					In:   "query",

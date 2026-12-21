@@ -2790,6 +2790,8 @@ export interface components {
         OptionalIfMatchHeader: components["schemas"]["ETag"];
         "FileContentRequestOptions.range": string;
         "FileContentRequestOptions.ifNoneMatch": components["schemas"]["ETag"];
+        /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+        "FileContentRequestOptions.ifRange": string;
         /** @description Force a browser download instead of inline display. */
         "FileContentRequestOptions.download": "1";
         /** @description Alias for download=1. */
@@ -5419,6 +5421,8 @@ export interface operations {
             header?: {
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 fileId: components["schemas"]["Uuid"];
@@ -5599,6 +5603,8 @@ export interface operations {
             header?: {
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 fileId: components["schemas"]["Uuid"];
@@ -8010,6 +8016,8 @@ export interface operations {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 token: string;
@@ -8202,6 +8210,8 @@ export interface operations {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 token: string;
@@ -8392,6 +8402,8 @@ export interface operations {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 token: string;
@@ -8582,6 +8594,8 @@ export interface operations {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 token: string;

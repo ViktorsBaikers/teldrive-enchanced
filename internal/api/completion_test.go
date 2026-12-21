@@ -220,7 +220,7 @@ func TestStreamFailureLogFields(t *testing.T) {
 			ctx := context.WithValue(test.ctx, middleware.RequestIDKey, "req-stream")
 			response := httptest.NewRecorder()
 
-			if err := handler.streamFile(ctx, response, 1, uuid.New(), file, gen.OptString{}, gen.OptETag{}, false); err != nil {
+			if err := handler.streamFile(ctx, response, 1, uuid.New(), file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false); err != nil {
 				t.Fatalf("streamFile() error = %v", err)
 			}
 
@@ -285,7 +285,7 @@ func TestStreamCanceledBeforeHeaders(t *testing.T) {
 	downloader := transfer.NewDownloader(shortCatalog{file: file, parts: []*sqlcgen.FilePart{part}}, shortStorage{}, nil)
 	handler := NewRawHandler(&Handler{Downloader: downloader})
 	response := httptest.NewRecorder()
-	err := handler.streamFile(cancelledContext(), response, 1, uuid.New(), file, gen.OptString{}, gen.OptETag{}, false)
+	err := handler.streamFile(cancelledContext(), response, 1, uuid.New(), file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("streamFile() error = %v, want context.Canceled", err)
 	}
@@ -319,7 +319,7 @@ func TestStreamMissingMessageFailsBeforeHeaders(t *testing.T) {
 
 	ctx := context.WithValue(context.Background(), middleware.RequestIDKey, "req-missing")
 	response := httptest.NewRecorder()
-	err := handler.streamFile(ctx, response, 1, uuid.New(), file, gen.OptString{}, gen.OptETag{}, false)
+	err := handler.streamFile(ctx, response, 1, uuid.New(), file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false)
 	var problem *Problem
 	if !errors.As(err, &problem) || problem.Status != http.StatusGone || problem.Code != "content_unavailable" {
 		t.Fatalf("streamFile() error = %#v, want HTTP 410 content_unavailable", err)

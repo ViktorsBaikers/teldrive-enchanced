@@ -39,7 +39,7 @@ func TestStreamFileAnswersErrorWhenTelegramFailsBeforeTheFirstByte(t *testing.T)
 		handler := &RawHandler{handler: &Handler{Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{err: tc.err}, nil)}}
 		fileID, _ := uuid.FromBytes(file.ID.Bytes[:])
 		recorder := httptest.NewRecorder()
-		err := handler.streamFile(context.Background(), recorder, file.UserID, fileID, file, gen.NewOptString("bytes=0-"), gen.OptETag{}, false)
+		err := handler.streamFile(context.Background(), recorder, file.UserID, fileID, file, gen.NewOptString("bytes=0-"), gen.OptETag{}, gen.OptString{}, false)
 		var p *Problem
 		if !errors.As(err, &p) || p.Status != tc.status || p.Code != tc.code {
 			t.Errorf("%s: streamFile() = %v, want %d %s", tc.name, err, tc.status, tc.code)
@@ -56,7 +56,7 @@ func TestStreamFileAnswers410WhenAPartWithoutSizeIsGone(t *testing.T) {
 	parts[0].PlainSize, parts[0].StoredSize = pgtype.Int8{}, pgtype.Int8{} // an older upload: sizes resolved on open
 	handler := &RawHandler{handler: &Handler{Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{metadataErr: telegramstore.ErrMessageNotFound}, nil)}}
 	fileID, _ := uuid.FromBytes(file.ID.Bytes[:])
-	err := handler.streamFile(context.Background(), httptest.NewRecorder(), file.UserID, fileID, file, gen.NewOptString("bytes=0-"), gen.OptETag{}, false)
+	err := handler.streamFile(context.Background(), httptest.NewRecorder(), file.UserID, fileID, file, gen.NewOptString("bytes=0-"), gen.OptETag{}, gen.OptString{}, false)
 	var p *Problem
 	if !errors.As(err, &p) || p.Status != http.StatusGone || p.Code != "content_unavailable" {
 		t.Fatalf("streamFile() = %v, want 410 content_unavailable", err)
@@ -69,7 +69,7 @@ func TestStreamFileStreamsWholeRangeAfterTheFirstRead(t *testing.T) {
 	handler := &RawHandler{handler: &Handler{Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{data: payload}, nil)}}
 	fileID, _ := uuid.FromBytes(file.ID.Bytes[:])
 	recorder := httptest.NewRecorder()
-	if err := handler.streamFile(context.Background(), recorder, file.UserID, fileID, file, gen.NewOptString("bytes=10-"), gen.OptETag{}, false); err != nil {
+	if err := handler.streamFile(context.Background(), recorder, file.UserID, fileID, file, gen.NewOptString("bytes=10-"), gen.OptETag{}, gen.OptString{}, false); err != nil {
 		t.Fatalf("streamFile() = %v", err)
 	}
 	if recorder.Code != http.StatusPartialContent || !bytes.Equal(recorder.Body.Bytes(), payload[10:]) {
@@ -169,7 +169,7 @@ func TestStreamFileClientCancelIsNotAnError(t *testing.T) {
 	slog.SetDefault(slog.New(capture))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	if err := handler.streamFile(ctx, httptest.NewRecorder(), file.UserID, fileID, file, gen.NewOptString("bytes=0-"), gen.OptETag{}, false); err != nil {
+	if err := handler.streamFile(ctx, httptest.NewRecorder(), file.UserID, fileID, file, gen.NewOptString("bytes=0-"), gen.OptETag{}, gen.OptString{}, false); err != nil {
 		t.Fatalf("streamFile() = %v", err)
 	}
 	if len(capture.records) != 1 {
@@ -236,7 +236,7 @@ func idleStreamHandler(storage telegramstore.Storage, file *sqlcgen.File, parts 
 			_, _ = io.WriteString(w, "pong")
 			return
 		}
-		if err := raw.streamFile(r.Context(), w, file.UserID, fileID, file, gen.OptString{}, gen.OptETag{}, false); err != nil {
+		if err := raw.streamFile(r.Context(), w, file.UserID, fileID, file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})
@@ -351,4 +351,38 @@ func (r *slowReader) Read(p []byte) (int, error) {
 	n := copy(p[:min(len(p), r.chunk)], r.data)
 	r.data = r.data[n:]
 	return n, nil
+}
+
+func TestStreamFileIfRange(t *testing.T) {
+	file, parts := streamTestFile(64)
+	file.HashValue = pgtype.Text{String: "abc123", Valid: true}
+	payload := bytes.Repeat([]byte("0123456789"), 7)[:64]
+	etag := string(contentETag(file))
+	for _, tc := range []struct {
+		name       string
+		rangeValue gen.OptString
+		ifRange    gen.OptString
+		status     int
+		body       []byte
+	}{
+		{"equal", gen.NewOptString("bytes=10-19"), gen.NewOptString(etag), http.StatusPartialContent, payload[10:20]},
+		{"different", gen.NewOptString("bytes=10-19"), gen.NewOptString(`"other"`), http.StatusOK, payload},
+		{"weak never matches", gen.NewOptString("bytes=10-19"), gen.NewOptString("W/" + etag), http.StatusOK, payload},
+		{"date never matches", gen.NewOptString("bytes=10-19"), gen.NewOptString(file.ModTime.Time.UTC().Format(http.TimeFormat)), http.StatusOK, payload},
+		{"no If-Range", gen.NewOptString("bytes=10-19"), gen.OptString{}, http.StatusPartialContent, payload[10:20]},
+		{"If-Range without Range", gen.OptString{}, gen.NewOptString(etag), http.StatusOK, payload},
+	} {
+		handler := &RawHandler{handler: &Handler{Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{data: payload}, nil)}}
+		fileID, _ := uuid.FromBytes(file.ID.Bytes[:])
+		recorder := httptest.NewRecorder()
+		if err := handler.streamFile(context.Background(), recorder, file.UserID, fileID, file, tc.rangeValue, gen.OptETag{}, tc.ifRange, false); err != nil {
+			t.Fatalf("%s: streamFile() = %v", tc.name, err)
+		}
+		if recorder.Code != tc.status || !bytes.Equal(recorder.Body.Bytes(), tc.body) || recorder.Header().Get("ETag") != etag {
+			t.Errorf("%s: code %d, %d bytes, ETag %q; want %d, %d bytes, ETag %q", tc.name, recorder.Code, recorder.Body.Len(), recorder.Header().Get("ETag"), tc.status, len(tc.body), etag)
+		}
+		if tc.status == http.StatusOK && recorder.Header().Get("Content-Range") != "" {
+			t.Errorf("%s: 200 carries Content-Range %q", tc.name, recorder.Header().Get("Content-Range"))
+		}
+	}
 }
