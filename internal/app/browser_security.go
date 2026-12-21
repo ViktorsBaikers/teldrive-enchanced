@@ -67,6 +67,7 @@ func (m *sessionRenewer) middleware(next http.Handler) http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"error": map[string]any{

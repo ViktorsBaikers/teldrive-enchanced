@@ -163,6 +163,15 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	var decodeRequestErr *ogenerrors.DecodeRequestError
 	var decodeParamsErr *ogenerrors.DecodeParamsError
 	switch {
+	case errors.Is(err, ErrAuthUnavailable):
+		status = http.StatusServiceUnavailable
+		code = "auth_unavailable"
+		message = "authentication is temporarily unavailable"
+		w.Header().Set("Retry-After", "1")
+	case errors.Is(err, context.DeadlineExceeded):
+		status = http.StatusGatewayTimeout
+		code = "request_timeout"
+		message = "request timed out"
 	case errors.As(err, &securityErr), errors.Is(err, ErrUnauthenticated):
 		status = http.StatusUnauthorized
 		code = "unauthorized"

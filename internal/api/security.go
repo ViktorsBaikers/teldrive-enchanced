@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
+	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/events"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
 )
@@ -17,7 +18,23 @@ import (
 var (
 	ErrUnauthenticated = errors.New("authentication failed")
 	ErrInvalidIdentity = errors.New("authenticated identity is invalid")
+	ErrAuthUnavailable = errors.New("authentication unavailable")
 )
+
+// classifyAuthError keeps 401 for rejected credentials only; store or network
+// failures while checking a credential are transient and must not log clients out.
+func classifyAuthError(err error) error {
+	switch {
+	case errors.Is(err, authn.ErrInvalidCredential), errors.Is(err, authn.ErrUserNotAllowed),
+		errors.Is(err, authn.ErrSessionNotFound), errors.Is(err, authn.ErrAPIKeyNotFound),
+		errors.Is(err, events.ErrInvalidTicket), errors.Is(err, events.ErrUnknownOwner):
+		return errors.Join(ErrUnauthenticated, err)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	default:
+		return errors.Join(ErrAuthUnavailable, err)
+	}
+}
 
 type Identity = principal.Identity
 
@@ -117,7 +134,7 @@ func (s *Security) HandleBearerAuth(ctx context.Context, operation gen.Operation
 		}
 		proof, err := validator.AuthenticateOrderedBearer(ctx, auth.Token)
 		if err != nil {
-			return ctx, errors.Join(ErrUnauthenticated, err)
+			return ctx, classifyAuthError(err)
 		}
 		return withOrderedProof(ctx, proof)
 	}
@@ -129,7 +146,7 @@ func (s *Security) HandleBearerAuth(ctx context.Context, operation gen.Operation
 	}
 	identity, err := s.authenticator.AuthenticateBearer(ctx, auth.Token)
 	if err != nil {
-		return ctx, errors.Join(ErrUnauthenticated, err)
+		return ctx, classifyAuthError(err)
 	}
 	if identity.UserID <= 0 {
 		return ctx, ErrInvalidIdentity
@@ -149,7 +166,7 @@ func (s *Security) HandleExternalApiKeyAuth(ctx context.Context, operation gen.O
 		}
 		proof, err := validator.AuthenticateOrderedAPIKey(ctx, auth.APIKey)
 		if err != nil {
-			return ctx, errors.Join(ErrUnauthenticated, err)
+			return ctx, classifyAuthError(err)
 		}
 		return withOrderedProof(ctx, proof)
 	}
@@ -158,7 +175,7 @@ func (s *Security) HandleExternalApiKeyAuth(ctx context.Context, operation gen.O
 	}
 	identity, err := s.authenticator.AuthenticateAPIKey(ctx, auth.APIKey)
 	if err != nil {
-		return ctx, errors.Join(ErrUnauthenticated, err)
+		return ctx, classifyAuthError(err)
 	}
 	if identity.UserID <= 0 {
 		return ctx, ErrInvalidIdentity
@@ -173,7 +190,7 @@ func (s *Security) HandleCookieAuth(ctx context.Context, _ gen.OperationName, au
 	}
 	identity, err := s.authenticator.AuthenticateBearer(ctx, auth.APIKey)
 	if err != nil {
-		return ctx, errors.Join(ErrUnauthenticated, err)
+		return ctx, classifyAuthError(err)
 	}
 	if identity.UserID <= 0 {
 		return ctx, ErrInvalidIdentity
@@ -193,7 +210,7 @@ func (s *Security) HandleEventTicketAuth(ctx context.Context, operation gen.Oper
 		}
 		identity, err := validator.AuthenticateOrderedTicketSnapshot(ctx, auth.APIKey)
 		if err != nil {
-			return ctx, errors.Join(ErrUnauthenticated, err)
+			return ctx, classifyAuthError(err)
 		}
 		return withOrderedProof(ctx, principal.OrderedProof{
 			UserID: identity.UserID, OwnerIncarnation: identity.OwnerIncarnation,
@@ -206,7 +223,7 @@ func (s *Security) HandleEventTicketAuth(ctx context.Context, operation gen.Oper
 	}
 	userID, err := s.eventTickets.AuthenticateTicket(ctx, auth.APIKey)
 	if err != nil {
-		return ctx, errors.Join(ErrUnauthenticated, err)
+		return ctx, classifyAuthError(err)
 	}
 	if userID <= 0 {
 		return ctx, ErrInvalidIdentity
