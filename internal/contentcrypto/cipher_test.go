@@ -246,3 +246,60 @@ func TestDecryptSeekRejectsUnsupportedWhence(t *testing.T) {
 		t.Fatal("expected unsupported whence error")
 	}
 }
+
+func TestDecryptCutBlockReportsTheReadError(t *testing.T) {
+	cipher, err := NewCipher("password", "salt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encryptedReader, err := cipher.EncryptData(bytes.NewReader(bytes.Repeat([]byte("x"), 2*blockDataSize)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := io.ReadAll(encryptedReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := bytes.Clone(encrypted)
+	tampered[len(tampered)-1] ^= 1
+	cut := errors.New("telegram session closed")
+	for name, tc := range map[string]struct {
+		source []byte
+		err    error
+		want   error
+	}{
+		"cut block":                        {encrypted[:len(encrypted)-100], cut, cut},
+		"document ends inside a block":     {encrypted[:len(encrypted)-100], io.EOF, ErrorAuthentication},
+		"tampered block":                   {tampered, io.EOF, ErrorAuthentication},
+		"tampered block with a read error": {tampered, cut, ErrorAuthentication},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plain, err := cipher.DecryptData(io.NopCloser(&dataWithError{tc.source, tc.err}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(plain)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("ReadAll() error = %v, want %v", err, tc.want)
+			}
+			if !bytes.Equal(got, bytes.Repeat([]byte("x"), blockDataSize)) {
+				t.Fatalf("released %d bytes, want only the %d of the authenticated block", len(got), blockDataSize)
+			}
+		})
+	}
+}
+
+// dataWithError returns err together with its last bytes, as io.Reader allows.
+type dataWithError struct {
+	data []byte
+	err  error
+}
+
+func (r *dataWithError) Read(p []byte) (int, error) {
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) == 0 {
+		return n, r.err
+	}
+	return n, nil
+}

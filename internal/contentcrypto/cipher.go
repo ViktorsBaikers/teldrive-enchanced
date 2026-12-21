@@ -399,6 +399,10 @@ func (fh *decrypter) fillBuffer() (err error) {
 		for i := range (*fh.buf)[:n] {
 			(*fh.buf)[i] = 0
 		}
+		// A cut block cannot authenticate; the read error is the cause.
+		if n < len(readBuf) && err != nil && err != io.EOF {
+			return err
+		}
 		return ErrorAuthentication
 	}
 	fh.bufIndex = 0

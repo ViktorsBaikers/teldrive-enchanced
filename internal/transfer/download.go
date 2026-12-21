@@ -334,6 +334,10 @@ func (r *downloadReader) endErr(err error) error {
 	if ctxErr := r.ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
+	// varc compares with == and would take a bare io.ErrUnexpectedEOF for a clean end, then reopen for ever.
+	if err == io.ErrUnexpectedEOF {
+		return fmt.Errorf("stored part ended early: %w", err)
+	}
 	return err
 }
 

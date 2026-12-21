@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 type cachedFileCatalog struct {
@@ -338,5 +341,57 @@ func TestDownloadCacheDoesNotKeepACutStreamAsComplete(t *testing.T) {
 		for range 2 {
 			readCachedDownload(t, downloader, request, string(payload))
 		}
+	}
+}
+
+// shortStorage holds fewer bytes than the catalog says; every range ends there with err.
+type shortStorage struct {
+	downloadStorage
+	document []byte
+	err      error
+	opens    atomic.Int32
+}
+
+func (s *shortStorage) OpenDownloadSession(context.Context, int64) (telegramstore.DownloadSession, error) {
+	return storageDownloadSession{storage: s}, nil
+}
+
+func (s *shortStorage) OpenRange(_ context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+	s.opens.Add(1)
+	size := int64(len(s.document))
+	start := min(request.Offset, size)
+	if end := request.Offset + request.Length; end <= size {
+		return io.NopCloser(bytes.NewReader(s.document[start:end])), nil
+	}
+	return io.NopCloser(io.MultiReader(bytes.NewReader(s.document[start:]), readerFunc(func([]byte) (int, error) { return 0, s.err }))), nil
+}
+
+func TestDownloadCacheFailsOnAShortStoredPart(t *testing.T) {
+	for name, cause := range map[string]error{"document ends early": io.EOF, "short getFile answer": io.ErrUnexpectedEOF} {
+		t.Run(name, func(t *testing.T) {
+			catalog, request := singlePartFixture(10)
+			storage := &shortStorage{document: []byte("abcdef"), err: cause}
+			download, err := NewDownloader(catalog, storage, nil).WithCache(newTestDownloadCache(t, t.TempDir())).Open(context.Background(), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := io.ReadAll(download.Reader)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				_ = download.Reader.Close()
+				if !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatalf("ReadAll() error = %v, want io.ErrUnexpectedEOF", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("read still waiting after %d range opens", storage.opens.Load())
+			}
+			if opens := storage.opens.Load(); opens > 50 {
+				t.Fatalf("range opens = %d, want at most 50", opens)
+			}
+		})
 	}
 }
