@@ -13,13 +13,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 )
 
 const (
 	PurgeSweepKind = "teldrive_purge_pending_files"
-	PurgeQueue     = CleanupQueue
+	PurgeQueue     = SweepQueue
 )
 
 var ErrPurgeNotConfigured = errors.New("pending-file purge worker is not configured")
@@ -75,10 +76,19 @@ type PurgeService interface {
 
 type PurgeSweepArgs struct{}
 
+// sweepUniqueOpts coalesces sweep requests while one is queued or running; River
+// rejects a ByState without running. A finished sweep does not block the next one.
+func sweepUniqueOpts() river.UniqueOpts {
+	return river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning,
+		rivertype.JobStateScheduled, rivertype.JobStateRetryable,
+	}}
+}
+
 func (PurgeSweepArgs) Kind() string { return PurgeSweepKind }
 
 func (PurgeSweepArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: PurgeQueue, MaxAttempts: 3, Priority: 1}
+	return river.InsertOpts{Queue: PurgeQueue, MaxAttempts: 3, Priority: 1, UniqueOpts: sweepUniqueOpts()}
 }
 
 type PendingFilePurgeWorker struct {

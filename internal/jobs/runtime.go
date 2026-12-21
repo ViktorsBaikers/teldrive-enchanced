@@ -54,6 +54,14 @@ const (
 
 var ErrRuntimeNotConfigured = errors.New("job runtime is not configured")
 
+func runtimeQueues() map[string]river.QueueConfig {
+	return map[string]river.QueueConfig{
+		CleanupQueue: {MaxWorkers: maintenanceWorkers},
+		SweepQueue:   {MaxWorkers: 1},
+		UploadQueue:  {MaxWorkers: 2},
+	}
+}
+
 type Runtime struct {
 	client               *riverpro.Client[pgx.Tx]
 	pool                 *pgxpool.Pool
@@ -178,12 +186,9 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 		}
 	}
 	riverConfig := river.Config{
-		Schema:  schema,
-		Workers: workers,
-		Queues: map[string]river.QueueConfig{
-			CleanupQueue: {MaxWorkers: maintenanceWorkers},
-			UploadQueue:  {MaxWorkers: 2},
-		},
+		Schema:          schema,
+		Workers:         workers,
+		Queues:          runtimeQueues(),
 		SoftStopTimeout: 30 * time.Second,
 	}
 	if encryptor != nil {
@@ -357,6 +362,9 @@ func (r *Runtime) Start(ctx context.Context) (startErr error) {
 		}); err != nil && !errors.Is(err, riverpro.ErrPeriodicJobAlreadyExists) {
 			return fmt.Errorf("upsert purge periodic job: %w", err)
 		}
+		if err := r.moveLegacySweepPeriodic(ctx, tx, purgePeriodicID, PurgeSweepKind); err != nil {
+			return err
+		}
 	}
 	if r.orphanCleanupEnabled {
 		orphanCleanupArgs, err := json.Marshal(OrphanCleanupArgs{})
@@ -367,7 +375,7 @@ func (r *Runtime) Start(ctx context.Context) (startErr error) {
 			ID:          orphanCleanupPeriodicID,
 			Kind:        OrphanCleanupKind,
 			Args:        orphanCleanupArgs,
-			Queue:       CleanupQueue,
+			Queue:       SweepQueue,
 			Priority:    3,
 			MaxAttempts: 3,
 			Schedule: &riverpro.PeriodicJobSchedule{
@@ -376,6 +384,9 @@ func (r *Runtime) Start(ctx context.Context) (startErr error) {
 			},
 		}); err != nil && !errors.Is(err, riverpro.ErrPeriodicJobAlreadyExists) {
 			return fmt.Errorf("upsert orphan cleanup periodic job: %w", err)
+		}
+		if err := r.moveLegacySweepPeriodic(ctx, tx, orphanCleanupPeriodicID, OrphanCleanupKind); err != nil {
+			return err
 		}
 	}
 	if _, err := r.client.PeriodicJobInsertTx(ctx, tx, &riverpro.PeriodicJobInsertOpts{
@@ -436,6 +447,23 @@ func (r *Runtime) InsertUploadCleanup(ctx context.Context) error {
 // InsertCleanup is kept for callers using the previous generic name.
 func (r *Runtime) InsertCleanup(ctx context.Context) error {
 	return r.InsertUploadCleanup(ctx)
+}
+
+// moveLegacySweepPeriodic moves a system sweep still on the pre-sweeps default queue;
+// an operator-chosen queue is left alone.
+func (r *Runtime) moveLegacySweepPeriodic(ctx context.Context, tx pgx.Tx, id, kind string) error {
+	row, err := r.client.PeriodicJobGetTx(ctx, tx, id)
+	if err != nil {
+		return fmt.Errorf("get %s periodic job: %w", kind, err)
+	}
+	if row.Kind != kind || row.Queue != CleanupQueue {
+		return nil
+	}
+	queue := SweepQueue
+	if _, err := r.client.PeriodicJobUpdateTx(ctx, tx, id, &riverpro.PeriodicJobUpdateOpts{Queue: &queue}); err != nil {
+		return fmt.Errorf("move %s periodic job to %s queue: %w", kind, SweepQueue, err)
+	}
+	return nil
 }
 
 func (r *Runtime) InsertPurge(ctx context.Context) error {

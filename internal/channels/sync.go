@@ -40,6 +40,10 @@ func (s *Service) Sync(ctx context.Context, userID int64, remote []RemoteChannel
 		return nil, fmt.Errorf("begin channel sync: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// UpsertDiscoveredChannels emits one event per channel row; lift only the row cap.
+	if _, err := tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		return nil, fmt.Errorf("select bulk event lane: %w", err)
+	}
 	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
 		return nil, err
 	}

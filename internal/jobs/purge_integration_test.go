@@ -737,3 +737,85 @@ func TestB3BulkCatalogLifecycle(t *testing.T) {
 		t.Fatalf("bulk events = %d unpositioned = %d", events, unpositioned)
 	}
 }
+
+func TestInsertPurgeCoalescesPendingSweeps(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	storage := fixture.NewStorage(t, []fixture.ChannelScope{{ChannelID: 9001, Actors: []int64{1001}}})
+	runtime, err := jobs.NewRuntime(db.Pool, storage, lifecycle.NewService(db.Pool, storage), &recordingPurgeService{})
+	if err != nil {
+		t.Fatalf("NewRuntime() error = %v", err)
+	}
+	counts := func() (available, running int) {
+		t.Helper()
+		if err := db.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state = 'available'), count(*) FILTER (WHERE state = 'running')
+FROM river_job WHERE kind = $1`, jobs.PurgeSweepKind).Scan(&available, &running); err != nil {
+			t.Fatal(err)
+		}
+		return available, running
+	}
+	for range 5 {
+		if err := runtime.InsertPurge(ctx); err != nil {
+			t.Fatalf("InsertPurge() error = %v", err)
+		}
+	}
+	if available, running := counts(); available != 1 || running != 0 {
+		t.Fatalf("after 5 inserts available=%d running=%d, want 1/0", available, running)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state = 'running', attempted_at = now(), attempt = 1 WHERE kind = $1", jobs.PurgeSweepKind); err != nil {
+		t.Fatal(err)
+	}
+	// River requires running in UniqueOpts.ByState, so a running sweep also absorbs the request.
+	if err := runtime.InsertPurge(ctx); err != nil {
+		t.Fatalf("InsertPurge() while running error = %v", err)
+	}
+	if available, running := counts(); available != 0 || running != 1 {
+		t.Fatalf("insert while running available=%d running=%d, want 0/1", available, running)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = $1", jobs.PurgeSweepKind); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.InsertPurge(ctx); err != nil {
+		t.Fatalf("InsertPurge() after completion error = %v", err)
+	}
+	if available, _ := counts(); available != 1 {
+		t.Fatalf("insert after completion available=%d, want 1", available)
+	}
+}
+
+func TestStartMovesLegacyPurgePeriodicToSweepQueue(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	storage := fixture.NewStorage(t, []fixture.ChannelScope{{ChannelID: 9001, Actors: []int64{1001}}})
+	start := func() *jobs.Runtime {
+		t.Helper()
+		policy := lifecycle.NewService(db.Pool, storage)
+		runtime, err := jobs.NewRuntime(db.Pool, storage, policy, &recordingPurgeService{})
+		if err != nil {
+			t.Fatalf("NewRuntime() error = %v", err)
+		}
+		if err := policy.BindReceiptEnqueuer(runtime); err != nil {
+			t.Fatal(err)
+		}
+		if err := runtime.Start(ctx); err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
+		return runtime
+	}
+	first := start()
+	if err := first.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_periodic_job SET queue = $1 WHERE kind = $2", jobs.CleanupQueue, jobs.PurgeSweepKind); err != nil {
+		t.Fatal(err)
+	}
+	second := start()
+	t.Cleanup(func() { _ = second.Stop(context.Background()) })
+	var queue string
+	if err := db.Pool.QueryRow(ctx, "SELECT queue FROM river_periodic_job WHERE kind = $1", jobs.PurgeSweepKind).Scan(&queue); err != nil {
+		t.Fatal(err)
+	}
+	if queue != jobs.SweepQueue {
+		t.Fatalf("purge periodic queue = %q, want %q", queue, jobs.SweepQueue)
+	}
+}

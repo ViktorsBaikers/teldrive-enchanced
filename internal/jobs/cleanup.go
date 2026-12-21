@@ -23,6 +23,8 @@ import (
 const (
 	UploadCleanupSweepKind = "teldrive_cleanup_uploads"
 	CleanupQueue           = "maintenance"
+	// SweepQueue serialises long catalog/channel sweeps so they cannot starve short maintenance jobs.
+	SweepQueue = "sweeps"
 )
 
 var ErrUploadCleanupNotConfigured = errors.New("upload cleanup worker is not configured")

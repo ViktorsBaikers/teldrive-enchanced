@@ -32,7 +32,7 @@ type OrphanCleanupArgs struct{}
 
 func (OrphanCleanupArgs) Kind() string { return OrphanCleanupKind }
 func (OrphanCleanupArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: CleanupQueue, MaxAttempts: 3, Priority: 3}
+	return river.InsertOpts{Queue: SweepQueue, MaxAttempts: 3, Priority: 3, UniqueOpts: sweepUniqueOpts()}
 }
 
 // OrphanCleanupOutput is recorded as the River job output when the sweep

@@ -181,3 +181,33 @@ func registeredWorkerConstructors(t *testing.T) map[string]bool {
 	}
 	return registered
 }
+
+func TestLongSweepsUseTheirOwnQueue(t *testing.T) {
+	t.Parallel()
+	if got := (PurgeSweepArgs{}).InsertOpts().Queue; got != SweepQueue {
+		t.Fatalf("PurgeSweepArgs queue = %q, want %q", got, SweepQueue)
+	}
+	if got := (OrphanCleanupArgs{}).InsertOpts().Queue; got != SweepQueue {
+		t.Fatalf("OrphanCleanupArgs queue = %q, want %q", got, SweepQueue)
+	}
+	queues := runtimeQueues()
+	if got := queues[SweepQueue].MaxWorkers; got != 1 {
+		t.Fatalf("%s MaxWorkers = %d, want 1", SweepQueue, got)
+	}
+	if got := queues[CleanupQueue].MaxWorkers; got != 2 {
+		t.Fatalf("%s MaxWorkers = %d, want 2", CleanupQueue, got)
+	}
+	runtime := &Runtime{purgeEnabled: true, orphanCleanupEnabled: true}
+	seen := 0
+	for _, template := range runtime.PeriodicJobCatalog() {
+		if template.Kind == PurgeSweepKind || template.Kind == OrphanCleanupKind {
+			seen++
+			if template.DefaultQueue != SweepQueue {
+				t.Fatalf("%s default queue = %q, want %q", template.Kind, template.DefaultQueue, SweepQueue)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("sweep templates = %d, want 2", seen)
+	}
+}

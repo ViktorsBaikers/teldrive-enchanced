@@ -470,7 +470,7 @@ func (r *Runtime) PeriodicJobCatalog() []PeriodicTemplate {
 			ID: orphanCleanupPeriodicID, Label: "Orphaned Telegram-part cleanup",
 			Description: "Delete old Telegram documents that are not referenced by file or upload parts.",
 			Kind:        OrphanCleanupKind, DefaultArgs: rawArgs(OrphanCleanupArgs{}),
-			DefaultQueue: CleanupQueue, DefaultPriority: 3, DefaultMaxAttempts: 3,
+			DefaultQueue: SweepQueue, DefaultPriority: 3, DefaultMaxAttempts: 3,
 			DefaultCronExpression: orphanCleanupDefaultCron, DefaultCronTimezone: maintenanceTimezone,
 		})
 	}
