@@ -261,6 +261,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	).ConfigureDomains(authService, botService, channelService, fileService, shareService, telegramAccount).
 		ConfigureJobs(jobRuntime)
 	handler.UploadEncryptionRequired = cfg.Uploads.EncryptionRequired
+	handler.StreamReadIdle, handler.StreamWriteIdle = cfg.HTTP.ReadTimeout, cfg.HTTP.WriteTimeout
 	handler.Images = imageService
 	httpServer, err := api.NewServer(handler, api.NewSecurity(authenticator, eventService).WithPublicFileContent(cfg.Security.PublicFileContent))
 	if err != nil {

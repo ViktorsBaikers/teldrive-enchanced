@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gotd/td/tgerr"
@@ -209,4 +212,143 @@ func (r *cancelAfterFirstRead) Read(p []byte) (int, error) {
 	}
 	r.cancel()
 	return 0, r.ctx.Err()
+}
+
+const idleTestTimeout = 50 * time.Millisecond
+
+func idleTestServer(t *testing.T, handler http.Handler) *httptest.Server {
+	t.Helper()
+	server := httptest.NewUnstartedServer(handler)
+	server.Config.ReadTimeout, server.Config.WriteTimeout = idleTestTimeout, idleTestTimeout
+	server.Start()
+	t.Cleanup(server.Close)
+	return server
+}
+
+func idleStreamHandler(storage telegramstore.Storage, file *sqlcgen.File, parts []*sqlcgen.FilePart) http.Handler {
+	raw := &RawHandler{handler: &Handler{
+		Downloader:     transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil),
+		StreamReadIdle: idleTestTimeout, StreamWriteIdle: idleTestTimeout,
+	}}
+	fileID, _ := uuid.FromBytes(file.ID.Bytes[:])
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ping" {
+			_, _ = io.WriteString(w, "pong")
+			return
+		}
+		if err := raw.streamFile(r.Context(), w, file.UserID, fileID, file, gen.OptString{}, gen.OptETag{}, false); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	})
+}
+
+func TestStreamFileOutlivesWriteTimeoutWhileProgressing(t *testing.T) {
+	const chunk, chunks = 32 << 10, 10
+	file, parts := streamTestFile(chunk * chunks)
+	payload := bytes.Repeat([]byte("x"), chunk*chunks)
+	storage := &slowStorage{streamTestStorage: streamTestStorage{data: payload}, chunk: chunk, delay: 30 * time.Millisecond}
+	server := idleTestServer(t, idleStreamHandler(storage, file, parts))
+
+	response, err := server.Client().Get(server.URL)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil || !bytes.Equal(body, payload) {
+		t.Fatalf("read %d of %d bytes, err %v", len(body), len(payload), err)
+	}
+	// The connection must still serve the next request on keep-alive.
+	response, err = server.Client().Get(server.URL + "/ping")
+	if err != nil {
+		t.Fatalf("GET /ping: %v", err)
+	}
+	body, _ = io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if string(body) != "pong" {
+		t.Fatalf("ping = %q", body)
+	}
+}
+
+func TestStreamFileStopsWhenIdle(t *testing.T) {
+	const size = 64 << 20 // larger than the loopback socket buffers, so writes block
+	file, parts := streamTestFile(size)
+	server := idleTestServer(t, idleStreamHandler(&streamTestStorage{data: make([]byte, size)}, file, parts))
+
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	time.Sleep(4 * idleTestTimeout)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	n, _ := io.Copy(io.Discard, conn)
+	if n >= size {
+		t.Fatalf("read %d bytes, want the response cut before %d", n, size)
+	}
+}
+
+func TestUploadPartOutlivesReadTimeoutWhileProgressing(t *testing.T) {
+	const chunk, chunks = 32 << 10, 10
+	server := idleTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w = idleUpload(w, r, idleTestTimeout, idleTestTimeout)
+		n, err := io.Copy(io.Discard, r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_, _ = fmt.Fprint(w, n)
+	}))
+
+	reader, writer := io.Pipe()
+	go func() {
+		for range chunks {
+			time.Sleep(30 * time.Millisecond)
+			if _, err := writer.Write(make([]byte, chunk)); err != nil {
+				return
+			}
+		}
+		_ = writer.Close()
+	}()
+	request, _ := http.NewRequest(http.MethodPut, server.URL, reader)
+	request.ContentLength = chunk * chunks
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatalf("PUT: %v", err)
+	}
+	body, _ := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK || string(body) != strconv.Itoa(chunk*chunks) {
+		t.Fatalf("PUT = %d %q, want 200 %d", response.StatusCode, body, chunk*chunks)
+	}
+}
+
+// slowStorage serves each range in chunks with a pause before every chunk.
+type slowStorage struct {
+	streamTestStorage
+	chunk int
+	delay time.Duration
+}
+
+func (s *slowStorage) OpenRange(_ context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+	return io.NopCloser(&slowReader{data: s.data[request.Offset:], chunk: s.chunk, delay: s.delay}), nil
+}
+
+type slowReader struct {
+	data  []byte
+	chunk int
+	delay time.Duration
+}
+
+func (r *slowReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	time.Sleep(r.delay)
+	n := copy(p[:min(len(p), r.chunk)], r.data)
+	r.data = r.data[n:]
+	return n, nil
 }

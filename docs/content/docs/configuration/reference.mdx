@@ -107,13 +107,13 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"http.read-header-timeout"} flag={"--http-read-header-timeout"} env={"TELDRIVE_HTTP_READ_HEADER_TIMEOUT"} defaultValue={"10s"} description={"Maximum time to read request headers"} />
 
-<ConfigOption name={"http.read-timeout"} flag={"--http-read-timeout"} env={"TELDRIVE_HTTP_READ_TIMEOUT"} defaultValue={"1h0m0s"} description={"Maximum time to read an entire request; zero disables it for streaming uploads"} />
+<ConfigOption name={"http.read-timeout"} flag={"--http-read-timeout"} env={"TELDRIVE_HTTP_READ_TIMEOUT"} defaultValue={"1h0m0s"} description={"Maximum time to read an entire request; on upload-part and content routes, the maximum idle time between two reads; zero disables it"} />
 
 <ConfigOption name={"http.shutdown-timeout"} flag={"--http-shutdown-timeout"} env={"TELDRIVE_HTTP_SHUTDOWN_TIMEOUT"} defaultValue={"10s"} description={"Graceful shutdown timeout"} />
 
 <ConfigOption name={"http.trusted-proxies"} flag={"--http-trusted-proxies"} env={"TELDRIVE_HTTP_TRUSTED_PROXIES"} defaultValue={""} description={"Proxy IP addresses or CIDRs trusted to set forwarding headers"} />
 
-<ConfigOption name={"http.write-timeout"} flag={"--http-write-timeout"} env={"TELDRIVE_HTTP_WRITE_TIMEOUT"} defaultValue={"1h0m0s"} description={"Maximum response write duration; zero disables it for streaming"} />
+<ConfigOption name={"http.write-timeout"} flag={"--http-write-timeout"} env={"TELDRIVE_HTTP_WRITE_TIMEOUT"} defaultValue={"1h0m0s"} description={"Maximum response write duration; on content and upload-part routes, the maximum idle time between two writes; zero disables it"} />
 
 ## Jobs
 

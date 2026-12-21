@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -197,6 +198,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	w.Header().Set("ETag", string(etag))
 	w.Header().Set("Last-Modified", file.ModTime.Time.UTC().Format(http.TimeFormat))
 	w.Header().Set("X-Accel-Buffering", "no")
+	w = idleWriter(w, h.handler.StreamReadIdle, h.handler.StreamWriteIdle)
 	w.WriteHeader(status)
 	n, err := w.Write(first[:firstN])
 	written := int64(n)
@@ -276,4 +278,87 @@ func ifNoneMatch(value gen.OptETag) string {
 		return strings.TrimSpace(string(value))
 	}
 	return ""
+}
+
+// streamDeadlines turns the server's whole-request read and write timeouts into idle
+// timeouts: both connection deadlines move forward before every read or write. The read
+// deadline also matters on downloads, where net/http's background read cancels the
+// request context once it passes. The server resets both before the next request.
+type streamDeadlines struct {
+	controller  *http.ResponseController
+	read, write time.Duration
+}
+
+func (d streamDeadlines) extend() error {
+	now := time.Now()
+	if d.read > 0 {
+		if err := d.controller.SetReadDeadline(now.Add(d.read)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+	}
+	if d.write > 0 {
+		if err := d.controller.SetWriteDeadline(now.Add(d.write)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+	}
+	return nil
+}
+
+// idleResponseWriter hides http.response's ReadFrom on purpose, so io.Copy writes in
+// chunks and every chunk gets a fresh deadline.
+type idleResponseWriter struct {
+	http.ResponseWriter
+	deadlines streamDeadlines
+}
+
+func (w idleResponseWriter) WriteHeader(status int) {
+	_ = w.deadlines.extend()
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w idleResponseWriter) Write(p []byte) (int, error) {
+	if err := w.deadlines.extend(); err != nil {
+		return 0, err
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w idleResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+type idleRequestBody struct {
+	io.ReadCloser
+	deadlines streamDeadlines
+}
+
+func (b idleRequestBody) Read(p []byte) (int, error) {
+	if err := b.deadlines.extend(); err != nil {
+		return 0, err
+	}
+	return b.ReadCloser.Read(p)
+}
+
+func idleWriter(w http.ResponseWriter, read, write time.Duration) http.ResponseWriter {
+	return idleResponseWriter{ResponseWriter: w, deadlines: streamDeadlines{http.NewResponseController(w), read, write}}
+}
+
+// idleUpload makes r.Body and the returned writer extend the connection deadlines.
+func idleUpload(w http.ResponseWriter, r *http.Request, read, write time.Duration) http.ResponseWriter {
+	deadlines := streamDeadlines{http.NewResponseController(w), read, write}
+	r.Body = idleRequestBody{ReadCloser: r.Body, deadlines: deadlines}
+	return idleResponseWriter{ResponseWriter: w, deadlines: deadlines}
+}
+
+// idleUploadParts applies idleUpload to the upload-part routes only.
+func idleUploadParts(handler *Handler, routes *gen.Server, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			if route, ok := routes.FindPath(r.Method, r.URL); ok {
+				switch route.Name() {
+				case gen.PutUploadPartOperation, gen.PutGuardedUploadPartOperation, gen.PutPublicShareUploadPartOperation:
+					w = idleUpload(w, r, handler.StreamReadIdle, handler.StreamWriteIdle)
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }

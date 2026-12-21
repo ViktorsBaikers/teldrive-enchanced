@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"time"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
@@ -38,6 +39,9 @@ type Handler struct {
 	TelegramAccount            telegramstore.Account
 	ActiveEncryptionKeyVersion int32
 	UploadEncryptionRequired   bool
+	// StreamReadIdle and StreamWriteIdle bound one read or write on streaming routes.
+	StreamReadIdle  time.Duration
+	StreamWriteIdle time.Duration
 }
 
 func NewHandler(catalogService *catalog.Service, uploadService *uploads.Service, uploadPipeline *transfer.Pipeline, downloader *transfer.Downloader, healthService *health.Service, activeEncryptionKeyVersion int32, eventService *events.Service) *Handler {

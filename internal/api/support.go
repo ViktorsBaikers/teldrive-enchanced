@@ -235,7 +235,7 @@ func NewServer(handler *Handler, security *Security, opts ...gen.ServerOption) (
 	if err != nil {
 		return nil, err
 	}
-	server := streamQueryFactsHandler(generated)
+	server := streamQueryFactsHandler(idleUploadParts(handler, generated, generated))
 	var result http.Handler = server
 	if security != nil && security.publicFileContent {
 		result = publicFileContentHandler(server)

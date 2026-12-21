@@ -18,12 +18,12 @@
     "read-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
-      description = "Maximum time to read an entire request; zero disables it for streaming uploads (Default: 1h) [validate: gte=0]";
+      description = "Maximum time to read an entire request; on upload-part and content routes, the maximum idle time between two reads; zero disables it (Default: 1h) [validate: gte=0]";
     };
     "write-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
-      description = "Maximum response write duration; zero disables it for streaming (Default: 1h) [validate: gte=0]";
+      description = "Maximum response write duration; on content and upload-part routes, the maximum idle time between two writes; zero disables it (Default: 1h) [validate: gte=0]";
     };
     "idle-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
