@@ -564,3 +564,48 @@ func TestMoveAndMergeTerminalizesDestinations(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreLargeSubtreeEmitsOrderedEvents(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	folder, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "large"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderID := mustUUID(t, folder.ID)
+	seed, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer seed.Rollback(ctx)
+	if _, err := seed.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.Exec(ctx, `
+INSERT INTO files (id,user_id,parent_id,name,kind,size,encryption,status,mod_time)
+SELECT gen_random_uuid(), 1001, $1, 'file-' || value, 'file', 1, false, 'active', now()
+FROM generate_series(1, 600) AS value`, folderID); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BulkTrash(ctx, 1001, []uuid.UUID{folderID}); err != nil {
+		t.Fatalf("BulkTrash() error = %v", err)
+	}
+	if _, err := svc.Restore(ctx, 1001, folderID); err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+	var active, events int
+	if err := db.Pool.QueryRow(ctx, `SELECT
+ (SELECT count(*) FROM files WHERE user_id = 1001 AND status = 'active'),
+ (SELECT count(*) FROM user_events WHERE user_id = 1001 AND event_type = 'file.restored' AND strict_position IS NOT NULL)`).Scan(&active, &events); err != nil {
+		t.Fatal(err)
+	}
+	if active != 601 || events != 601 {
+		t.Fatalf("restored active=%d ordered file.restored events=%d, want 601/601", active, events)
+	}
+}

@@ -509,6 +509,10 @@ func (s *Service) Restore(ctx context.Context, userID int64, fileID uuid.UUID) (
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	// RestoreFileSubtree emits one event per restored row; lift only the row cap.
+	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		return nil, fmt.Errorf("select bulk event lane: %w", err)
+	}
 	if err = lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
 		return nil, err
 	}
