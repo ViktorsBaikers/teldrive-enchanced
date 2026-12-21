@@ -119,7 +119,7 @@ func summarize(out io.Writer, rows []row, settings []string) error {
 	dists := map[metricKey]*distribution{}
 	windows := map[group]map[int]row{}
 	failed := map[group]int{}
-	failedErrors := map[group]int64{}
+	unmeasured := map[group]counters{}
 	reasons := map[group]map[string]int{}
 	add := func(key metricKey, attempt int, value float64) {
 		if dists[key] == nil {
@@ -139,8 +139,13 @@ func summarize(out io.Writer, rows []row, settings []string) error {
 			reasons[g][r.value]++
 			if r.metric == metricFailed {
 				failed[g]++
-				failedErrors[g] += r.errors
 			}
+			c := unmeasured[g]
+			c.rpcMigrate += r.rpcMigrate
+			c.floodWaits += r.floodWaits
+			c.retries += r.retries
+			c.errors += r.errors
+			unmeasured[g] = c
 			continue
 		}
 		value, err := strconv.ParseFloat(r.value, 64)
@@ -168,9 +173,9 @@ func summarize(out io.Writer, rows []row, settings []string) error {
 		fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %d | %d | %s | %s | %s | %s |\n", key.series, key.variant, key.layer, key.metric, key.unit,
 			len(d.values), len(d.attempts), number(median(d.values)), number(p95(d.values)), number(slices.Min(d.values)), number(slices.Max(d.values)))
 	}
-	fmt.Fprint(out, "\nTotals over the measured attempts; `errors` also includes failed attempts.\n\n| series | variant | layer | ok | failed | body_bytes | rpc_total | rpc_getfile | rpc_migrate | flood_waits | http_requests | retries | errors | sha256_ok | failures and stop reasons |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n")
+	fmt.Fprint(out, "\nTotals over the measured attempts. `rpc_migrate`, `flood_waits`, `retries` and `errors` also include failed attempts and attempts cut by a limit.\n\n| series | variant | layer | ok | failed | body_bytes | rpc_total | rpc_getfile | rpc_migrate | flood_waits | http_requests | retries | errors | sha256_ok | failures and stop reasons |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n")
 	for _, g := range groups {
-		total := counters{errors: failedErrors[g]}
+		total := unmeasured[g]
 		verified := 0
 		for _, r := range windows[g] {
 			for i, field := range total.fields() {

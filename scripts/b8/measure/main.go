@@ -20,6 +20,7 @@ import (
 	mathrand "math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"os"
@@ -64,6 +65,9 @@ const (
 	errTimeLimit  = reason("time_limit")
 	errBackground = reason("background_activity")
 	errMismatch   = reason("sha256_mismatch")
+	errFloodWait  = reason("flood_wait")
+	errUncounted  = reason("requests_not_counted")
+	errNoCounters = reason("counters_unavailable")
 )
 
 func safeReason(err error) string {
@@ -118,6 +122,9 @@ type limits struct {
 	attempts int
 	maxBytes int64
 	maxTime  time.Duration
+	// guard counts whole attempts, including failed ones; nil turns it off.
+	guard       *meter
+	stopOnFlood bool
 }
 
 type sample struct {
@@ -160,22 +167,30 @@ func (w *csvWriter) write(r row) error {
 type attemptFunc func(ctx context.Context, attempt int, b *budget) ([]window, error)
 
 // runSeries repeats do until the attempts are done or the first limit is hit.
-// An attempt cut off by a limit is not measured: only its bytes appear, in the
-// stop_reason row. Failed attempts are recorded and do not enter the statistics.
+// An attempt cut off by a limit is not measured: its bytes and counters appear in
+// the stop_reason row. A failed attempt puts them in its own row. Neither enters
+// the statistics, but their guardrail counters enter the totals.
 func runSeries(parent context.Context, l limits, first int, out *csvWriter, do attemptFunc) error {
 	ctx, cancel := context.WithTimeoutCause(parent, l.maxTime, errTimeLimit)
 	defer cancel()
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	b := &budget{max: l.maxBytes, stop: stop}
+	var mark snapshot
+	if l.guard != nil {
+		var err error
+		if mark, err = l.guard.scrape(ctx); err != nil {
+			return err
+		}
+	}
 	failures := 0
 	for attempt := first; ; attempt++ {
-		finish := func(why string, used int64) error {
-			return out.write(row{attempt: attempt, metric: metricStop, value: why, counters: counters{body: used}})
+		finish := func(why string, c counters) error {
+			return out.write(row{attempt: attempt, metric: metricStop, value: why, counters: c})
 		}
 		if attempt == first+l.attempts {
 			attempt--
-			if err := finish("attempts_done", 0); err != nil {
+			if err := finish("attempts_done", counters{}); err != nil {
 				return err
 			}
 			if failures > 0 {
@@ -189,15 +204,28 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 		if err == nil {
 			windows, err = do(ctx, attempt, b)
 		}
+		var total counters
+		var countErr error
+		if l.guard != nil {
+			total, countErr = l.guard.since(ctx, &mark, err != nil)
+		}
+		total.body = b.total() - used
+		flooded := l.stopOnFlood && total.floodWaits > 0
 		if err != nil {
 			if cause := context.Cause(ctx); cause != nil {
-				if errors.Is(cause, errByteLimit) || errors.Is(cause, errTimeLimit) {
-					return finish(safeReason(cause), b.total()-used)
+				switch {
+				case countErr != nil:
+					return errors.Join(errNoCounters, finish(string(errNoCounters), total))
+				case flooded:
+					return errors.Join(errFloodWait, finish(string(errFloodWait), total))
+				case errors.Is(cause, errByteLimit) || errors.Is(cause, errTimeLimit):
+					return finish(safeReason(cause), total)
 				}
-				return errors.Join(cause, finish(safeReason(cause), b.total()-used))
+				return errors.Join(cause, finish(safeReason(cause), total))
 			}
 			failures++
-			r := row{attempt: attempt, metric: metricFailed, value: safeReason(err), counters: counters{body: b.total() - used, errors: 1}}
+			total.errors++
+			r := row{attempt: attempt, metric: metricFailed, value: safeReason(err), counters: total}
 			if errors.Is(err, errMismatch) {
 				r.sha = "false"
 			}
@@ -205,17 +233,28 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 				return writeErr
 			}
 			if errors.Is(err, errMismatch) {
-				return errors.Join(err, finish(string(errMismatch), 0))
+				return errors.Join(err, finish(string(errMismatch), counters{}))
 			}
-			continue
+		}
+		// Flood waits outside the windows, for example during the mount, are in no other row.
+		outside := counters{}
+		if err == nil {
+			outside.floodWaits = total.floodWaits
 		}
 		for _, w := range windows {
+			outside.floodWaits -= w.floodWaits
 			for _, s := range w.samples {
 				if err := out.write(row{attempt: attempt, layer: w.layer, metric: s.metric, unit: s.unit,
 					value: strconv.FormatFloat(s.value, 'g', -1, 64), counters: w.counters, sha: w.sha}); err != nil {
 					return err
 				}
 			}
+		}
+		if countErr != nil {
+			return errors.Join(errNoCounters, finish(string(errNoCounters), counters{}))
+		}
+		if flooded {
+			return errors.Join(errFloodWait, finish(string(errFloodWait), outside))
 		}
 	}
 }
@@ -279,18 +318,45 @@ func (m *meter) begin(ctx context.Context) (snapshot, error) {
 	return idle, err
 }
 
+// since returns what the server counted after mark and moves mark forward, so
+// nothing between two attempts is lost. After a failure it waits for the
+// remaining requests and works even when the context of the run is over.
+func (m *meter) since(ctx context.Context, mark *snapshot, settle bool) (counters, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), teardownTime/2)
+	defer cancel()
+	now, err := m.scrape(ctx)
+	for deadline := time.Now().Add(min(settleLimit, teardownTime/4)); err == nil && settle; {
+		last := now
+		if now, err = m.afterIdle(ctx); err != nil || last.flat(now) || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err != nil {
+		return counters{}, err
+	}
+	c, err := delta(*mark, now)
+	*mark = now
+	return c, err
+}
+
 // end returns what the window cost. own is the number of requests the harness
-// sent or forwarded in it; more on the server means that somebody else used it.
+// sent in it. More on the server means that somebody else used it; fewer means
+// that the scraped server is not the one that did the work.
 func (m *meter) end(ctx context.Context, before snapshot, own int64) (counters, error) {
 	after, err := m.settled(ctx)
 	if err != nil {
 		return counters{}, err
 	}
 	c, err := delta(before, after)
-	if err == nil && c.httpRequests > own {
-		err = errBackground
+	switch {
+	case err != nil:
+		return c, err
+	case c.httpRequests > own:
+		return c, errBackground
+	case c.httpRequests < own:
+		return c, errUncounted
 	}
-	return c, err
+	return c, nil
 }
 
 type target struct {
@@ -359,12 +425,25 @@ func readPrivate(name string) ([]byte, error) {
 }
 
 var (
-	labelText    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	aliasText    = regexp.MustCompile(`^(normal-[a-z]|heavy|fixture-[0-9]+)$`)
-	settingText  = regexp.MustCompile(`^[a-z0-9._-]+=[A-Za-z0-9._-]+$`)
-	mountFlag    = regexp.MustCompile(`^--[a-z0-9-]+(=[A-Za-z0-9.,]+)?$`)
-	ownMountFlag = regexp.MustCompile(`teldrive-api|teldrive-upload-host|key|pass|secret|token|config|cache-dir|log-file|daemon|read-only`)
+	// Labels end up in the ledger. The length keeps out keys and UUIDs, and no
+	// run of eight digits keeps out channel ids.
+	labelText     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
+	settingName   = regexp.MustCompile(`^[a-z][a-z.-]{0,31}$`)
+	longNumber    = regexp.MustCompile(`[0-9]{8}`)
+	aliasText     = regexp.MustCompile(`^(normal-[a-z]|heavy|fixture-[0-9]+)$`)
+	mountFlag     = regexp.MustCompile(`^--(vfs-[a-z-]+|buffer-size)(=[A-Za-z0-9.]{1,16})?$`)
+	remoteText    = regexp.MustCompile(`^[A-Za-z0-9_-]+:$`)
+	uploadDirText = regexp.MustCompile(`^__teldrive_audit_[A-Za-z0-9]+(/[A-Za-z0-9_-]+)*$`)
 )
+
+func safeLabel(text string) bool {
+	return labelText.MatchString(text) && !longNumber.MatchString(text)
+}
+
+func safeSetting(text string) bool {
+	name, value, ok := strings.Cut(text, "=")
+	return ok && settingName.MatchString(name) && safeLabel(value)
+}
 
 func loadTarget(name string) (*target, error) {
 	body, err := readPrivate(name)
@@ -383,12 +462,11 @@ func loadTarget(name string) (*target, error) {
 	return t, nil
 }
 
-// checkMountFlags keeps flags printable and stops them from replacing the ones
-// the harness sets itself.
+// checkMountFlags allows only cache and buffer tuning. Other rclone flags can
+// carry ids, names or paths, or replace the ones the harness sets itself.
 func checkMountFlags(flags []string) error {
 	for _, f := range flags {
-		name, _, _ := strings.Cut(f, "=")
-		if !mountFlag.MatchString(f) || ownMountFlag.MatchString(name) {
+		if !mountFlag.MatchString(f) || longNumber.MatchString(f) {
 			return reason("mount_flag_not_allowed")
 		}
 	}
@@ -452,10 +530,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(o.mode, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&o.series, "series", "", "series name; a filter in summarize")
-	fs.StringVar(&o.variant, "variant", "", "variant name; the CSV holds <alias>/<variant>")
+	fs.StringVar(&o.variant, "variant", "", "variant name; the CSV holds <alias>/<variant>, or mixed/<variant> for load")
 	fs.IntVar(&o.attempts, "attempts", 20, "attempts of this run")
 	fs.IntVar(&maxSeconds, "max-seconds", 180, "wall time limit of this run, at most 180")
 	fs.StringVar(&maxBytes, "max-bytes", "8GiB", "file byte limit of this run, at most 8GiB")
+	fs.BoolVar(&o.stopOnFlood, "stop-on-flood-wait", true, "end the series after the first attempt with a flood wait")
 	fs.StringVar(&o.out, "out", "", "CSV file; an existing one is appended to")
 	fs.StringVar(&o.apiHost, "api-host", "", "TelDrive base URL")
 	fs.StringVar(&metricsURL, "metrics-url", "", "defaults to <api-host>/metrics")
@@ -489,11 +568,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return reason("limit_invalid")
 	}
 	host, err := url.Parse(o.apiHost)
-	if err != nil || host.Host == "" || o.out == "" || !labelText.MatchString(o.series) || !labelText.MatchString(o.variant) {
+	if err != nil || host.Host == "" || o.out == "" || !safeLabel(o.series) || !safeLabel(o.variant) {
 		return reason("flags_invalid")
 	}
 	if !slices.ContainsFunc(o.settings, func(s string) bool { return strings.HasPrefix(s, "download-read-parallel=") }) ||
-		slices.ContainsFunc(o.settings, func(s string) bool { return !settingText.MatchString(s) }) {
+		slices.ContainsFunc(o.settings, func(s string) bool { return !safeSetting(s) }) {
 		return reason("setting_missing_or_invalid")
 	}
 	for _, name := range targetFiles {
@@ -506,11 +585,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(o.targets) == 0 || (o.mode != "load" && len(o.targets) != 1) {
 		return reason("target_count_invalid")
 	}
-	o.variant = o.targets[0].Alias + "/" + o.variant
+	if o.mode == "load" {
+		o.variant = "mixed/" + o.variant
+	} else {
+		o.variant = o.targets[0].Alias + "/" + o.variant
+	}
 	if metricsURL == "" {
 		metricsURL = strings.TrimSuffix(o.apiHost, "/") + "/metrics"
 	}
 	o.meter = &meter{url: metricsURL, client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{}}}
+	o.guard = o.meter
+	o.maxTime -= min(teardownTime, o.maxTime/2)
 
 	var do attemptFunc
 	if o.mode == "http" {
@@ -527,7 +612,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if err := o.checkMount(); err != nil {
 			return err
 		}
-		o.maxTime -= min(teardownTime, o.maxTime/2)
 		do = o.vfsAttempt
 		if o.mode == "load" {
 			do = o.loadAttempt
@@ -586,10 +670,11 @@ func (o *options) recordSettings(first int) error {
 		MaxBytes      int64    `json:"max_bytes"`
 		Settings      []string `json:"settings"`
 		MountFlags    []string `json:"mount_flags,omitempty"`
+		StopOnFlood   bool     `json:"stop_on_flood_wait"`
 		UploadBytes   int64    `json:"upload_bytes,omitempty"`
 		IdleMillis    int64    `json:"idle_ms"`
 		StartedAtUnix int64    `json:"started_at_unix"`
-	}{o.series, o.variant, o.mode, first, o.attempts, o.maxTime.Seconds(), o.maxBytes, o.settings, o.mountFlags,
+	}{o.series, o.variant, o.mode, first, o.attempts, o.maxTime.Seconds(), o.maxBytes, o.settings, o.mountFlags, o.stopOnFlood,
 		map[bool]int64{true: o.uploadBytes}[o.mode == "load"], idleInterval.Milliseconds(), time.Now().Unix()})
 	if err != nil {
 		return err
@@ -605,6 +690,11 @@ func (o *options) recordSettings(first int) error {
 func summarizeFiles(stdout io.Writer, files []string, series, variant string) error {
 	var rows []row
 	var settings []string
+	type attemptKey struct {
+		series, variant string
+		attempt         int
+	}
+	seen := map[attemptKey]bool{}
 	for _, name := range files {
 		body, err := os.Open(name)
 		if err != nil {
@@ -615,7 +705,15 @@ func summarizeFiles(stdout io.Writer, files []string, series, variant string) er
 		if err != nil {
 			return reason("csv_invalid")
 		}
+		// The rows of one attempt stand together, so a second block is a duplicate.
+		var last attemptKey
 		for _, r := range more {
+			if key := (attemptKey{r.series, r.variant, r.attempt}); key != last {
+				if seen[key] {
+					return reason("duplicate_attempt")
+				}
+				seen[key], last = true, key
+			}
 			if (series == "" || r.series == series) && (variant == "" || r.variant == variant) {
 				rows = append(rows, r)
 			}
@@ -755,7 +853,12 @@ func startGate(apiHost string, b *budget) (*gate, error) {
 			if strings.Contains(r.In.URL.Path, "/events") {
 				return
 			}
-			g.requests.Add(1)
+			// Count what was sent: a request cancelled before that never reaches the
+			// server, and a resend on a new connection is still one request.
+			var once sync.Once
+			r.Out = r.Out.WithContext(httptrace.WithClientTrace(r.Out.Context(), &httptrace.ClientTrace{
+				WroteHeaders: func() { once.Do(func() { g.requests.Add(1) }) },
+			}))
 			if isContent(r.In.URL.Path) {
 				g.content.Add(1)
 			} else if strings.Contains(r.In.URL.Path, "/parts/") && r.Out.Body != nil {
@@ -799,18 +902,18 @@ func (o *options) checkMount() error {
 	if _, err := readPrivate(o.rcloneConfig); err != nil {
 		return err
 	}
-	if o.rclone == "" || o.workDir == "" || o.targets[0].Path == "" || !strings.Contains(o.remote, ":") {
+	if o.rclone == "" || o.workDir == "" || o.targets[0].Path == "" {
 		return reason("flags_invalid")
+	}
+	if !remoteText.MatchString(o.remote) {
+		return reason("remote_not_allowed")
 	}
 	entries, err := os.ReadDir(o.mountpoint)
 	if err != nil || len(entries) != 0 || mounted(o.mountpoint) {
 		return reason("mountpoint_not_empty")
 	}
-	if o.mode == "load" {
-		dir := path.Clean(o.uploadDir)
-		if !strings.HasPrefix(dir, "__teldrive_audit_") || dir != o.uploadDir {
-			return reason("upload_dir_not_allowed")
-		}
+	if o.mode == "load" && !uploadDirText.MatchString(o.uploadDir) {
+		return reason("upload_dir_not_allowed")
 	}
 	return nil
 }
@@ -835,7 +938,7 @@ type session struct {
 }
 
 func (o *options) command(ctx context.Context, s *session, args ...string) *exec.Cmd {
-	args = append(args, "--config", o.rcloneConfig, "--teldrive-api-host", s.gate.url,
+	args = append(args, "--config", o.rcloneConfig, "--teldrive-api-host", s.gate.url, "--teldrive-upload-host", s.gate.url,
 		"--cache-dir", filepath.Join(s.dir, "cache"), "--log-file", filepath.Join(s.dir, "rclone.log"))
 	cmd := exec.CommandContext(ctx, o.rclone, args...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "RCLONE_") })
@@ -957,7 +1060,8 @@ func readAt(file *os.File, s span) (time.Duration, []byte, error) {
 
 // vfsAttempt reads the seven ranges through a new mount with an empty cache.
 // Ranges 4 to 7 lie inside the first three, so they measure the cache and get
-// their own metric; only ranges 2 and 3 are seeks to data that is not local.
+// their own metric. Ranges 2 and 3 are seeks to data that is not local; one goes to
+// the middle and one to the end of the file, so they are reported apart.
 func (o *options) vfsAttempt(ctx context.Context, _ int, b *budget) ([]window, error) {
 	t := o.targets[0]
 	s, err := o.startSession(ctx, b)
@@ -992,12 +1096,14 @@ func (o *options) vfsAttempt(ctx context.Context, _ int, b *budget) ([]window, e
 			file.Close()
 			return nil, err
 		}
-		metric := "vfs_seek_ns"
-		switch {
-		case i == 0:
+		metric := "vfs_reread_ns"
+		switch i {
+		case 0:
 			metric, first = "vfs_first_byte_ns", first+opened
-		case i > 2:
-			metric = "vfs_reread_ns"
+		case 1:
+			metric = "vfs_seek_middle_ns"
+		case 2:
+			metric = "vfs_seek_tail_ns"
 		}
 		w.samples = append(w.samples, sample{metric, float64(first), "ns"})
 		bodies = append(bodies, body)

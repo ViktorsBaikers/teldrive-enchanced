@@ -155,6 +155,9 @@ type fakeServer struct {
 	requests   atomic.Int64
 	scrapes    atomic.Int64
 	background atomic.Int64
+	floods     atomic.Int64
+	flooding   atomic.Bool
+	broken     atomic.Bool
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -162,14 +165,15 @@ func newFakeServer(t *testing.T) *fakeServer {
 	_, _ = rand.Read(f.content)
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/metrics" {
-			if f.noise.Load() || f.lateNoise.Load() && f.scrapes.Add(1) == 3 {
+			if f.noise.Load() || f.lateNoise.Load() && f.scrapes.Add(1) == 4 {
 				f.background.Add(1)
 			}
 			fmt.Fprintf(w, "process_start_time_seconds 1\nteldrive_telegram_download_bytes_total 0\n"+
 				"teldrive_http_requests_total{method=\"GET\",route=\"/v1/files/{fileId}/content\",status=\"206\"} %d\n"+
 				"teldrive_telegram_rpc_total{method=\"upload.getFile\",outcome=\"ok\"} %d\n"+
-				"teldrive_telegram_rpc_attempts_total{method=\"upload.getFile\",outcome=\"ok\"} %d\n",
-				f.requests.Load(), f.requests.Load()+f.background.Load(), f.requests.Load()+f.background.Load())
+				"teldrive_telegram_rpc_attempts_total{method=\"upload.getFile\",outcome=\"ok\"} %d\n"+
+				"teldrive_telegram_rpc_attempts_total{method=\"upload.getFile\",outcome=\"flood_wait\"} %d\n",
+				f.requests.Load(), f.requests.Load()+f.background.Load(), f.requests.Load()+f.background.Load(), f.floods.Load())
 			return
 		}
 		if r.Header.Get("X-Api-Key") != testKey || r.URL.Path != "/api/v1/files/"+testFileID+"/content" {
@@ -179,6 +183,13 @@ func newFakeServer(t *testing.T) *fakeServer {
 		f.requests.Add(1)
 		if f.foreign.Load() {
 			f.requests.Add(1)
+		}
+		if f.flooding.Load() {
+			f.floods.Add(1)
+		}
+		if f.broken.Load() {
+			http.Error(w, testName, http.StatusInternalServerError)
+			return
 		}
 		body := f.content
 		if f.corrupt.Load() {
@@ -190,7 +201,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 	return f
 }
 
-func runHTTPMode(t *testing.T, f *fakeServer, id string) (rows []row, all string, err error) {
+func runHTTPMode(t *testing.T, f *fakeServer, id string, extra ...string) (rows []row, all string, err error) {
 	t.Helper()
 	oldIdle, oldSettle := idleInterval, settleLimit
 	idleInterval, settleLimit = 5*time.Millisecond, 50*time.Millisecond
@@ -206,9 +217,9 @@ func runHTTPMode(t *testing.T, f *fakeServer, id string) (rows []row, all string
 	spec, _ := json.Marshal(target{Alias: "fixture-1", FileID: id, Path: "dir/" + testName, Size: int64(len(f.content)), Source: write(testName, f.content)})
 	out := filepath.Join(dir, "out.csv")
 	var stdout, stderr bytes.Buffer
-	err = run(t.Context(), []string{"http", "--series", "s", "--variant", "v", "--attempts", "2", "--api-host", f.URL,
+	err = run(t.Context(), append([]string{"http", "--series", "s", "--variant", "v", "--attempts", "2", "--api-host", f.URL,
 		"--api-key-file", write("key", []byte(testKey+"\n")), "--target-file", write("target", spec),
-		"--setting", "download-read-parallel=4", "--out", out}, &stdout, &stderr)
+		"--setting", "download-read-parallel=4", "--out", out}, extra...), &stdout, &stderr)
 	csvBody, _ := os.ReadFile(out)
 	settings, _ := os.ReadFile(out + settingsSuffix)
 	rows, readErr := readCSV(bytes.NewReader(csvBody))
@@ -285,5 +296,171 @@ func TestMountFlagsRejectPrivateValues(t *testing.T) {
 		if checkMountFlags([]string{flag}) == nil {
 			t.Errorf("accepted %s", flag)
 		}
+	}
+}
+
+func TestForeignMetricsServerFailsAttempt(t *testing.T) {
+	rows, _, err := runHTTPMode(t, newFakeServer(t), testFileID, "--metrics-url", newFakeServer(t).URL+"/metrics")
+	if err == nil || rows[0].metric != metricFailed || rows[0].value != "requests_not_counted" {
+		t.Fatalf("err %v, rows %+v", err, rows)
+	}
+}
+
+func TestUnmeasuredAttemptsKeepCounters(t *testing.T) {
+	for name, tc := range map[string]struct {
+		broken        bool
+		args          []string
+		metric, value string
+		stop          string
+		floods        int64
+	}{
+		"failed":              {true, nil, metricFailed, "unexpected_response", "flood_wait", 1},
+		"failed, keeps going": {true, []string{"--stop-on-flood-wait=false"}, metricFailed, "unexpected_response", "attempts_done", 2},
+		"cut by a limit":      {false, []string{"--max-bytes", "1MiB", "--stop-on-flood-wait=false"}, metricStop, "byte_limit", "byte_limit", 2},
+		"cut and flooded":     {false, []string{"--max-bytes", "1MiB"}, metricStop, "flood_wait", "flood_wait", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeServer(t)
+			f.flooding.Store(true)
+			f.broken.Store(tc.broken)
+			rows, all, _ := runHTTPMode(t, f, testFileID, tc.args...)
+			if len(rows) == 0 {
+				t.Fatal(all)
+			}
+			var floods, retries int64
+			for _, r := range rows {
+				floods += r.floodWaits
+				retries += r.retries
+			}
+			if rows[0].metric != tc.metric || rows[0].value != tc.value || rows[len(rows)-1].value != tc.stop || floods != tc.floods || retries != tc.floods {
+				t.Fatalf("floods %d, retries %d, rows %+v", floods, retries, rows)
+			}
+			var out bytes.Buffer
+			if err := summarize(&out, rows, nil); err != nil {
+				t.Fatal(err)
+			}
+			if want := fmt.Sprintf("| 0 | 0 | 0 | 0 | %d | 0 | %d |", tc.floods, tc.floods); !strings.Contains(out.String(), want) {
+				t.Errorf("summary lacks %q:\n%s", want, out.String())
+			}
+		})
+	}
+}
+
+func TestFloodWaitStopsMeasuredSeries(t *testing.T) {
+	f := newFakeServer(t)
+	f.flooding.Store(true)
+	rows, _, err := runHTTPMode(t, f, testFileID)
+	last := rows[len(rows)-1]
+	if err == nil || last.attempt != 1 || last.metric != metricStop || last.value != "flood_wait" || rows[0].floodWaits != 7 || last.floodWaits != 0 {
+		t.Fatalf("err %v, rows %+v", err, rows)
+	}
+}
+
+// runLoadMode uses a client that exits at once, so a run that passes the checks
+// fails its attempt without mounting anything.
+func runLoadMode(t *testing.T, args ...string) ([]row, error) {
+	t.Helper()
+	f := newFakeServer(t)
+	dir := t.TempDir()
+	mountpoint := filepath.Join(dir, "mnt")
+	if err := os.Mkdir(mountpoint, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"conf": "", "target": `{"alias":"fixture-1","path":"a/b","size":5242880}`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(dir, "out.csv")
+	err := run(t.Context(), append([]string{"load", "--series", "s", "--variant", "v", "--attempts", "1", "--api-host", f.URL,
+		"--target-file", filepath.Join(dir, "target"), "--setting", "download-read-parallel=4", "--out", out, "--rclone", "/bin/false",
+		"--rclone-config", filepath.Join(dir, "conf"), "--mountpoint", mountpoint, "--work-dir", dir, "--upload-dir", "__teldrive_audit_0a1b/up"}, args...), io.Discard, io.Discard)
+	body, readErr := os.ReadFile(out)
+	if readErr != nil {
+		return nil, err
+	}
+	rows, readErr := readCSV(bytes.NewReader(body))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return rows, err
+}
+
+func TestLoadRestrictsRemoteAndLabels(t *testing.T) {
+	rows, err := runLoadMode(t, "--remote", "td:")
+	if err == nil || len(rows) != 2 || rows[0].variant != "mixed/v" || rows[0].value != "mount_failed" {
+		t.Fatalf("err %v, rows %+v", err, rows)
+	}
+	for _, args := range [][]string{
+		{"--remote", "td:Movies/"}, {"--remote", "td,api_host=http://x:"}, {"--remote", ":teldrive:"}, {"--remote", "td"},
+		{"--upload-dir", "__teldrive_audit_"}, {"--upload-dir", "__teldrive_audit_/up"}, {"--upload-dir", "__teldrive_audit_1/../x"}, {"--upload-dir", "Movies"},
+		{"--variant", "11111111-2222-3333-4444-555555555555"}, {"--variant", "a b"}, {"--variant", "c-1001234567890"},
+		{"--setting", "channel=-1001234567890"}, {"--setting", "file=/home/x"},
+		{"--", "--teldrive-channel-id=5"}, {"--", "--include=film"}, {"--", "--vfs-cache-mode=/x"},
+	} {
+		if rows, err := runLoadMode(t, args...); rows != nil || err == nil {
+			t.Errorf("%q accepted: err %v, rows %+v", args, err, rows)
+		}
+	}
+}
+
+func TestSummarizeRejectsDuplicateAttempts(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, attempts ...int) string {
+		var out bytes.Buffer
+		w := newCSV(&out, "s", "v", "http")
+		for _, attempt := range attempts {
+			for range 2 {
+				if err := w.write(row{attempt: attempt, metric: "http_ttfb_ns", value: "1", unit: "ns"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, out.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	one, other, two, repeated := write("one", 1), write("other", 1), write("two", 2), write("repeated", 1, 2, 1)
+	if err := summarizeFiles(io.Discard, []string{one, two}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range [][]string{{one, other}, {one, one}, {repeated}} {
+		if err := summarizeFiles(io.Discard, files, "", ""); err == nil {
+			t.Errorf("duplicate attempts accepted in %d files", len(files))
+		}
+	}
+}
+
+func TestGateCountsWhatTheServerSees(t *testing.T) {
+	f := newFakeServer(t)
+	b := &budget{max: 1 << 30, stop: func(error) {}}
+	g, err := startGate(f.URL, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.close()
+	for i := range 6 {
+		ctx, cancel := context.WithCancel(t.Context())
+		request, _ := http.NewRequestWithContext(ctx, http.MethodGet, g.url+"/api/v1/files/"+testFileID+"/content", nil)
+		request.Header.Set("X-Api-Key", testKey)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i%2 == 0 {
+			cancel()
+		}
+		_, _ = io.Copy(io.Discard, response.Body)
+		response.Body.Close()
+		cancel()
+	}
+	if g.requests.Load() != 6 || g.requests.Load() != f.requests.Load() {
+		t.Errorf("gate %d, server %d", g.requests.Load(), f.requests.Load())
+	}
+	s := &session{options: &options{rclone: "rclone"}, gate: g, dir: t.TempDir()}
+	if args := strings.Join(s.command(t.Context(), s, "copyto").Args, " "); !strings.Contains(args, "--teldrive-upload-host "+g.url) {
+		t.Errorf("uploads bypass the gate: %s", args)
 	}
 }
