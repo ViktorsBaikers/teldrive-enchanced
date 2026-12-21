@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { installApiGuard } from "./fixtures/api-guard";
 import { installPreferencesApi } from "./fixtures/preferences";
 
 const now = "2026-07-22T12:00:00Z";
@@ -491,10 +492,23 @@ function collectRuntimeErrors(page: Page) {
     if (message.type() === "error")
       errors.push(`console: ${message.text()} (${message.location().url})`);
   });
+  page.on("requestfailed", (request) =>
+    errors.push(`requestfailed: ${request.url()} (${request.failure()?.errorText})`),
+  );
+  page.on("response", (response) => {
+    if (response.status() >= 400) errors.push(`response: ${response.status()} ${response.url()}`);
+  });
   return errors;
 }
 
-test.beforeEach(async ({ page }) => installApi(page));
+let apiGuard: { escaped: string[] };
+
+test.beforeEach(async ({ context, page }) => {
+  apiGuard = await installApiGuard(context);
+  await installApi(page);
+});
+
+test.afterEach(() => expect(apiGuard.escaped, "API requests no fixture handled").toEqual([]));
 
 test("files renders, selects, previews, and exposes actions", async ({ page, isMobile }) => {
   test.skip(
@@ -508,8 +522,14 @@ test("files renders, selects, previews, and exposes actions", async ({ page, isM
   await file.click();
   await expect(file).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: "Download", exact: true })).toBeVisible();
+  const content = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith("/content/fixture.txt") &&
+      response.status() === 200,
+  );
   await file.dblclick();
   await expect(page.getByRole("heading", { name: "fixture.txt" })).toBeVisible();
+  await content;
   await expect(page.getByText("fixture preview")).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -622,14 +642,18 @@ test("grid image previews stay bounded and stable while scrolling and switching 
   });
   await expect(grid.getByText("photo-199.png", { exact: true })).toBeVisible();
   // Every recycled image must still point at its own row's file.
-  for (const row of await grid.getByRole("row").all()) {
-    const name = (await row.getAttribute("aria-label")) ?? (await row.innerText());
-    const image = row.locator("img");
-    if (await image.count()) {
-      const source = await image.getAttribute("src");
-      const photo = name.match(/photo-(\d+)\.png/);
-      if (photo) expect(source).toContain(files[Number(photo[1])].id);
-    }
+  // One DOM snapshot: per-row reads race the virtualizer re-binding rows by index.
+  const rendered = await grid
+    .getByRole("row")
+    .evaluateAll((rows) =>
+      rows.map((row) => [
+        row.getAttribute("aria-label") ?? row.textContent ?? "",
+        row.querySelector("img")?.getAttribute("src"),
+      ]),
+    );
+  for (const [name, source] of rendered) {
+    const photo = name?.match(/photo-(\d+)\.png/);
+    if (photo && source !== undefined) expect(source).toContain(files[Number(photo[1])].id);
   }
   await page.getByRole("button", { name: "List view", exact: true }).click();
   await expect(grid.locator("img")).toHaveCount(0);
