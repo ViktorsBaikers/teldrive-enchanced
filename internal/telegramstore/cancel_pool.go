@@ -23,7 +23,8 @@ var errRequestEnded = errors.New("Telegram request ended before it was sent")
 // nothing, and puts the connection back. There is no time limit, because it
 // would lose the slot too; redialPacer keeps a failing open cheap.
 type cancelSafePool struct {
-	pool telegram.CloseInvoker
+	pool  telegram.CloseInvoker
+	pacer *redialPacer
 	// slots admits as many calls as the pool has connections. It bounds the
 	// abandoned calls, and lets further requests wait here, where a cancel is safe.
 	slots *semaphore.Weighted
@@ -34,19 +35,22 @@ type cancelSafePool struct {
 	closed bool
 }
 
-func newCancelSafePool(pool telegram.CloseInvoker, size int) *cancelSafePool {
-	return &cancelSafePool{pool: pool, slots: semaphore.NewWeighted(int64(size)), size: int64(size), calls: make(map[*pooledCall]struct{})}
+func newCancelSafePool(pool telegram.CloseInvoker, size int, pacer *redialPacer) *cancelSafePool {
+	return &cancelSafePool{pool: pool, pacer: pacer, slots: semaphore.NewWeighted(int64(size)), size: int64(size), calls: make(map[*pooledCall]struct{})}
 }
 
 func (p *cancelSafePool) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+	p.pacer.wait(true)
 	if err := p.slots.Acquire(ctx, 1); err != nil {
+		p.pacer.wait(false)
 		return fmt.Errorf("acquire connection: %w", err)
 	}
 	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	call := &pooledCall{Context: callCtx, cancel: cancel, caller: ctx, input: input, done: make(chan struct{})}
+	call := &pooledCall{Context: callCtx, cancel: cancel, caller: ctx, input: input, done: make(chan struct{}), pacer: p.pacer, waiting: true}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
+		p.pacer.wait(false)
 		cancel()
 		p.slots.Release(1)
 		return errMigratingPoolClosed
@@ -62,6 +66,7 @@ func (p *cancelSafePool) Invoke(ctx context.Context, input bin.Encoder, output b
 				}
 			}
 			cancel()
+			call.finish()
 			p.mu.Lock()
 			delete(p.calls, call)
 			p.mu.Unlock()
@@ -120,9 +125,27 @@ type pooledCall struct {
 	err      error
 	panicked string
 
-	mu    sync.Mutex
-	sent  bool // the request is on a ready connection
-	ended bool // nothing more may be sent, on this or another connection
+	pacer *redialPacer
+
+	mu      sync.Mutex
+	sent    bool // the request is on a ready connection
+	ended   bool // nothing more may be sent, on this or another connection
+	waiting bool // the pacer counts the caller as waiting for a connection
+}
+
+// setWaiting keeps the pacer up to date. The caller must hold c.mu.
+func (c *pooledCall) setWaiting(on bool) {
+	if c.waiting != on {
+		c.waiting = on
+		c.pacer.wait(on)
+	}
+}
+
+func (c *pooledCall) finish() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ended = true
+	c.setWaiting(false)
 }
 
 // result returns the outcome of a done call, and raises its panic again on the
@@ -144,6 +167,7 @@ func (c *pooledCall) abandon() bool {
 		return false
 	}
 	c.ended = true
+	c.setWaiting(false)
 	c.input = nil
 	return true
 }
@@ -154,6 +178,7 @@ func (c *pooledCall) stop() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ended = true
+	c.setWaiting(false)
 	if !c.sent {
 		c.cancel()
 	}
@@ -167,6 +192,7 @@ func (c *pooledCall) Encode(b *bin.Buffer) error {
 		return errRequestEnded
 	}
 	c.sent = true
+	c.setWaiting(false)
 	input := c.input
 	c.mu.Unlock()
 	return input.Encode(b)
@@ -181,6 +207,7 @@ func (c *pooledCall) Err() error {
 	err := c.Context.Err()
 	if err == nil {
 		c.sent = false
+		c.setWaiting(true)
 	}
 	return err
 }

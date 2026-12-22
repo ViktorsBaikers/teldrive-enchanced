@@ -178,7 +178,7 @@ func TestFactoryPooledMigrationRetainsConnectionCountAndReusesDCs(t *testing.T) 
 				targets[dc] = pool
 				return pool, nil
 			}}
-			api, closePool, err := factory.pooledAPI(client, 42, 8)
+			api, closePool, err := factory.pooledAPI(client, 42, 8, newRedialPacer(nil))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -283,7 +283,7 @@ func TestTelegramRPCMetricsCountOutcomes(t *testing.T) {
 					}
 					api, closePool, err := factory.pooledAPI(&recordingDCPoolClient{home: home, openDC: func(context.Context, int, int64) (telegram.CloseInvoker, error) {
 						return &testDCPool{InvokeFunc: func(context.Context, bin.Encoder, bin.Decoder) error { return test.target }}, nil
-					}}, 1, 2)
+					}}, 1, 2, newRedialPacer(nil))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -394,7 +394,7 @@ func TestTelegramRPCMetricsHaveNoIDs(t *testing.T) {
 		}
 		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: make([]byte, input.(*tg.UploadGetFileRequest).Limit)}
 		return nil
-	}}}, channelID, 2)
+	}}}, channelID, 2, newRedialPacer(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

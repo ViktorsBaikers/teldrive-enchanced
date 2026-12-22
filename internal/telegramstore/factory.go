@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/cenkalti/backoff/v4"
 	"github.com/google/uuid"
@@ -77,6 +79,8 @@ type Factory struct {
 
 	transfersMu sync.Mutex
 	transfers   map[int64]*semaphore.Weighted
+
+	pacers sync.Map // weak.Pointer[telegram.Client] to *redialPacer
 }
 
 func NewFactory(config FactoryConfig) (*Factory, error) {
@@ -253,22 +257,31 @@ func (f *Factory) PooledAPI(client *telegram.Client, accountID int64, size int) 
 	if f == nil || client == nil || accountID <= 0 || size < 1 {
 		return nil, nil, ErrTelegramConfiguration
 	}
-	return f.pooledAPI(client, accountID, size)
+	value, ok := f.pacers.Load(weak.Make(client))
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: the client is from another factory", ErrTelegramConfiguration)
+	}
+	pacer := value.(*redialPacer)
+	pacer.pooled()
+	return f.pooledAPI(client, accountID, size, pacer)
 }
 
-func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int) (*tg.Client, func() error, error) {
+func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pacer *redialPacer) (*tg.Client, func() error, error) {
 	invoker, err := client.Pool(int64(size))
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Telegram connection pool: %w", err)
 	}
-	router := newMigratingPool(newCancelSafePool(invoker, size), func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
+	router := newMigratingPool(newCancelSafePool(invoker, size, pacer), func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
 		// DC uses gotd's own connection setup and authorization transfer, the
 		// same path as invokeSub, but preserves our multi-connection pool size.
+		// The transfer needs the primary connection and the first one to dc.
+		pacer.wait(true)
+		defer pacer.wait(false)
 		pool, err := client.DC(ctx, dc, int64(size))
 		if err != nil {
 			return nil, err
 		}
-		return newCancelSafePool(pool, size), nil
+		return newCancelSafePool(pool, size, pacer), nil
 	}, func(invoker tg.Invoker) tg.Invoker { return f.wrapInvoker(accountID, invoker) })
 	return tg.NewClient(router), router.Close, nil
 }
@@ -431,6 +444,10 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 	if f == nil || f.config.AppID <= 0 || f.config.AppHash == "" || storage == nil {
 		return nil, ErrTelegramConfiguration
 	}
+	pacer := newRedialPacer(f.resolver)
+	// Only a pool redials without a backoff, so count a caller as waiting until it exists.
+	pacer.wait(true)
+	pacer.pooled = sync.OnceFunc(func() { pacer.wait(false) })
 	options := telegram.Options{
 		SessionStorage: storage,
 		UpdateHandler:  handler,
@@ -438,7 +455,7 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 		DialTimeout:    f.config.DialTimeout,
 		MaxRetries:     f.config.MaxRetries,
 		Device:         f.config.Device,
-		Resolver:       newRedialPacer(f.resolver),
+		Resolver:       pacer,
 		Middlewares:    append([]telegram.Middleware{observeRPCs}, f.accountMiddleware(accountID)...),
 		Logger:         f.config.Logger,
 		Clock:          f.clock,
@@ -453,7 +470,11 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 		OnConnectionState: onConnectionState,
 		OnTransfer:        f.authTransferHandler(accountID),
 	}
-	return telegram.NewClient(f.config.AppID, f.config.AppHash, options), nil
+	client := telegram.NewClient(f.config.AppID, f.config.AppHash, options)
+	key := weak.Make(client)
+	f.pacers.Store(key, pacer)
+	runtime.AddCleanup(client, func(key weak.Pointer[telegram.Client]) { f.pacers.Delete(key) }, key)
+	return client, nil
 }
 
 // DatabaseClientProvider loads one encrypted Telegram session for the user,

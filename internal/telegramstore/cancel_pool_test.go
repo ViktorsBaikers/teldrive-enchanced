@@ -111,7 +111,7 @@ func fakePooledAPI(t *testing.T, home, target *fakeDC, size int) (*tg.Client, fu
 	client := &recordingDCPoolClient{home: home.pool(int64(size)), openDC: func(_ context.Context, _ int, size int64) (telegram.CloseInvoker, error) {
 		return target.pool(size), nil
 	}}
-	api, closePool, err := factory.pooledAPI(client, 42, size)
+	api, closePool, err := factory.pooledAPI(client, 42, size, newRedialPacer(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestCancelSafePoolCancelsSentRequest(t *testing.T) {
 			return fmt.Errorf("rpcDoRequest: %w", ctx.Err())
 		}
 		// Without the middlewares, which map the error of a done context themselves.
-		safe := newCancelSafePool(dc.pool(size), size)
+		safe := newCancelSafePool(dc.pool(size), size, newRedialPacer(nil))
 		defer safe.Close()
 		api := tg.NewClient(safe)
 		started := time.Now()
@@ -407,7 +407,7 @@ func TestCancelSafePoolReturnsPanicToCaller(t *testing.T) {
 	dc := &fakeDC{open: time.Millisecond, answer: func(_ context.Context, _ *fakeConn, output bin.Decoder) error {
 		return output.Decode(&bin.Buffer{})
 	}}
-	safe := newCancelSafePool(dc.pool(2), 2)
+	safe := newCancelSafePool(dc.pool(2), 2, newRedialPacer(nil))
 	for name, call := range map[string]func() error{
 		"encode": func() error { return safe.Invoke(context.Background(), panicCodec{}, &tg.UploadFileBox{}) },
 		"decode": func() error {
@@ -598,4 +598,148 @@ func TestRedialPacerDelays(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestPooledAPIDoesNotPaceWaitingCallers runs the whole client: connections that
+// end 40 ms after their dial are dialled again at once while a caller waits.
+func TestPooledAPIDoesNotPaceWaitingCallers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const size, life, wait = 4, 40 * time.Millisecond, 410 * time.Millisecond
+		var dials atomic.Int32
+		resolver := &hangingResolver{life: life, dials: &dials}
+		runFailingClient(t, resolver, size, func(api *tg.Client, closePool func() error) {
+			before := dials.Load()
+			var reads sync.WaitGroup
+			for range size {
+				reads.Go(func() {
+					if err := getFileTimeout(api, wait); !errors.Is(err, context.DeadlineExceeded) {
+						t.Errorf("read = %v", err)
+					}
+				})
+			}
+			reads.Wait()
+			if got := dials.Load() - before; got < size*int32(wait/life) {
+				t.Errorf("dials in %s = %d, want %d without a pause", wait, got, size*int32(wait/life))
+			}
+			if err := closePool(); err != nil && !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		})
+	})
+}
+
+// hangingResolver opens connections whose peer never answers and hangs up.
+type hangingResolver struct {
+	dcs.Resolver
+	life  time.Duration
+	dials *atomic.Int32
+}
+
+func (r *hangingResolver) Primary(context.Context, int, dcs.List) (transport.Conn, error) {
+	r.dials.Add(1)
+	local, peer := net.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, peer) }()
+	time.AfterFunc(r.life, func() { peer.Close() })
+	return transport.Intermediate.Handshake(local)
+}
+
+// pacedFakeConn dials through a pacer. A bad one is lost 40 ms after its dial.
+type pacedFakeConn struct {
+	*fakeConn
+	pacer *redialPacer
+	bad   func(dial int32) bool
+}
+
+func (c pacedFakeConn) Run(ctx context.Context) error {
+	conn, err := c.pacer.Primary(ctx, 2, dcs.List{})
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if c.bad(c.id) {
+		time.AfterFunc(40*time.Millisecond, c.kill)
+	}
+	return c.fakeConn.Run(ctx)
+}
+
+func pacedPool(dc *fakeDC, size int, bad func(dial int32) bool) *cancelSafePool {
+	pacer := newRedialPacer(resolverFunc(func(ctx context.Context) (transport.Conn, error) { return nopConn{}, ctx.Err() }))
+	return newCancelSafePool(pool.NewDC(context.Background(), 2, func() pool.Conn {
+		lost, kill := context.WithCancel(context.Background())
+		return pacedFakeConn{&fakeConn{dc: dc, id: dc.conns.Add(1), ready: make(chan struct{}), lost: lost, kill: kill}, pacer, bad}
+	}, pool.DCOptions{MaxOpenConnections: int64(size)}), size, pacer)
+}
+
+func TestPooledOpensSurviveShortConnections(t *testing.T) {
+	const rounds, life = 3, 40 * time.Millisecond
+	for _, size := range []int{4, 32} {
+		for _, open := range []time.Duration{10 * time.Millisecond, fakeOpenTime} { // lost with a request on it, or before it is ready
+			t.Run(fmt.Sprintf("size=%d/open=%s", size, open), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					dc := &fakeDC{open: open, answer: func(ctx context.Context, c *fakeConn, output bin.Decoder) error {
+						select {
+						case <-c.lost.Done():
+							return rpc.ErrEngineClosed
+						case <-time.After(life):
+							return serveOneByte(ctx, c, output)
+						}
+					}}
+					safe := pacedPool(dc, size, func(dial int32) bool { return dial <= rounds*int32(size) })
+					defer safe.Close()
+					started := time.Now()
+					var reads sync.WaitGroup
+					for range size {
+						reads.Go(func() {
+							if err := getFileTimeout(tg.NewClient(safe), 10*time.Second); err != nil {
+								t.Error(err)
+							}
+						})
+					}
+					reads.Wait()
+					if took, want := time.Since(started), (rounds+1)*life+open; took != want {
+						t.Errorf("reads took %s, want %s", took, want)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestPooledCallerEndsPauseOfAbandonedOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const life = 40 * time.Millisecond
+		var healed atomic.Bool
+		dc := &fakeDC{open: fakeOpenTime, answer: func(ctx context.Context, c *fakeConn, output bin.Decoder) error {
+			if !healed.Load() {
+				time.Sleep(10 * time.Second)
+			}
+			return serveOneByte(ctx, c, output)
+		}}
+		safe := pacedPool(dc, 2, func(dial int32) bool { return dial > 1 && !healed.Load() })
+		defer safe.Close()
+		api := tg.NewClient(safe)
+		var reads sync.WaitGroup
+		reads.Go(func() { // a request in progress is not a caller without a connection
+			if err := getFileTimeout(api, time.Minute); err != nil {
+				t.Error(err)
+			}
+		})
+		time.Sleep(fakeOpenTime)
+		if err := getFileTimeout(api, life/2); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("read = %v", err)
+		}
+		time.Sleep(5500 * time.Millisecond)
+		if got := dc.conns.Load(); got < 6 || got > 9 {
+			t.Errorf("connections = %d, want one per second", got)
+		}
+		healed.Store(true)
+		started := time.Now()
+		if err := getFileTimeout(api, time.Minute); err != nil {
+			t.Error(err)
+		}
+		if took := time.Since(started); took != fakeOpenTime {
+			t.Errorf("read took %s, want %s", took, fakeOpenTime)
+		}
+		reads.Wait()
+	})
 }
