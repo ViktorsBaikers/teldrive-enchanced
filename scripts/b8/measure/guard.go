@@ -77,7 +77,7 @@ func (m *meter) watch(ctx context.Context, mark snapshot, stop context.CancelCau
 		}
 		if _, err := delta(mark, now); err != nil {
 			stop(errNoCounters)
-		} else if alarm := mark.alarm(now); alarm != nil {
+		} else if alarm := m.alarm(mark, now); alarm != nil {
 			stop(alarm)
 		}
 		good = started

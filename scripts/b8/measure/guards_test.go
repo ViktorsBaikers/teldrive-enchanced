@@ -739,6 +739,38 @@ func TestEarlierAlarmRefusesStart(t *testing.T) {
 	}
 }
 
+func TestFloodWaitAllowanceIsPerRun(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before, perAttempt int64
+		allowed, want      string
+	}{
+		"within the allowance, waits before the run": {5, 1, "2", ""},
+		"over the allowance in the second attempt":   {0, 2, "3", "flood_wait"},
+		"none is allowed by default":                 {0, 1, "0", "flood_wait"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newLoadServer(t)
+			s.floods.Add(tc.before)
+			s.onUpload = func(*http.Request) { s.floods.Add(tc.perAttempt) }
+			r := runLoad(t, s, "--attempts", "2", "--max-seconds", "20", "--max-flood-waits", tc.allowed)
+			if tc.want == "" && r.err != nil || tc.want != "" && (r.err == nil || safeReason(r.err) != tc.want) {
+				t.Fatalf("err %v, rows %+v", r.err, r.rows)
+			}
+			if stops := strings.Contains(r.settings, `"stop_on_flood_wait":true`); stops != (tc.allowed == "0") {
+				t.Errorf("settings %s", r.settings)
+			}
+		})
+	}
+	s := newLoadServer(t)
+	s.precise.Add(1)
+	if r := runLoad(t, s, "--max-seconds", "8", "--max-flood-waits", "3"); r.err == nil || safeReason(r.err) != "precise_limit_rejected_before_start" {
+		t.Errorf("err %v", r.err)
+	}
+	if r := runLoad(t, newLoadServer(t), "--max-seconds", "8", "--max-flood-waits", "101"); r.err == nil || safeReason(r.err) != "limit_invalid" {
+		t.Errorf("err %v", r.err)
+	}
+}
+
 func TestServerWithoutPreciseCounterNeedsFlag(t *testing.T) {
 	const flag = "--server-without-precise-counter"
 	old := newLoadServer(t)

@@ -320,10 +320,15 @@ func (s snapshot) floods() (n float64) {
 	return n
 }
 
-// alarm is the reason to stop a run at once, or nil.
-func (s snapshot) alarm(now snapshot) error {
+// alarm is the reason to stop a run at once, or nil. The allowance for flood
+// waits, if there is one, counts from the start of the run.
+func (m *meter) alarm(s, now snapshot) error {
+	limit := s.floods()
+	if m != nil && m.maxFloods > 0 {
+		limit = m.startFloods + float64(m.maxFloods)
+	}
 	switch {
-	case now.floods() > s.floods():
+	case now.floods() > limit:
 		return errFloodWait
 	case now.values[preciseCounter] > s.values[preciseCounter]:
 		return errPreciseLimit

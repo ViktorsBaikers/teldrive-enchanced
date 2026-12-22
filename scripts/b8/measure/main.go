@@ -239,7 +239,7 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 		}
 		total.body = b.total() - used
 		// halt ends the run. An attempt with a halt is listed as stopped, not measured.
-		halt := earlier.alarm(mark)
+		halt := l.guard.alarm(earlier, mark)
 		if cause := context.Cause(b.live); halt == nil && (errors.Is(cause, errFloodWait) || errors.Is(cause, errPreciseLimit) || errors.Is(cause, errNoCounters)) {
 			halt = cause
 		}
@@ -331,6 +331,9 @@ type meter struct {
 	client *http.Client
 	// noPrecise is set for a server without the counter of rejected precise limits.
 	noPrecise bool
+	// maxFloods is the number of flood waits that a run may see, normally none.
+	maxFloods   int
+	startFloods float64
 }
 
 func newMeter(apiHost string, noPrecise bool) *meter {
@@ -348,7 +351,8 @@ func (m *meter) start(ctx context.Context) (snapshot, error) {
 	if err != nil {
 		return mark, err
 	}
-	switch (snapshot{}).alarm(mark) {
+	m.startFloods = mark.floods()
+	switch m.alarm(snapshot{}, mark) {
 	case errFloodWait:
 		return mark, errFloodBefore
 	case errPreciseLimit:
@@ -635,7 +639,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	o := &options{mode: args[0]}
 	var keyFile, maxBytes, uploadBytes string
-	var maxSeconds int
+	var maxSeconds, maxFloods int
 	var plan, noPrecise bool
 	var targetFiles, settings list
 	fs := flag.NewFlagSet(o.mode, flag.ContinueOnError)
@@ -650,6 +654,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&o.out, "out", "", "CSV file; an existing one is appended to")
 	fs.StringVar(&o.apiHost, "api-host", "", "TelDrive base URL; /metrics is read from the same host")
 	fs.BoolVar(&noPrecise, "server-without-precise-counter", false, "accept a server that is too old to count rejected precise limits; refused if it does")
+	fs.IntVar(&maxFloods, "max-flood-waits", 0, "answers with a flood wait that this run may see before it stops, at most 100; only if something else checks how long the waits are")
 	fs.StringVar(&keyFile, "api-key-file", "", "0600 file with the API key (http)")
 	fs.Var(&targetFiles, "target-file", "0600 JSON target; load takes several: readers use all but the last, the download uses the last")
 	fs.Var(&settings, "setting", "name=value recorded with the run; download-read-parallel is required")
@@ -676,7 +681,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	o.started, o.maxTime = started, time.Duration(maxSeconds)*time.Second
-	if o.attempts < 1 || o.maxTime <= 0 || o.maxTime > hardMaxTime {
+	if o.attempts < 1 || o.maxTime <= 0 || o.maxTime > hardMaxTime || maxFloods < 0 || maxFloods > 100 {
 		return reason("limit_invalid")
 	}
 	host, err := url.Parse(o.apiHost)
@@ -708,6 +713,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	o.meter = newMeter(o.apiHost, noPrecise)
+	o.meter.maxFloods = maxFloods
 	o.guard = o.meter
 
 	var do attemptFunc
@@ -806,12 +812,13 @@ func (o *options) recordSettings(first int) error {
 		Settings       []string `json:"settings"`
 		MountFlags     []string `json:"mount_flags,omitempty"`
 		StopOnFlood    bool     `json:"stop_on_flood_wait"`
+		MaxFloodWaits  int      `json:"max_flood_waits,omitempty"`
 		PreciseCounter bool     `json:"precise_counter"`
 		LibraryReads   bool     `json:"library_reads,omitempty"`
 		UploadBytes    int64    `json:"upload_bytes,omitempty"`
 		IdleMillis     int64    `json:"idle_ms"`
 		StartedAtUnix  int64    `json:"started_at_unix"`
-	}{o.series, o.variant, o.mode, first, o.attempts, o.maxTime.Seconds(), o.maxBytes, o.settings, o.mountFlags, true, !o.meter.noPrecise, o.libraryReads,
+	}{o.series, o.variant, o.mode, first, o.attempts, o.maxTime.Seconds(), o.maxBytes, o.settings, o.mountFlags, o.meter.maxFloods == 0, o.meter.maxFloods, !o.meter.noPrecise, o.libraryReads,
 		map[bool]int64{true: o.uploadBytes}[o.mode == "load"], idleInterval.Milliseconds(), time.Now().Unix()})
 	if err != nil {
 		return err
