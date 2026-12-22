@@ -46,6 +46,7 @@ func TestTelegramRPCMetricsExposed(t *testing.T) {
 		`teldrive_telegram_rpc_duration_seconds_bucket{method="upload.getFile",le="30"} 1` + "\n",
 		"\nteldrive_telegram_download_bytes_total ",
 		"\nteldrive_telegram_precise_limit_rejected_total 0\n",
+		"\nteldrive_telegram_download_streams_widened_total 0\n",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics body missing %q", want)

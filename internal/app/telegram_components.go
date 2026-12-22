@@ -156,6 +156,7 @@ func buildTelegramComponents(cfg config.Config, pool *pgxpool.Pool, cipher *secu
 				downloadClients, err = telegramstore.NewDownloadClientPool(uploadRunner, telegramstore.DownloadClientPoolConfig{
 					ReadBuffers:     cfg.Telegram.DownloadReadBuffers,
 					ReadParallel:    cfg.Telegram.DownloadReadParallel,
+					StreamBots:      cfg.Telegram.DownloadStreamBots,
 					PoolConnections: cfg.Telegram.DownloadPoolConnections,
 					IdleTimeout:     cfg.Telegram.DownloadClientIdleTimeout,
 				}, globalCache)

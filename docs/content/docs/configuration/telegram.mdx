@@ -51,6 +51,7 @@ telegram:
   download-client-pool: false
   download-read-buffers: 32
   download-read-parallel: 4
+  download-stream-bots: 4
   download-pool-connections: 0
   download-client-idle-timeout: 5m
 ```
@@ -59,6 +60,7 @@ telegram:
 - `download-client-pool`: keeps one authenticated download client warm per download bot (or the user account) when enabled. Each download still goes to the least-loaded bot; idle warm clients do not count as load.
 - `download-read-buffers`: prefetched chunks per stream, range `1`–`256`.
 - `download-read-parallel`: concurrent chunk fetches per stream, range `1`–`32`.
+- `download-stream-bots`: the most accounts one stream uses at a time, range `1`–`32`. A stream starts on one account. When Telegram answers its chunk requests with a flood wait, the stream goes on through a further, least-loaded download bot, one at a time up to this limit, and keeps respecting the wait of each account. Every account of a stream counts as `download-read-parallel` load; the number of concurrent fetches per stream does not grow. The further accounts are always bots within the `download-bots` limit, never your user account, and are released when the stream ends. `1` keeps each stream on one account. Applies only with `download-client-pool`; without it, and for explicit attachment downloads, a stream stays on one account and waits.
 - `download-pool-connections`: maximum Telegram connections per DC of each warm download client, opened on demand, range `0`–`32`; `0` uses `download-read-parallel`. All streams on the same bot or account share these connections. With a value from `2` up to below `download-read-parallel`, reads wait for a free connection, and that wait counts against the attempt timeout. The value `1` is not safe against cancelled reads from another DC: later reads from that DC can hang until the client closes. The option does not change how bots are picked: each stream still counts as `download-read-parallel` load. Applies only with `download-client-pool`.
 - `download-client-idle-timeout`: how long an unused warm client stays open. Idle clients are checked every half timeout (at least one second apart), so closing can take up to 1.5 times this value. Applies only with `download-client-pool`.
 

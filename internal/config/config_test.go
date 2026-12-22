@@ -277,8 +277,8 @@ func TestValidateAllowsMoreThan32DownloadBots(t *testing.T) {
 
 func TestTelegramPoolOptionsValidate(t *testing.T) {
 	t.Parallel()
-	if cfg := Default(); cfg.Telegram.DownloadPoolConnections != 0 || cfg.Telegram.DownloadClientIdleTimeout != 5*time.Minute {
-		t.Fatalf("pool defaults = %d connections, %s idle", cfg.Telegram.DownloadPoolConnections, cfg.Telegram.DownloadClientIdleTimeout)
+	if cfg := Default(); cfg.Telegram.DownloadPoolConnections != 0 || cfg.Telegram.DownloadClientIdleTimeout != 5*time.Minute || cfg.Telegram.DownloadStreamBots != 4 {
+		t.Fatalf("pool defaults = %d connections, %s idle, %d stream bots", cfg.Telegram.DownloadPoolConnections, cfg.Telegram.DownloadClientIdleTimeout, cfg.Telegram.DownloadStreamBots)
 	}
 	for _, test := range []struct {
 		connections int
@@ -301,6 +301,17 @@ func TestTelegramPoolOptionsValidate(t *testing.T) {
 		}
 		if test.problem != "" && (!errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), test.problem)) {
 			t.Errorf("connections %d, idle %s: error = %v, want %s problem", test.connections, test.idle, err, test.problem)
+		}
+	}
+}
+
+func TestDownloadStreamBotsValidate(t *testing.T) {
+	t.Parallel()
+	for bots, valid := range map[int]bool{0: false, 1: true, 32: true, 33: false} {
+		cfg := validTestConfig()
+		cfg.Telegram.DownloadStreamBots = bots
+		if err := cfg.Validate(); valid != (err == nil) || !valid && !strings.Contains(err.Error(), "download-stream-bots") {
+			t.Errorf("%d stream bots: error = %v, want valid %t", bots, err, valid)
 		}
 	}
 }

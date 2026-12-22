@@ -37,7 +37,7 @@ func (r *accountLeaserStub) Run(ctx context.Context, _ int64, _ Operation, fn fu
 	return fn(ctx, new(tg.Client))
 }
 
-func (r *accountLeaserStub) LeaseAccount(_ context.Context, _ int64, operation Operation, connections int) (AccountLease, error) {
+func (r *accountLeaserStub) LeaseAccount(_ context.Context, _ int64, operation Operation, connections int, _ ...int64) (AccountLease, error) {
 	if operation != OperationDownload {
 		return nil, ErrInvalidRequest
 	}

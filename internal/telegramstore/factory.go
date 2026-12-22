@@ -367,6 +367,18 @@ func (f *Factory) floodGate(accountID int64) *floodGate {
 	return gate
 }
 
+// DownloadFlooded reports whether the account must wait before upload.getFile.
+func (f *Factory) DownloadFlooded(accountID int64) bool {
+	f.limitersMu.Lock()
+	gate := f.gates[accountID]
+	f.limitersMu.Unlock()
+	if gate == nil {
+		return false
+	}
+	left, _ := gate.remaining(tg.UploadGetFileRequestTypeID)
+	return left > 0
+}
+
 func (f *Factory) newLimiter() *ratelimit.RateLimiter {
 	return ratelimit.New(rate.Every(f.config.RateInterval), f.config.RateBurst)
 }

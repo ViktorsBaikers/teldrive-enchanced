@@ -17,7 +17,11 @@ const (
 	minDownloadClientReapInterval    = time.Second
 )
 
-var ErrDownloadClientPoolClosed = errors.New("Telegram download client pool is closed")
+var (
+	ErrDownloadClientPoolClosed = errors.New("Telegram download client pool is closed")
+	// ErrNoFurtherAccount reports that no account can join a stream right now.
+	ErrNoFurtherAccount = errors.New("no further Telegram account is free")
+)
 
 // AccountLease reserves active load on the Telegram account chosen for one unit
 // of work until Release is called.
@@ -33,8 +37,11 @@ type AccountLease interface {
 }
 
 // AccountLeaser chooses the Telegram account that serves the next unit of work.
+// With used accounts it chooses a further one for the same work: a bot that is
+// not used and may send upload.getFile now, never the user's own account, or it
+// returns ErrNoFurtherAccount.
 type AccountLeaser interface {
-	LeaseAccount(ctx context.Context, userID int64, operation Operation, connections int) (AccountLease, error)
+	LeaseAccount(ctx context.Context, userID int64, operation Operation, connections int, used ...int64) (AccountLease, error)
 }
 
 type DownloadClientPoolConfig struct {
@@ -42,6 +49,9 @@ type DownloadClientPoolConfig struct {
 	// ReadParallel is the fetch limit of one session and so the load it reserves
 	// on its account.
 	ReadParallel int
+	// StreamBots is the most accounts one session uses at a time: it leases a
+	// further one when Telegram makes the others wait. Zero means one.
+	StreamBots int
 	// PoolConnections is the most connections each warm client opens per DC, on
 	// demand. It does not change account load. Zero means ReadParallel.
 	PoolConnections int
@@ -117,16 +127,29 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 	if p == nil || userID <= 0 {
 		return nil, ErrInvalidRequest
 	}
+	session, err := p.leaseSession(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if p.config.StreamBots > 1 {
+		session.accounts = newStreamAccounts(ctx, session, p.config.StreamBots, func(ctx context.Context, used []int64) (*gotdDownloadSession, error) {
+			return p.leaseSession(ctx, userID, used...)
+		})
+	}
+	return session, nil
+}
+
+func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
 	for {
-		session, err := p.openDownloadSession(ctx, userID)
+		session, err := p.openDownloadSession(ctx, userID, used...)
 		if !errors.Is(err, ErrAccountRevoked) {
 			return session, err
 		}
 	}
 }
 
-func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
-	lease, err := p.leaser.LeaseAccount(ctx, userID, OperationDownload, p.config.ReadParallel)
+func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
+	lease, err := p.leaser.LeaseAccount(ctx, userID, OperationDownload, p.config.ReadParallel, used...)
 	if err != nil {
 		return nil, err
 	}
@@ -156,6 +179,7 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 		}
 		return &gotdDownloadSession{
 			clientID:             entry.clientID,
+			accountID:            entry.key.accountID,
 			clientFn:             func() (*tg.Client, error) { return p.client(entry, api) },
 			closeFn:              func() error { release(); return nil },
 			downloadReadBuffers:  p.config.ReadBuffers,

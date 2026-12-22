@@ -55,7 +55,10 @@ telegram:
   download-client-pool: false
   download-read-buffers: 32
   download-read-parallel: 4
-  # Zero uses download-read-parallel. Both options below need download-client-pool.
+  # The three options below need download-client-pool.
+  # Accounts one stream may use when Telegram makes it wait; 1 keeps it on one.
+  download-stream-bots: 4
+  # Zero uses download-read-parallel.
   download-pool-connections: 0
   download-client-idle-timeout: 5m
   randomize-part-names: true

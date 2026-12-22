@@ -185,6 +185,8 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"telegram.download-read-parallel"} flag={"--telegram-download-read-parallel"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_READ_PARALLEL"} defaultValue={"4"} description={"Concurrent Telegram chunk fetches per download stream"} />
 
+<ConfigOption name={"telegram.download-stream-bots"} flag={"--telegram-download-stream-bots"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_STREAM_BOTS"} defaultValue={"4"} description={"Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while Telegram makes the others wait with a flood wait; 1 keeps every stream on one account; applies only with download-client-pool"} />
+
 <ConfigOption name={"telegram.flood-wait-max-retries"} flag={"--telegram-flood-wait-max-retries"} env={"TELDRIVE_TELEGRAM_FLOOD_WAIT_MAX_RETRIES"} defaultValue={"5"} description={"Maximum Telegram flood-wait retries per request; zero retries indefinitely"} />
 
 <ConfigOption name={"telegram.flood-wait-max-wait"} flag={"--telegram-flood-wait-max-wait"} env={"TELDRIVE_TELEGRAM_FLOOD_WAIT_MAX_WAIT"} defaultValue={"5m0s"} description={"Maximum single Telegram flood-wait sleep; zero waits up to the operation deadline"} />

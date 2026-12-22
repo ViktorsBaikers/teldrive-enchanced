@@ -28,6 +28,7 @@ func TestBuildTelegramComponentsPassesDownloadPoolOptions(t *testing.T) {
 	cfg.Telegram.DownloadClientPool = true
 	cfg.Telegram.DownloadReadParallel = 4
 	cfg.Telegram.DownloadPoolConnections = 8
+	cfg.Telegram.DownloadStreamBots = 3
 	cfg.Telegram.DownloadClientIdleTimeout = 30 * time.Second
 	components, err := buildTelegramComponents(cfg, db, cipher, slog.New(slog.DiscardHandler), nil, nil, false)
 	if err != nil {
@@ -40,7 +41,7 @@ func TestBuildTelegramComponentsPassesDownloadPoolOptions(t *testing.T) {
 	}()
 	poolConfig := reflect.ValueOf(components.downloadClients).Elem().FieldByName("config")
 	for field, want := range map[string]int64{
-		"PoolConnections": 8, "ReadParallel": 4, "IdleTimeout": int64(30 * time.Second),
+		"PoolConnections": 8, "ReadParallel": 4, "StreamBots": 3, "IdleTimeout": int64(30 * time.Second),
 	} {
 		if got := poolConfig.FieldByName(field).Int(); got != want {
 			t.Errorf("%s = %d, want %d", field, got, want)

@@ -1,0 +1,91 @@
+package botgateway
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/secureblob"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
+)
+
+// eligibleBots answers every query with one row per bot ID.
+type eligibleBots struct {
+	sqlcgen.DBTX
+	ids []int64
+}
+
+func (d eligibleBots) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return &botRows{ids: d.ids}, nil
+}
+
+type botRows struct {
+	pgx.Rows
+	ids []int64
+	row int
+}
+
+func (r *botRows) Next() bool { r.row++; return r.row <= len(r.ids) }
+func (r *botRows) Err() error { return nil }
+func (r *botRows) Close()     {}
+func (r *botRows) Scan(dest ...any) error {
+	*dest[0].(*int64) = r.ids[r.row-1]
+	return nil
+}
+
+func TestLeaseFurtherAccount(t *testing.T) {
+	factory, err := telegramstore.NewFactory(telegramstore.FactoryConfig{AppID: 1, AppHash: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var flooded int64
+	runner := &UploadAwareRunner{
+		queries: sqlcgen.New(eligibleBots{ids: []int64{101, 102, 103, 104}}), selector: &memoryBotSelector{},
+		cipher: new(secureblob.Cipher), factory: factory, fallback: telegramstore.ClientRunner{}, downloadBots: 4,
+		flooded: func(botID int64) bool { return botID == flooded },
+	}
+	lease := func(used ...int64) (int64, error) {
+		t.Helper()
+		got, err := runner.LeaseAccount(t.Context(), 1001, telegramstore.OperationDownload, 4, used...)
+		if err != nil {
+			return 0, err
+		}
+		return got.AccountID(), nil
+	}
+	want := func(id int64, used ...int64) {
+		t.Helper()
+		if got, err := lease(used...); err != nil || got != id {
+			t.Fatalf("lease without %v = %d, %v, want %d", used, got, err, id)
+		}
+	}
+	none := func(used ...int64) {
+		t.Helper()
+		if got, err := lease(used...); !errors.Is(err, telegramstore.ErrNoFurtherAccount) {
+			t.Fatalf("lease without %v = %d, %v, want ErrNoFurtherAccount", used, got, err)
+		}
+	}
+
+	want(101)
+	want(102)
+	// Two streams widen: neither gets a used bot, nor both the same one.
+	want(104, 101)
+	want(103, 102)
+	if len(runner.load.connections) != 4 || runner.load.connections[103] != 4 {
+		t.Fatalf("load = %v, want 4 on each bot", runner.load.connections)
+	}
+	runner.load.release(103, 4)
+	runner.load.release(104, 4)
+
+	// A bot in an upload.getFile flood wait cannot help.
+	flooded = 103
+	want(104, 101, 102)
+	none(101, 102, 104)
+
+	none(101, 102, 103, 104)
+	runner.downloadBots = 0
+	none(1001) // the user's own account reads; bots are not allowed
+	want(1001)
+}

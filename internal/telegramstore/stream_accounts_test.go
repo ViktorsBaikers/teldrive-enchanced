@@ -1,0 +1,720 @@
+package telegramstore
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+)
+
+const (
+	simChannel  = 77
+	simMessage  = 5
+	simLatency  = 100 * time.Millisecond
+	simBurst    = 10 * telegramReadChunk
+	simRate     = 4 * telegramReadChunk
+	widenMetric = "teldrive_telegram_download_streams_widened_total"
+)
+
+// simTelegram serves one document to several bots. Each bot has its own token
+// bucket, flood gate, access hashes and file reference.
+type simTelegram struct {
+	source        []byte
+	rejectPrecise bool
+	bots          []*simBot
+	started       time.Time
+
+	mu         sync.Mutex
+	load       map[int64]int
+	leases     int // open leases
+	leased     []int64
+	sequence   []string
+	violations []string
+}
+
+type simBot struct {
+	sim  *simTelegram
+	id   int64
+	gate *floodGate
+
+	burst, tokens   float64
+	refilled        time.Time
+	floodWait       int       // seconds; zero alternates between 1 and 2
+	answered, until time.Time // the running flood wait
+	floods          int
+	sent            int
+	served          int
+	generation      int // of the file reference
+	expireAt        int // the file reference expires at this getFile
+	locates         int
+	size            int64 // zero: the real one
+
+	connectErr, channelErr, messageErr, fileErr error
+	coolingDown                                 bool
+	fileErrAt                                   int // getFile fails from this one on
+}
+
+func newSim(size int, bots int) *simTelegram {
+	sim := &simTelegram{source: make([]byte, size), load: map[int64]int{}, started: time.Now()}
+	rand.NewChaCha8([32]byte{13}).Read(sim.source)
+	for i := range bots {
+		sim.bots = append(sim.bots, &simBot{
+			sim: sim, id: int64(101 + i), burst: simBurst, tokens: simBurst, refilled: time.Now(),
+			gate: newFloodGate(int64(101+i), floodClock{jitter: func(limit time.Duration) time.Duration { return limit }}, 5*time.Minute),
+		})
+	}
+	return sim
+}
+
+func (s *simTelegram) violate(format string, args ...any) {
+	s.violations = append(s.violations, fmt.Sprintf(format, args...))
+}
+
+func (s *simTelegram) LeaseAccount(_ context.Context, _ int64, _ Operation, connections int, used ...int64) (AccountLease, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best *simBot
+	for _, bot := range s.bots {
+		if len(used) > 0 {
+			if left, _ := bot.gate.remaining(tg.UploadGetFileRequestTypeID); left > 0 || bot.coolingDown || slices.Contains(used, bot.id) {
+				continue
+			}
+		}
+		if best == nil || s.load[bot.id] < s.load[best.id] {
+			best = bot
+		}
+	}
+	if best == nil {
+		return nil, ErrNoFurtherAccount
+	}
+	s.load[best.id] += connections
+	s.leases++
+	s.leased = append(s.leased, best.id)
+	return &simLease{bot: best, connections: connections}, nil
+}
+
+type simLease struct {
+	bot         *simBot
+	connections int
+	once        sync.Once
+}
+
+func (l *simLease) AccountID() int64 { return l.bot.id }
+
+func (l *simLease) RunPooled(ctx context.Context, _ int, fn func(context.Context, *tg.Client) error) error {
+	if err := sleepContext(ctx, simLatency); err != nil {
+		return err
+	}
+	if l.bot.connectErr != nil {
+		l.bot.sim.mu.Lock()
+		defer l.bot.sim.mu.Unlock()
+		l.bot.coolingDown = true // as the bot runner does
+		return l.bot.connectErr
+	}
+	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, 5, slog.Default()).Handle(l.bot)))
+}
+
+func (l *simLease) Release() {
+	l.once.Do(func() {
+		l.bot.sim.mu.Lock()
+		defer l.bot.sim.mu.Unlock()
+		l.bot.sim.load[l.bot.id] -= l.connections
+		l.bot.sim.leases--
+	})
+}
+
+func (b *simBot) reference() []byte { return fmt.Appendf(nil, "%d/%d", b.id, b.generation) }
+
+func (b *simBot) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+	s := b.sim
+	s.mu.Lock()
+	now := time.Now()
+	request, isFile := input.(*tg.UploadGetFileRequest)
+	if isFile {
+		s.sequence = append(s.sequence, fmt.Sprintf("%d:%d+%d", now.Sub(s.started).Milliseconds(), request.Offset/1024, request.Limit/1024))
+		b.sent++
+		if now.After(b.answered) && now.Before(b.until) {
+			s.violate("bot %d got a request %s before its wait ends", b.id, b.until.Sub(now))
+		}
+	}
+	s.mu.Unlock()
+	if err := sleepContext(ctx, simLatency); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch in := input.(type) {
+	case *tg.ChannelsGetChannelsRequest:
+		if b.channelErr != nil {
+			return b.channelErr
+		}
+		channel := &tg.Channel{ID: simChannel}
+		channel.SetAccessHash(b.id)
+		output.(*tg.MessagesChatsBox).Chats = &tg.MessagesChats{Chats: []tg.ChatClass{channel}}
+		return nil
+	case *tg.ChannelsGetMessagesRequest:
+		b.locates++
+		if b.messageErr != nil {
+			return b.messageErr
+		}
+		if in.Channel.(*tg.InputChannel).AccessHash != b.id {
+			s.violate("bot %d used the channel hash of another account", b.id)
+		}
+		size := int64(len(s.source))
+		if b.size != 0 {
+			size = b.size
+		}
+		output.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: []tg.MessageClass{&tg.Message{
+			ID: simMessage, Media: &tg.MessageMediaDocument{Document: &tg.Document{
+				ID: 9, AccessHash: b.id, FileReference: b.reference(), Size: size, DCID: 4,
+			}},
+		}}}
+		return nil
+	case *tg.UploadGetFileRequest:
+		location := in.Location.(*tg.InputDocumentFileLocation)
+		if location.AccessHash != b.id || !strings.HasPrefix(string(location.FileReference), fmt.Sprintf("%d/", b.id)) {
+			s.violate("bot %d used the document location of another account", b.id)
+		}
+		if b.fileErr != nil && b.sent >= b.fileErrAt {
+			return b.fileErr
+		}
+		if s.rejectPrecise && !isPowerOfTwoLimit(in.Limit) {
+			return tgerr.New(400, "LIMIT_INVALID")
+		}
+		if b.expireAt > 0 && b.sent >= b.expireAt {
+			b.expireAt, b.generation = 0, b.generation+1
+		}
+		if !bytes.Equal(location.FileReference, b.reference()) {
+			return tgerr.New(400, "FILE_REFERENCE_EXPIRED")
+		}
+		now := time.Now()
+		b.tokens = min(b.burst, b.tokens+simRate*now.Sub(b.refilled).Seconds())
+		b.refilled = now
+		if b.tokens < float64(in.Limit) {
+			wait := b.floodWait
+			if wait == 0 {
+				wait = 1 + b.floods%2
+			}
+			b.floods++
+			if until := now.Add(time.Duration(wait) * time.Second); until.After(b.until) {
+				b.answered, b.until = now, until
+			}
+			return tgerr.New(420, fmt.Sprintf("FLOOD_WAIT_%d", wait))
+		}
+		b.tokens -= float64(in.Limit)
+		b.served++
+		end := min(in.Offset+int64(in.Limit), int64(len(s.source)))
+		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: slices.Clone(s.source[in.Offset:end])}
+		return nil
+	}
+	return fmt.Errorf("unexpected request %T", input)
+}
+
+// inSim runs fn in a synctest bubble, which fails when a goroutine outlives
+// the closed pool, and then checks the flood waits, locations and leases.
+func inSim(t *testing.T, size, bots int, config DownloadClientPoolConfig, fn func(*testing.T, *simTelegram, *DownloadClientPool)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		sim := newSim(size, bots)
+		pool, err := NewDownloadClientPool(sim, config, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			synctest.Wait()
+			sim.mu.Lock()
+			leases, violations := sim.leases, sim.violations
+			sim.mu.Unlock()
+			if leases != 0 {
+				t.Errorf("open leases after close = %d, load %v", leases, sim.load)
+			}
+			if len(violations) > 0 {
+				t.Errorf("%d violations, first: %s", len(violations), violations[0])
+			}
+			closeDownloadClientPool(t, pool)
+		}()
+		fn(t, sim, pool)
+	})
+}
+
+func openSimRange(t *testing.T, session DownloadSession, offset int64) io.ReadCloser {
+	t.Helper()
+	reader, err := session.OpenRange(t.Context(), RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: simMessage, Offset: offset, Length: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reader
+}
+
+// readSim reads the document from offset in one session and checks every byte.
+func readSim(t *testing.T, sim *simTelegram, pool *DownloadClientPool, offset int64) (time.Duration, error) {
+	start := time.Now()
+	session, err := pool.OpenDownloadSession(t.Context(), 7)
+	if err != nil {
+		return 0, err
+	}
+	defer session.Close()
+	reader, err := session.OpenRange(t.Context(), RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: simMessage, Offset: offset, Length: -1})
+	if err != nil {
+		return 0, err
+	}
+	defer reader.Close()
+	got, err := io.ReadAll(reader)
+	if err != nil {
+		return 0, err
+	}
+	if sha256.Sum256(got) != sha256.Sum256(sim.source[offset:]) {
+		return 0, fmt.Errorf("SHA-256 of %d bytes differs from the source", len(got))
+	}
+	return time.Since(start), nil
+}
+
+func TestStreamBotsThroughput(t *testing.T) {
+	const size = 64*telegramReadChunk + 12345
+	speed := map[int]float64{}
+	for _, bots := range []int{1, 2, 4} {
+		inSim(t, size, 8, DownloadClientPoolConfig{StreamBots: bots}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			elapsed, err := readSim(t, sim, pool, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			speed[bots] = size / elapsed.Seconds() / 1e6
+			used := map[int64]bool{}
+			for _, id := range sim.leased {
+				used[id] = true
+			}
+			if len(used) != bots {
+				t.Errorf("accounts used = %d, want %d", len(used), bots)
+			}
+			t.Logf("%d bots: %.1f MB/s", bots, speed[bots])
+		})
+	}
+	if speed[2] < 1.7*speed[1] || speed[4] < 3*speed[1] {
+		t.Fatalf("throughput = %v MB/s, want it to grow with the bots", speed)
+	}
+}
+
+// The sequence is the one of the code before the option existed.
+func TestStreamBotsOneKeepsTheRequestSequence(t *testing.T) {
+	inSim(t, 14*telegramReadChunk, 4, DownloadClientPoolConfig{StreamBots: 1, ReadParallel: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		session, err := pool.OpenDownloadSession(t.Context(), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if session.(*gotdDownloadSession).accounts != nil {
+			t.Error("limit 1 does not use the code for one account")
+		}
+		_ = session.Close()
+		sim.started = time.Now().Add(-simLatency) // the client is warm now
+		sim.bots[0].floodWait = 2
+		if _, err := readSim(t, sim, pool, 0); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(sim.sequence)
+		if got := strings.Join(sim.sequence, " "); got != goldenSequence {
+			t.Fatalf("requests = %s\nwant %s", got, goldenSequence)
+		}
+	})
+}
+
+const goldenSequence = "300:0+1024 300:1024+1024 3200:12288+1024 3200:13312+1024 400:2048+1024 400:3072+1024 500:4096+1024 500:5120+1024 600:6144+1024 600:7168+1024 700:8192+1024 700:9216+1024 800:10240+1024 800:11264+1024 900:12288+1024 900:13312+1024"
+
+func TestStreamBotsNeedNoRequestWithoutFloodWait(t *testing.T) {
+	var sequences []string
+	for _, bots := range []int{1, 4} {
+		inSim(t, 9*telegramReadChunk, 4, DownloadClientPoolConfig{StreamBots: bots}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			elapsed, err := readSim(t, sim, pool, 4096+17)
+			if err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(sim.sequence)
+			sequences = append(sequences, fmt.Sprint(elapsed, sim.leased, sim.bots[0].locates, sim.sequence))
+		})
+	}
+	if sequences[0] != sequences[1] {
+		t.Fatalf("requests with 1 and 4 bots differ:\n%s\n%s", sequences[0], sequences[1])
+	}
+}
+
+func TestStreamBotsCancel(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		read int64
+	}{
+		{"while a further account opens", 10 * telegramReadChunk},
+		{"after widening", 40 * telegramReadChunk},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inSim(t, 100*telegramReadChunk, 8, DownloadClientPoolConfig{StreamBots: 4, ReadBuffers: 1}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				session, err := pool.OpenDownloadSession(ctx, 7)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reader, err := session.OpenRange(ctx, RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: simMessage, Length: -1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.CopyN(io.Discard, reader, tt.read); err != nil {
+					t.Fatal(err)
+				}
+				for range 1000 {
+					synctest.Wait()
+					if len(sim.leased) > 1 {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+				if len(sim.leased) < 2 {
+					t.Fatal("the stream did not widen before the cancel")
+				}
+				cancel()
+				_ = reader.Close()
+				_ = session.Close()
+				synctest.Wait()
+				sent := len(sim.sequence)
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				if got := len(sim.sequence); got != sent {
+					t.Fatalf("requests after the cancel = %d", got-sent)
+				}
+			})
+		})
+	}
+}
+
+func TestStreamBotsDropFailingAccount(t *testing.T) {
+	refused := tgerr.New(400, "CHANNEL_INVALID")
+	for _, tt := range []struct {
+		name string
+		fail func(*simTelegram)
+	}{
+		{"second account is not in the channel", func(s *simTelegram) { s.bots[1].channelErr = refused }},
+		{"second account cannot connect", func(s *simTelegram) { s.bots[1].connectErr = errors.New("no route") }},
+		{"second account is refused the file", func(s *simTelegram) { s.bots[1].fileErr = tgerr.New(401, "AUTH_KEY_UNREGISTERED") }},
+		{"second account sees another document", func(s *simTelegram) { s.bots[1].size = 1000 }},
+		{"first account fails after widening", func(s *simTelegram) {
+			s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 15
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inSim(t, 40*telegramReadChunk, 3, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+				tt.fail(sim)
+				if _, err := readSim(t, sim, pool, 0); err != nil {
+					t.Fatal(err)
+				}
+				if sim.bots[1].size != 0 && sim.bots[1].sent != 0 {
+					t.Fatal("the account with another document served the stream")
+				}
+				if sim.bots[1].served+sim.bots[2].served == 0 {
+					t.Fatal("no further account served the stream")
+				}
+			})
+		})
+	}
+}
+
+// A wait for another method of the further account must not hold up the stream.
+func TestStreamBotsDoNotWaitToLocateTheDocument(t *testing.T) {
+	inSim(t, 15*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[1].messageErr = tgerr.New(420, "FLOOD_WAIT_60")
+		if elapsed, err := readSim(t, sim, pool, 0); err != nil || elapsed > 10*time.Second {
+			t.Fatalf("read took %s, error %v", elapsed, err)
+		}
+	})
+}
+
+// A session closed under a running range must not spin: its accounts go on waiting.
+func TestStreamBotsCloseBeforeTheRange(t *testing.T) {
+	inSim(t, 15*telegramReadChunk, 1, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		session, err := pool.OpenDownloadSession(t.Context(), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader := openSimRange(t, session, 0)
+		defer reader.Close()
+		time.Sleep(3 * simLatency)
+		_ = session.Close()
+		if _, err := io.Copy(io.Discard, reader); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestStreamBotsNextRangeAfterFirstAccountFailed(t *testing.T) {
+	inSim(t, 30*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		session, err := pool.OpenDownloadSession(t.Context(), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		read := func() {
+			t.Helper()
+			reader := openSimRange(t, session, 0)
+			defer reader.Close()
+			if got, err := io.ReadAll(reader); err != nil || !bytes.Equal(got, sim.source) {
+				t.Fatalf("read %d bytes: %v", len(got), err)
+			}
+		}
+		read()
+		sim.bots[0].channelErr = tgerr.New(400, "CHANNEL_INVALID")
+		read()
+		pool.mu.Lock()
+		pool.entries[downloadClientKey{userID: 7, accountID: 101}].cancel()
+		pool.mu.Unlock()
+		synctest.Wait()
+		read()
+	})
+}
+
+func TestStreamBotsFailWhenAllAccountsFail(t *testing.T) {
+	inSim(t, 40*telegramReadChunk, 3, DownloadClientPoolConfig{StreamBots: 3}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		failure := tgerr.New(401, "AUTH_KEY_UNREGISTERED")
+		for _, bot := range sim.bots {
+			bot.fileErr, bot.fileErrAt = failure, 14
+		}
+		if _, err := readSim(t, sim, pool, 0); !errors.Is(err, failure) {
+			t.Fatalf("read error = %v, want %v", err, failure)
+		}
+	})
+}
+
+func TestStreamBotsRefreshStaysWithItsAccount(t *testing.T) {
+	inSim(t, 40*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2, ReadParallel: 1}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[1].expireAt = 3
+		if _, err := readSim(t, sim, pool, 0); err != nil {
+			t.Fatal(err)
+		}
+		if first, second := sim.bots[0].locates, sim.bots[1].locates; first != 1 || second != 2 {
+			t.Fatalf("location requests = %d and %d, want 1 and 2", first, second)
+		}
+	})
+}
+
+func TestStreamBotsConcurrentStreamsSpread(t *testing.T) {
+	inSim(t, 48*telegramReadChunk, 8, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		var streams sync.WaitGroup
+		for range 4 {
+			streams.Go(func() {
+				if _, err := readSim(t, sim, pool, 0); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		streams.Wait()
+		for _, bot := range sim.bots {
+			if bot.served < 12 {
+				t.Errorf("bot %d served %d chunks; leased %v", bot.id, bot.served, sim.leased)
+			}
+		}
+		if slices.Sort(sim.leased); !slices.Equal(sim.leased, []int64{101, 102, 103, 104, 105, 106, 107, 108}) {
+			t.Errorf("leased accounts = %v, want each once", sim.leased)
+		}
+	})
+}
+
+func TestStreamBotsWaitWhenNoAccountIsFree(t *testing.T) {
+	var elapsed [2]time.Duration
+	var sent [2]int
+	for i, bots := range []int{1, 4} {
+		inSim(t, 30*telegramReadChunk, 1, DownloadClientPoolConfig{StreamBots: bots, ReadParallel: 1}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			sim.bots[0].floodWait = 2
+			var err error
+			if elapsed[i], err = readSim(t, sim, pool, 0); err != nil {
+				t.Fatal(err)
+			}
+			sent[i] = sim.bots[0].sent
+		})
+	}
+	if elapsed[1] > elapsed[0] || sent[0] != sent[1] {
+		t.Fatalf("read with limit 1 and 4 took %v and %v requests, want no loss", elapsed, sent)
+	}
+}
+
+func TestStreamBotsStartOnAFloodedAccount(t *testing.T) {
+	inSim(t, 5*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].gate.Note(tg.UploadGetFileRequestTypeID, time.Minute)
+		if elapsed, err := readSim(t, sim, pool, 0); err != nil || elapsed > 2*time.Second || sim.bots[0].sent != 0 {
+			t.Fatalf("read took %s, error %v, %d requests during the wait", elapsed, err, sim.bots[0].sent)
+		}
+	})
+}
+
+// Only upload.getFile moves to another account; other methods wait as before.
+func TestStreamBotsOtherMethodsWait(t *testing.T) {
+	inSim(t, telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2, ReadParallel: 1}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].expireAt = 1
+		time.AfterFunc(4*simLatency-simLatency/2, func() { sim.bots[0].gate.Note(tg.ChannelsGetMessagesRequestTypeID, 5*time.Second) })
+		if elapsed, err := readSim(t, sim, pool, 0); err != nil || elapsed < 5*time.Second {
+			t.Fatalf("read took %s, error %v, want it to wait for the refresh", elapsed, err)
+		}
+	})
+}
+
+func TestStreamBotsRejectedLimitKeepsAccounts(t *testing.T) {
+	t.Cleanup(func() { preciseRejected.Store(false) })
+	inSim(t, 20*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		session, err := pool.OpenDownloadSession(t.Context(), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		for _, offset := range []int64{0, 4096} {
+			reader := openSimRange(t, session, offset)
+			if got, err := io.ReadAll(reader); err != nil || !bytes.Equal(got, sim.source[offset:]) {
+				t.Fatalf("read %d bytes from %d: %v", len(got), offset, err)
+			}
+			_ = reader.Close()
+			sim.rejectPrecise = true
+		}
+		if accounts := len(session.(*gotdDownloadSession).accounts.live); accounts != 2 || !preciseRejected.Load() {
+			t.Fatalf("accounts after a rejected limit = %d, want 2", accounts)
+		}
+	})
+}
+
+func TestStreamAccountsPickTheLeastBusy(t *testing.T) {
+	first, second := &gotdDownloadSession{}, &gotdDownloadSession{closeFn: func() error { return nil }}
+	accounts := newStreamAccounts(t.Context(), first, 2, nil)
+	first.accounts = accounts
+	defer accounts.close()
+	accounts.join(second)
+	for i, want := range []*gotdDownloadSession{first, second, first, second} {
+		if got, err := accounts.acquire(t.Context(), nil, nil); err != nil || got.session != want {
+			t.Fatalf("request %d did not go to the least busy account: %v", i, err)
+		}
+	}
+}
+
+// An account can become ready in the moment the session closes.
+func TestStreamAccountsReleaseALateAccount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var released, cancelled bool
+		first := &gotdDownloadSession{}
+		first.accounts = newStreamAccounts(t.Context(), first, 2, func(ctx context.Context, _ []int64) (*gotdDownloadSession, error) {
+			time.Sleep(time.Second)
+			cancelled = ctx.Err() != nil
+			return &gotdDownloadSession{closeFn: func() error { released = true; return nil }}, nil
+		})
+		first.accounts.mu.Lock()
+		first.accounts.widen()
+		first.accounts.mu.Unlock()
+		first.accounts.close()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if !cancelled || !released || len(first.accounts.live) != 1 {
+			t.Fatalf("late account cancelled = %t, released = %t, accounts = %d", cancelled, released, len(first.accounts.live))
+		}
+	})
+}
+
+// A bot that becomes free while the stream waits joins it within about a second.
+func TestStreamBotsPickUpAFreedAccount(t *testing.T) {
+	inSim(t, 20*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].floodWait = 60
+		sim.bots[1].gate.Note(tg.UploadGetFileRequestTypeID, 5*time.Second)
+		elapsed, err := readSim(t, sim, pool, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if elapsed > 12*time.Second {
+			t.Fatalf("read took %s, want it to use the account freed after 5s", elapsed)
+		}
+	})
+}
+
+func TestStreamBotsFloodWaitAboveMaximum(t *testing.T) {
+	for _, tt := range []struct {
+		bots int
+		fail bool
+	}{{1, true}, {2, false}} {
+		inSim(t, 15*telegramReadChunk, tt.bots, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			sim.bots[0].floodWait = 600
+			elapsed, err := readSim(t, sim, pool, 0)
+			if _, flooded := tgerr.AsFloodWait(err); flooded != tt.fail || !flooded && err != nil {
+				t.Fatalf("%d bots: read error = %v", tt.bots, err)
+			}
+			if elapsed > 10*time.Second {
+				t.Fatalf("%d bots: read took %s", tt.bots, elapsed)
+			}
+		})
+	}
+}
+
+// Every account gets one request and its five retries, as one account does today.
+func TestStreamBotsKeepTheFloodRetryLimit(t *testing.T) {
+	for _, bots := range []int{1, 2} {
+		inSim(t, telegramReadChunk, bots, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			for _, bot := range sim.bots {
+				bot.burst, bot.tokens = 0, 0
+			}
+			_, err := readSim(t, sim, pool, 0)
+			if _, flooded := tgerr.AsFloodWait(err); !flooded {
+				t.Fatalf("read error = %v, want a flood wait", err)
+			}
+			for _, bot := range sim.bots {
+				if bot.sent != 6 {
+					t.Errorf("%d bots: requests of bot %d = %d, want 6", bots, bot.id, bot.sent)
+				}
+			}
+		})
+	}
+}
+
+func TestStreamBotsBoundReadAhead(t *testing.T) {
+	inSim(t, 60*telegramReadChunk, 4, DownloadClientPoolConfig{StreamBots: 4, ReadBuffers: 16, ReadParallel: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		session, err := pool.OpenDownloadSession(t.Context(), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader := openSimRange(t, session, 0)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		served := 0
+		for _, bot := range sim.bots {
+			served += bot.served
+		}
+		if served > 16+4+1 || len(sim.leased) < 2 {
+			t.Errorf("chunks read ahead = %d on %d accounts, want at most 21 on several", served, len(sim.leased))
+		}
+		_ = reader.Close()
+		_ = session.Close()
+	})
+}
+
+func TestStreamBotsReportWideningOnce(t *testing.T) {
+	log := captureLog(t)
+	before := metricSamples(t, widenMetric)[widenMetric]
+	inSim(t, 60*telegramReadChunk, 4, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		if _, err := readSim(t, sim, pool, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := metricSamples(t, widenMetric)[widenMetric] - before; got != 1 {
+		t.Errorf("widened streams = %v, want 1", got)
+	}
+	var lines []string
+	for line := range strings.Lines(log.String()) {
+		if strings.Contains(line, "telegram.download_stream_widened") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 1 || strings.Contains(lines[0], "10") && strings.Contains(lines[0], "account") {
+		t.Errorf("log lines = %q, want one without an account", lines)
+	}
+}

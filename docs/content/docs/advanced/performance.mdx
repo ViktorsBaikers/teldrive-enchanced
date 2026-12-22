@@ -44,6 +44,8 @@ telegram:
 
 `download-read-parallel` controls concurrent chunk fetches per stream. `download-read-buffers` controls prefetched chunks in memory. Both multiply across simultaneous downloads.
 
+With `download-client-pool` enabled and several download bots, a stream that Telegram makes wait goes on through further bots, up to `download-stream-bots` (default `4`). See [Telegram settings](/configuration/telegram).
+
 Use bots only after normal user-client downloads work correctly.
 
 Explicit attachment downloads (`?download=1`), including public-share downloads,

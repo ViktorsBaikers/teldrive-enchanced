@@ -230,3 +230,24 @@ func TestFloodGateScopesWaitToFloodedMethod(t *testing.T) {
 		t.Fatalf("saveBigFilePart during over-max-wait flood: err %v, calls %d; want noted FLOOD_WAIT and no send", err, calls)
 	}
 }
+
+func TestDownloadFloodedOnlyDuringGetFileWait(t *testing.T) {
+	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", FloodWaitMaxWait: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newFakeFloodClock()
+	factory.floodClock = clock.clock()
+	if factory.DownloadFlooded(1) {
+		t.Fatal("unknown account is flooded")
+	}
+	factory.floodGate(1).Note(tg.UploadGetFileRequestTypeID, time.Hour)
+	factory.floodGate(2).Note(tg.ChannelsGetMessagesRequestTypeID, time.Hour)
+	if !factory.DownloadFlooded(1) || factory.DownloadFlooded(2) {
+		t.Fatalf("flooded = %t and %t, want true and false", factory.DownloadFlooded(1), factory.DownloadFlooded(2))
+	}
+	_ = clock.sleep(t.Context(), time.Hour)
+	if factory.DownloadFlooded(1) {
+		t.Fatal("account is flooded after its wait")
+	}
+}

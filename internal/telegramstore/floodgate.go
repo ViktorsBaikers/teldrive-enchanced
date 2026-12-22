@@ -141,12 +141,23 @@ func (g *floodGate) note(key uint32, d time.Duration, cause error) bool {
 func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.Logger) telegram.Middleware {
 	return telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFunc {
 		return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
-			if slot, ok := ctx.Value(floodGateSlotKey{}).(*floodGateSlot); ok {
+			slot, ok := ctx.Value(floodGateSlotKey{}).(*floodGateSlot)
+			if ok {
 				slot.gate.Store(g)
 			}
 			key := rpcKey(input)
+			failFast := false
+			if ok {
+				slot.maxRetries.Store(int64(maxRetries))
+				failFast = slot.failFast && key == tg.UploadGetFileRequestTypeID
+			}
 			var last error // the FLOOD_WAIT being waited out
 			for retries := 0; ; retries++ {
+				if failFast {
+					if left, cause := g.remaining(key); left > 0 {
+						return &floodedError{cause: cause}
+					}
+				}
 				if err := g.Wait(ctx, key); err != nil {
 					return deadlineWithCause(err, last)
 				}
@@ -161,6 +172,9 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 						"wait_seconds", int64(d/time.Second),
 						"rpc_type", rpcType(input),
 					)
+				}
+				if failFast {
+					return &floodedError{cause: err}
 				}
 				if isLifecycleRPC(input) || (maxWait > 0 && d > maxWait) || (maxRetries > 0 && retries >= maxRetries) {
 					return err
@@ -182,11 +196,28 @@ type floodGateSlotKey struct{}
 
 // floodGateSlot learns the gate of the account that served a request, so a
 // caller can wait for a method's flood outside its per-attempt timeout.
-type floodGateSlot struct{ gate atomic.Pointer[floodGate] }
+type floodGateSlot struct {
+	gate       atomic.Pointer[floodGate]
+	maxRetries atomic.Int64
+	// failFast makes upload.getFile return a floodedError instead of waiting, so
+	// that the caller can send it on another account.
+	failFast bool
+}
 
-func withFloodGateSlot(ctx context.Context) (context.Context, *floodGateSlot) {
-	slot := &floodGateSlot{}
-	return context.WithValue(ctx, floodGateSlotKey{}, slot), slot
+// floodedError reports that the account must wait before it may send the request.
+type floodedError struct{ cause error }
+
+func (e *floodedError) Error() string { return e.cause.Error() }
+func (e *floodedError) Unwrap() error { return e.cause }
+
+// remaining is how long the account must still wait before upload.getFile.
+func (s *floodGateSlot) remaining() time.Duration {
+	g := s.gate.Load()
+	if g == nil {
+		return 0
+	}
+	left, _ := g.remaining(tg.UploadGetFileRequestTypeID)
+	return left
 }
 
 func (s *floodGateSlot) Wait(ctx context.Context, key uint32) error {

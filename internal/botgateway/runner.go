@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -44,6 +45,7 @@ type UploadAwareRunner struct {
 	factory      *telegramstore.Factory
 	fallback     telegramstore.Runner
 	downloadBots int
+	flooded      func(botID int64) bool // must wait before upload.getFile
 	runBotFunc   func(context.Context, int64, *sqlcgen.Bot, int, func(context.Context, *tg.Client) error) error
 }
 
@@ -67,7 +69,7 @@ func NewUploadAwareRunner(pool *pgxpool.Pool, cipher *secureblob.Cipher, factory
 	}
 	return &UploadAwareRunner{
 		queries: queries, selector: selector, cipher: cipher, factory: factory, fallback: fallback,
-		downloadBots: downloadBots,
+		downloadBots: downloadBots, flooded: factory.DownloadFlooded,
 	}, nil
 }
 
@@ -155,10 +157,15 @@ func (r *UploadAwareRunner) recordBotFailure(ctx context.Context, userID int64, 
 // LeaseAccount reserves connections of active load on the bot that should serve
 // the next unit of work, chosen like Run. Without an eligible bot the lease
 // targets the fallback runner (the user's own account) and reserves nothing.
-func (r *UploadAwareRunner) LeaseAccount(ctx context.Context, userID int64, operation telegramstore.Operation, connections int) (telegramstore.AccountLease, error) {
-	bot, err := r.acquireBot(ctx, userID, operation, connections)
+// With used accounts it leases only a further bot that may send upload.getFile
+// now, or returns telegramstore.ErrNoFurtherAccount.
+func (r *UploadAwareRunner) LeaseAccount(ctx context.Context, userID int64, operation telegramstore.Operation, connections int, used ...int64) (telegramstore.AccountLease, error) {
+	bot, err := r.acquireBot(ctx, userID, operation, connections, used...)
 	if err != nil {
 		return nil, err
+	}
+	if bot == nil && len(used) > 0 {
+		return nil, telegramstore.ErrNoFurtherAccount
 	}
 	if bot == nil {
 		return &fallbackLease{runner: r, userID: userID, operation: operation}, nil
@@ -167,8 +174,9 @@ func (r *UploadAwareRunner) LeaseAccount(ctx context.Context, userID int64, oper
 }
 
 // acquireBot reserves connections on the least-loaded eligible bot. It returns
-// nil when the operation must use the fallback runner.
-func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operation telegramstore.Operation, connections int) (*sqlcgen.Bot, error) {
+// nil when the operation must use the fallback runner. With used accounts, those
+// and the bots in an upload.getFile flood wait are not eligible.
+func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operation telegramstore.Operation, connections int, used ...int64) (*sqlcgen.Bot, error) {
 	if r == nil || r.queries == nil || r.selector == nil || r.cipher == nil || r.factory == nil || r.fallback == nil || userID <= 0 || connections < 1 {
 		return nil, ErrUploadRunnerConfiguration
 	}
@@ -192,6 +200,11 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list %s bots: %w", operation, err)
+	}
+	if len(used) > 0 {
+		bots = slices.DeleteFunc(bots, func(bot *sqlcgen.Bot) bool {
+			return slices.Contains(used, bot.BotID) || r.flooded(bot.BotID)
+		})
 	}
 	if len(bots) == 0 {
 		return nil, nil
