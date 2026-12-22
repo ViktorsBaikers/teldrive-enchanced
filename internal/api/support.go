@@ -181,14 +181,12 @@ func isPgxError(err error) bool {
 }
 
 func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, err error) {
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return
-	}
-	if errors.Is(err, context.Canceled) {
-		var mapped *Problem
-		if !errors.As(err, &mapped) {
-			return
-		}
+	var p *Problem
+	canceled := errors.Is(ctx.Err(), context.Canceled)
+	interrupted := canceled || errors.Is(err, context.Canceled) && !errors.As(err, &p)
+	if interrupted {
+		// Without an answer net/http sends an empty 200, which a connected client takes for success.
+		err = problem(http.StatusServiceUnavailable, "service_unavailable", "request was interrupted; retry", err)
 	}
 	requestID := middleware.GetReqID(ctx)
 	status := http.StatusInternalServerError
@@ -240,7 +238,6 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 		code = "service_unavailable"
 		message = "operation is not available"
 	}
-	var p *Problem
 	if errors.As(err, &p) {
 		if p.Status >= 400 && p.Status <= 599 {
 			status = p.Status
@@ -252,10 +249,10 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 			message = p.Message
 		}
 	}
-	if status == http.StatusGatewayTimeout || (status == http.StatusServiceUnavailable && dbUnavailable(err)) {
+	if interrupted || status == http.StatusGatewayTimeout || (status == http.StatusServiceUnavailable && dbUnavailable(err)) {
 		w.Header().Set("Retry-After", "1")
 	}
-	if status >= http.StatusInternalServerError {
+	if status >= http.StatusInternalServerError && !canceled {
 		attrs := []any{"status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err)}
 		if state := sqlState(err); state != "" {
 			attrs = append(attrs, "sqlstate", state)
@@ -267,6 +264,9 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 		metrics.ObserveAuthFailure(reason)
 		slog.WarnContext(ctx, "api.auth_failed", "status", status, "code", code, "request_id", requestID, "reason", reason)
 	}
+	if responseStarted(w) {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -274,6 +274,20 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 			"code": code, "message": message,
 		},
 	})
+}
+
+// responseStarted asks the access logger's writer, which wraps every API route, whether a status was sent.
+func responseStarted(w http.ResponseWriter) bool {
+	for {
+		if recorder, ok := w.(interface{ Status() int }); ok && recorder.Status() != 0 {
+			return true
+		}
+		wrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return false
+		}
+		w = wrapper.Unwrap()
+	}
 }
 
 func NewServer(handler *Handler, security *Security, opts ...gen.ServerOption) (*Server, error) {

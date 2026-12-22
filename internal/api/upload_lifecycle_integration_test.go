@@ -1151,14 +1151,12 @@ func TestB2CleanupErrorVisibility(t *testing.T) {
 			}
 		})
 	}
-	t.Run("disconnected_no_response", func(t *testing.T) {
+	t.Run("disconnected_answers_unavailable", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		out := httptest.NewRecorder()
 		api.ErrorHandler(ctx, out, httptest.NewRequest(http.MethodPost, "/v1/uploads", nil), &api.Problem{Status: 409, Code: "upload_parent_unavailable", Message: "upload destination folder is unavailable", Cause: errors.Join(uploads.ErrParentUnavailable, context.DeadlineExceeded)})
-		if out.Body.Len() != 0 || len(out.Header()) != 0 {
-			t.Fatal("disconnected request received second response")
-		}
+		assertB1APIError(t, out.Code, out.Body.Bytes(), 503, "service_unavailable")
 		f := newLifecycleAPI(t)
 		_, _, _ = f.runtime(t, nil)
 		_, source, _, _ := f.publish(t, "owner")
@@ -1178,9 +1176,7 @@ func TestB2CleanupErrorVisibility(t *testing.T) {
 		request.Header.Set("Idempotency-Key", uuid.NewString())
 		recorded := httptest.NewRecorder()
 		f.server.ServeHTTP(recorded, request)
-		if recorded.Body.Len() != 0 || len(recorded.Header()) != 0 {
-			t.Fatal("generated disconnected request wrote a response")
-		}
+		assertB1APIError(t, recorded.Code, recorded.Body.Bytes(), 503, "service_unavailable")
 		var retained int
 		if err := f.pool.QueryRow(context.Background(), "SELECT count(*) FROM remote_write_receipts WHERE origin_kind='copy' AND job_id>0").Scan(&retained); err != nil {
 			t.Fatal(err)

@@ -98,7 +98,7 @@ func TestSecurityTransientAuthErrorIsNotUnauthorized(t *testing.T) {
 		{"user_not_allowed", authn.ErrUserNotAllowed, http.StatusUnauthorized, "unauthorized", ""},
 		{"session_not_found", authn.ErrSessionNotFound, http.StatusUnauthorized, "unauthorized", ""},
 		{"invalid_ticket", events.ErrInvalidTicket, http.StatusUnauthorized, "unauthorized", ""},
-		{"canceled", context.Canceled, 0, "", ""},
+		{"canceled", context.Canceled, http.StatusServiceUnavailable, "service_unavailable", "1"},
 	}
 	for _, h := range handlers {
 		for _, tc := range cases {
@@ -111,12 +111,6 @@ func TestSecurityTransientAuthErrorIsNotUnauthorized(t *testing.T) {
 				}
 				rec := httptest.NewRecorder()
 				ErrorHandler(context.Background(), rec, httptest.NewRequest(http.MethodGet, "/", nil), &ogenerrors.SecurityError{Security: "BearerAuth", Err: err})
-				if tc.status == 0 {
-					if rec.Body.Len() != 0 || rec.Code == http.StatusUnauthorized {
-						t.Fatalf("cancellation produced status %d body %q", rec.Code, rec.Body.String())
-					}
-					return
-				}
 				var body struct {
 					Error struct {
 						Code string `json:"code"`

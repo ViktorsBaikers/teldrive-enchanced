@@ -12,6 +12,7 @@ import (
 type RouteInfo struct {
 	Pattern   string
 	Operation string
+	Stream    bool // sends content or events for as long as the client reads
 }
 
 // RouteResolver maps a request to the generated route template and operation.
@@ -40,5 +41,12 @@ func (s *Server) Route(method string, u *url.URL) (RouteInfo, bool) {
 	if !ok {
 		return RouteInfo{}, false
 	}
-	return RouteInfo{Pattern: route.PathPattern(), Operation: route.Name()}, true
+	info := RouteInfo{Pattern: route.PathPattern(), Operation: route.Name()}
+	switch info.Operation {
+	case gen.StreamEventsOperation, gen.DownloadFileOperation, gen.DownloadFileLegacyOperation,
+		gen.DownloadPublicShareOperation, gen.DownloadPublicShareLegacyOperation,
+		gen.DownloadPublicShareFileOperation, gen.DownloadPublicShareFileLegacyOperation:
+		info.Stream = true
+	}
+	return info, true
 }

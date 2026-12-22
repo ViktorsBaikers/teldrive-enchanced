@@ -22,6 +22,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
+	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/events"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
@@ -119,18 +120,43 @@ func TestContentDisposition(t *testing.T) {
 	}
 }
 
-func TestErrorHandlerIgnoresClientCancellation(t *testing.T) {
-	t.Parallel()
+func TestErrorHandlerAnswersCancelWith503(t *testing.T) {
+	capture := &captureRecords{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(capture))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/v1/files", nil)
-	ErrorHandler(request.Context(), response, request, context.Canceled)
-
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, want untouched recorder status %d", response.Code, http.StatusOK)
+	for _, test := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		logs int
+	}{
+		{"request canceled", cancelledContext(), errors.New("query failed"), 0},
+		{"request canceled, own status", cancelledContext(), mapServiceError(catalog.ErrNotFound), 0},
+		{"inner cancel", context.Background(), context.Canceled, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			capture.records = nil
+			assertErrorResponse(t, test.ctx, test.err, http.StatusServiceUnavailable, "service_unavailable", "1")
+			if len(capture.records) != test.logs {
+				t.Fatalf("records = %d, want %d", len(capture.records), test.logs)
+			}
+		})
 	}
-	if response.Body.Len() != 0 {
-		t.Fatalf("body = %q, want empty", response.Body.String())
+}
+
+func TestErrorHandlerKeepsAStartedResponse(t *testing.T) {
+	for name, ctx := range map[string]context.Context{"canceled": cancelledContext(), "live": context.Background()} {
+		t.Run(name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			wrapped := idleWriter(middleware.NewWrapResponseWriter(recorder, 1), 0, 0)
+			_, _ = wrapped.Write([]byte("partial"))
+			ErrorHandler(ctx, wrapped, httptest.NewRequest(http.MethodGet, "/v1/files", nil), errors.New("write failed"))
+			if recorder.Code != http.StatusOK || recorder.Body.String() != "partial" {
+				t.Fatalf("status = %d, body = %q, want the started response", recorder.Code, recorder.Body.String())
+			}
+		})
 	}
 }
 

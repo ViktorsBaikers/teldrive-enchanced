@@ -71,6 +71,8 @@ type App struct {
 	images            *images.Service
 	storage           telegramstore.Storage
 	catalog           *catalog.Service
+	endStreams        context.CancelCauseFunc
+	endRequests       context.CancelCauseFunc
 
 	mu      sync.Mutex
 	running bool
@@ -277,6 +279,10 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	if err != nil {
 		return nil, fmt.Errorf("configure trusted proxies: %w", err)
 	}
+	// Requests outlive the stop signal: Shutdown ends the streams first and the other requests later.
+	requests, endRequests := context.WithCancelCause(context.WithoutCancel(ctx))
+	streams, endStreams := context.WithCancelCause(requests)
+	mux.Use(endStreamsWith(streams, httpServer))
 	mux.Use(httpRequestLogger(dependencies.Logger, requestSecurity, httpServer))
 	if cfg.Metrics.Enabled {
 		mux.Handle("/metrics", metrics.Handler())
@@ -294,6 +300,8 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 		images:            imageService,
 		storage:           storage,
 		catalog:           catalogService,
+		endStreams:        endStreams,
+		endRequests:       endRequests,
 		http: &http.Server{
 			Addr:              cfg.HTTP.Address,
 			Handler:           mux,
@@ -301,6 +309,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 			ReadTimeout:       cfg.HTTP.ReadTimeout,
 			WriteTimeout:      cfg.HTTP.WriteTimeout,
 			IdleTimeout:       cfg.HTTP.IdleTimeout,
+			BaseContext:       func(net.Listener) context.Context { return requests },
 		},
 	}
 	cleanupPool = false
@@ -343,6 +352,22 @@ func requestIDMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Request-ID", requestID)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// endStreamsWith cancels content and event streams with the streams context.
+func endStreamsWith(streams context.Context, routes api.RouteResolver) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if route, ok := routes.Route(r.Method, r.URL); !ok || !route.Stream {
+				next.ServeHTTP(w, r)
+				return
+			}
+			ctx, cancel := context.WithCancelCause(r.Context())
+			defer cancel(nil)
+			defer context.AfterFunc(streams, func() { cancel(context.Cause(streams)) })()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }
 
 func (a *App) Handler() http.Handler {
@@ -457,7 +482,6 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 			return errors.Join(err, a.events.Close(closeCtx))
 		}
 	}
-	a.http.BaseContext = func(net.Listener) context.Context { return ctx }
 	serveErrors := make(chan error, 1)
 	go func() {
 		err := a.http.Serve(listener)
@@ -481,8 +505,9 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 	}
 }
 
-// Shutdown stops long-lived SSE handlers, closes HTTP and warm Telegram download clients,
-// drains RiverPro workers, and finally closes PostgreSQL. It is safe to call repeatedly.
+// Shutdown ends content and SSE streams, lets other requests finish for up to half of the time
+// that ctx has left, closes HTTP and warm Telegram download clients, drains RiverPro workers,
+// and finally closes PostgreSQL. It is safe to call repeatedly.
 func (a *App) Shutdown(ctx context.Context) error {
 	if a == nil {
 		return nil
@@ -496,11 +521,18 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.mu.Unlock()
 
 	var result error
+	if a.endStreams != nil {
+		a.endStreams(api.ErrServerShutdown)
+	}
 	if a.events != nil {
 		result = errors.Join(result, a.events.Close(ctx))
 	}
 	if a.http != nil {
+		if deadline, ok := ctx.Deadline(); ok {
+			defer time.AfterFunc(time.Until(deadline)/2, func() { a.endRequests(api.ErrServerShutdown) }).Stop()
+		}
 		result = errors.Join(result, a.http.Shutdown(ctx))
+		a.endRequests(api.ErrServerShutdown)
 	}
 	// Stop cache fetchers before closing the Telegram clients they use.
 	if a.images != nil {

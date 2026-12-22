@@ -222,7 +222,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 		}
 		metrics.ObserveStreamFailure(completion, ErrorKind(err))
 		level := slog.LevelError
-		if completion == CompletionClientCancel {
+		if completion == CompletionClientCancel || completion == CompletionShutdown {
 			level = slog.LevelWarn
 		}
 		slog.LogAttrs(ctx, level, "api.stream_failed",
@@ -269,7 +269,7 @@ func mapStreamError(err error) error {
 		return problem(http.StatusBadGateway, "telegram_part_unavailable", "Telegram could not serve a part of this file", err)
 	}
 	if errors.Is(err, context.Canceled) {
-		// ErrorHandler answers a bare cancel with nothing, which a live client reads as an empty 200.
+		// The request is alive, so the cancel came from the Telegram side.
 		return problem(http.StatusBadGateway, "telegram_read_failed", "reading this file from Telegram failed", err)
 	}
 	mapped := mapServiceError(err)

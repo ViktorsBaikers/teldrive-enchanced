@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"syscall"
@@ -18,7 +19,18 @@ const (
 	CompletionNoFirstByte  = "no_first_byte"
 	CompletionClientCancel = "client_cancel"
 	CompletionBackendError = "backend_error"
+	CompletionShutdown     = "server_shutdown"
 )
+
+// ErrServerShutdown is the cancel cause of requests that the server ends because it stops.
+var ErrServerShutdown = fmt.Errorf("server is shutting down: %w", context.Canceled)
+
+func canceledCompletion(ctx context.Context) string {
+	if errors.Is(context.Cause(ctx), ErrServerShutdown) {
+		return CompletionShutdown
+	}
+	return CompletionClientCancel
+}
 
 // Stream error kinds are a closed set so log lines carry no free-form text.
 const (
@@ -37,7 +49,7 @@ const (
 // and the declared Content-Length. expected is meaningful only when hasExpected.
 func ClassifyResponse(ctx context.Context, status int, written, expected int64, hasExpected bool) string {
 	if ctx.Err() != nil {
-		return CompletionClientCancel
+		return canceledCompletion(ctx)
 	}
 	switch status {
 	case http.StatusNotModified, http.StatusNoContent:
@@ -62,7 +74,7 @@ func ClassifyStream(ctx context.Context, written, expected int64, err error) str
 	}
 	var upstream sourceError
 	if ctx.Err() != nil || !errors.As(err, &upstream) && (errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)) {
-		return CompletionClientCancel
+		return canceledCompletion(ctx)
 	}
 	if written == 0 {
 		return CompletionNoFirstByte

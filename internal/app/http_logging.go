@@ -39,8 +39,11 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 
 			defer func() {
 				status := ww.Status()
+				expected, hasExpected := responseContentLength(ww.Header())
+				completion := api.ClassifyResponse(r.Context(), status, int64(ww.BytesWritten()), expected, hasExpected)
+				interrupted := completion == api.CompletionClientCancel || completion == api.CompletionShutdown
 				level := slog.LevelInfo
-				if status >= http.StatusInternalServerError {
+				if status >= http.StatusInternalServerError && !interrupted {
 					level = slog.LevelError
 				} else if status >= http.StatusBadRequest {
 					level = slog.LevelWarn
@@ -52,7 +55,6 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 						route, operation = info.Pattern, info.Operation
 					}
 				}
-				expected, hasExpected := responseContentLength(ww.Header())
 
 				attrs := []slog.Attr{
 					slog.Int("status", status),
@@ -65,7 +67,7 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 					slog.String("request_id", middleware.GetReqID(r.Context())),
 					slog.String("ip", security.clientIP(r)),
 					slog.String("user_agent", r.UserAgent()),
-					slog.String("completion", api.ClassifyResponse(r.Context(), status, int64(ww.BytesWritten()), expected, hasExpected)),
+					slog.String("completion", completion),
 				}
 				if hasExpected {
 					attrs = append(attrs, slog.Int64("expected_bytes", expected))
@@ -80,6 +82,9 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 				}
 				if redacted > 0 {
 					attrs = append(attrs, slog.Int("query_redacted_count", redacted))
+				}
+				if completion == api.CompletionClientCancel && status >= http.StatusInternalServerError {
+					status = 0 // nobody received it, so it must not count as a server error
 				}
 				metrics.ObserveHTTP(r.Method, route, status, time.Since(started))
 				logger.LogAttrs(r.Context(), level, "http.request", attrs...)

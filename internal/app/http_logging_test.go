@@ -14,6 +14,7 @@ import (
 
 	api "github.com/tgdrive/teldrive/v2/internal/api"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
 
 type recordHandler struct {
@@ -234,6 +235,25 @@ func TestHTTPRequestLoggerCompletion(t *testing.T) {
 	attrs := recordAttrs(handler.records[0])
 	if attrs["completion"] != "partial" || attrs["bytes"] != int64(3) || attrs["expected_bytes"] != int64(100) {
 		t.Fatalf("attrs = %#v", attrs)
+	}
+}
+
+func TestHTTPRequestLoggerClientCancelIsNotAServerError(t *testing.T) {
+	handler := &recordHandler{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	wrapped := httpRequestLogger(slog.New(handler), nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodTrace, "/v1/files", nil).WithContext(ctx))
+
+	if len(handler.records) != 1 || handler.records[0].Level != slog.LevelWarn || recordAttrs(handler.records[0])["completion"] != "client_cancel" {
+		t.Fatalf("records = %v, want one client_cancel at WARN", handler.records)
+	}
+	scrape := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if body := scrape.Body.String(); strings.Contains(body, `method="TRACE",route="unmatched",status="503"`) || !strings.Contains(body, `method="TRACE",route="unmatched",status="0"`) {
+		t.Fatal("a client that left is counted as a server error")
 	}
 }
 
