@@ -354,7 +354,8 @@ func requestIDMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// endStreamsWith cancels content and event streams with the streams context.
+// endStreamsWith cancels content and event streams with the streams context. The write deadline
+// wakes a write to a client that stopped reading, and leaves time for an error answer.
 func endStreamsWith(streams context.Context, routes api.RouteResolver) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -364,7 +365,10 @@ func endStreamsWith(streams context.Context, routes api.RouteResolver) func(http
 			}
 			ctx, cancel := context.WithCancelCause(r.Context())
 			defer cancel(nil)
-			defer context.AfterFunc(streams, func() { cancel(context.Cause(streams)) })()
+			defer context.AfterFunc(streams, func() {
+				cancel(context.Cause(streams))
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(api.StreamEndTimeout))
+			})()
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -505,9 +509,10 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 	}
 }
 
-// Shutdown ends content and SSE streams, lets other requests finish for up to half of the time
-// that ctx has left, closes HTTP and warm Telegram download clients, drains RiverPro workers,
-// and finally closes PostgreSQL. It is safe to call repeatedly.
+// Shutdown closes the listener and ends content and SSE streams. Other requests may finish for half
+// of the time that ctx has left; after three quarters the remaining connections are closed. Then it
+// closes the event service and warm Telegram download clients, drains RiverPro workers, and finally
+// closes PostgreSQL. It is safe to call repeatedly.
 func (a *App) Shutdown(ctx context.Context) error {
 	if a == nil {
 		return nil
@@ -524,15 +529,26 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.endStreams != nil {
 		a.endStreams(api.ErrServerShutdown)
 	}
+	if a.http != nil {
+		httpCtx := ctx
+		if deadline, ok := ctx.Deadline(); ok {
+			left := time.Until(deadline)
+			defer time.AfterFunc(left/2, func() { a.endRequests(api.ErrServerShutdown) }).Stop()
+			var cancel context.CancelFunc
+			httpCtx, cancel = context.WithTimeout(ctx, left*3/4)
+			defer cancel()
+		}
+		err := a.http.Shutdown(httpCtx)
+		a.endRequests(api.ErrServerShutdown)
+		if httpCtx.Err() != nil && errors.Is(err, httpCtx.Err()) {
+			// A cancel does not wake a read from a stalled client; closing its connection does.
+			slog.WarnContext(ctx, "http.connections_closed")
+			err = a.http.Close()
+		}
+		result = errors.Join(result, err)
+	}
 	if a.events != nil {
 		result = errors.Join(result, a.events.Close(ctx))
-	}
-	if a.http != nil {
-		if deadline, ok := ctx.Deadline(); ok {
-			defer time.AfterFunc(time.Until(deadline)/2, func() { a.endRequests(api.ErrServerShutdown) }).Stop()
-		}
-		result = errors.Join(result, a.http.Shutdown(ctx))
-		a.endRequests(api.ErrServerShutdown)
 	}
 	// Stop cache fetchers before closing the Telegram clients they use.
 	if a.images != nil {

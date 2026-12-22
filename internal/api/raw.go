@@ -202,7 +202,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	w.Header().Set("ETag", string(etag))
 	w.Header().Set("Last-Modified", file.ModTime.Time.UTC().Format(http.TimeFormat))
 	w.Header().Set("X-Accel-Buffering", "no")
-	w = idleWriter(w, h.handler.StreamReadIdle, h.handler.StreamWriteIdle)
+	w = idleWriter(ctx, w, h.handler.StreamReadIdle, h.handler.StreamWriteIdle)
 	w.WriteHeader(status)
 	n, err := w.Write(first[:firstN])
 	written := int64(n)
@@ -312,12 +312,18 @@ func ifNoneMatch(value gen.OptETag) string {
 // timeouts: both connection deadlines move forward before every read or write. The read
 // deadline also matters on downloads, where net/http's background read cancels the
 // request context once it passes. The server resets both before the next request.
+// Once ctx is cancelled they stay where they are; a non-zero end then limits further writes.
 type streamDeadlines struct {
+	ctx         context.Context
 	controller  *http.ResponseController
 	read, write time.Duration
+	end         time.Duration
 }
 
 func (d streamDeadlines) extend() error {
+	if d.ctx.Err() != nil {
+		return nil
+	}
 	now := time.Now()
 	if d.read > 0 {
 		if err := d.controller.SetReadDeadline(now.Add(d.read)); err != nil && !errors.Is(err, http.ErrNotSupported) {
@@ -328,6 +334,9 @@ func (d streamDeadlines) extend() error {
 		if err := d.controller.SetWriteDeadline(now.Add(d.write)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return err
 		}
+	}
+	if d.end > 0 && d.ctx.Err() != nil { // the cancel set its deadline just before this one
+		_ = d.controller.SetWriteDeadline(now.Add(d.end))
 	}
 	return nil
 }
@@ -365,13 +374,16 @@ func (b idleRequestBody) Read(p []byte) (int, error) {
 	return b.ReadCloser.Read(p)
 }
 
-func idleWriter(w http.ResponseWriter, read, write time.Duration) http.ResponseWriter {
-	return idleResponseWriter{ResponseWriter: w, deadlines: streamDeadlines{http.NewResponseController(w), read, write}}
+// StreamEndTimeout is how long a cancelled content or event stream may still write.
+const StreamEndTimeout = time.Second
+
+func idleWriter(ctx context.Context, w http.ResponseWriter, read, write time.Duration) http.ResponseWriter {
+	return idleResponseWriter{ResponseWriter: w, deadlines: streamDeadlines{ctx, http.NewResponseController(w), read, write, StreamEndTimeout}}
 }
 
 // idleUpload makes r.Body and the returned writer extend the connection deadlines.
 func idleUpload(w http.ResponseWriter, r *http.Request, read, write time.Duration) http.ResponseWriter {
-	deadlines := streamDeadlines{http.NewResponseController(w), read, write}
+	deadlines := streamDeadlines{r.Context(), http.NewResponseController(w), read, write, 0}
 	r.Body = idleRequestBody{ReadCloser: r.Body, deadlines: deadlines}
 	return idleResponseWriter{ResponseWriter: w, deadlines: deadlines}
 }

@@ -184,6 +184,7 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	var p *Problem
 	canceled := errors.Is(ctx.Err(), context.Canceled)
 	interrupted := canceled || errors.Is(err, context.Canceled) && !errors.As(err, &p)
+	failed := !errors.Is(err, context.Canceled)
 	if interrupted {
 		// Without an answer net/http sends an empty 200, which a connected client takes for success.
 		err = problem(http.StatusServiceUnavailable, "service_unavailable", "request was interrupted; retry", err)
@@ -252,12 +253,16 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	if interrupted || status == http.StatusGatewayTimeout || (status == http.StatusServiceUnavailable && dbUnavailable(err)) {
 		w.Header().Set("Retry-After", "1")
 	}
-	if status >= http.StatusInternalServerError && !canceled {
+	if status >= http.StatusInternalServerError && (failed || !canceled) {
 		attrs := []any{"status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err)}
 		if state := sqlState(err); state != "" {
 			attrs = append(attrs, "sqlstate", state)
 		}
-		slog.ErrorContext(ctx, "api.request_failed", attrs...)
+		level := slog.LevelError
+		if canceled {
+			level = slog.LevelWarn
+		}
+		slog.Log(ctx, level, "api.request_failed", attrs...)
 	}
 	if status == http.StatusUnauthorized {
 		reason := authFailureReason(err)

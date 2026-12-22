@@ -130,17 +130,28 @@ func TestErrorHandlerAnswersCancelWith503(t *testing.T) {
 		name string
 		ctx  context.Context
 		err  error
-		logs int
+		log  string
 	}{
-		{"request canceled", cancelledContext(), errors.New("query failed"), 0},
-		{"request canceled, own status", cancelledContext(), mapServiceError(catalog.ErrNotFound), 0},
-		{"inner cancel", context.Background(), context.Canceled, 1},
+		{"request canceled", cancelledContext(), mapServiceError(fmt.Errorf("query: %w", context.Canceled)), ""},
+		{"request canceled, own status", cancelledContext(), mapServiceError(catalog.ErrNotFound), "WARN upstream <nil>"},
+		{"request canceled, database lost", cancelledContext(), mapServiceError(&pgconn.PgError{Code: "57P01"}), "WARN database_connection_lost 57P01"},
+		{"request canceled, own deadline", cancelledContext(), mapServiceError(context.DeadlineExceeded), "WARN deadline_exceeded <nil>"},
+		{"inner cancel", context.Background(), context.Canceled, "ERROR canceled <nil>"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			capture.records = nil
 			assertErrorResponse(t, test.ctx, test.err, http.StatusServiceUnavailable, "service_unavailable", "1")
-			if len(capture.records) != test.logs {
-				t.Fatalf("records = %d, want %d", len(capture.records), test.logs)
+			logged := ""
+			for _, record := range capture.records {
+				attrs := map[string]any{}
+				record.Attrs(func(attr slog.Attr) bool {
+					attrs[attr.Key] = attr.Value.Any()
+					return true
+				})
+				logged += fmt.Sprint(record.Level, " ", attrs["error_kind"], " ", attrs["sqlstate"])
+			}
+			if logged != test.log {
+				t.Fatalf("logged %q, want %q", logged, test.log)
 			}
 		})
 	}
@@ -150,7 +161,7 @@ func TestErrorHandlerKeepsAStartedResponse(t *testing.T) {
 	for name, ctx := range map[string]context.Context{"canceled": cancelledContext(), "live": context.Background()} {
 		t.Run(name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			wrapped := idleWriter(middleware.NewWrapResponseWriter(recorder, 1), 0, 0)
+			wrapped := idleWriter(ctx, middleware.NewWrapResponseWriter(recorder, 1), 0, 0)
 			_, _ = wrapped.Write([]byte("partial"))
 			ErrorHandler(ctx, wrapped, httptest.NewRequest(http.MethodGet, "/v1/files", nil), errors.New("write failed"))
 			if recorder.Code != http.StatusOK || recorder.Body.String() != "partial" {

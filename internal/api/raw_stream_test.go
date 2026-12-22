@@ -540,3 +540,36 @@ type cutMidBodyStorage struct {
 func (s *cutMidBodyStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
 	return io.NopCloser(io.MultiReader(bytes.NewReader(make([]byte, 100<<10)), failingReader{s.err})), nil
 }
+
+type deadlineWriter struct {
+	http.ResponseWriter
+	onSet func()
+	last  time.Time
+	sets  int
+}
+
+func (w *deadlineWriter) SetWriteDeadline(at time.Time) error {
+	w.last, w.sets = at, w.sets+1
+	w.onSet()
+	return nil
+}
+
+func TestIdleWriterStopsExtendingAfterCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	recorder := &deadlineWriter{ResponseWriter: httptest.NewRecorder(), onSet: func() {}}
+	w := idleWriter(ctx, recorder, 0, time.Hour)
+	_, _ = w.Write([]byte("x"))
+	if recorder.sets != 1 || time.Until(recorder.last) < time.Minute {
+		t.Fatalf("live request: %d deadlines, last in %v", recorder.sets, time.Until(recorder.last))
+	}
+	recorder.onSet = cancel // the cancel arrives while the deadline is moved
+	_, _ = w.Write([]byte("x"))
+	if time.Until(recorder.last) > StreamEndTimeout {
+		t.Fatalf("cancel during the extension: deadline in %v, want at most %v", time.Until(recorder.last), StreamEndTimeout)
+	}
+	sets := recorder.sets
+	_, _ = w.Write([]byte("x"))
+	if recorder.sets != sets {
+		t.Fatal("a cancelled request got a new deadline")
+	}
+}
