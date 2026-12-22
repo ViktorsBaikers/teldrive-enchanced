@@ -603,14 +603,16 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 		if part == plan {
 			return nil, err
 		}
-		if preciseRejected.CompareAndSwap(false, true) {
-			slog.WarnContext(ctx, "telegram.precise_limit_rejected", "dc", r.dc, "limit", plan.limit)
-		}
 		payload = make([]byte, 0, plan.length)
 		for {
 			bytes, err := fetch(part)
 			if err != nil {
 				return nil, err
+			}
+			// Only now is it known that the limit was the reason for the rejection.
+			if preciseRejected.CompareAndSwap(false, true) {
+				metrics.AddTelegramPreciseLimitRejected()
+				slog.WarnContext(ctx, "telegram.precise_limit_rejected", "dc", r.dc, "limit", plan.limit)
 			}
 			payload = append(payload, bytes...)
 			start += int64(len(bytes))

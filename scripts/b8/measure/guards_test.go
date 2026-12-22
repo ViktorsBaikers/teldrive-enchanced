@@ -126,6 +126,8 @@ type loadServer struct {
 	requests  atomic.Int64
 	floods    atomic.Int64
 	fastFails atomic.Int64
+	precise   atomic.Int64
+	old       bool // without the counter of rejected precise limits
 	bodyBytes atomic.Int64
 	onUpload  func(r *http.Request)
 	onDelete  func(r *http.Request)
@@ -157,6 +159,9 @@ func newLoadServer(t *testing.T) *loadServer {
 			if s.blind.Load() {
 				<-r.Context().Done()
 				return
+			}
+			if !s.old {
+				fmt.Fprintf(w, "teldrive_telegram_precise_limit_rejected_total %d\n", s.precise.Load())
 			}
 			fmt.Fprintf(w, "process_start_time_seconds 1\nteldrive_telegram_download_bytes_total 0\n"+
 				"teldrive_http_requests_total{method=\"GET\",route=\"/v1/files\",status=\"200\"} %d\n"+
@@ -277,7 +282,7 @@ func runLoadReads(t *testing.T, s *loadServer, reads int, args ...string) loadRu
 	if fakeMounted(mountpoint) {
 		t.Error("the mount is still there")
 	}
-	if body, readErr := os.ReadFile(out); readErr == nil {
+	if body, readErr := os.ReadFile(out); readErr == nil && len(body) > 0 {
 		if r.rows, readErr = readCSV(bytes.NewReader(body)); readErr != nil {
 			t.Fatal(readErr)
 		}
@@ -354,6 +359,62 @@ func TestFloodWaitStopsInsideAttempt(t *testing.T) {
 				t.Errorf("not_deleted %v", left)
 			}
 		})
+	}
+}
+
+func TestRejectedPreciseLimitStopsRun(t *testing.T) {
+	stopped := func(t *testing.T, s *loadServer, r loadRun, deletions int) {
+		t.Helper()
+		last := r.rows[len(r.rows)-1]
+		if r.err == nil || safeReason(r.err) != "precise_limit_rejected" || last.value != "precise_limit_rejected" || last.attempt != 1 || s.called("DELETE") != deletions ||
+			!slices.Equal(r.value("not_deleted"), []string{r.manifestID(t)}) {
+			t.Fatalf("err %v, calls %v, rows %+v", r.err, s.calls, r.rows)
+		}
+	}
+	t.Run("inside an attempt", func(t *testing.T) {
+		s := newLoadServer(t)
+		cancelled := make(chan time.Duration, 1)
+		s.onUpload = func(r *http.Request) {
+			rejected := time.Now()
+			s.precise.Add(1)
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+			cancelled <- time.Since(rejected)
+		}
+		stopped(t, s, runLoad(t, s, "--attempts", "3", "--max-seconds", "8"), 0)
+		if reaction := <-cancelled; reaction > time.Second {
+			t.Errorf("reaction took %v", reaction)
+		}
+	})
+	t.Run("during the deletion", func(t *testing.T) {
+		s := newLoadServer(t)
+		s.onDelete = func(r *http.Request) { s.precise.Add(1); <-r.Context().Done() }
+		stopped(t, s, runLoad(t, s, "--attempts", "3", "--max-seconds", "20"), 1)
+	})
+	t.Run("between two polls", func(t *testing.T) {
+		var precise atomic.Int64
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, "process_start_time_seconds 1\nteldrive_telegram_download_bytes_total 0\nteldrive_telegram_precise_limit_rejected_total %d\n", precise.Load())
+		}))
+		defer server.Close()
+		for _, failure := range []error{nil, errors.New("failed")} {
+			var out bytes.Buffer
+			calls := 0
+			err := runSeries(t.Context(), limits{attempts: 3, maxBytes: 1, maxTime: time.Minute, guard: &meter{url: server.URL, client: server.Client()}}, 1,
+				newCSV(&out, "s", "v", "load"), func(context.Context, int, *budget) ([]window, error) { calls++; precise.Add(1); return nil, failure })
+			if err == nil || calls != 1 || !strings.Contains(out.String(), "stop_reason,precise_limit_rejected") {
+				t.Fatalf("err %v after %d attempts, csv %s", err, calls, out.String())
+			}
+		}
+	})
+}
+
+func TestServerWithoutPreciseCounterIsRefused(t *testing.T) {
+	s := newLoadServer(t)
+	s.old = true
+	r := runLoad(t, s, "--max-seconds", "8")
+	if r.err == nil || safeReason(r.err) != "metrics_missing_precise_limit_rejected" || s.called("") != 0 {
+		t.Fatalf("err %v, calls %v", r.err, s.calls)
 	}
 }
 

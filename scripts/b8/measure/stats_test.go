@@ -109,8 +109,9 @@ func TestDeltaCounters(t *testing.T) {
 		}
 		return s
 	}
-	before := parse("teldrive_telegram_download_bytes_total 0\n")
+	before := parse("teldrive_telegram_download_bytes_total 0\nteldrive_telegram_precise_limit_rejected_total 0\n")
 	after := parse(`teldrive_telegram_download_bytes_total 4096
+teldrive_telegram_precise_limit_rejected_total 0
 teldrive_http_requests_total{method="GET",route="/v1/events",status="200"} 1
 teldrive_http_requests_total{method="GET",route="/v1/files/{fileId}/content",status="206"} 7
 teldrive_http_requests_total{method="GET",route="/v1/files",status="503"} 2
@@ -171,7 +172,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 			if f.noise.Load() || f.lateNoise.Load() && f.scrapes.Add(1) == 4 {
 				f.background.Add(1)
 			}
-			fmt.Fprintf(w, "process_start_time_seconds 1\nteldrive_telegram_download_bytes_total 0\n"+
+			fmt.Fprintf(w, "process_start_time_seconds 1\nteldrive_telegram_download_bytes_total 0\nteldrive_telegram_precise_limit_rejected_total 0\n"+
 				"teldrive_http_requests_total{method=\"GET\",route=\"/v1/files/{fileId}/content\",status=\"206\"} %d\n"+
 				"teldrive_telegram_rpc_total{method=\"upload.getFile\",outcome=\"ok\"} %d\n"+
 				"teldrive_telegram_rpc_attempts_total{method=\"upload.getFile\",outcome=\"ok\"} %d\n"+

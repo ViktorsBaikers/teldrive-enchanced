@@ -65,6 +65,12 @@ var (
 		Name:      "telegram_download_bytes_total",
 		Help:      "File bytes received from Telegram by content downloads, including alignment bytes.",
 	})
+
+	telegramPreciseLimitRejected = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: "teldrive",
+		Name:      "telegram_precise_limit_rejected_total",
+		Help:      "Switches to power-of-two upload.getFile limits after Telegram rejected a precise limit, at most one per process.",
+	})
 )
 
 func init() {
@@ -79,6 +85,7 @@ func init() {
 		telegramRPCAttempts,
 		telegramRPCDuration,
 		telegramDownloadBytes,
+		telegramPreciseLimitRejected,
 	)
 }
 
@@ -126,4 +133,9 @@ func ObserveTelegramRPCAttempt(method, outcome string) {
 // AddTelegramDownloadBytes records file bytes received from Telegram.
 func AddTelegramDownloadBytes(n int) {
 	telegramDownloadBytes.Add(float64(n))
+}
+
+// AddTelegramPreciseLimitRejected records the switch to power-of-two limits.
+func AddTelegramPreciseLimitRejected() {
+	telegramPreciseLimitRejected.Inc()
 }

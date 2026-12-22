@@ -155,6 +155,7 @@ func TestPreciseRejectedFallsBack(t *testing.T) {
 		t.Run(code, func(t *testing.T) {
 			t.Cleanup(func() { preciseRejected.Store(false) })
 			log := captureLog(t)
+			before := preciseRejections(t)
 			source := make([]byte, 2*telegramReadChunk+10000)
 			rand.NewChaCha8([32]byte{1}).Read(source)
 			const rejections = 4
@@ -216,6 +217,43 @@ func TestPreciseRejectedFallsBack(t *testing.T) {
 			}
 			if got := strings.Count(log.String(), "telegram.precise_limit_rejected"); got != 1 || !strings.Contains(log.String(), "dc=4 limit=") {
 				t.Fatalf("log records = %d, want 1: %s", got, log)
+			}
+			if got := preciseRejections(t) - before; got != 1 {
+				t.Fatalf("counted rejections = %v, want 1", got)
+			}
+		})
+	}
+}
+
+func preciseRejections(t *testing.T) float64 {
+	t.Helper()
+	return metricSamples(t, "teldrive_telegram_precise_limit_rejected_total ")["teldrive_telegram_precise_limit_rejected_total"]
+}
+
+// A rejection counts only when a power-of-two request for the same bytes works.
+func TestPreciseRejectedNeedsWorkingFallback(t *testing.T) {
+	for _, failure := range []error{tgerr.New(400, "FILE_REFERENCE_INVALID"), tgerr.New(400, "OFFSET_INVALID"), tgerr.New(420, "FLOOD_WAIT_30")} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			t.Cleanup(func() { preciseRejected.Store(false) })
+			log := captureLog(t)
+			before := preciseRejections(t)
+			var fallbacks atomic.Int32
+			api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, input bin.Encoder, _ bin.Decoder) error {
+				if !isPowerOfTwoLimit(input.(*tg.UploadGetFileRequest).Limit) {
+					return tgerr.New(400, "LIMIT_INVALID")
+				}
+				fallbacks.Add(1)
+				return failure
+			}))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reader := newTelegramRangeReader(ctx, cancel, 1, 1)
+			err := reader.fill(ctx, api, &tg.InputDocumentFileLocation{}, 4096, telegramReadChunk-4096, nil)
+			if !errors.Is(err, failure) || fallbacks.Load() != 1 {
+				t.Fatalf("fill() error = %v after %d fallback requests", err, fallbacks.Load())
+			}
+			if got := preciseRejections(t) - before; got != 0 || preciseRejected.Load() || log.Len() != 0 {
+				t.Fatalf("counted = %v, switched = %t, log = %q", got, preciseRejected.Load(), log)
 			}
 		})
 	}

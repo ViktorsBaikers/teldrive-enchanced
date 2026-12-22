@@ -69,7 +69,9 @@ const (
 	errFloodWait  = reason("flood_wait")
 	errUncounted  = reason("requests_not_counted")
 	errNoCounters = reason("counters_unavailable")
-	errOverrun    = reason("teardown_overrun")
+	// errPreciseLimit: Telegram rejects the request sizes of the server.
+	errPreciseLimit = reason("precise_limit_rejected")
+	errOverrun      = reason("teardown_overrun")
 )
 
 func safeReason(err error) string {
@@ -129,7 +131,7 @@ type limits struct {
 	// maxTime runs from started, or from the start of the series, to the end of the teardown.
 	maxTime time.Duration
 	started time.Time
-	// guard counts whole attempts, including failed ones, and stops the run at a flood wait.
+	// guard counts whole attempts, including failed ones, and stops the run at an alarm.
 	guard *meter
 }
 
@@ -215,11 +217,15 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 		}
 		var total counters
 		var countErr error
+		earlier := mark
 		if l.guard != nil {
 			total, countErr = l.guard.since(b, &mark, err != nil)
 		}
 		total.body = b.total() - used
-		flooded := total.floodWaits > 0 || errors.Is(context.Cause(b.live), errFloodWait)
+		alarm := earlier.alarm(mark)
+		if cause := context.Cause(b.live); alarm == nil && (errors.Is(cause, errFloodWait) || errors.Is(cause, errPreciseLimit)) {
+			alarm = cause
+		}
 		for _, id := range b.takeLeft() {
 			if err := out.write(row{attempt: attempt, metric: metricLeft, value: id}); err != nil {
 				return err
@@ -228,8 +234,8 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 		if err != nil {
 			if cause := context.Cause(ctx); cause != nil {
 				switch {
-				case flooded:
-					return errors.Join(errFloodWait, finish(string(errFloodWait), total))
+				case alarm != nil:
+					return errors.Join(alarm, finish(safeReason(alarm), total))
 				case errors.Is(err, errOverrun):
 					return errors.Join(err, finish(string(errOverrun), total))
 				case countErr != nil:
@@ -270,11 +276,11 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 				}
 			}
 		}
+		if alarm != nil {
+			return errors.Join(alarm, finish(safeReason(alarm), outside))
+		}
 		if countErr != nil {
 			return errors.Join(errNoCounters, finish(string(errNoCounters), counters{}))
-		}
-		if flooded {
-			return errors.Join(errFloodWait, finish(string(errFloodWait), outside))
 		}
 	}
 }

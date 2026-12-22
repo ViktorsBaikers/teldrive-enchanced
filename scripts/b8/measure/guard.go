@@ -27,8 +27,8 @@ const (
 )
 
 // clock is the one deadline of a run. work ends first and leaves the reserve for
-// the teardown. live also covers requests of the teardown and ends at once on a
-// flood wait. final only ends at the deadline.
+// the teardown. live also covers requests of the teardown and ends at once on an
+// alarm of the guard. final only ends at the deadline.
 type clock struct {
 	work, live, final context.Context
 	stopLive          context.CancelCauseFunc
@@ -56,7 +56,8 @@ func (c clock) share(share float64) time.Duration {
 	return time.Duration(share * float64(c.reserve))
 }
 
-// watch stops the run at the first flood wait after mark, whoever caused it.
+// watch stops the run at the first flood wait or rejected precise limit after
+// mark, whoever caused it.
 func (m *meter) watch(ctx context.Context, mark snapshot, stop context.CancelCauseFunc) {
 	for good := time.Now(); ; {
 		select {
@@ -76,8 +77,8 @@ func (m *meter) watch(ctx context.Context, mark snapshot, stop context.CancelCau
 		}
 		if _, err := delta(mark, now); err != nil {
 			stop(errNoCounters)
-		} else if now.floods() > mark.floods() {
-			stop(errFloodWait)
+		} else if alarm := mark.alarm(now); alarm != nil {
+			stop(alarm)
 		}
 		good = started
 	}

@@ -238,6 +238,7 @@ const (
 	requestCounter  = "teldrive_telegram_rpc_total{"
 	attemptCounter  = "teldrive_telegram_rpc_attempts_total{"
 	downloadCounter = "teldrive_telegram_download_bytes_total"
+	preciseCounter  = "teldrive_telegram_precise_limit_rejected_total"
 )
 
 func parseMetrics(in io.Reader) (snapshot, error) {
@@ -251,7 +252,7 @@ func parseMetrics(in io.Reader) (snapshot, error) {
 		} else if name, text, ok = strings.Cut(scanner.Text(), " "); !ok {
 			continue
 		}
-		tracked := name == downloadCounter
+		tracked := name == downloadCounter || name == preciseCounter
 		for _, prefix := range []string{httpCounter, streamCounter, requestCounter, attemptCounter} {
 			tracked = tracked || strings.HasPrefix(name, prefix)
 		}
@@ -273,6 +274,9 @@ func parseMetrics(in io.Reader) (snapshot, error) {
 	}
 	if _, ok := s.values[downloadCounter]; !ok || s.started == 0 {
 		return s, reason("metrics_missing")
+	}
+	if _, ok := s.values[preciseCounter]; !ok {
+		return s, reason("metrics_missing_precise_limit_rejected")
 	}
 	return s, nil
 }
@@ -299,6 +303,17 @@ func (s snapshot) floods() (n float64) {
 		}
 	}
 	return n
+}
+
+// alarm is the reason to stop a run at once, or nil.
+func (s snapshot) alarm(now snapshot) error {
+	switch {
+	case now.floods() > s.floods():
+		return errFloodWait
+	case now.values[preciseCounter] > s.values[preciseCounter]:
+		return errPreciseLimit
+	}
+	return nil
 }
 
 func delta(before, after snapshot) (counters, error) {
