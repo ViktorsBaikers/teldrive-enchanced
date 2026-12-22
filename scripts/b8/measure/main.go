@@ -47,6 +47,7 @@ const (
 	loadJumpEvery  = 5
 	firstReadBytes = 4096
 	settingsSuffix = ".settings.jsonl"
+	manifestName   = "upload-manifest.sha256"
 )
 
 var (
@@ -70,8 +71,26 @@ const (
 	errUncounted  = reason("requests_not_counted")
 	errNoCounters = reason("counters_unavailable")
 	// errPreciseLimit: Telegram rejects the request sizes of the server.
-	errPreciseLimit = reason("precise_limit_rejected")
-	errOverrun      = reason("teardown_overrun")
+	errPreciseLimit     = reason("precise_limit_rejected")
+	errFloodBefore      = reason("flood_wait_before_start")
+	errPreciseBefore    = reason("precise_limit_rejected_before_start")
+	errUploadDir        = reason("upload_dir_exists")
+	errUploadDirUnknown = reason("upload_dir_unchecked")
+	errOverrun          = reason("teardown_overrun")
+)
+
+// advice tells the operator what to do. After a flood wait a restart is wrong:
+// the server keeps the end of the wait only in memory.
+var advice = map[string]string{
+	string(errFloodWait):     floodAdvice,
+	string(errFloodBefore):   floodAdvice,
+	string(errPreciseLimit):  preciseAdvice,
+	string(errPreciseBefore): preciseAdvice,
+}
+
+const (
+	floodAdvice   = ": Telegram asked this server to wait; stop the test server, do not restart it early, wait 30 minutes and get a decision from the controller"
+	preciseAdvice = ": this server has switched to other request sizes; restart the test server before the next run"
 )
 
 func safeReason(err error) string {
@@ -133,6 +152,7 @@ type limits struct {
 	started time.Time
 	// guard counts whole attempts, including failed ones, and stops the run at an alarm.
 	guard *meter
+	mark  snapshot // of guard, from its start
 }
 
 type sample struct {
@@ -186,12 +206,8 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 	defer cancel()
 	ctx := clock.work
 	b := &budget{max: l.maxBytes, stop: stop, clock: clock}
-	var mark snapshot
+	mark := l.mark
 	if l.guard != nil {
-		var err error
-		if mark, err = l.guard.scrape(ctx); err != nil {
-			return err
-		}
 		go l.guard.watch(b.live, mark, b.stopLive)
 	}
 	failures := 0
@@ -222,9 +238,13 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 			total, countErr = l.guard.since(b, &mark, err != nil)
 		}
 		total.body = b.total() - used
-		alarm := earlier.alarm(mark)
-		if cause := context.Cause(b.live); alarm == nil && (errors.Is(cause, errFloodWait) || errors.Is(cause, errPreciseLimit)) {
-			alarm = cause
+		// halt ends the run. An attempt with a halt is listed as stopped, not measured.
+		halt := earlier.alarm(mark)
+		if cause := context.Cause(b.live); halt == nil && (errors.Is(cause, errFloodWait) || errors.Is(cause, errPreciseLimit) || errors.Is(cause, errNoCounters)) {
+			halt = cause
+		}
+		if halt == nil && countErr != nil && !errors.Is(err, errOverrun) {
+			halt = errNoCounters
 		}
 		for _, id := range b.takeLeft() {
 			if err := out.write(row{attempt: attempt, metric: metricLeft, value: id}); err != nil {
@@ -234,12 +254,10 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 		if err != nil {
 			if cause := context.Cause(ctx); cause != nil {
 				switch {
-				case alarm != nil:
-					return errors.Join(alarm, finish(safeReason(alarm), total))
+				case halt != nil:
+					return errors.Join(halt, finish(safeReason(halt), total))
 				case errors.Is(err, errOverrun):
 					return errors.Join(err, finish(string(errOverrun), total))
-				case countErr != nil:
-					return errors.Join(errNoCounters, finish(string(errNoCounters), total))
 				case errors.Is(cause, errByteLimit) || errors.Is(cause, errTimeLimit):
 					return finish(safeReason(cause), total)
 				}
@@ -258,17 +276,15 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 			if writeErr := out.write(r); writeErr != nil {
 				return writeErr
 			}
-			if errors.Is(err, errMismatch) {
-				return errors.Join(err, finish(string(errMismatch), counters{}))
+			if end := endsRun(err); end != "" && halt == nil {
+				return errors.Join(err, finish(string(end), counters{}))
 			}
+			total = counters{} // they are in the row of the failure
 		}
-		// Flood waits outside the windows, for example during the mount, are in no other row.
-		outside := counters{}
-		if err == nil {
-			outside.floodWaits = total.floodWaits
+		if halt != nil {
+			return errors.Join(halt, finish(safeReason(halt), total))
 		}
 		for _, w := range windows {
-			outside.floodWaits -= w.floodWaits
 			for _, s := range w.samples {
 				if err := out.write(row{attempt: attempt, layer: w.layer, metric: s.metric, unit: s.unit,
 					value: strconv.FormatFloat(s.value, 'g', -1, 64), counters: w.counters, sha: w.sha}); err != nil {
@@ -276,13 +292,17 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 				}
 			}
 		}
-		if alarm != nil {
-			return errors.Join(alarm, finish(safeReason(alarm), outside))
-		}
-		if countErr != nil {
-			return errors.Join(errNoCounters, finish(string(errNoCounters), counters{}))
+	}
+}
+
+// endsRun returns the reason of a failure that a new attempt cannot mend.
+func endsRun(err error) reason {
+	for _, end := range []reason{errMismatch, errUncounted, errUploadDir, errUploadDirUnknown} {
+		if errors.Is(err, end) {
+			return end
 		}
 	}
+	return ""
 }
 
 // attempt gives up on an attempt that does not end in time, so that the final
@@ -309,6 +329,32 @@ func (b *budget) attempt(do attemptFunc, attempt int) ([]window, error) {
 type meter struct {
 	url    string
 	client *http.Client
+	// noPrecise is set for a server without the counter of rejected precise limits.
+	noPrecise bool
+}
+
+func newMeter(apiHost string, noPrecise bool) *meter {
+	return &meter{url: strings.TrimSuffix(apiHost, "/") + "/metrics", noPrecise: noPrecise, client: &http.Client{
+		Timeout: 10 * time.Second, Transport: &http.Transport{},
+		// A redirect could lead to the counters of another server.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+// start is the first scrape. It refuses a server that has had an alarm since its
+// start, because nobody knows whether that is over.
+func (m *meter) start(ctx context.Context) (snapshot, error) {
+	mark, err := m.scrape(ctx)
+	if err != nil {
+		return mark, err
+	}
+	switch (snapshot{}).alarm(mark) {
+	case errFloodWait:
+		return mark, errFloodBefore
+	case errPreciseLimit:
+		return mark, errPreciseBefore
+	}
+	return mark, nil
 }
 
 func (m *meter) scrape(ctx context.Context) (snapshot, error) {
@@ -324,7 +370,17 @@ func (m *meter) scrape(ctx context.Context) (snapshot, error) {
 	if response.StatusCode != http.StatusOK {
 		return snapshot{}, reason("metrics_unavailable")
 	}
-	return parseMetrics(response.Body)
+	s, err := parseMetrics(response.Body)
+	if err != nil {
+		return s, err
+	}
+	if _, ok := s.values[preciseCounter]; ok == m.noPrecise {
+		if ok {
+			return s, reason("precise_counter_exists")
+		}
+		return s, reason("metrics_missing_precise_limit_rejected")
+	}
+	return s, nil
 }
 
 func (m *meter) settled(ctx context.Context) (snapshot, error) {
@@ -536,6 +592,8 @@ type options struct {
 	meter                                                        *meter
 	libraryReads                                                 bool
 	requests                                                     atomic.Int64
+	lock                                                         *os.File // of the mountpoint
+	uploadDirChecked                                             bool
 }
 
 type list []string
@@ -558,11 +616,11 @@ func parseBytes(text string) (int64, error) {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintln(os.Stderr, "measure:", safeReason(err))
+			fmt.Fprintln(os.Stderr, "measure:", safeReason(err)+advice[safeReason(err)])
 		}
 		stop()
 		os.Exit(1)
@@ -576,9 +634,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return flag.ErrHelp
 	}
 	o := &options{mode: args[0]}
-	var keyFile, metricsURL, maxBytes, uploadBytes string
+	var keyFile, maxBytes, uploadBytes string
 	var maxSeconds int
-	var plan bool
+	var plan, noPrecise bool
 	var targetFiles, settings list
 	fs := flag.NewFlagSet(o.mode, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -590,8 +648,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs.BoolVar(&o.libraryReads, "allow-library-read", false, "accept targets outside __teldrive_audit_<random>/; they are only read")
 	fs.BoolVar(&plan, "plan", false, "print the number of requests that the run expects and exit (load)")
 	fs.StringVar(&o.out, "out", "", "CSV file; an existing one is appended to")
-	fs.StringVar(&o.apiHost, "api-host", "", "TelDrive base URL")
-	fs.StringVar(&metricsURL, "metrics-url", "", "defaults to <api-host>/metrics")
+	fs.StringVar(&o.apiHost, "api-host", "", "TelDrive base URL; /metrics is read from the same host")
+	fs.BoolVar(&noPrecise, "server-without-precise-counter", false, "accept a server that is too old to count rejected precise limits; refused if it does")
 	fs.StringVar(&keyFile, "api-key-file", "", "0600 file with the API key (http)")
 	fs.Var(&targetFiles, "target-file", "0600 JSON target; load takes several: readers use all but the last, the download uses the last")
 	fs.Var(&settings, "setting", "name=value recorded with the run; download-read-parallel is required")
@@ -600,7 +658,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&o.remote, "remote", "td:", "remote to mount (vfs, load)")
 	fs.StringVar(&o.mountpoint, "mountpoint", "", "empty directory to mount on (vfs, load)")
 	fs.StringVar(&o.workDir, "work-dir", "", "private directory for per-attempt caches and logs (vfs, load)")
-	fs.StringVar(&o.uploadDir, "upload-dir", "", "remote directory below __teldrive_audit_<random>/ (load)")
+	fs.StringVar(&o.uploadDir, "upload-dir", "", "remote directory below __teldrive_audit_<random>/ that does not exist yet (load)")
 	fs.StringVar(&uploadBytes, "upload-bytes", "256MiB", "size of the disposable upload (load)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return flag.ErrHelp
@@ -644,10 +702,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	} else {
 		o.variant = o.targets[0].Alias + "/" + o.variant
 	}
-	if metricsURL == "" {
-		metricsURL = strings.TrimSuffix(o.apiHost, "/") + "/metrics"
+	for _, name := range []string{o.out, o.out + settingsSuffix} {
+		if err := checkLocal(name); err != nil {
+			return err
+		}
 	}
-	o.meter = &meter{url: metricsURL, client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{}}}
+	o.meter = newMeter(o.apiHost, noPrecise)
 	o.guard = o.meter
 
 	var do attemptFunc
@@ -668,6 +728,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if err := o.checkMount(); err != nil {
 			return err
 		}
+		defer o.lock.Close()
 		do = o.vfsAttempt
 		if o.mode == "load" {
 			do = o.loadAttempt
@@ -683,6 +744,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 
+	startCtx, cancel := context.WithDeadline(ctx, started.Add(o.maxTime))
+	o.mark, err = o.meter.start(startCtx)
+	cancel()
+	if err != nil {
+		return err
+	}
 	csvFile, first, err := o.openCSV()
 	if err != nil {
 		return err
@@ -729,21 +796,22 @@ func (o *options) openCSV() (*os.File, int, error) {
 
 func (o *options) recordSettings(first int) error {
 	line, err := json.Marshal(struct {
-		Series        string   `json:"series"`
-		Variant       string   `json:"variant"`
-		Mode          string   `json:"mode"`
-		FirstAttempt  int      `json:"first_attempt"`
-		Attempts      int      `json:"attempts"`
-		MaxSeconds    float64  `json:"max_seconds"`
-		MaxBytes      int64    `json:"max_bytes"`
-		Settings      []string `json:"settings"`
-		MountFlags    []string `json:"mount_flags,omitempty"`
-		StopOnFlood   bool     `json:"stop_on_flood_wait"`
-		LibraryReads  bool     `json:"library_reads,omitempty"`
-		UploadBytes   int64    `json:"upload_bytes,omitempty"`
-		IdleMillis    int64    `json:"idle_ms"`
-		StartedAtUnix int64    `json:"started_at_unix"`
-	}{o.series, o.variant, o.mode, first, o.attempts, o.maxTime.Seconds(), o.maxBytes, o.settings, o.mountFlags, true, o.libraryReads,
+		Series         string   `json:"series"`
+		Variant        string   `json:"variant"`
+		Mode           string   `json:"mode"`
+		FirstAttempt   int      `json:"first_attempt"`
+		Attempts       int      `json:"attempts"`
+		MaxSeconds     float64  `json:"max_seconds"`
+		MaxBytes       int64    `json:"max_bytes"`
+		Settings       []string `json:"settings"`
+		MountFlags     []string `json:"mount_flags,omitempty"`
+		StopOnFlood    bool     `json:"stop_on_flood_wait"`
+		PreciseCounter bool     `json:"precise_counter"`
+		LibraryReads   bool     `json:"library_reads,omitempty"`
+		UploadBytes    int64    `json:"upload_bytes,omitempty"`
+		IdleMillis     int64    `json:"idle_ms"`
+		StartedAtUnix  int64    `json:"started_at_unix"`
+	}{o.series, o.variant, o.mode, first, o.attempts, o.maxTime.Seconds(), o.maxBytes, o.settings, o.mountFlags, true, !o.meter.noPrecise, o.libraryReads,
 		map[bool]int64{true: o.uploadBytes}[o.mode == "load"], idleInterval.Milliseconds(), time.Now().Unix()})
 	if err != nil {
 		return err
@@ -999,14 +1067,78 @@ func (o *options) checkMount() error {
 	if !remoteText.MatchString(o.remote) {
 		return reason("remote_not_allowed")
 	}
-	entries, err := os.ReadDir(o.mountpoint)
-	if err != nil || len(entries) != 0 || mounted(o.mountpoint) {
-		return reason("mountpoint_not_empty")
+	for _, name := range []string{o.workDir, filepath.Join(o.workDir, manifestName)} {
+		if err := checkLocal(name); err != nil {
+			return err
+		}
 	}
 	if o.mode == "load" && !uploadDirText.MatchString(o.uploadDir) {
 		return reason("upload_dir_not_allowed")
 	}
+	lock, err := lockDir(o.mountpoint)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(o.mountpoint)
+	if err != nil || len(entries) != 0 || mounted(o.mountpoint) {
+		lock.Close()
+		return reason("mountpoint_not_empty")
+	}
+	o.lock = lock
 	return nil
+}
+
+// lockDir keeps a second run away from the mountpoint until the file is closed.
+// Between two attempts nothing is mounted, so the check for a mount is not enough.
+func lockDir(name string) (*os.File, error) {
+	dir, err := os.Open(name)
+	if err != nil {
+		return nil, reason("mountpoint_not_empty")
+	}
+	if syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		dir.Close()
+		return nil, reason("mountpoint_in_use")
+	}
+	// Opened while a mount was there, this would be a lock on the mount.
+	opened, err := dir.Stat()
+	now, statErr := os.Stat(name)
+	if err != nil || statErr != nil || !os.SameFile(opened, now) {
+		dir.Close()
+		return nil, reason("mountpoint_in_use")
+	}
+	return dir, nil
+}
+
+// checkLocal refuses a file or directory on a FUSE file system, where a write
+// could end up in a library. A new file counts as its directory.
+func checkLocal(name string) error {
+	resolved, err := filepath.EvalSymlinks(name)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, linkErr := os.Lstat(name); linkErr == nil {
+			return reason("local_path_is_dangling_link")
+		}
+		resolved, err = filepath.EvalSymlinks(filepath.Dir(name))
+	}
+	if err != nil {
+		return reason("local_path_unreadable")
+	}
+	kind, err := fileSystem(resolved)
+	if err != nil {
+		return reason("local_path_unreadable")
+	}
+	if kind == fuseMagic {
+		return reason("local_path_on_fuse")
+	}
+	return nil
+}
+
+const fuseMagic = 0x65735546
+
+// fileSystem is a variable because a test cannot mount.
+var fileSystem = func(name string) (int64, error) {
+	var stat syscall.Statfs_t
+	err := syscall.Statfs(name, &stat)
+	return int64(stat.Type), err
 }
 
 // mounted is a variable because a test cannot mount.
@@ -1188,6 +1320,22 @@ func (s *session) resolve(t *target) (string, error) {
 	return name, nil
 }
 
+// checkUploadDir refuses a directory from before this run: what is in it is not ours.
+func (s *session) checkUploadDir() error {
+	if s.uploadDirChecked {
+		return nil
+	}
+	_, err := os.Stat(filepath.Join(s.mountpoint, filepath.FromSlash(s.uploadDir)))
+	switch {
+	case err == nil:
+		return errUploadDir
+	case !errors.Is(err, os.ErrNotExist):
+		return errUploadDirUnknown
+	}
+	s.uploadDirChecked = true
+	return nil
+}
+
 // readAt returns the time until the first 4 KiB arrived.
 func readAt(file *os.File, s span) (time.Duration, []byte, error) {
 	body := make([]byte, s.length)
@@ -1297,6 +1445,9 @@ func (o *options) loadAttempt(ctx context.Context, attempt int, b *budget) ([]wi
 		if names[i], err = s.resolve(t); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.checkUploadDir(); err != nil {
+		return nil, err
 	}
 	source, uploadSum, err := s.newSource(ctx, attempt)
 	if err != nil {
@@ -1451,7 +1602,7 @@ func (s *session) newSource(ctx context.Context, attempt int) (string, string, e
 		return "", "", reason("work_dir_unwritable")
 	}
 	sum := hex.EncodeToString(hash.Sum(nil))
-	manifest, err := os.OpenFile(filepath.Join(s.workDir, "upload-manifest.sha256"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	manifest, err := os.OpenFile(filepath.Join(s.workDir, manifestName), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return "", "", reason("work_dir_unwritable")
 	}

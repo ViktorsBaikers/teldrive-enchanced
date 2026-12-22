@@ -160,6 +160,10 @@ type fakeServer struct {
 	flooding   atomic.Bool
 	broken     atomic.Bool
 	hang       atomic.Bool
+	uncounted  atomic.Bool
+	precise    atomic.Int64
+	// metricsElsewhere redirects /metrics.
+	metricsElsewhere string
 	// brokenAfter is the number of requests that still work; 0 turns it off.
 	brokenAfter atomic.Int64
 }
@@ -169,15 +173,23 @@ func newFakeServer(t *testing.T) *fakeServer {
 	_, _ = rand.Read(f.content)
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/metrics" {
+			if f.metricsElsewhere != "" {
+				http.Redirect(w, r, f.metricsElsewhere, http.StatusFound)
+				return
+			}
+			requests := f.requests.Load()
+			if f.uncounted.Load() {
+				requests = 0
+			}
 			if f.noise.Load() || f.lateNoise.Load() && f.scrapes.Add(1) == 4 {
 				f.background.Add(1)
 			}
-			fmt.Fprintf(w, "process_start_time_seconds 1\nteldrive_telegram_download_bytes_total 0\nteldrive_telegram_precise_limit_rejected_total 0\n"+
+			fmt.Fprintf(w, "process_start_time_seconds 1\nteldrive_telegram_download_bytes_total 0\nteldrive_telegram_precise_limit_rejected_total %d\n"+
 				"teldrive_http_requests_total{method=\"GET\",route=\"/v1/files/{fileId}/content\",status=\"206\"} %d\n"+
 				"teldrive_telegram_rpc_total{method=\"upload.getFile\",outcome=\"ok\"} %d\n"+
 				"teldrive_telegram_rpc_attempts_total{method=\"upload.getFile\",outcome=\"ok\"} %d\n"+
 				"teldrive_telegram_rpc_attempts_total{method=\"upload.getFile\",outcome=\"flood_wait\"} %d\n",
-				f.requests.Load(), f.requests.Load()+f.background.Load(), f.requests.Load()+f.background.Load(), f.floods.Load())
+				f.precise.Load(), requests, f.requests.Load()+f.background.Load(), f.requests.Load()+f.background.Load(), f.floods.Load())
 			return
 		}
 		if r.Header.Get("X-Api-Key") != testKey || r.URL.Path != "/api/v1/files/"+testFileID+"/content" {
@@ -231,7 +243,7 @@ func runHTTPMode(t *testing.T, f *fakeServer, id string, extra ...string) (rows 
 	csvBody, _ := os.ReadFile(out)
 	settings, _ := os.ReadFile(out + settingsSuffix)
 	rows, readErr := readCSV(bytes.NewReader(csvBody))
-	if readErr != nil {
+	if readErr != nil && len(csvBody) > 0 {
 		t.Fatal(readErr)
 	}
 	return rows, stdout.String() + stderr.String() + string(csvBody) + string(settings) + fmt.Sprint(err), err
@@ -307,13 +319,6 @@ func TestMountFlagsRejectPrivateValues(t *testing.T) {
 	}
 }
 
-func TestForeignMetricsServerFailsAttempt(t *testing.T) {
-	rows, _, err := runHTTPMode(t, newFakeServer(t), testFileID, "--metrics-url", newFakeServer(t).URL+"/metrics")
-	if err == nil || rows[0].metric != metricFailed || rows[0].value != "requests_not_counted" {
-		t.Fatalf("err %v, rows %+v", err, rows)
-	}
-}
-
 func TestUnmeasuredAttemptsKeepCounters(t *testing.T) {
 	for name, tc := range map[string]struct {
 		broken        bool
@@ -349,16 +354,6 @@ func TestUnmeasuredAttemptsKeepCounters(t *testing.T) {
 				t.Errorf("summary lacks %q:\n%s", want, out.String())
 			}
 		})
-	}
-}
-
-func TestFloodWaitStopsMeasuredSeries(t *testing.T) {
-	f := newFakeServer(t)
-	f.flooding.Store(true)
-	rows, _, err := runHTTPMode(t, f, testFileID)
-	last := rows[len(rows)-1]
-	if err == nil || last.attempt != 1 || last.metric != metricStop || last.value != "flood_wait" || rows[0].floodWaits != 7 || last.floodWaits != 0 {
-		t.Fatalf("err %v, rows %+v", err, rows)
 	}
 }
 

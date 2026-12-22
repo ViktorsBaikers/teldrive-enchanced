@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,13 +11,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -28,6 +32,10 @@ func TestMain(m *testing.M) {
 		for _, e := range entries {
 			_ = os.RemoveAll(filepath.Join(os.Args[len(os.Args)-1], e.Name()))
 		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "http" {
+		main()
 		return
 	}
 	if len(os.Args) > 1 && slices.Contains([]string{"mount", "copyto", "deletefile"}, os.Args[1]) {
@@ -68,6 +76,12 @@ func fakeRclone(args []string) error {
 		if err := os.WriteFile(file, make([]byte, loadSize), 0o600); err != nil {
 			return err
 		}
+		// The mount shows the upload directory once something is in it.
+		if _, err := os.Stat(filepath.Join(os.Getenv("MEASURE_FAKE_REMOTE"), loadUploads)); err == nil {
+			if err := os.MkdirAll(filepath.Join(args[2], loadUploads), 0o700); err != nil {
+				return err
+			}
+		}
 		if err := os.WriteFile(filepath.Join(args[2], marker), nil, 0o600); err != nil {
 			return err
 		}
@@ -94,6 +108,9 @@ func fakeRclone(args []string) error {
 			_, err = io.Copy(file, body)
 			return errors.Join(err, file.Close())
 		}
+		if err := os.MkdirAll(filepath.Join(os.Getenv("MEASURE_FAKE_REMOTE"), loadUploads), 0o700); err != nil {
+			return err
+		}
 		file, err := os.Open(args[1])
 		if err != nil {
 			return err
@@ -113,8 +130,9 @@ func fakeMounted(dir string) bool {
 }
 
 const (
-	loadPath = "__teldrive_audit_0a1b/film.bin"
-	loadSize = 5 << 20
+	loadPath    = "__teldrive_audit_0a1b/film.bin"
+	loadSize    = 5 << 20
+	loadUploads = "__teldrive_audit_0a1b/up"
 )
 
 // loadServer is a TelDrive server that stores uploads by name.
@@ -128,9 +146,11 @@ type loadServer struct {
 	fastFails atomic.Int64
 	precise   atomic.Int64
 	old       bool // without the counter of rejected precise limits
-	bodyBytes atomic.Int64
-	onUpload  func(r *http.Request)
-	onDelete  func(r *http.Request)
+	// uploadsExist makes the upload directory exist before the run.
+	uploadsExist bool
+	bodyBytes    atomic.Int64
+	onUpload     func(r *http.Request)
+	onDelete     func(r *http.Request)
 	// blind makes /metrics hang.
 	blind atomic.Bool
 }
@@ -217,11 +237,12 @@ func newLoadServer(t *testing.T) *loadServer {
 }
 
 type loadRun struct {
-	rows   []row
-	err    error
-	stdout string
-	took   time.Duration
-	work   string
+	rows     []row
+	settings string
+	err      error
+	stdout   string
+	took     time.Duration
+	work     string
 }
 
 func (r loadRun) value(metric string) (values []string) {
@@ -266,6 +287,13 @@ func runLoadReads(t *testing.T, s *loadServer, reads int, args ...string) loadRu
 		t.Fatal(err)
 	}
 	spec, _ := json.Marshal(target{Alias: "fixture-1", Path: loadPath, Size: loadSize})
+	remote := filepath.Join(dir, "remote")
+	t.Setenv("MEASURE_FAKE_REMOTE", remote)
+	if s.uploadsExist {
+		if err := os.MkdirAll(filepath.Join(remote, loadUploads), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, body := range map[string]string{"conf": "", "target": string(spec)} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -277,7 +305,7 @@ func runLoadReads(t *testing.T, s *loadServer, reads int, args ...string) loadRu
 	err := run(t.Context(), append([]string{"load", "--series", "s", "--variant", "v", "--attempts", "1", "--api-host", s.URL,
 		"--target-file", filepath.Join(dir, "target"), "--setting", "download-read-parallel=4", "--out", out, "--rclone", self,
 		"--rclone-config", filepath.Join(dir, "conf"), "--mountpoint", mountpoint, "--work-dir", dir, "--upload-bytes", "1MiB",
-		"--upload-dir", "__teldrive_audit_0a1b/up"}, args...), &stdout, io.Discard)
+		"--upload-dir", loadUploads}, args...), &stdout, io.Discard)
 	r := loadRun{err: err, stdout: stdout.String(), took: time.Since(started), work: dir}
 	if fakeMounted(mountpoint) {
 		t.Error("the mount is still there")
@@ -287,6 +315,8 @@ func runLoadReads(t *testing.T, s *loadServer, reads int, args ...string) loadRu
 			t.Fatal(readErr)
 		}
 	}
+	settings, _ := os.ReadFile(out + settingsSuffix)
+	r.settings = string(settings)
 	return r
 }
 
@@ -398,9 +428,15 @@ func TestRejectedPreciseLimitStopsRun(t *testing.T) {
 		}))
 		defer server.Close()
 		for _, failure := range []error{nil, errors.New("failed")} {
+			precise.Store(0)
+			guard := newMeter(server.URL, false)
+			mark, err := guard.start(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
 			var out bytes.Buffer
 			calls := 0
-			err := runSeries(t.Context(), limits{attempts: 3, maxBytes: 1, maxTime: time.Minute, guard: &meter{url: server.URL, client: server.Client()}}, 1,
+			err = runSeries(t.Context(), limits{attempts: 3, maxBytes: 1, maxTime: time.Minute, guard: guard, mark: mark}, 1,
 				newCSV(&out, "s", "v", "load"), func(context.Context, int, *budget) ([]window, error) { calls++; precise.Add(1); return nil, failure })
 			if err == nil || calls != 1 || !strings.Contains(out.String(), "stop_reason,precise_limit_rejected") {
 				t.Fatalf("err %v after %d attempts, csv %s", err, calls, out.String())
@@ -661,4 +697,258 @@ func TestSummarizeListsWhatIsLeft(t *testing.T) {
 	if err := summarize(&out, []row{{series: "s", variant: "v", attempt: 1, layer: "load", metric: metricLeft, value: "attempt-1.bin"}}, nil); err != nil || !strings.Contains(out.String(), "not_deleted attempt-1.bin") {
 		t.Fatalf("err %v, %s", err, out.String())
 	}
+}
+
+func TestUncountedRequestsEndRun(t *testing.T) {
+	f := newFakeServer(t)
+	f.uncounted.Store(true)
+	rows, _, err := runHTTPMode(t, f, testFileID, "--attempts", "3")
+	if !errors.Is(err, errUncounted) || len(rows) != 2 || rows[0].metric != metricFailed || rows[1].metric != metricStop || rows[1].value != "requests_not_counted" {
+		t.Fatalf("err %v, rows %+v", err, rows)
+	}
+}
+
+func TestMetricsAddressIsFixed(t *testing.T) {
+	f, other := newFakeServer(t), newFakeServer(t)
+	if _, _, err := runHTTPMode(t, f, testFileID, "--metrics-url", other.URL+"/metrics"); err == nil || f.requests.Load() != 0 {
+		t.Errorf("another metrics address: err %v, %d requests", err, f.requests.Load())
+	}
+	f.metricsElsewhere = other.URL + "/metrics"
+	if _, _, err := runHTTPMode(t, f, testFileID); err == nil || f.requests.Load() != 0 {
+		t.Errorf("redirected metrics: err %v, %d requests", err, f.requests.Load())
+	}
+}
+
+func TestEarlierAlarmRefusesStart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set  func(*loadServer)
+		want string
+	}{
+		"flood wait":        {func(s *loadServer) { s.floods.Add(1) }, "flood_wait_before_start"},
+		"closed flood gate": {func(s *loadServer) { s.fastFails.Add(1) }, "flood_wait_before_start"},
+		"rejected limit":    {func(s *loadServer) { s.precise.Add(1) }, "precise_limit_rejected_before_start"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newLoadServer(t)
+			tc.set(s)
+			r := runLoad(t, s, "--max-seconds", "8")
+			if r.err == nil || safeReason(r.err) != tc.want || s.called("") != 0 || r.rows != nil || r.settings != "" {
+				t.Fatalf("err %v, calls %v, rows %+v, settings %s", r.err, s.calls, r.rows, r.settings)
+			}
+		})
+	}
+}
+
+func TestServerWithoutPreciseCounterNeedsFlag(t *testing.T) {
+	const flag = "--server-without-precise-counter"
+	old := newLoadServer(t)
+	old.old = true
+	if r := runLoad(t, old, flag); r.err != nil || !strings.Contains(r.settings, `"precise_counter":false`) {
+		t.Errorf("old server: err %v, settings %s", r.err, r.settings)
+	}
+	old.onUpload = func(r *http.Request) { old.floods.Add(1); _, _ = io.Copy(io.Discard, r.Body); <-r.Context().Done() }
+	if r := runLoad(t, old, flag, "--max-seconds", "8"); safeReason(cmp.Or(r.err, error(reason("none")))) != "flood_wait" {
+		t.Errorf("old server with a flood wait: err %v", r.err)
+	}
+	current := newLoadServer(t)
+	if r := runLoad(t, current, flag); r.err == nil || safeReason(r.err) != "precise_counter_exists" || current.called("") != 0 {
+		t.Errorf("current server with the flag: err %v", r.err)
+	}
+	if r := runLoad(t, current); r.err != nil || !strings.Contains(r.settings, `"precise_counter":true`) {
+		t.Errorf("current server: err %v, settings %s", r.err, r.settings)
+	}
+}
+
+func TestLocalFilesNeverOnFUSE(t *testing.T) {
+	library, dir := t.TempDir(), t.TempDir()
+	before := fileSystem
+	fileSystem = func(name string) (int64, error) {
+		if name == library || strings.HasPrefix(name, library+"/") {
+			return fuseMagic, nil
+		}
+		return before(name)
+	}
+	t.Cleanup(func() { fileSystem = before })
+	link := func(to, name string) string {
+		name = filepath.Join(dir, name)
+		if err := os.Symlink(to, name); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	if err := os.WriteFile(filepath.Join(library, "film"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "linked-settings.csv")
+	link(filepath.Join(library, "film"), "linked-settings.csv"+settingsSuffix)
+	manifestDir := filepath.Join(dir, "work")
+	if err := os.Mkdir(manifestDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link(filepath.Join(library, "film"), "work/upload-manifest.sha256")
+	for name, args := range map[string][]string{
+		"out in the library":       {"--out", filepath.Join(library, "x.csv")},
+		"out through a link":       {"--out", filepath.Join(link(library, "dir-link"), "x.csv")},
+		"out is a link to a file":  {"--out", link(filepath.Join(library, "film"), "file-link")},
+		"out is a dangling link":   {"--out", link(filepath.Join(library, "new"), "dangling")},
+		"settings are a link":      {"--out", out},
+		"work directory":           {"--work-dir", library},
+		"work directory by a link": {"--work-dir", link(library, "work-link")},
+		"manifest is a link":       {"--work-dir", manifestDir},
+	} {
+		s := newLoadServer(t)
+		if r := runLoad(t, s, append(args, "--max-seconds", "8")...); r.err == nil || !strings.HasPrefix(safeReason(r.err), "local_path_") || s.called("") != 0 {
+			t.Errorf("%s: err %v, calls %v", name, r.err, s.calls)
+		}
+	}
+	if entries, _ := os.ReadDir(library); len(entries) != 1 {
+		t.Errorf("written into the library: %v", entries)
+	}
+}
+
+func TestSummaryShowsHowRunsEnded(t *testing.T) {
+	measured := func(layer string) row {
+		return row{series: "s", variant: "v", attempt: 1, layer: layer, metric: "x_ns", value: "1", unit: "ns"}
+	}
+	stop := func(layer, why string) row {
+		return row{series: "s", variant: "v", attempt: 1, layer: layer, metric: metricStop, value: why}
+	}
+	for name, tc := range map[string]struct {
+		rows []row
+		want map[string]string
+	}{
+		"done":       {[]row{measured("http"), measured("http-bulk"), stop("http", "attempts_done")}, map[string]string{"http": "attempts_done x1", "http-bulk": "attempts_done x1"}},
+		"limit":      {[]row{measured("http"), measured("http-bulk"), stop("http", "time_limit")}, map[string]string{"http": "time_limit x1, series incomplete", "http-bulk": "time_limit x1, series incomplete"}},
+		"killed":     {[]row{measured("http"), measured("http-bulk")}, map[string]string{"http": "no stop_reason, series incomplete", "http-bulk": "no stop_reason, series incomplete"}},
+		"other mode": {[]row{measured("http"), stop("http", "attempts_done"), measured("vfs")}, map[string]string{"http": "attempts_done x1", "vfs": "no stop_reason, series incomplete"}},
+	} {
+		var out bytes.Buffer
+		if err := summarize(&out, tc.rows, nil); err != nil {
+			t.Fatal(err)
+		}
+		for layer, want := range tc.want {
+			found := false
+			for line := range strings.Lines(out.String()) {
+				found = found || strings.HasPrefix(line, "| s | v | "+layer+" | ") && strings.HasSuffix(line, " | "+want+" |\n")
+			}
+			if !found {
+				t.Errorf("%s: layer %s lacks %q:\n%s", name, layer, want, out.String())
+			}
+		}
+	}
+}
+
+func TestStoppedAttemptIsNotMeasured(t *testing.T) {
+	f := newFakeServer(t)
+	f.flooding.Store(true)
+	rows, _, err := runHTTPMode(t, f, testFileID)
+	if !errors.Is(err, errFloodWait) || len(rows) != 1 || rows[0].metric != metricStop || rows[0].value != "flood_wait" || rows[0].floodWaits != 8 || rows[0].body == 0 {
+		t.Fatalf("err %v, rows %+v", err, rows)
+	}
+}
+
+func TestExistingUploadDirIsRefused(t *testing.T) {
+	s := newLoadServer(t)
+	s.uploadsExist = true
+	r := runLoad(t, s, "--attempts", "3")
+	if r.err == nil || safeReason(r.err) != "upload_dir_exists" || s.called("PUT") != 0 || s.called("DELETE") != 0 || len(r.value(metricFailed)) != 1 {
+		t.Fatalf("err %v, calls %v, rows %+v", r.err, s.calls, r.rows)
+	}
+}
+
+func TestMountpointIsLocked(t *testing.T) {
+	shortLoad(t, 3)
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "conf")
+	if err := os.WriteFile(conf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mountpoint := filepath.Join(dir, "mnt")
+	if err := os.Mkdir(mountpoint, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(mountpoint, link); err != nil {
+		t.Fatal(err)
+	}
+	options := func(mountpoint string) *options {
+		return &options{mode: "vfs", rclone: "rclone", rcloneConfig: conf, workDir: dir, remote: "td:", mountpoint: mountpoint, targets: []*target{{Path: loadPath}}}
+	}
+	first := options(mountpoint)
+	if err := first.checkMount(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{mountpoint, link} {
+		if err := options(name).checkMount(); err == nil || safeReason(err) != "mountpoint_in_use" {
+			t.Errorf("second run on the same mountpoint: %v", err)
+		}
+	}
+	runtime.KeepAlive(first)
+}
+
+// TestMainProcess runs the real program, for its signals, exit code and messages.
+func TestMainProcess(t *testing.T) {
+	start := func(t *testing.T, f *fakeServer) (*exec.Cmd, *bytes.Buffer, string) {
+		dir := t.TempDir()
+		spec, _ := json.Marshal(target{Alias: "fixture-1", FileID: testFileID, Path: loadPath, Size: int64(len(f.content))})
+		for name, body := range map[string]string{"key": testKey, "target": string(spec)} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		self, _ := os.Executable()
+		out := filepath.Join(dir, "out.csv")
+		cmd := exec.Command(self, "http", "--series", "s", "--variant", "v", "--attempts", "2", "--max-seconds", "10", "--api-host", f.URL,
+			"--api-key-file", filepath.Join(dir, "key"), "--target-file", filepath.Join(dir, "target"), "--setting", "download-read-parallel=4", "--out", out)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill() })
+		return cmd, &stderr, out
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			f := newFakeServer(t)
+			f.hang.Store(true)
+			cmd, _, out := start(t, f)
+			for deadline := time.Now().Add(5 * time.Second); f.requests.Load() == 0 && time.Now().Before(deadline); {
+				time.Sleep(5 * time.Millisecond)
+			}
+			_ = cmd.Process.Signal(sig)
+			_ = cmd.Wait()
+			body, _ := os.ReadFile(out)
+			if cmd.ProcessState.ExitCode() != 1 || !strings.Contains(string(body), "stop_reason,interrupted") {
+				t.Fatalf("exit %d, csv %s", cmd.ProcessState.ExitCode(), body)
+			}
+		})
+	}
+	t.Run("flood wait during the run", func(t *testing.T) {
+		f := newFakeServer(t)
+		f.flooding.Store(true)
+		cmd, stderr, _ := start(t, f)
+		_ = cmd.Wait()
+		if cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), "flood_wait") {
+			t.Fatalf("exit %d, stderr %s", cmd.ProcessState.ExitCode(), stderr)
+		}
+	})
+	t.Run("flood wait before the run", func(t *testing.T) {
+		f := newFakeServer(t)
+		f.floods.Store(1)
+		cmd, stderr, _ := start(t, f)
+		_ = cmd.Wait()
+		if cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), "stop the test server") || !strings.Contains(stderr.String(), "controller") {
+			t.Fatalf("exit %d, stderr %s", cmd.ProcessState.ExitCode(), stderr)
+		}
+	})
+	t.Run("rejected limit before the run", func(t *testing.T) {
+		f := newFakeServer(t)
+		f.precise.Store(1)
+		cmd, stderr, _ := start(t, f)
+		_ = cmd.Wait()
+		if cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), "restart the test server") {
+			t.Fatalf("exit %d, stderr %s", cmd.ProcessState.ExitCode(), stderr)
+		}
+	})
 }

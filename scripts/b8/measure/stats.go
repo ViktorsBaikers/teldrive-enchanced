@@ -123,6 +123,9 @@ func summarize(out io.Writer, rows []row, settings []string) error {
 	failed := map[group]int{}
 	unmeasured := map[group]counters{}
 	reasons := map[group]map[string]int{}
+	// The layers of one mode share its stop reasons.
+	stops := map[group]map[string]int{}
+	mode := func(g group) group { g.layer = strings.TrimSuffix(g.layer, "-bulk"); return g }
 	add := func(key metricKey, attempt int, value float64) {
 		if dists[key] == nil {
 			dists[key] = &distribution{attempts: map[int]bool{}}
@@ -142,9 +145,14 @@ func summarize(out io.Writer, rows []row, settings []string) error {
 			continue
 		}
 		if r.metric == metricStop || r.metric == metricFailed {
-			reasons[g][r.value]++
 			if r.metric == metricFailed {
+				reasons[g][r.value]++
 				failed[g]++
+			} else {
+				if stops[mode(g)] == nil {
+					stops[mode(g)] = map[string]int{}
+				}
+				stops[mode(g)][r.value]++
 			}
 			c := unmeasured[g]
 			c.rpcMigrate += r.rpcMigrate
@@ -198,6 +206,16 @@ func summarize(out io.Writer, rows []row, settings []string) error {
 		var why []string
 		for _, reason := range slices.Sorted(maps.Keys(reasons[g])) {
 			why = append(why, fmt.Sprintf("%s x%d", reason, reasons[g][reason]))
+		}
+		ended := slices.Sorted(maps.Keys(stops[mode(g)]))
+		for _, reason := range ended {
+			why = append(why, fmt.Sprintf("%s x%d", reason, stops[mode(g)][reason]))
+		}
+		if len(ended) == 0 {
+			why = append(why, "no stop_reason")
+		}
+		if len(ended) != 1 || ended[0] != "attempts_done" {
+			why = append(why, "series incomplete")
 		}
 		fmt.Fprintf(out, " %d/%d | %s |\n", verified, len(windows[g]), strings.Join(why, ", "))
 	}
@@ -274,9 +292,6 @@ func parseMetrics(in io.Reader) (snapshot, error) {
 	}
 	if _, ok := s.values[downloadCounter]; !ok || s.started == 0 {
 		return s, reason("metrics_missing")
-	}
-	if _, ok := s.values[preciseCounter]; !ok {
-		return s, reason("metrics_missing_precise_limit_rejected")
 	}
 	return s, nil
 }
