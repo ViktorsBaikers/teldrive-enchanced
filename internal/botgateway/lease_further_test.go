@@ -45,7 +45,7 @@ func TestLeaseFurtherAccount(t *testing.T) {
 	runner := &UploadAwareRunner{
 		queries: sqlcgen.New(eligibleBots{ids: []int64{101, 102, 103, 104}}), selector: &memoryBotSelector{},
 		cipher: new(secureblob.Cipher), factory: factory, fallback: telegramstore.ClientRunner{}, downloadBots: 4,
-		flooded: func(botID int64) bool { return botID == flooded },
+		flooded: func(botID int64) bool { return flooded < 0 || botID == flooded },
 	}
 	lease := func(used ...int64) (int64, error) {
 		t.Helper()
@@ -68,15 +68,19 @@ func TestLeaseFurtherAccount(t *testing.T) {
 		}
 	}
 
-	want(101)
+	flooded = 101
+	want(102) // also a first lease prefers a bot that need not wait
+	runner.load.release(102, 4)
+	flooded = 0
 	want(102)
+	want(103)
 	// Two streams widen: neither gets a used bot, nor both the same one.
-	want(104, 101)
-	want(103, 102)
-	if len(runner.load.connections) != 4 || runner.load.connections[103] != 4 {
+	want(101, 102)
+	want(104, 103)
+	if len(runner.load.connections) != 4 || runner.load.connections[101] != 4 {
 		t.Fatalf("load = %v, want 4 on each bot", runner.load.connections)
 	}
-	runner.load.release(103, 4)
+	runner.load.release(101, 4)
 	runner.load.release(104, 4)
 
 	// A bot in an upload.getFile flood wait cannot help.
@@ -85,6 +89,10 @@ func TestLeaseFurtherAccount(t *testing.T) {
 	none(101, 102, 104)
 
 	none(101, 102, 103, 104)
+	flooded = -1
+	if id, err := lease(); err != nil || id == 1001 {
+		t.Fatalf("first lease while every bot waits = %d, %v, want a bot", id, err)
+	}
 	runner.downloadBots = 0
 	none(1001) // the user's own account reads; bots are not allowed
 	want(1001)

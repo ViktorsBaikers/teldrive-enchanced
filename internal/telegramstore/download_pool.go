@@ -188,12 +188,22 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 		}, nil
 	case <-ctx.Done():
 		release()
-		return nil, ctx.Err()
+		return nil, &accountStuckError{accountID: entry.key.accountID, err: ctx.Err()}
 	case <-p.ctx.Done():
 		release()
 		return nil, ErrDownloadClientPoolClosed
 	}
 }
+
+// accountStuckError reports that the caller's context ended before the client of
+// the leased account was ready.
+type accountStuckError struct {
+	accountID int64
+	err       error
+}
+
+func (e *accountStuckError) Error() string { return e.err.Error() }
+func (e *accountStuckError) Unwrap() error { return e.err }
 
 // lease returns the live warm client for key, or registers a new one that the
 // caller must start.

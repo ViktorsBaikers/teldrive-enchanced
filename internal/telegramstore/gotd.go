@@ -341,7 +341,7 @@ func (s *gotdDownloadSession) BatchMetadata(ctx context.Context, channelID int64
 func (s *gotdDownloadSession) OpenRange(ctx context.Context, request RangeRequest) (io.ReadCloser, error) {
 	api, err := s.client()
 	// Further accounts can go on without the first one.
-	if err != nil && (s.accounts == nil || s.accounts.first().session == s) {
+	if err != nil && (s.accounts == nil || s.accounts.startsWith(s)) {
 		return nil, err
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
@@ -525,7 +525,9 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 }
 
 func (r *telegramRangeReader) fetchFrom(source *rangeSource) rangeFetch {
-	return func(ctx context.Context, plan telegramReadPlan) ([]byte, error) { return source.fetch(ctx, r, plan) }
+	return func(ctx context.Context, plan telegramReadPlan) ([]byte, error) {
+		return source.fetch(ctx, r, plan, false)
+	}
 }
 
 func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, offset, remaining int64) error {
