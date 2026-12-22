@@ -426,7 +426,7 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 		DialTimeout:    f.config.DialTimeout,
 		MaxRetries:     f.config.MaxRetries,
 		Device:         f.config.Device,
-		Resolver:       f.resolver,
+		Resolver:       newRedialPacer(f.resolver),
 		Middlewares:    append([]telegram.Middleware{observeRPCs}, f.accountMiddleware(accountID)...),
 		Logger:         f.config.Logger,
 		Clock:          f.clock,

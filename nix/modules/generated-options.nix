@@ -249,7 +249,7 @@
     "download-pool-connections" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
       default = null;
-      description = "Maximum Telegram connections per DC of each warm download client, opened on demand; zero uses download-read-parallel; with a value from 2 up to below download-read-parallel, reads wait for a free connection and that wait counts against the attempt timeout; applies only with download-client-pool (Default: 0) [validate: min=0,max=32]";
+      description = "Maximum Telegram connections per DC of each warm download client, opened on demand; zero uses download-read-parallel; with a value from 2 up to below download-read-parallel, reads wait for a free connection and that wait counts against the attempt timeout; 1 is not safe against cancelled reads from another DC; applies only with download-client-pool (Default: 0) [validate: min=0,max=32]";
     };
     "download-client-idle-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);

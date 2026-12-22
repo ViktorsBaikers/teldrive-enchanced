@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,9 +18,12 @@ import (
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/pool"
 	"github.com/gotd/td/rpc"
+	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+	"github.com/gotd/td/transport"
 )
 
 const fakeOpenTime = 50 * time.Millisecond
@@ -27,6 +32,7 @@ const fakeOpenTime = 50 * time.Millisecond
 // connection counts a request as sent only when its encoding succeeded.
 type fakeDC struct {
 	open   time.Duration // zero: a connection never gets ready
+	outage time.Time     // until then a connection is lost one second after its start
 	answer func(ctx context.Context, conn *fakeConn, output bin.Decoder) error
 	conns  atomic.Int32
 	sent   atomic.Int32
@@ -48,6 +54,14 @@ func (d *fakeDC) pool(size int64) *pool.DC {
 }
 
 func (c *fakeConn) Run(ctx context.Context) error {
+	if time.Now().Before(c.dc.outage) {
+		select {
+		case <-time.After(time.Second):
+			return errors.New("connection refused")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	var opened <-chan time.Time
 	if c.dc.open > 0 {
 		opened = time.After(c.dc.open)
@@ -344,24 +358,244 @@ func TestPooledAPIWithoutCancels(t *testing.T) {
 	})
 }
 
-func TestCancelSafePoolBoundsAbandonedOpen(t *testing.T) {
+func TestPooledAPIAbandonedOpensSurviveOutage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		started := time.Now()
-		var ended time.Duration
-		safe := newCancelSafePool(&testDCPool{InvokeFunc: func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
-			<-ctx.Done()
-			ended = time.Since(started)
-			return ctx.Err()
-		}}, 1)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		if err := safe.Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{}); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) != time.Second {
-			t.Errorf("invoke = %v after %s", err, time.Since(started))
+		const size = 4
+		// The first good connections are still opening one minute after the cancels.
+		dc := &fakeDC{open: fakeOpenTime, outage: time.Now().Add(time.Minute)}
+		api, closePool := fakePooledAPI(t, dc, nil, size)
+		defer closePool()
+		var reads sync.WaitGroup
+		for range size {
+			reads.Go(func() {
+				if err := getFileTimeout(api, 5*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("read during the outage = %v", err)
+				}
+			})
 		}
-		time.Sleep(abandonedOpenTimeout)
-		synctest.Wait()
-		if ended != time.Second+abandonedOpenTimeout {
-			t.Errorf("abandoned open ended after %s", ended)
+		reads.Wait()
+		time.Sleep(2 * time.Minute)
+		opened := dc.conns.Load()
+		dc.answer = func(ctx context.Context, c *fakeConn, output bin.Decoder) error {
+			time.Sleep(10 * time.Millisecond)
+			return serveOneByte(ctx, c, output)
+		}
+		started := time.Now()
+		for range size {
+			reads.Go(func() {
+				if err := getFileTimeout(api, time.Second); err != nil {
+					t.Errorf("read after the outage: %v", err)
+				}
+			})
+		}
+		reads.Wait()
+		if waited := time.Since(started); waited != 10*time.Millisecond {
+			t.Errorf("reads took %s, want all slots at once", waited)
+		}
+		if dc.sent.Load() != size || dc.conns.Load() != opened {
+			t.Errorf("requests = %d, new connections = %d", dc.sent.Load(), dc.conns.Load()-opened)
 		}
 	})
+}
+
+type panicCodec struct{}
+
+func (panicCodec) Encode(*bin.Buffer) error { panic("broken codec") }
+func (panicCodec) Decode(*bin.Buffer) error { panic("broken codec") }
+
+func TestCancelSafePoolReturnsPanicToCaller(t *testing.T) {
+	dc := &fakeDC{open: time.Millisecond, answer: func(_ context.Context, _ *fakeConn, output bin.Decoder) error {
+		return output.Decode(&bin.Buffer{})
+	}}
+	safe := newCancelSafePool(dc.pool(2), 2)
+	for name, call := range map[string]func() error{
+		"encode": func() error { return safe.Invoke(context.Background(), panicCodec{}, &tg.UploadFileBox{}) },
+		"decode": func() error {
+			return safe.Invoke(context.Background(), &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}}, panicCodec{})
+		},
+	} {
+		func() {
+			defer func() {
+				if got := recover(); got == nil || !strings.Contains(fmt.Sprint(got), "broken codec") {
+					t.Errorf("%s panic at the caller = %v", name, got)
+				}
+			}()
+			t.Errorf("%s returned %v", name, call())
+		}()
+	}
+	if err := safe.Close(); err != nil && !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+}
+
+func TestPooledCallDropsAbandonedInput(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	call := &pooledCall{Context: ctx, cancel: cancel, caller: ctx, input: &tg.UploadSaveBigFilePartRequest{Bytes: make([]byte, 1)}}
+	if !call.abandon() || call.input != nil {
+		t.Errorf("abandoned call keeps its input %v", call.input)
+	}
+}
+
+// failingResolver opens connections that fail at once. It blocks after limit
+// dials, because a loop without a pause would never let the fake clock advance.
+type failingResolver struct {
+	dcs.Resolver
+	accept bool // the peer accepts, reads the start of the key exchange, and hangs up
+	limit  int32
+	dials  atomic.Int32
+}
+
+func (r *failingResolver) Primary(ctx context.Context, _ int, _ dcs.List) (transport.Conn, error) {
+	if r.dials.Add(1) > r.limit {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if !r.accept {
+		return nil, errors.New("connection refused")
+	}
+	local, peer := net.Pipe()
+	go func() {
+		_, _ = io.ReadFull(peer, make([]byte, 16))
+		peer.Close()
+	}()
+	return transport.Intermediate.Handshake(local)
+}
+
+// runFailingClient runs a real client of the factory on resolver and calls fn
+// with its pooled API while the primary connection keeps failing.
+func runFailingClient(t *testing.T, resolver dcs.Resolver, size int, fn func(api *tg.Client, closePool func() error)) {
+	t.Helper()
+	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory.resolver = resolver
+	var once sync.Once
+	connecting := make(chan struct{})
+	client, err := factory.NewForAccount(&session.StorageMemory{}, 42, func(telegram.ConnectionState) { once.Do(func() { close(connecting) }) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = client.Run(ctx, func(context.Context) error { return nil })
+	}()
+	<-connecting
+	api, closePool, err := factory.PooledAPI(client, 42, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn(api, closePool)
+	cancel()
+	<-stopped
+}
+
+func TestPooledAPIPacesRedialsOfAbandonedOpens(t *testing.T) {
+	for _, accept := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accept=%t", accept), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const size, seconds = 4, 60
+				resolver := &failingResolver{accept: accept, limit: 5000}
+				runFailingClient(t, resolver, size, func(api *tg.Client, closePool func() error) {
+					before := resolver.dials.Load()
+					var reads sync.WaitGroup
+					for range size {
+						reads.Go(func() {
+							if err := getFileTimeout(api, 5*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+								t.Errorf("read = %v", err)
+							}
+						})
+					}
+					reads.Wait()
+					time.Sleep(seconds * time.Second)
+					// One dial per second and slot, the first dial and its retry at
+					// once, and the primary connection with its own backoff.
+					const most = size*(seconds+2) + seconds
+					if got := resolver.dials.Load() - before; got < size*(seconds-1) || got > most {
+						t.Errorf("dials in %d s for callers that left = %d, want at most %d", seconds, got, most)
+					}
+					time.Sleep(500 * time.Millisecond)
+					started := time.Now()
+					if err := closePool(); err != nil && !errors.Is(err, context.Canceled) {
+						t.Error(err)
+					}
+					if waited := time.Since(started); waited != 0 {
+						t.Errorf("close during the pause waited %s", waited)
+					}
+				})
+			})
+		})
+	}
+}
+
+type resolverFunc func(context.Context) (transport.Conn, error)
+
+func (f resolverFunc) Primary(ctx context.Context, _ int, _ dcs.List) (transport.Conn, error) {
+	return f(ctx)
+}
+func (f resolverFunc) MediaOnly(ctx context.Context, _ int, _ dcs.List) (transport.Conn, error) {
+	return f(ctx)
+}
+func (f resolverFunc) CDN(ctx context.Context, _ int, _ dcs.List) (transport.Conn, error) {
+	return f(ctx)
+}
+
+type nopConn struct{ transport.Conn }
+
+func (nopConn) Close() error { return nil }
+
+func TestRedialPacerDelays(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		timeout       time.Duration
+		second, third time.Duration
+	}{
+		{"default", 10 * time.Second, 0, time.Second},
+		{"short dial timeout keeps time to dial", time.Second, 0, 500 * time.Millisecond},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				pacer := newRedialPacer(resolverFunc(func(ctx context.Context) (transport.Conn, error) { return nopConn{}, ctx.Err() }))
+				dial := func(dc int) (transport.Conn, time.Duration) {
+					ctx, cancel := context.WithTimeout(context.Background(), test.timeout)
+					defer cancel()
+					started := time.Now()
+					conn, err := pacer.Primary(ctx, dc, dcs.List{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return conn, time.Since(started)
+				}
+				var conns []transport.Conn
+				for range 4 {
+					conn, waited := dial(2)
+					if waited != 0 {
+						t.Errorf("parallel open waited %s", waited)
+					}
+					conns = append(conns, conn)
+				}
+				conns[0].Close()
+				conns[0].Close()
+				for n, want := range []time.Duration{test.second, test.third} {
+					conn, waited := dial(2)
+					if waited != want {
+						t.Errorf("redial %d waited %s, want %s", n+1, waited, want)
+					}
+					conn.Close()
+				}
+				if _, waited := dial(4); waited != 0 {
+					t.Errorf("open to another DC waited %s", waited)
+				}
+				time.Sleep(redialInterval)
+				for _, conn := range conns[1:] {
+					conn.Close() // lived long enough: not a failed open
+				}
+				if _, waited := dial(2); waited != 0 {
+					t.Errorf("open after the pause waited %s", waited)
+				}
+			})
+		})
+	}
 }

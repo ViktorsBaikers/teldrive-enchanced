@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -12,17 +14,14 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
-// abandonedOpenTimeout bounds how long a connection may still open for a
-// request that nobody waits for. After it, the slot can be lost as in gotd.
-const abandonedOpenTimeout = time.Minute
-
 var errRequestEnded = errors.New("Telegram request ended before it was sent")
 
 // cancelSafePool keeps the connections of a gotd pool usable after cancelled
 // requests. gotd loses a pool slot when the context of a request ends while the
 // connection for it opens, so the pool does not see such a cancel: the caller
 // returns at once, and the call goes on until the connection is ready, sends
-// nothing, and puts the connection back.
+// nothing, and puts the connection back. There is no time limit, because it
+// would lose the slot too; redialPacer keeps a failing open cheap.
 type cancelSafePool struct {
 	pool telegram.CloseInvoker
 	// slots admits as many calls as the pool has connections. It bounds the
@@ -54,25 +53,33 @@ func (p *cancelSafePool) Invoke(ctx context.Context, input bin.Encoder, output b
 	}
 	p.calls[call] = struct{}{}
 	p.mu.Unlock()
-	var err error
 	go func() {
-		err = p.pool.Invoke(call, call, output)
-		cancel()
-		p.mu.Lock()
-		delete(p.calls, call)
-		p.mu.Unlock()
-		p.slots.Release(1)
-		close(call.done)
+		defer func() {
+			if cause := recover(); cause != nil {
+				call.panicked = fmt.Sprintf("%v\n\n%s", cause, debug.Stack())
+				if ctx.Err() != nil {
+					slog.ErrorContext(ctx, "telegram.pool_panic", "panic", call.panicked) // the caller may be gone
+				}
+			}
+			cancel()
+			p.mu.Lock()
+			delete(p.calls, call)
+			p.mu.Unlock()
+			p.slots.Release(1)
+			close(call.done)
+		}()
+		call.err = p.pool.Invoke(call, call, output)
 	}()
 	select {
 	case <-call.done:
-		return err
+		return call.result()
 	case <-ctx.Done():
 	}
 	if call.abandon() {
 		return fmt.Errorf("acquire connection: %w", ctx.Err())
 	}
 	<-call.done
+	err := call.result()
 	if errors.Is(err, context.Canceled) {
 		return fmt.Errorf("invoke pool: %w", ctx.Err())
 	}
@@ -108,11 +115,23 @@ type pooledCall struct {
 	cancel context.CancelFunc
 	caller context.Context
 	input  bin.Encoder
-	done   chan struct{}
+	done   chan struct{} // closed after err and panicked are set
+
+	err      error
+	panicked string
 
 	mu    sync.Mutex
 	sent  bool // the request is on a ready connection
 	ended bool // nothing more may be sent, on this or another connection
+}
+
+// result returns the outcome of a done call, and raises its panic again on the
+// goroutine of the caller.
+func (c *pooledCall) result() error {
+	if c.panicked != "" {
+		panic(c.panicked)
+	}
+	return c.err
 }
 
 // abandon ends the call for its caller. It reports false when the request is
@@ -125,7 +144,7 @@ func (c *pooledCall) abandon() bool {
 		return false
 	}
 	c.ended = true
-	time.AfterFunc(abandonedOpenTimeout, c.cancel)
+	c.input = nil
 	return true
 }
 
@@ -148,8 +167,9 @@ func (c *pooledCall) Encode(b *bin.Buffer) error {
 		return errRequestEnded
 	}
 	c.sent = true
+	input := c.input
 	c.mu.Unlock()
-	return c.input.Encode(b)
+	return input.Encode(b)
 }
 
 func (c *pooledCall) Err() error {
