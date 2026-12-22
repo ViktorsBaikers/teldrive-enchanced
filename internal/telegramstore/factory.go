@@ -261,10 +261,14 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int) (*tg
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Telegram connection pool: %w", err)
 	}
-	router := newMigratingPool(invoker, func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
+	router := newMigratingPool(newCancelSafePool(invoker, size), func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
 		// DC uses gotd's own connection setup and authorization transfer, the
 		// same path as invokeSub, but preserves our multi-connection pool size.
-		return client.DC(ctx, dc, int64(size))
+		pool, err := client.DC(ctx, dc, int64(size))
+		if err != nil {
+			return nil, err
+		}
+		return newCancelSafePool(pool, size), nil
 	}, func(invoker tg.Invoker) tg.Invoker { return f.wrapInvoker(accountID, invoker) })
 	return tg.NewClient(router), router.Close, nil
 }

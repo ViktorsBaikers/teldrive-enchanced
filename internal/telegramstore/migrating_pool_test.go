@@ -19,6 +19,13 @@ type testDCPool struct {
 	closes atomic.Int32
 }
 
+func (p *testDCPool) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+	if call, ok := input.(*pooledCall); ok {
+		input = call.input
+	}
+	return p.InvokeFunc(ctx, input, output)
+}
+
 func (p *testDCPool) Close() error { p.closes.Add(1); return nil }
 
 func unwrappedPool(api tg.Invoker) tg.Invoker { return api }
