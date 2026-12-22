@@ -152,6 +152,7 @@ func (b *simBot) Invoke(ctx context.Context, input bin.Encoder, output bin.Decod
 	s.mu.Lock()
 	now := time.Now()
 	failing := false
+	hang := b.hang
 	request, isFile := input.(*tg.UploadGetFileRequest)
 	if isFile {
 		s.sequence = append(s.sequence, fmt.Sprintf("%d:%d+%d", now.Sub(s.started).Milliseconds(), request.Offset/1024, request.Limit/1024))
@@ -162,7 +163,7 @@ func (b *simBot) Invoke(ctx context.Context, input bin.Encoder, output bin.Decod
 		}
 	}
 	s.mu.Unlock()
-	if b.hang == "file" && isFile || b.hang == "locate" && !isFile {
+	if hang == "file" && isFile || hang == "locate" && !isFile {
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -328,7 +329,7 @@ func TestStreamBotsThroughput(t *testing.T) {
 	}
 }
 
-// The sequence is the one of the code before the option existed.
+// The sequence is the one of the code before the option existed, with a small first request.
 func TestStreamBotsOneKeepsTheRequestSequence(t *testing.T) {
 	inSim(t, 14*telegramReadChunk, 4, DownloadClientPoolConfig{StreamBots: 1, ReadParallel: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 		session, err := pool.OpenDownloadSession(t.Context(), 7)
@@ -341,6 +342,7 @@ func TestStreamBotsOneKeepsTheRequestSequence(t *testing.T) {
 		_ = session.Close()
 		sim.started = time.Now().Add(-simLatency) // the client is warm now
 		sim.bots[0].floodWait = 2
+		sim.bots[0].burst, sim.bots[0].tokens = 9.5*telegramReadChunk, 9.5*telegramReadChunk // both last requests are too much
 		if _, err := readSim(t, sim, pool, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -351,7 +353,7 @@ func TestStreamBotsOneKeepsTheRequestSequence(t *testing.T) {
 	})
 }
 
-const goldenSequence = "300:0+1024 300:1024+1024 3200:12288+1024 3200:13312+1024 400:2048+1024 400:3072+1024 500:4096+1024 500:5120+1024 600:6144+1024 600:7168+1024 700:8192+1024 700:9216+1024 800:10240+1024 800:11264+1024 900:12288+1024 900:13312+1024"
+const goldenSequence = "300:0+128 300:128+896 3200:11264+1024 3200:12288+1024 3300:13312+1024 400:1024+1024 400:2048+1024 500:3072+1024 500:4096+1024 600:5120+1024 600:6144+1024 700:7168+1024 700:8192+1024 800:10240+1024 800:9216+1024 900:11264+1024 900:12288+1024"
 
 func TestStreamBotsNeedNoRequestWithoutFloodWait(t *testing.T) {
 	var sequences []string
@@ -613,6 +615,8 @@ func TestStreamBotsRejectedLimitKeepsAccounts(t *testing.T) {
 
 func TestStreamBotsMoveOnAfterOneTimeout(t *testing.T) {
 	inSim(t, 40*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		// The first four requests are only 3 MiB. With 1 MiB less in the bucket, parallel requests are flooded together.
+		sim.bots[0].burst, sim.bots[0].tokens = 9*telegramReadChunk, 9*telegramReadChunk
 		time.AfterFunc(1800*time.Millisecond, func() {
 			sim.mu.Lock()
 			sim.bots[0].hang = "file"
@@ -744,10 +748,10 @@ func TestStreamBotsFloodWaitAboveMaximum(t *testing.T) {
 	}
 }
 
-// Every account gets one request and its five retries, as one account does today.
+// For one chunk every account gets one request and its five retries, as one account does today.
 func TestStreamBotsKeepTheFloodRetryLimit(t *testing.T) {
 	for _, bots := range []int{1, 2} {
-		inSim(t, telegramReadChunk, bots, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		inSim(t, telegramFirstRead, bots, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 			for _, bot := range sim.bots {
 				bot.burst, bot.tokens = 0, 0
 			}
@@ -878,7 +882,7 @@ func TestStreamBotsLastAccountMayBeSlow(t *testing.T) {
 	inSim(t, 15*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2, ReadParallel: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 		// The first one fails while the second is still looking up the document.
 		bot := sim.bots[0]
-		bot.tokens, bot.fileErr, bot.fileErrAt, bot.fileErrDelay = 2.5*telegramReadChunk, tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 6, 3*time.Second
+		bot.tokens, bot.fileErr, bot.fileErrAt, bot.fileErrDelay = 1.5*telegramReadChunk, tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 6, 3*time.Second
 		sim.bots[1].locateDelay = 8 * time.Second
 		if _, err := readSim(t, sim, pool, 0); err != nil {
 			t.Fatal(err)

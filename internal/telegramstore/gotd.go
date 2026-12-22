@@ -23,10 +23,13 @@ import (
 )
 
 const (
-	defaultUploadThreads        = 4
-	telegramUploadPart          = 512 * 1024
-	telegramReadChunk           = 1024 * 1024
-	telegramReadAlign           = 4 * 1024
+	defaultUploadThreads = 4
+	telegramUploadPart   = 512 * 1024
+	telegramReadChunk    = 1024 * 1024
+	telegramReadAlign    = 4 * 1024
+	// telegramFirstRead holds the 64 KiB the HTTP handler waits for at an unaligned offset, and one
+	// whole encrypted block. A power of two is valid with and without precise limits.
+	telegramFirstRead           = 128 * 1024
 	defaultTelegramReadBuffers  = 32
 	defaultTelegramReadParallel = 4
 	// Keep the worst-case retry budget below rclone's default 1m response-header timeout.
@@ -573,6 +576,7 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 		}
 	}
 
+	plans := planTelegramStart(offset, remaining, !preciseRejected.Load())
 	nextOffset, nextRemaining := offset, remaining
 	var nextSeq int64
 	var emitSeq int64
@@ -581,7 +585,11 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 		if nextRemaining <= 0 || nextSeq-emitSeq >= int64(r.parallel) {
 			return false
 		}
-		plan := planTelegramReads(nextOffset, nextRemaining, 1)[0]
+		if len(plans) == 0 {
+			plans = planTelegramReads(nextOffset, nextRemaining, 1)
+		}
+		plan := plans[0]
+		plans = plans[1:]
 		seq := nextSeq
 		nextSeq++
 		nextOffset += int64(plan.length)
@@ -633,6 +641,27 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 		}
 	}
 	return nil
+}
+
+// planTelegramStart plans the first request of a stream small, so its first bytes do not wait for
+// a large answer, and a second one for the rest of what planTelegramRead would ask for.
+func planTelegramStart(offset, remaining int64, precise bool) []telegramReadPlan {
+	full := planTelegramRead(offset, remaining, precise)
+	if full.limit <= telegramFirstRead {
+		return []telegramReadPlan{full}
+	}
+	first := telegramReadPlan{offset: full.offset, limit: telegramFirstRead, skip: full.skip, length: telegramFirstRead - full.skip}
+	rest := full
+	if precise {
+		rest.offset += telegramFirstRead
+		rest.limit -= telegramFirstRead
+		rest.skip = 0
+	} else {
+		// The rest of a power of two needs several requests; asking for the first bytes again needs one.
+		rest.skip = telegramFirstRead
+	}
+	rest.length -= first.length
+	return []telegramReadPlan{first, rest}
 }
 
 func planTelegramReads(offset, remaining int64, count int) []telegramReadPlan {

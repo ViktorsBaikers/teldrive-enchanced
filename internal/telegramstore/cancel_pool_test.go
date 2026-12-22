@@ -358,8 +358,9 @@ func TestPooledAPIWithoutCancels(t *testing.T) {
 			t.Errorf("read %d bytes: %v", n, err)
 		}
 		reader.Close()
-		if dc.sent.Load() != chunks || dc.conns.Load() != size {
-			t.Errorf("requests = %d, connections = %d; want %d, %d", dc.sent.Load(), dc.conns.Load(), chunks, size)
+		// The first chunk takes two requests.
+		if dc.sent.Load() != chunks+1 || dc.conns.Load() != size {
+			t.Errorf("requests = %d, connections = %d; want %d, %d", dc.sent.Load(), dc.conns.Load(), chunks+1, size)
 		}
 	})
 }

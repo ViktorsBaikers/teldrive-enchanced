@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gotd/td/bin"
@@ -135,6 +136,113 @@ func TestPlanTelegramReadsPreciseAfterSeek(t *testing.T) {
 	plans = planTelegramReads(4096+17, 8192, 100)
 	if want := []telegramReadPlan{{offset: 4096, limit: 12288, skip: 17, length: 8192}}; !slices.Equal(plans, want) {
 		t.Fatalf("short range plans = %+v, want %+v", plans, want)
+	}
+}
+
+func TestPlanTelegramStart(t *testing.T) {
+	const kib, block = 1024, telegramReadChunk
+	for _, tt := range []struct {
+		name              string
+		offset, remaining int64
+		precise, power    []telegramReadPlan // power is nil when it equals precise
+	}{
+		{"start of a block", 0, 4 * block,
+			[]telegramReadPlan{{0, 128 * kib, 0, 128 * kib}, {128 * kib, 896 * kib, 0, 896 * kib}},
+			[]telegramReadPlan{{0, 128 * kib, 0, 128 * kib}, {0, block, 128 * kib, 896 * kib}}},
+		{"second page", 4 * kib, 4 * block,
+			[]telegramReadPlan{{4 * kib, 128 * kib, 0, 128 * kib}, {132 * kib, 892 * kib, 0, 892 * kib}},
+			[]telegramReadPlan{{4 * kib, 128 * kib, 0, 128 * kib}, {4 * kib, 512 * kib, 128 * kib, 384 * kib}}},
+		{"unaligned", block + 4*kib + 17, 4 * block,
+			[]telegramReadPlan{{block + 4*kib, 128 * kib, 17, 128*kib - 17}, {block + 132*kib, 892 * kib, 0, 892 * kib}},
+			[]telegramReadPlan{{block + 4*kib, 128 * kib, 17, 128*kib - 17}, {block + 4*kib, 512 * kib, 128 * kib, 384 * kib}}},
+		{"last page of a block", block - 4*kib, 4 * block,
+			[]telegramReadPlan{{block - 4*kib, 4 * kib, 0, 4 * kib}}, nil},
+		{"short range", 0, 1000, []telegramReadPlan{{0, 4 * kib, 0, 1000}}, nil},
+		{"exactly one small request", 17, 128*kib - 17, []telegramReadPlan{{0, 128 * kib, 17, 128*kib - 17}}, nil},
+		{"one byte more", 17, 128*kib - 16,
+			[]telegramReadPlan{{0, 128 * kib, 17, 128*kib - 17}, {128 * kib, 4 * kib, 0, 1}},
+			[]telegramReadPlan{{0, 128 * kib, 17, 128*kib - 17}, {0, 256 * kib, 128 * kib, 1}}},
+	} {
+		for _, precise := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/precise=%t", tt.name, precise), func(t *testing.T) {
+				want := tt.precise
+				if !precise && tt.power != nil {
+					want = tt.power
+				}
+				plans := planTelegramStart(tt.offset, tt.remaining, precise)
+				if !slices.Equal(plans, want) {
+					t.Fatalf("plans = %+v, want %+v", plans, want)
+				}
+				next := tt.offset
+				for _, plan := range plans {
+					if plan.offset%telegramReadAlign != 0 || plan.limit%telegramReadAlign != 0 || plan.limit <= 0 || !precise && !isPowerOfTwoLimit(plan.limit) {
+						t.Errorf("invalid request %+v", plan)
+					}
+					if plan.offset/block != (plan.offset+int64(plan.limit)-1)/block {
+						t.Errorf("request crosses a block: %+v", plan)
+					}
+					if plan.offset+int64(plan.skip) != next || plan.skip+plan.length > plan.limit {
+						t.Errorf("request does not continue at %d: %+v", next, plan)
+					}
+					next += int64(plan.length)
+				}
+				// The extra request leaves all later ones where they were.
+				if today := planTelegramRead(tt.offset, tt.remaining, precise); next != tt.offset+int64(today.length) {
+					t.Errorf("first requests end at %d, want the end of %+v", next, today)
+				}
+			})
+		}
+	}
+}
+
+func TestTelegramRangeReaderFirstBytesDoNotWaitForALargeAnswer(t *testing.T) {
+	answerTime := func(limit int) time.Duration { return time.Duration(limit/1024) * time.Millisecond }
+	const offset = 4096 + 17
+	source := make([]byte, 6*telegramReadChunk+10000)
+	rand.NewChaCha8([32]byte{15}).Read(source)
+	for _, rejected := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rejected=%t", rejected), func(t *testing.T) {
+			preciseRejected.Store(rejected)
+			t.Cleanup(func() { preciseRejected.Store(false) })
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				var atOnce, sent atomic.Int32
+				api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+					request := input.(*tg.UploadGetFileRequest)
+					sent.Add(1)
+					if time.Since(start) == 0 {
+						atOnce.Add(1)
+					}
+					time.Sleep(answerTime(request.Limit))
+					end := min(request.Offset+int64(request.Limit), int64(len(source)))
+					output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: source[request.Offset:end]}
+					return nil
+				}))
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				reader := newTelegramRangeReader(ctx, cancel, 32, 4)
+				length := int64(len(source)) - offset
+				go func() { reader.finish(reader.fill(ctx, api, &tg.InputDocumentFileLocation{}, offset, length, nil)) }()
+				// The HTTP handler waits for 64 KiB before it sends the first byte.
+				first := make([]byte, 64*1024)
+				if _, err := io.ReadFull(reader, first); err != nil {
+					t.Fatal(err)
+				}
+				if waited := time.Since(start); waited != answerTime(telegramFirstRead) {
+					t.Errorf("first bytes after %s, want %s", waited, answerTime(telegramFirstRead))
+				}
+				if got := atOnce.Load(); got != 4 {
+					t.Errorf("requests sent at once = %d, want 4", got)
+				}
+				rest, err := io.ReadAll(reader)
+				if err != nil || !bytes.Equal(append(first, rest...), source[offset:]) {
+					t.Errorf("read %d bytes, error %v, want the source", len(first)+len(rest), err)
+				}
+				if want := len(planTelegramReads(offset, length, 100)) + 1; int(sent.Load()) != want {
+					t.Errorf("requests = %d, want %d", sent.Load(), want)
+				}
+			})
+		})
 	}
 }
 
@@ -308,7 +416,7 @@ func TestTelegramRangeReaderBoundsReadAheadBehindSlowChunk(t *testing.T) {
 	reader := newTelegramRangeReader(ctx, cancel, 4, 2)
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- reader.fill(ctx, api, &tg.InputDocumentFileLocation{}, 0, 3*telegramReadChunk, nil)
+		errCh <- reader.fill(ctx, api, &tg.InputDocumentFileLocation{}, 0, 2*telegramReadChunk, nil)
 	}()
 
 	started := map[int64]bool{}
@@ -320,7 +428,7 @@ func TestTelegramRangeReaderBoundsReadAheadBehindSlowChunk(t *testing.T) {
 			t.Fatal("initial Telegram reads did not start")
 		}
 	}
-	if !started[0] || !started[telegramReadChunk] {
+	if !started[0] || !started[telegramFirstRead] {
 		t.Fatalf("initial offsets = %#v", started)
 	}
 	select {
@@ -332,8 +440,8 @@ func TestTelegramRangeReaderBoundsReadAheadBehindSlowChunk(t *testing.T) {
 	close(releaseFirst)
 	select {
 	case offset := <-invoker.started:
-		if offset != 2*telegramReadChunk {
-			t.Fatalf("next offset = %d, want %d", offset, 2*telegramReadChunk)
+		if offset != telegramReadChunk {
+			t.Fatalf("next offset = %d, want %d", offset, telegramReadChunk)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("next Telegram read did not start after stalled head completed")
