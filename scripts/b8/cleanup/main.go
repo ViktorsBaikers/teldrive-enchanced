@@ -271,10 +271,11 @@ func cleanup(ctx context.Context, cfg config.Config, want manifest, remove bool,
 }
 
 func removeMessages(ctx context.Context, api *tg.Client, channelID int64, title string, messages map[int64]recorded, remove bool, out io.Writer) error {
-	channel, err := testChannel(ctx, api, channelID, title)
+	found, err := testChannel(ctx, api, channelID, title)
 	if err != nil {
 		return err
 	}
+	channel := found.AsInput()
 	// Check everything before the first deletion.
 	var present []int
 	for ids := range slices.Chunk(slices.Sorted(maps.Keys(messages)), batchSize) {
@@ -312,7 +313,7 @@ func removeMessages(ctx context.Context, api *tg.Client, channelID int64, title 
 	return nil
 }
 
-func testChannel(ctx context.Context, api *tg.Client, channelID int64, title string) (*tg.InputChannel, error) {
+func testChannel(ctx context.Context, api *tg.Client, channelID int64, title string) (*tg.Channel, error) {
 	if !testTitle.MatchString(title) {
 		return nil, errors.New("the channel title is not a generated test title")
 	}
@@ -322,7 +323,7 @@ func testChannel(ctx context.Context, api *tg.Client, channelID int64, title str
 	}
 	for _, chat := range response.GetChats() {
 		if channel, ok := chat.(*tg.Channel); ok && channel.ID == channelID && channel.Title == title {
-			return channel.AsInput(), nil
+			return channel, nil
 		}
 	}
 	return nil, errors.New("the recorded channel is not the test channel")
@@ -383,16 +384,7 @@ func newRunner(ctx context.Context, cfg config.Config, wrap func(tg.Invoker) tg.
 	if err != nil {
 		return nil, nil, fmt.Errorf("create the session cipher: %w", err)
 	}
-	// Any flood wait is longer than FloodWaitMaxWait, so the first one ends the run.
-	factory, err := telegramstore.NewFactory(telegramstore.FactoryConfig{
-		AppID: cfg.Telegram.AppID, AppHash: cfg.Telegram.AppHash,
-		Device: telegram.DeviceConfig{
-			DeviceModel: cfg.Telegram.DeviceModel, SystemVersion: cfg.Telegram.SystemVersion,
-			AppVersion: cfg.Telegram.AppVersion, LangCode: cfg.Telegram.LanguageCode,
-			SystemLangCode: cfg.Telegram.SystemLanguageCode, LangPack: cfg.Telegram.LanguagePack,
-		},
-		DialTimeout: cfg.Telegram.DialTimeout, FloodWaitMaxWait: time.Nanosecond,
-	})
+	factory, err := newFactory(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -406,6 +398,19 @@ func newRunner(ctx context.Context, cfg config.Config, wrap func(tg.Invoker) tg.
 		return nil, nil, err
 	}
 	return telegramstore.ClientRunner{Provider: provider, Factory: factory}, pool.Close, nil
+}
+
+func newFactory(cfg config.Config) (*telegramstore.Factory, error) {
+	// Any flood wait is longer than FloodWaitMaxWait, so the first one ends the run.
+	return telegramstore.NewFactory(telegramstore.FactoryConfig{
+		AppID: cfg.Telegram.AppID, AppHash: cfg.Telegram.AppHash,
+		Device: telegram.DeviceConfig{
+			DeviceModel: cfg.Telegram.DeviceModel, SystemVersion: cfg.Telegram.SystemVersion,
+			AppVersion: cfg.Telegram.AppVersion, LangCode: cfg.Telegram.LanguageCode,
+			SystemLangCode: cfg.Telegram.SystemLanguageCode, LangPack: cfg.Telegram.LanguagePack,
+		},
+		DialTimeout: cfg.Telegram.DialTimeout, FloodWaitMaxWait: time.Nanosecond,
+	})
 }
 
 type emulator struct{ api *tg.Client }
@@ -449,13 +454,17 @@ func loadConfig() (cfg config.Config, err error) {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "usage: cleanup install-guard -channel-name NAME | check-guard | plan -manifest FILE | delete -manifest FILE"
+	const usage = "usage: cleanup install-guard -channel-name NAME | check-guard | plan -manifest FILE | delete -manifest FILE" +
+		" | bots-add -file TOKENS -skip N -count N | bots-login | bots-admit | bots-names -file NEW | bots-admitted | bots-check"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	channelName := flags.String("channel-name", "", "exact title of the new test channel")
 	manifestFile := flags.String("manifest", "", "JSON manifest of the uploads of this session")
+	file := flags.String("file", "", "0600 file with one bot token per line, or the new file for the names")
+	skip := flags.Int("skip", 0, "bots with the lowest IDs that are left out")
+	count := flags.Int("count", 0, "bots to take")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -472,6 +481,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 	}
+	if *file != "" {
+		name, err := filepath.Abs(*file) // loadConfig changes the directory
+		if err != nil {
+			return err
+		}
+		*file = name
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
@@ -485,6 +501,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			fmt.Fprintf(out, "guard in place, channels: %d\n", channels)
 		}
 		return err
+	case "bots-add", "bots-login", "bots-admit", "bots-names", "bots-admitted", "bots-check":
+		return runBots(ctx, cfg, args[0], *file, *skip, *count, out)
 	case "plan", "delete":
 		return cleanup(ctx, cfg, want, args[0] == "delete", out, func(next tg.Invoker) tg.Invoker { return next })
 	}
