@@ -17,6 +17,8 @@ import (
 const (
 	metricStop   = "stop_reason"
 	metricFailed = "attempt_failed"
+	// metricLeft names an uploaded test object, as in the manifest, that is still on the server.
+	metricLeft = "not_deleted"
 )
 
 var csvHeader = []string{"series", "variant", "attempt", "layer", "metric", "value", "unit", "body_bytes", "rpc_total",
@@ -134,6 +136,10 @@ func summarize(out io.Writer, rows []row, settings []string) error {
 		if windows[g] == nil {
 			windows[g], reasons[g] = map[int]row{}, map[string]int{}
 			groups = append(groups, g)
+		}
+		if r.metric == metricLeft {
+			reasons[g][metricLeft+" "+r.value]++
+			continue
 		}
 		if r.metric == metricStop || r.metric == metricFailed {
 			reasons[g][r.value]++
@@ -282,6 +288,17 @@ func (s snapshot) flat(next snapshot) bool {
 		}
 	}
 	return true
+}
+
+// floods counts flood waits that Telegram sent and requests that the server
+// refused because one is still running.
+func (s snapshot) floods() (n float64) {
+	for name, value := range s.values {
+		if label(name, "outcome") == "flood_wait" {
+			n += value
+		}
+	}
+	return n
 }
 
 func delta(before, after snapshot) (counters, error) {

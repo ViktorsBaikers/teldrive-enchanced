@@ -41,10 +41,9 @@ import (
 const (
 	hardMaxTime    = 180 * time.Second
 	hardMaxBytes   = 8 << 30
-	teardownTime   = 10 * time.Second
 	bulkBytes      = 64 << 20
 	loadReadBytes  = 4 << 20
-	loadMinReads   = 10
+	loadReaders    = 4
 	loadJumpEvery  = 5
 	firstReadBytes = 4096
 	settingsSuffix = ".settings.jsonl"
@@ -53,6 +52,8 @@ const (
 var (
 	idleInterval = 500 * time.Millisecond
 	settleLimit  = 15 * time.Second
+	loadMinReads = 10
+	loadPause    = time.Second
 )
 
 // reason is an error that is safe to print and to store.
@@ -68,6 +69,7 @@ const (
 	errFloodWait  = reason("flood_wait")
 	errUncounted  = reason("requests_not_counted")
 	errNoCounters = reason("counters_unavailable")
+	errOverrun    = reason("teardown_overrun")
 )
 
 func safeReason(err error) string {
@@ -82,11 +84,14 @@ func safeReason(err error) string {
 	}
 }
 
-// budget caps the file bytes of one run. It never lets more than max through.
+// budget caps the file bytes and the time of one run. It never lets more than
+// max through.
 type budget struct {
 	mu        sync.Mutex
 	used, max int64
 	stop      context.CancelCauseFunc
+	left      []string
+	clock
 }
 
 func (b *budget) total() int64 {
@@ -121,10 +126,11 @@ func (r *budgetReader) Read(p []byte) (int, error) {
 type limits struct {
 	attempts int
 	maxBytes int64
-	maxTime  time.Duration
-	// guard counts whole attempts, including failed ones; nil turns it off.
-	guard       *meter
-	stopOnFlood bool
+	// maxTime runs from started, or from the start of the series, to the end of the teardown.
+	maxTime time.Duration
+	started time.Time
+	// guard counts whole attempts, including failed ones, and stops the run at a flood wait.
+	guard *meter
 }
 
 type sample struct {
@@ -171,17 +177,20 @@ type attemptFunc func(ctx context.Context, attempt int, b *budget) ([]window, er
 // the stop_reason row. A failed attempt puts them in its own row. Neither enters
 // the statistics, but their guardrail counters enter the totals.
 func runSeries(parent context.Context, l limits, first int, out *csvWriter, do attemptFunc) error {
-	ctx, cancel := context.WithTimeoutCause(parent, l.maxTime, errTimeLimit)
+	if l.started.IsZero() {
+		l.started = time.Now()
+	}
+	clock, stop, cancel := startClock(parent, l)
 	defer cancel()
-	ctx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	b := &budget{max: l.maxBytes, stop: stop}
+	ctx := clock.work
+	b := &budget{max: l.maxBytes, stop: stop, clock: clock}
 	var mark snapshot
 	if l.guard != nil {
 		var err error
 		if mark, err = l.guard.scrape(ctx); err != nil {
 			return err
 		}
+		go l.guard.watch(b.live, mark, b.stopLive)
 	}
 	failures := 0
 	for attempt := first; ; attempt++ {
@@ -202,22 +211,29 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 		var windows []window
 		err := context.Cause(ctx)
 		if err == nil {
-			windows, err = do(ctx, attempt, b)
+			windows, err = b.attempt(do, attempt)
 		}
 		var total counters
 		var countErr error
 		if l.guard != nil {
-			total, countErr = l.guard.since(ctx, &mark, err != nil)
+			total, countErr = l.guard.since(b, &mark, err != nil)
 		}
 		total.body = b.total() - used
-		flooded := l.stopOnFlood && total.floodWaits > 0
+		flooded := total.floodWaits > 0 || errors.Is(context.Cause(b.live), errFloodWait)
+		for _, id := range b.takeLeft() {
+			if err := out.write(row{attempt: attempt, metric: metricLeft, value: id}); err != nil {
+				return err
+			}
+		}
 		if err != nil {
 			if cause := context.Cause(ctx); cause != nil {
 				switch {
-				case countErr != nil:
-					return errors.Join(errNoCounters, finish(string(errNoCounters), total))
 				case flooded:
 					return errors.Join(errFloodWait, finish(string(errFloodWait), total))
+				case errors.Is(err, errOverrun):
+					return errors.Join(err, finish(string(errOverrun), total))
+				case countErr != nil:
+					return errors.Join(errNoCounters, finish(string(errNoCounters), total))
 				case errors.Is(cause, errByteLimit) || errors.Is(cause, errTimeLimit):
 					return finish(safeReason(cause), total)
 				}
@@ -228,6 +244,10 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 			r := row{attempt: attempt, metric: metricFailed, value: safeReason(err), counters: total}
 			if errors.Is(err, errMismatch) {
 				r.sha = "false"
+			}
+			var window layerError
+			if errors.As(err, &window) {
+				r.layer = window.layer
 			}
 			if writeErr := out.write(r); writeErr != nil {
 				return writeErr
@@ -256,6 +276,26 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 		if flooded {
 			return errors.Join(errFloodWait, finish(string(errFloodWait), outside))
 		}
+	}
+}
+
+// attempt gives up on an attempt that does not end in time, so that the final
+// counters and the list of remaining objects are still written.
+func (b *budget) attempt(do attemptFunc, attempt int) ([]window, error) {
+	type result struct {
+		windows []window
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		windows, err := do(b.work, attempt, b)
+		done <- result{windows, err}
+	}()
+	select {
+	case r := <-done:
+		return r.windows, r.err
+	case <-time.After(time.Until(b.hard.Add(-b.share(countShare + writeShare)))):
+		return nil, errOverrun
 	}
 }
 
@@ -321,11 +361,11 @@ func (m *meter) begin(ctx context.Context) (snapshot, error) {
 // since returns what the server counted after mark and moves mark forward, so
 // nothing between two attempts is lost. After a failure it waits for the
 // remaining requests and works even when the context of the run is over.
-func (m *meter) since(ctx context.Context, mark *snapshot, settle bool) (counters, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), teardownTime/2)
+func (m *meter) since(b *budget, mark *snapshot, settle bool) (counters, error) {
+	ctx, cancel := b.step(b.final, countShare)
 	defer cancel()
 	now, err := m.scrape(ctx)
-	for deadline := time.Now().Add(min(settleLimit, teardownTime/4)); err == nil && settle; {
+	for deadline := time.Now().Add(min(settleLimit, b.share(countShare)/2)); err == nil && settle; {
 		last := now
 		if now, err = m.afterIdle(ctx); err != nil || last.flat(now) || time.Now().After(deadline) {
 			break
@@ -445,7 +485,7 @@ func safeSetting(text string) bool {
 	return ok && settingName.MatchString(name) && safeLabel(value)
 }
 
-func loadTarget(name string) (*target, error) {
+func loadTarget(name string, libraryReads bool) (*target, error) {
 	body, err := readPrivate(name)
 	if err != nil {
 		return nil, err
@@ -458,6 +498,9 @@ func loadTarget(name string) (*target, error) {
 	if !aliasText.MatchString(t.Alias) || t.Size < 4<<20 || clean != t.Path ||
 		(len(t.RangesSHA256) != 0 && len(t.RangesSHA256) != 7) {
 		return nil, reason("target_file_invalid")
+	}
+	if !libraryReads && !auditRead.MatchString(t.Path) {
+		return nil, reason("library_read_needs_flag")
 	}
 	return t, nil
 }
@@ -485,6 +528,8 @@ type options struct {
 	rclone, rcloneConfig, remote, mountpoint, workDir, uploadDir string
 	uploadBytes                                                  int64
 	meter                                                        *meter
+	libraryReads                                                 bool
+	requests                                                     atomic.Int64
 }
 
 type list []string
@@ -519,6 +564,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	started := time.Now()
 	if len(args) == 0 || !slices.Contains([]string{"http", "vfs", "load", "summarize"}, args[0]) {
 		fmt.Fprintln(stderr, "usage: measure http|vfs|load|summarize [flags] [-- mount flags | CSV files]")
 		return flag.ErrHelp
@@ -526,15 +572,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	o := &options{mode: args[0]}
 	var keyFile, metricsURL, maxBytes, uploadBytes string
 	var maxSeconds int
+	var plan bool
 	var targetFiles, settings list
 	fs := flag.NewFlagSet(o.mode, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&o.series, "series", "", "series name; a filter in summarize")
 	fs.StringVar(&o.variant, "variant", "", "variant name; the CSV holds <alias>/<variant>, or mixed/<variant> for load")
 	fs.IntVar(&o.attempts, "attempts", 20, "attempts of this run")
-	fs.IntVar(&maxSeconds, "max-seconds", 180, "wall time limit of this run, at most 180")
+	fs.IntVar(&maxSeconds, "max-seconds", 180, "wall time limit of this run including its teardown, at most 180")
 	fs.StringVar(&maxBytes, "max-bytes", "8GiB", "file byte limit of this run, at most 8GiB")
-	fs.BoolVar(&o.stopOnFlood, "stop-on-flood-wait", true, "end the series after the first attempt with a flood wait")
+	fs.BoolVar(&o.libraryReads, "allow-library-read", false, "accept targets outside __teldrive_audit_<random>/; they are only read")
+	fs.BoolVar(&plan, "plan", false, "print the number of requests that the run expects and exit (load)")
 	fs.StringVar(&o.out, "out", "", "CSV file; an existing one is appended to")
 	fs.StringVar(&o.apiHost, "api-host", "", "TelDrive base URL")
 	fs.StringVar(&metricsURL, "metrics-url", "", "defaults to <api-host>/metrics")
@@ -563,7 +611,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if o.uploadBytes, err = parseBytes(uploadBytes); err != nil {
 		return err
 	}
-	o.maxTime = time.Duration(maxSeconds) * time.Second
+	o.started, o.maxTime = started, time.Duration(maxSeconds)*time.Second
 	if o.attempts < 1 || o.maxTime <= 0 || o.maxTime > hardMaxTime {
 		return reason("limit_invalid")
 	}
@@ -576,7 +624,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return reason("setting_missing_or_invalid")
 	}
 	for _, name := range targetFiles {
-		t, err := loadTarget(name)
+		t, err := loadTarget(name, o.libraryReads)
 		if err != nil {
 			return err
 		}
@@ -595,9 +643,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	o.meter = &meter{url: metricsURL, client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{}}}
 	o.guard = o.meter
-	o.maxTime -= min(teardownTime, o.maxTime/2)
 
 	var do attemptFunc
+	if plan && o.mode != "load" {
+		return reason("flags_invalid")
+	}
 	if o.mode == "http" {
 		key, err := readPrivate(keyFile)
 		if err != nil {
@@ -618,6 +668,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
+	planned := int64(o.attempts) * plannedRequests()
+	if o.mode == "load" {
+		fmt.Fprintf(stdout, "%s %s %s: expects %d requests: %d reads of the mount and rclone commands in each of %d attempts\n",
+			o.mode, o.series, o.variant, planned, plannedRequests(), o.attempts)
+	}
+	if plan {
+		return nil
+	}
+
 	csvFile, first, err := o.openCSV()
 	if err != nil {
 		return err
@@ -631,6 +690,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	err = runSeries(ctx, o.limits, first, out, do)
 	fmt.Fprintf(stdout, "%s %s %s: finished from attempt %d\n", o.mode, o.series, o.variant, first)
+	if o.mode == "load" {
+		fmt.Fprintf(stdout, "requests: expected %d, actual %d\n", planned, o.requests.Load())
+	}
 	return err
 }
 
@@ -671,10 +733,11 @@ func (o *options) recordSettings(first int) error {
 		Settings      []string `json:"settings"`
 		MountFlags    []string `json:"mount_flags,omitempty"`
 		StopOnFlood   bool     `json:"stop_on_flood_wait"`
+		LibraryReads  bool     `json:"library_reads,omitempty"`
 		UploadBytes   int64    `json:"upload_bytes,omitempty"`
 		IdleMillis    int64    `json:"idle_ms"`
 		StartedAtUnix int64    `json:"started_at_unix"`
-	}{o.series, o.variant, o.mode, first, o.attempts, o.maxTime.Seconds(), o.maxBytes, o.settings, o.mountFlags, o.stopOnFlood,
+	}{o.series, o.variant, o.mode, first, o.attempts, o.maxTime.Seconds(), o.maxBytes, o.settings, o.mountFlags, true, o.libraryReads,
 		map[bool]int64{true: o.uploadBytes}[o.mode == "load"], idleInterval.Milliseconds(), time.Now().Unix()})
 	if err != nil {
 		return err
@@ -768,28 +831,37 @@ func (o *options) httpAttempt(ctx context.Context, _ int, b *budget) ([]window, 
 	}
 	ranges.samples = append(ranges.samples, sample{"telegram_rpc_per_logical_mib", float64(ranges.rpcTotal) / (sequenceBytes / float64(1<<20)), "rpc_per_mib"})
 
+	bulk, err := o.bulkWindow(ctx, client, t, b)
+	if err != nil {
+		return nil, layerError{bulk.layer, err}
+	}
+	return []window{ranges, bulk}, nil
+}
+
+func (o *options) bulkWindow(ctx context.Context, client *http.Client, t *target, b *budget) (window, error) {
 	bulk := window{layer: "http-bulk"}
 	s := span{t.Size / 4, min(bulkBytes, t.Size/2)}
-	if before, err = o.meter.begin(ctx); err != nil {
-		return nil, err
+	before, err := o.meter.begin(ctx)
+	if err != nil {
+		return bulk, err
 	}
-	used = b.total()
+	used := b.total()
 	_, elapsed, body, err := o.get(ctx, client, t, s, b)
 	if err != nil {
-		return nil, err
+		return bulk, err
 	}
 	if bulk.counters, err = o.meter.end(ctx, before, 1); err != nil {
-		return nil, err
+		return bulk, err
 	}
 	bulk.body = b.total() - used
 	if bulk.sha, err = t.verify(s, -1, body); err != nil {
-		return nil, err
+		return bulk, err
 	}
 	bulk.samples = []sample{
 		{"http_throughput_bytes_per_second", float64(s.length) / elapsed.Seconds(), "bytes_per_second"},
 		{"telegram_rpc_per_logical_mib", float64(bulk.rpcTotal) / (float64(s.length) / (1 << 20)), "rpc_per_mib"},
 	}
-	return []window{ranges, bulk}, nil
+	return bulk, nil
 }
 
 func (o *options) get(ctx context.Context, client *http.Client, t *target, s span, b *budget) (ttfb, elapsed time.Duration, body []byte, err error) {
@@ -830,11 +902,13 @@ type gate struct {
 	server                     *http.Server
 	requests, content, forward atomic.Int64
 	transport                  *http.Transport
+	// open ends the running requests and refuses new ones when it is done.
+	open atomic.Pointer[context.Context]
 }
 
 func isContent(p string) bool { return strings.Contains(p, "/content") }
 
-func startGate(apiHost string, b *budget) (*gate, error) {
+func startGate(ctx context.Context, apiHost string, b *budget) (*gate, error) {
 	origin, err := url.Parse(apiHost)
 	if err != nil {
 		return nil, reason("flags_invalid")
@@ -844,6 +918,7 @@ func startGate(apiHost string, b *budget) (*gate, error) {
 		return nil, reason("gate_unavailable")
 	}
 	g := &gate{url: "http://" + listener.Addr().String(), transport: &http.Transport{DisableCompression: true, MaxIdleConnsPerHost: 64}}
+	g.open.Store(&ctx)
 	proxy := &httputil.ReverseProxy{
 		Transport:     g.transport,
 		FlushInterval: -1,
@@ -873,7 +948,17 @@ func startGate(apiHost string, b *budget) (*gate, error) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) },
 	}
-	g.server = &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	g.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		open := *g.open.Load()
+		if open.Err() != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(open, cancel)()
+		proxy.ServeHTTP(w, r.WithContext(ctx))
+	}), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
 	go func() { _ = g.server.Serve(listener) }()
 	return g, nil
 }
@@ -918,7 +1003,8 @@ func (o *options) checkMount() error {
 	return nil
 }
 
-func mounted(dir string) bool {
+// mounted is a variable because a test cannot mount.
+var mounted = func(dir string) bool {
 	var self, parent syscall.Stat_t
 	if syscall.Stat(dir, &self) != nil || syscall.Stat(filepath.Dir(filepath.Clean(dir)), &parent) != nil {
 		return true
@@ -929,22 +1015,38 @@ func mounted(dir string) bool {
 // session is one rclone mount with its own empty cache directory.
 type session struct {
 	*options
-	gate    *gate
-	dir     string
-	mount   *exec.Cmd
-	exited  chan struct{}
-	disarm  func() bool
-	stopped bool
+	budget *budget
+	gate   *gate
+	dir    string
+	mount  *exec.Cmd
+	exited chan struct{}
+	upload string // remote name of the uploaded test object
+	closed bool
 }
 
-func (o *options) command(ctx context.Context, s *session, args ...string) *exec.Cmd {
-	args = append(args, "--config", o.rcloneConfig, "--teldrive-api-host", s.gate.url, "--teldrive-upload-host", s.gate.url,
+// command builds every rclone command of the harness. The end of ctx kills it:
+// its cache is disposable, and the gate lets nothing more through anyway.
+func (s *session) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	if err := s.allowed(args); err != nil {
+		return nil, err
+	}
+	args = append(slices.Clone(args), "--config", s.rcloneConfig, "--teldrive-api-host", s.gate.url, "--teldrive-upload-host", s.gate.url,
 		"--cache-dir", filepath.Join(s.dir, "cache"), "--log-file", filepath.Join(s.dir, "rclone.log"))
-	cmd := exec.CommandContext(ctx, o.rclone, args...)
+	cmd := exec.CommandContext(ctx, s.rclone, args...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "RCLONE_") })
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = 5 * time.Second
-	return cmd
+	return cmd, nil
+}
+
+func (s *session) run(ctx context.Context, args ...string) error {
+	cmd, err := s.command(ctx, args...)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	s.requests.Add(1)
+	return cmd.Run()
 }
 
 func (o *options) startSession(ctx context.Context, b *budget) (*session, error) {
@@ -952,13 +1054,21 @@ func (o *options) startSession(ctx context.Context, b *budget) (*session, error)
 	if err != nil {
 		return nil, reason("work_dir_unwritable")
 	}
-	s := &session{options: o, dir: dir, exited: make(chan struct{})}
-	if s.gate, err = startGate(o.apiHost, b); err != nil {
+	// An absolute name cannot be read as a remote, and its cleaned form is itself.
+	if dir, err = filepath.Abs(dir); err != nil {
+		return nil, reason("work_dir_unwritable")
+	}
+	s := &session{options: o, budget: b, dir: dir, exited: make(chan struct{})}
+	if s.gate, err = startGate(ctx, o.apiHost, b); err != nil {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	s.mount = o.command(context.WithoutCancel(ctx), s, append([]string{"mount", o.remote, o.mountpoint, "--read-only"}, o.mountFlags...)...)
-	if err := s.mount.Start(); err != nil {
+	s.mount, err = s.command(context.WithoutCancel(ctx), append([]string{"mount", o.remote, o.mountpoint, "--read-only"}, o.mountFlags...)...)
+	if err == nil {
+		s.requests.Add(1)
+		err = s.mount.Start()
+	}
+	if err != nil {
 		close(s.exited)
 		s.close()
 		return nil, reason("mount_failed")
@@ -966,7 +1076,7 @@ func (o *options) startSession(ctx context.Context, b *budget) (*session, error)
 	go func() { _ = s.mount.Wait(); close(s.exited) }()
 	// A limit has to end reads that are blocked in the mount. The mount is
 	// read-only and its cache is disposable, so killing it loses nothing.
-	s.disarm = context.AfterFunc(ctx, func() { _ = s.mount.Process.Kill() })
+	context.AfterFunc(ctx, s.kill)
 	for !mounted(o.mountpoint) {
 		select {
 		case <-ctx.Done():
@@ -981,36 +1091,64 @@ func (o *options) startSession(ctx context.Context, b *budget) (*session, error)
 	return s, nil
 }
 
+func (s *session) kill() {
+	if s.mount != nil && s.mount.Process != nil {
+		_ = s.mount.Process.Kill()
+	}
+}
+
 // unmount ends every request of the mount, so the scrape after it is complete.
+// It kills a mount that does not end in half of the time.
 func (s *session) unmount() error {
-	if s.stopped {
-		return nil
-	}
-	s.stopped = true
-	if s.disarm != nil {
-		s.disarm()
-	}
-	for deadline := time.Now().Add(teardownTime); ; {
-		if mounted(s.mountpoint) {
-			_ = exec.Command("fusermount", "-u", s.mountpoint).Run()
-		}
-		select {
-		case <-s.exited:
-			if mounted(s.mountpoint) {
-				return reason("unmount_failed")
-			}
+	ctx, cancel := s.budget.step(s.budget.final, unmountShare)
+	defer cancel()
+	defer time.AfterFunc(s.budget.share(unmountShare)/2, s.kill).Stop()
+	exited, how := false, "-u"
+	for {
+		still := mounted(s.mountpoint)
+		if exited && !still {
 			return nil
-		case <-time.After(100 * time.Millisecond):
-			if time.Now().After(deadline) {
-				_ = s.mount.Process.Kill()
-				return reason("unmount_failed")
+		}
+		if still {
+			_ = exec.CommandContext(ctx, "fusermount", how, s.mountpoint).Run()
+		}
+		pause := time.After(100 * time.Millisecond)
+		if !exited {
+			select {
+			case <-s.exited:
+				exited, how = true, "-uz"
+				continue
+			case <-pause:
 			}
+		} else {
+			<-pause
+		}
+		if ctx.Err() != nil {
+			return reason("unmount_failed")
 		}
 	}
 }
 
+// remove deletes the uploaded test object. Only a confirmed deletion counts; the
+// rest stays in the list of remaining objects, also after a flood wait.
+func (s *session) remove() {
+	ctx, cancel := s.budget.step(s.budget.live, deleteShare)
+	defer cancel()
+	s.gate.open.Store(&ctx)
+	if s.run(ctx, "deletefile", s.upload) == nil {
+		s.budget.untrack(path.Base(s.upload))
+	}
+}
+
 func (s *session) close() {
-	_ = s.unmount()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	// A mount that is still alive must not get the gate back.
+	if s.unmount() == nil && s.upload != "" {
+		s.remove()
+	}
 	s.gate.close()
 	if s.workDir != "" && !mounted(s.mountpoint) {
 		// Keep the log: it is private and explains failed attempts.
@@ -1154,11 +1292,11 @@ func (o *options) loadAttempt(ctx context.Context, attempt int, b *budget) ([]wi
 			return nil, err
 		}
 	}
-	upload, uploadSum, err := s.newSource(attempt)
+	source, uploadSum, err := s.newSource(ctx, attempt)
 	if err != nil {
 		return nil, err
 	}
-	uploaded := o.remote + o.uploadDir + "/" + filepath.Base(s.dir) + ".bin"
+	requested := o.requests.Load() - 1 // the mount
 	before, err := o.meter.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -1183,7 +1321,7 @@ func (o *options) loadAttempt(ctx context.Context, attempt int, b *budget) ([]wi
 	transfersDone := make(chan struct{})
 	transfer := func(metric string, size int64, from, to string) {
 		started := time.Now()
-		if err := o.command(loadCtx, s, "copyto", from, to).Run(); err != nil {
+		if err := s.run(loadCtx, "copyto", from, to); err != nil {
 			cancel(reason("transfer_failed"))
 			return
 		}
@@ -1194,14 +1332,16 @@ func (o *options) loadAttempt(ctx context.Context, attempt int, b *budget) ([]wi
 		add("true", counted, sample{metric, float64(size) / time.Since(started).Seconds(), "bytes_per_second"})
 	}
 	downloaded := filepath.Join(s.dir, "download.bin")
-	transfers.Go(func() { transfer("upload_bytes_per_second", o.uploadBytes, upload, uploaded) })
+	s.upload = o.remote + o.uploadDir + "/" + filepath.Base(s.dir) + ".bin"
+	b.track(path.Base(s.upload))
+	transfers.Go(func() { transfer("upload_bytes_per_second", o.uploadBytes, source, s.upload) })
 	transfers.Go(func() {
 		transfer("http_throughput_bytes_per_second", download.Size, o.remote+download.Path, downloaded)
 	})
-	for reader := range 4 {
+	for reader := range loadReaders {
 		all.Go(func() {
 			t := readers[reader%len(readers)]
-			if err := playback(loadCtx, t, names[reader%len(readers)], uint64(attempt), uint64(reader), transfersDone, add); err != nil {
+			if err := playback(loadCtx, t, names[reader%len(readers)], uint64(attempt), uint64(reader), transfersDone, &o.requests, add); err != nil {
 				cancel(err)
 			}
 		})
@@ -1224,20 +1364,23 @@ func (o *options) loadAttempt(ctx context.Context, attempt int, b *budget) ([]wi
 
 	if download.SHA256 == "" {
 		w.sha = "unverified"
-	} else if err := checkFile(downloaded, download.SHA256); err != nil {
+	} else if err := checkFile(ctx, downloaded, download.SHA256); err != nil {
 		return nil, err
 	}
 	check := filepath.Join(s.dir, "uploaded.bin")
-	if err := o.command(ctx, s, "copyto", uploaded, check).Run(); err != nil {
+	if err := s.run(ctx, "copyto", s.upload, check); err != nil {
 		return nil, reason("upload_check_failed")
 	}
-	if err := checkFile(check, uploadSum); err != nil {
+	if err := checkFile(ctx, check, uploadSum); err != nil {
 		return nil, err
 	}
+	s.close()
+	w.samples = append(w.samples, sample{"requests_expected", float64(plannedRequests()), "requests"},
+		sample{"requests_actual", float64(o.requests.Load() - requested), "requests"})
 	return []window{w}, nil
 }
 
-func playback(ctx context.Context, t *target, name string, attempt, reader uint64, transfersDone <-chan struct{}, add func(string, int64, ...sample)) error {
+func playback(ctx context.Context, t *target, name string, attempt, reader uint64, transfersDone <-chan struct{}, requests *atomic.Int64, add func(string, int64, ...sample)) error {
 	file, err := os.Open(name)
 	if err != nil {
 		return reason("mount_read_failed")
@@ -1245,7 +1388,7 @@ func playback(ctx context.Context, t *target, name string, attempt, reader uint6
 	defer file.Close()
 	random := mathrand.New(mathrand.NewPCG(attempt, reader))
 	var part span
-	for n := 0; ; n++ {
+	for n := 0; ctx.Err() == nil; n++ {
 		if n >= loadMinReads {
 			select {
 			case <-transfersDone:
@@ -1253,13 +1396,14 @@ func playback(ctx context.Context, t *target, name string, attempt, reader uint6
 			default:
 			}
 		}
-		next := time.After(time.Second)
+		next := time.After(loadPause)
 		jump := n%loadJumpEvery == 0 || part.offset+2*loadReadBytes > t.Size
 		if jump {
 			part = span{random.Int64N(t.Size - loadReadBytes + 1), loadReadBytes}
 		} else {
 			part.offset += loadReadBytes
 		}
+		requests.Add(1)
 		started := time.Now()
 		first, body, err := readAt(file, part)
 		if err != nil {
@@ -1282,18 +1426,22 @@ func playback(ctx context.Context, t *target, name string, attempt, reader uint6
 		case <-next:
 		}
 	}
+	return ctx.Err()
 }
 
 // newSource writes the disposable upload source and its manifest before the upload.
-func (s *session) newSource(attempt int) (string, string, error) {
+func (s *session) newSource(ctx context.Context, attempt int) (string, string, error) {
 	name := filepath.Join(s.dir, "upload.bin")
 	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", "", reason("work_dir_unwritable")
 	}
 	hash := sha256.New()
-	_, err = io.CopyN(io.MultiWriter(file, hash), rand.Reader, s.uploadBytes)
+	_, err = io.CopyN(io.MultiWriter(file, hash), ctxReader{ctx, rand.Reader}, s.uploadBytes)
 	if err = errors.Join(err, file.Close()); err != nil {
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
 		return "", "", reason("work_dir_unwritable")
 	}
 	sum := hex.EncodeToString(hash.Sum(nil))
@@ -1308,14 +1456,17 @@ func (s *session) newSource(attempt int) (string, string, error) {
 	return name, sum, nil
 }
 
-func checkFile(name, want string) error {
+func checkFile(ctx context.Context, name, want string) error {
 	file, err := os.Open(name)
 	if err != nil {
 		return reason("download_unreadable")
 	}
 	defer file.Close()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
+	if _, err := io.Copy(hash, ctxReader{ctx, file}); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return reason("download_unreadable")
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != strings.ToLower(want) {
