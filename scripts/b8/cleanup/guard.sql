@@ -2,7 +2,7 @@
 CREATE SCHEMA b8_guard;
 CREATE TABLE b8_guard.channel (
     one BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (one),
-    name TEXT NOT NULL CHECK (length(btrim(name)) >= 12)
+    name TEXT NOT NULL CHECK (name ~ '^teldrive-test-[0-9a-f]{8}$')
 );
 CREATE FUNCTION b8_guard.no_channel_deletion() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"syscall"
 	"time"
@@ -61,6 +62,9 @@ func connect(ctx context.Context, cfg config.Config) (*pgx.Conn, error) {
 	}
 	return conn, nil
 }
+
+// testTitle is the shape of every generated test channel name. No other channel is ever cleaned.
+var testTitle = regexp.MustCompile(`^teldrive-test-[0-9a-f]{8}$`)
 
 func installGuard(ctx context.Context, cfg config.Config, channelName string) error {
 	conn, err := connect(ctx, cfg)
@@ -309,6 +313,9 @@ func removeMessages(ctx context.Context, api *tg.Client, channelID int64, title 
 }
 
 func testChannel(ctx context.Context, api *tg.Client, channelID int64, title string) (*tg.InputChannel, error) {
+	if !testTitle.MatchString(title) {
+		return nil, errors.New("the channel title is not a generated test title")
+	}
 	response, err := api.ChannelsGetChannels(ctx, []tg.InputChannelClass{&tg.InputChannel{ChannelID: channelID}})
 	if err != nil {
 		return nil, fmt.Errorf("find the test channel: %w", err)

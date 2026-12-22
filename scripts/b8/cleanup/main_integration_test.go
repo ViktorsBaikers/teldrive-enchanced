@@ -340,6 +340,7 @@ func TestCleanupRefuses(t *testing.T) {
 	}
 	disable := "ALTER TABLE teldrive.remote_write_receipts DISABLE TRIGGER USER;"
 	enable := ";ALTER TABLE teldrive.remote_write_receipts ENABLE TRIGGER USER"
+	nameRule := "ALTER TABLE b8_guard.channel DROP CONSTRAINT IF EXISTS channel_name_check;"
 	noGuard := "ALTER TABLE teldrive.channels DISABLE TRIGGER USER;"
 	guard := ";ALTER TABLE teldrive.channels ENABLE ALWAYS TRIGGER b8_only_test_channel"
 	for name, test := range map[string]struct {
@@ -369,6 +370,10 @@ func TestCleanupRefuses(t *testing.T) {
 			undo:  noGuard + disable + fmt.Sprintf("UPDATE teldrive.channels SET channel_id = %d; UPDATE teldrive.remote_write_receipts SET channel_id = %d", channelID, channelID) + enable + guard,
 
 			wantInText: "channel"},
+		"library title": {m: m,
+			setup:      noGuard + disable + nameRule + fmt.Sprintf("UPDATE b8_guard.channel SET name = 'Films'; UPDATE teldrive.channels SET channel_id = %d, name = 'Films'; UPDATE teldrive.remote_write_receipts SET channel_id = %d", other, other) + enable + guard,
+			undo:       noGuard + disable + nameRule + fmt.Sprintf("UPDATE b8_guard.channel SET name = 'teldrive-test-0a1b2c3d'; UPDATE teldrive.channels SET channel_id = %d, name = 'teldrive-test-0a1b2c3d'; UPDATE teldrive.remote_write_receipts SET channel_id = %d", channelID, channelID) + enable + guard,
+			wantInText: "generated test title"},
 		"two users": {m: m,
 			setup:      disable + "UPDATE teldrive.remote_write_receipts SET user_id = 1002 WHERE part_no = 2" + enable,
 			undo:       disable + fmt.Sprintf("UPDATE teldrive.remote_write_receipts SET user_id = %d", userID) + enable,
@@ -588,8 +593,10 @@ func TestGuardAdmitsOnlyTheTestChannel(t *testing.T) {
 	if _, err := checkGuard(t.Context(), s.cfg); err == nil {
 		t.Fatal("an unguarded database passed the check")
 	}
-	if err := installGuard(t.Context(), s.cfg, "short"); err == nil {
-		t.Fatal("a short channel name was accepted")
+	for _, name := range []string{"Films and series", "teldrive-test-0A1B2C3D", "my teldrive-test-0a1b2c3d", "teldrive-test-0a1b2c3d4"} {
+		if err := installGuard(t.Context(), s.cfg, name); err == nil {
+			t.Fatalf("the channel name %q was accepted", name)
+		}
 	}
 	if err := installGuard(t.Context(), s.cfg, testName); err != nil {
 		t.Fatal(err)
