@@ -12,7 +12,10 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 )
 
-const defaultDownloadClientIdleTimeout = 5 * time.Minute
+const (
+	defaultDownloadClientIdleTimeout = 5 * time.Minute
+	minDownloadClientReapInterval    = time.Second
+)
 
 var ErrDownloadClientPoolClosed = errors.New("Telegram download client pool is closed")
 
@@ -37,6 +40,12 @@ type AccountLeaser interface {
 type DownloadClientPoolConfig struct {
 	ReadBuffers  int
 	ReadParallel int
+	// PoolConnections is the connection count of each warm client and the load
+	// each session reserves on its account. Zero means ReadParallel.
+	PoolConnections int
+	// IdleTimeout is how long a warm client without sessions stays open. Zero
+	// means five minutes.
+	IdleTimeout time.Duration
 }
 
 // DownloadClientPool keeps one authenticated download client warm per user and
@@ -84,6 +93,12 @@ func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig
 	if config.ReadParallel <= 0 {
 		config.ReadParallel = defaultTelegramReadParallel
 	}
+	if config.PoolConnections <= 0 {
+		config.PoolConnections = config.ReadParallel
+	}
+	if config.IdleTimeout <= 0 {
+		config.IdleTimeout = defaultDownloadClientIdleTimeout
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	pool := &DownloadClientPool{
 		leaser: leaser, config: config, globalCache: c, ctx: ctx, cancel: cancel,
@@ -109,7 +124,7 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 }
 
 func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
-	lease, err := p.leaser.LeaseAccount(ctx, userID, OperationDownload, p.config.ReadParallel)
+	lease, err := p.leaser.LeaseAccount(ctx, userID, OperationDownload, p.config.PoolConnections)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +194,7 @@ func (p *DownloadClientPool) lease(key downloadClientKey) (*downloadClientEntry,
 func (p *DownloadClientPool) start(entry *downloadClientEntry, lease AccountLease) {
 	go func() {
 		ready := sync.Once{}
-		err := lease.RunPooled(entry.ctx, p.config.ReadParallel, func(runCtx context.Context, api *tg.Client) error {
+		err := lease.RunPooled(entry.ctx, p.config.PoolConnections, func(runCtx context.Context, api *tg.Client) error {
 			p.mu.Lock()
 			entry.api = api
 			entry.clientID, _ = ClientID(runCtx)
@@ -221,7 +236,7 @@ func (p *DownloadClientPool) release(entry *downloadClientEntry) {
 }
 
 func (p *DownloadClientPool) reap() {
-	interval := defaultDownloadClientIdleTimeout / 2
+	interval := max(p.config.IdleTimeout/2, minDownloadClientReapInterval)
 	ticker := time.NewTicker(interval)
 	defer func() {
 		ticker.Stop()
@@ -241,7 +256,7 @@ func (p *DownloadClientPool) reapIdle(now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, entry := range p.entries {
-		if entry.refs == 0 && now.Sub(entry.lastUsed) >= defaultDownloadClientIdleTimeout {
+		if entry.refs == 0 && now.Sub(entry.lastUsed) >= p.config.IdleTimeout {
 			entry.cancel()
 		}
 	}

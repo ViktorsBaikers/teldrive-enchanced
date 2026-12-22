@@ -154,8 +154,10 @@ func buildTelegramComponents(cfg config.Config, pool *pgxpool.Pool, cipher *secu
 			}
 			if !readOnly && cfg.Telegram.DownloadClientPool {
 				downloadClients, err = telegramstore.NewDownloadClientPool(uploadRunner, telegramstore.DownloadClientPoolConfig{
-					ReadBuffers:  cfg.Telegram.DownloadReadBuffers,
-					ReadParallel: cfg.Telegram.DownloadReadParallel,
+					ReadBuffers:     cfg.Telegram.DownloadReadBuffers,
+					ReadParallel:    cfg.Telegram.DownloadReadParallel,
+					PoolConnections: cfg.Telegram.DownloadPoolConnections,
+					IdleTimeout:     cfg.Telegram.DownloadClientIdleTimeout,
 				}, globalCache)
 				if err != nil {
 					return telegramComponents{}, fmt.Errorf("create Telegram download client pool: %w", err)

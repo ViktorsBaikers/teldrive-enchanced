@@ -55,6 +55,9 @@ telegram:
   download-client-pool: false
   download-read-buffers: 32
   download-read-parallel: 4
+  # Zero uses download-read-parallel. Both options below need download-client-pool.
+  download-pool-connections: 0
+  download-client-idle-timeout: 5m
   randomize-part-names: true
   auto-channel-create: true
   bot-rotation-backend: memory

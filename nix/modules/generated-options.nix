@@ -18,12 +18,12 @@
     "read-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
-      description = "Maximum time to read an entire request; on upload-part and content routes, the maximum idle time between two reads; zero disables it (Default: 1h) [validate: gte=0]";
+      description = "Maximum time to read an entire request; on upload-part and content routes, the maximum idle time between two reads; bounds one blocking read/write on streaming routes; keep at or above telegram.flood-wait-max-wait; zero disables it (Default: 1h) [validate: gte=0]";
     };
     "write-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
-      description = "Maximum response write duration; on content and upload-part routes, the maximum idle time between two writes; zero disables it (Default: 1h) [validate: gte=0]";
+      description = "Maximum response write duration; on content and upload-part routes, the maximum idle time between two writes; bounds one blocking read/write on streaming routes; keep at or above telegram.flood-wait-max-wait; zero disables it (Default: 1h) [validate: gte=0]";
     };
     "idle-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
@@ -245,6 +245,16 @@
       type = lib.types.nullOr (lib.types.int);
       default = null;
       description = "Concurrent Telegram chunk fetches per download stream (Default: 4) [validate: min=1,max=32]";
+    };
+    "download-pool-connections" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.int);
+      default = null;
+      description = "Telegram connections per warm download client, and the load each stream reserves on its account; zero uses download-read-parallel; applies only with download-client-pool (Default: 0) [validate: min=0,max=32]";
+    };
+    "download-client-idle-timeout" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.str);
+      default = null;
+      description = "Idle time after which a warm Telegram download client is closed; applies only with download-client-pool (Default: 5m) [validate: gt=0]";
     };
     "randomize-part-names" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);

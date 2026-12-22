@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gotd/td/tg"
@@ -288,6 +289,112 @@ func TestDownloadClientPoolUsesConfiguredConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	closeDownloadClientPool(t, pool)
+}
+
+func TestDownloadPoolConnectionsIndependentOfReadParallel(t *testing.T) {
+	assertDownloadPoolConnections(t, DownloadClientPoolConfig{ReadParallel: 4, PoolConnections: 8}, 8, 4)
+}
+
+func TestDownloadPoolConnectionsZeroKeepsReadParallel(t *testing.T) {
+	assertDownloadPoolConnections(t, DownloadClientPoolConfig{ReadParallel: 6}, 6, 6)
+}
+
+func assertDownloadPoolConnections(t *testing.T, config DownloadClientPoolConfig, wantConnections, wantParallel int) {
+	t.Helper()
+	runner := newAccountLeaserStub()
+	pool := newTestDownloadClientPool(t, runner, config)
+	session, err := pool.OpenDownloadSession(context.Background(), 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.mu.Lock()
+	leased, connections := runner.leased, runner.connections
+	runner.mu.Unlock()
+	if len(leased) != 1 || leased[0] != wantConnections || len(connections) != 1 || connections[0] != wantConnections {
+		t.Fatalf("leased connections = %v, client connections = %v, want [%d] for both", leased, connections, wantConnections)
+	}
+	if got := session.(*gotdDownloadSession).downloadReadParallel; got != wantParallel {
+		t.Fatalf("per-stream parallelism = %d, want %d", got, wantParallel)
+	}
+	_ = session.Close()
+	closeDownloadClientPool(t, pool)
+}
+
+func TestDownloadClientIdleTimeoutConfigurable(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		idle, closeAfter time.Duration
+	}{
+		{"configured", 30 * time.Second, 30 * time.Second},
+		{"default", 0, 5 * time.Minute},
+		{"below reap granularity", time.Nanosecond, time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				runner := newAccountLeaserStub()
+				pool := newTestDownloadClientPool(t, runner, DownloadClientPoolConfig{IdleTimeout: test.idle})
+				defer closeDownloadClientPool(t, pool)
+				session, err := pool.OpenDownloadSession(context.Background(), 42)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(4 * test.closeAfter)
+				synctest.Wait()
+				if _, err := session.(*gotdDownloadSession).client(); err != nil || runner.exits.Load() != 0 {
+					t.Fatalf("client in use was closed: err = %v, exits = %d", err, runner.exits.Load())
+				}
+				_ = session.Close()
+				time.Sleep(test.closeAfter - time.Nanosecond)
+				synctest.Wait()
+				if got := runner.exits.Load(); got != 0 {
+					t.Fatalf("client closed before %s idle", test.closeAfter)
+				}
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				if got := runner.exits.Load(); got != 1 {
+					t.Fatalf("client still open after %s idle", test.closeAfter)
+				}
+			})
+		})
+	}
+}
+
+func TestDownloadClientPoolReapNeverClosesLeasedClient(t *testing.T) {
+	runner := newAccountLeaserStub()
+	pool := newTestDownloadClientPool(t, runner, DownloadClientPoolConfig{IdleTimeout: time.Nanosecond})
+	stop, reaped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(reaped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				pool.reapIdle(time.Now().Add(time.Hour))
+			}
+		}
+	}()
+	var streams sync.WaitGroup
+	for range 4 {
+		streams.Go(func() {
+			for range 200 {
+				session, err := pool.OpenDownloadSession(context.Background(), 42)
+				if err != nil {
+					t.Errorf("open session during reaping: %v", err)
+					return
+				}
+				if _, err := session.(*gotdDownloadSession).client(); err != nil {
+					t.Errorf("leased client was closed: %v", err)
+				}
+				_ = session.Close()
+			}
+		})
+	}
+	streams.Wait()
+	close(stop)
+	<-reaped
+	closeDownloadClientPool(t, pool)
+	waitForExits(t, runner, runner.runs.Load())
 }
 
 func newTestDownloadClientPool(t *testing.T, leaser AccountLeaser, config DownloadClientPoolConfig) *DownloadClientPool {

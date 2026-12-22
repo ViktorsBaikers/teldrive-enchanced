@@ -275,6 +275,36 @@ func TestValidateAllowsMoreThan32DownloadBots(t *testing.T) {
 	}
 }
 
+func TestTelegramPoolOptionsValidate(t *testing.T) {
+	t.Parallel()
+	if cfg := Default(); cfg.Telegram.DownloadPoolConnections != 0 || cfg.Telegram.DownloadClientIdleTimeout != 5*time.Minute {
+		t.Fatalf("pool defaults = %d connections, %s idle", cfg.Telegram.DownloadPoolConnections, cfg.Telegram.DownloadClientIdleTimeout)
+	}
+	for _, test := range []struct {
+		connections int
+		idle        time.Duration
+		problem     string
+	}{
+		{0, 5 * time.Minute, ""},
+		{32, time.Second, ""},
+		{-1, 5 * time.Minute, "download-pool-connections"},
+		{33, 5 * time.Minute, "download-pool-connections"},
+		{0, 0, "download-client-idle-timeout"},
+		{0, -time.Second, "download-client-idle-timeout"},
+	} {
+		cfg := validTestConfig()
+		cfg.Telegram.DownloadPoolConnections = test.connections
+		cfg.Telegram.DownloadClientIdleTimeout = test.idle
+		err := cfg.Validate()
+		if test.problem == "" && err != nil {
+			t.Errorf("connections %d, idle %s rejected: %v", test.connections, test.idle, err)
+		}
+		if test.problem != "" && (!errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), test.problem)) {
+			t.Errorf("connections %d, idle %s: error = %v, want %s problem", test.connections, test.idle, err, test.problem)
+		}
+	}
+}
+
 func TestParseEncryptionKeysRejectsDuplicates(t *testing.T) {
 	t.Parallel()
 	if _, err := parseEncryptionKeys("1:first,1:second"); !errors.Is(err, ErrInvalid) {

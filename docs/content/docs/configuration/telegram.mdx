@@ -51,12 +51,16 @@ telegram:
   download-client-pool: false
   download-read-buffers: 32
   download-read-parallel: 4
+  download-pool-connections: 0
+  download-client-idle-timeout: 5m
 ```
 
 - `download-bots`: `0` uses the authenticated user; any positive value enables the first N enabled bots (by bot ID) for downloads.
 - `download-client-pool`: keeps one authenticated download client warm per download bot (or the user account) when enabled. Each download still goes to the least-loaded bot; idle warm clients do not count as load.
 - `download-read-buffers`: prefetched chunks per stream, range `1`–`256`.
 - `download-read-parallel`: concurrent chunk fetches per stream, range `1`–`32`.
+- `download-pool-connections`: Telegram connections per warm download client, range `0`–`32`; `0` uses `download-read-parallel`. All streams on the same bot or account share these connections. It is also the load each stream adds when Teldrive picks the least-loaded bot. Applies only with `download-client-pool`.
+- `download-client-idle-timeout`: how long an unused warm client stays open. Idle clients are checked every half timeout (at least one second apart), so closing can take up to 1.5 times this value. Applies only with `download-client-pool`.
 
 Increasing buffering/parallelism raises memory and Telegram request pressure across simultaneous downloads.
 
