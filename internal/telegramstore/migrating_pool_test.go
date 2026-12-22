@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
@@ -167,4 +169,45 @@ func TestMigratingPoolCancelledWaiterAndCloseDuringOpen(t *testing.T) {
 	if target.closes.Load() != 1 {
 		t.Fatal("late pool leaked")
 	}
+}
+
+func TestMigratingPoolWaiterSurvivesCancelledOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var opens atomic.Int32
+		target := &testDCPool{InvokeFunc: func(context.Context, bin.Encoder, bin.Decoder) error { return nil }}
+		router := newMigratingPool(fileRedirectPool(4), func(ctx context.Context, _ int) (telegram.CloseInvoker, error) {
+			opens.Add(1)
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("transfer: %w", ctx.Err())
+			case <-time.After(50 * time.Millisecond):
+				return target, nil
+			}
+		}, unwrappedPool)
+		defer router.Close()
+		read := func(timeout time.Duration) error {
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			return router.Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{})
+		}
+		var reads sync.WaitGroup
+		reads.Go(func() {
+			if err := read(20 * time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("cancelled read = %v", err)
+			}
+		})
+		synctest.Wait()
+		started := time.Now()
+		for range 3 {
+			reads.Go(func() {
+				if err := read(time.Second); err != nil {
+					t.Errorf("waiting read = %v", err)
+				}
+			})
+		}
+		reads.Wait()
+		if waited := time.Since(started); waited != 70*time.Millisecond || opens.Load() != 2 {
+			t.Errorf("waiting reads took %s with %d opens, want 70ms and 2", waited, opens.Load())
+		}
+	})
 }

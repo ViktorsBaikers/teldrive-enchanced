@@ -80,6 +80,11 @@ func (p *migratingPool) target(ctx context.Context, dc int) (tg.Invoker, error) 
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-entry.ready:
+			if ctx.Err() == nil && (errors.Is(entry.err, context.Canceled) || errors.Is(entry.err, context.DeadlineExceeded)) {
+				// Another request opened the pool and ended. Its entry is gone, and
+				// one waiter opens next, so each attempt returns at least one request.
+				return p.target(ctx, dc)
+			}
 			return entry.api, entry.err
 		}
 	}
