@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	varccache "github.com/tgdrive/varc/cache"
 
+	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -43,6 +45,7 @@ type Downloader struct {
 	storage telegramstore.Storage
 	keys    KeyProvider
 	cache   *varccache.Cache
+	headers cache.Cacher
 }
 
 func NewDownloader(catalog FileCatalog, storage telegramstore.Storage, keys KeyProvider) *Downloader {
@@ -52,6 +55,12 @@ func NewDownloader(catalog FileCatalog, storage telegramstore.Storage, keys KeyP
 // WithCache configures an application-owned sparse read cache before serving requests.
 func (d *Downloader) WithCache(cache *varccache.Cache) *Downloader {
 	d.cache = cache
+	return d
+}
+
+// WithHeaderCache keeps the headers of encrypted parts, so a later seek needs no header range.
+func (d *Downloader) WithHeaderCache(headers cache.Cacher) *Downloader {
+	d.headers = headers
 	return d
 }
 
@@ -174,6 +183,7 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 			parts:        segments,
 			length:       length,
 			key:          encryptionKey,
+			headers:      d.headers,
 		}, File: file,
 		Offset: request.Offset, Length: length, TotalSize: file.Size.Int64,
 		ContentType: contentType, ETag: etag,
@@ -267,6 +277,7 @@ type downloadReader struct {
 	parts        []downloadSegment
 	length       int64
 	key          string
+	headers      cache.Cacher
 
 	mu       sync.Mutex
 	pos      int64
@@ -491,12 +502,7 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 		if cipherErr != nil {
 			return nil, fmt.Errorf("create part cipher: %w", cipherErr)
 		}
-		reader, err = cipher.DecryptDataSeek(r.ctx, func(openCtx context.Context, offset, limit int64) (io.ReadCloser, error) {
-			return r.session.OpenRange(openCtx, telegramstore.RangeRequest{
-				UserID: r.userID, ChannelID: segment.part.ChannelID, MessageID: segment.part.MessageID,
-				Offset: offset, Length: limit,
-			})
-		}, partOffset, span)
+		reader, err = r.openEncryptedPart(cipher, segment.part, partOffset, span)
 	} else {
 		reader, err = r.session.OpenRange(r.ctx, telegramstore.RangeRequest{
 			UserID: r.userID, ChannelID: segment.part.ChannelID, MessageID: segment.part.MessageID,
@@ -506,6 +512,36 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 	if err != nil {
 		return nil, fmt.Errorf("open Telegram part %d (message %d): %w", segment.part.PartNo, segment.part.MessageID, err)
 	}
+	return reader, nil
+}
+
+// openEncryptedPart reads the header of a part once and keeps it for later seeks. A wrong header
+// cannot give wrong plaintext, only a failed authentication, so it is then read again.
+func (r *downloadReader) openEncryptedPart(cipher *contentcrypto.Cipher, part *sqlcgen.FilePart, partOffset, span int64) (io.ReadCloser, error) {
+	open := func(ctx context.Context, offset, limit int64) (io.ReadCloser, error) {
+		return r.session.OpenRange(ctx, telegramstore.RangeRequest{
+			UserID: r.userID, ChannelID: part.ChannelID, MessageID: part.MessageID,
+			Offset: offset, Length: limit,
+		})
+	}
+	var header [contentcrypto.FileHeaderSize]byte
+	if r.headers == nil {
+		return cipher.DecryptDataSeekHeader(r.ctx, open, partOffset, span, &header, false)
+	}
+	headerKey := cache.Key("crypto", "header", part.ChannelID, part.MessageID, part.Salt.String)
+	// A read from the start gets the header in its data range.
+	if partOffset > 0 && r.headers.Get(r.ctx, headerKey, &header) == nil {
+		reader, err := cipher.DecryptDataSeekHeader(r.ctx, open, partOffset, span, &header, true)
+		if !errors.Is(err, contentcrypto.ErrorEncryptedBadMagic) && !errors.Is(err, contentcrypto.ErrorAuthentication) {
+			return reader, err
+		}
+		_ = r.headers.Delete(r.ctx, headerKey)
+	}
+	reader, err := cipher.DecryptDataSeekHeader(r.ctx, open, partOffset, span, &header, false)
+	if err != nil {
+		return nil, err
+	}
+	_ = r.headers.Set(r.ctx, headerKey, &header, 4*time.Hour)
 	return reader, nil
 }
 

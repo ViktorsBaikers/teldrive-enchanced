@@ -218,7 +218,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 			_ = downloadCache.Close()
 		}
 	}()
-	downloader := transfer.NewDownloader(catalogService, storage, keys).WithCache(downloadCache)
+	downloader := transfer.NewDownloader(catalogService, storage, keys).WithCache(downloadCache).WithHeaderCache(globalCache)
 	imageDirectory, err := expandHomePath(cfg.Cache.Images.Directory)
 	if err != nil {
 		return nil, fmt.Errorf("resolve image cache directory: %w", err)

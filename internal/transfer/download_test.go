@@ -9,10 +9,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/tgdrive/teldrive/v2/internal/cache"
+	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
@@ -522,3 +525,147 @@ func TestDownloadReaderKeepsInnerDeadline(t *testing.T) {
 		t.Fatalf("ReadAll() = %d bytes, %v, want 10 and the inner error", len(got), err)
 	}
 }
+
+func TestEncryptedSeekHeaderCacheIsPerPart(t *testing.T) {
+	const key, salt, partSize, span = "header-cache-key", "shared-salt", 150_001, 100
+	cipher, err := contentcrypto.NewCipher(key, salt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := make([]byte, 2*partSize)
+	for i := range plain {
+		plain[i] = byte(i * 7 >> 3)
+	}
+	encrypt := func(plain []byte) []byte {
+		t.Helper()
+		encrypted, err := cipher.EncryptData(bytes.NewReader(plain))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := io.ReadAll(encrypted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	first, second := encrypt(plain[:partSize]), encrypt(plain[partSize:])
+
+	setup := func(headers cache.Cacher) (*downloadStorage, func(offset int64) ([]byte, int32, error)) {
+		fileID := uuid.New()
+		catalog := &downloadCatalog{file: &sqlcgen.File{
+			ID: pgtype.UUID{Bytes: fileID, Valid: true}, UserID: 7, Name: "film.mkv", Encryption: true,
+			EncryptionKeyVersion: pgtype.Int4{Int32: 1, Valid: true},
+			Kind:                 sqlcgen.FileKindFile, Size: pgtype.Int8{Int64: int64(len(plain)), Valid: true}, Status: sqlcgen.FileStatusActive,
+		}}
+		for i, stored := range [][]byte{first, second} {
+			catalog.parts = append(catalog.parts, &sqlcgen.FilePart{
+				PartNo: int32(i + 1), ChannelID: 11, MessageID: int64(101 + i), Salt: pgtype.Text{String: salt, Valid: true},
+				PlainSize: pgtype.Int8{Int64: partSize, Valid: true}, StoredSize: pgtype.Int8{Int64: int64(len(stored)), Valid: true},
+			})
+		}
+		storage := &downloadStorage{data: map[int64][]byte{101: first, 102: second}}
+		downloader := NewDownloader(catalog, storage, StaticKeyProvider{1: key}).WithHeaderCache(headers)
+		return storage, func(offset int64) ([]byte, int32, error) {
+			t.Helper()
+			before := storage.rangeCalls.Load()
+			download, err := downloader.Open(context.Background(), DownloadRequest{UserID: 7, FileID: fileID, Offset: offset, Length: span})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer download.Reader.Close()
+			got, err := io.ReadAll(download.Reader)
+			return got, storage.rangeCalls.Load() - before, err
+		}
+	}
+	expect := func(t *testing.T, seek func(int64) ([]byte, int32, error), offset int64, want []byte, ranges int32) {
+		t.Helper()
+		got, opened, err := seek(offset)
+		if err != nil || !bytes.Equal(got, want[offset:offset+span]) {
+			t.Fatalf("seek to %d: %d bytes differ, error %v", offset, len(got), err)
+		}
+		if opened != ranges {
+			t.Fatalf("seek to %d opened %d ranges, want %d", offset, opened, ranges)
+		}
+	}
+	newCache := func(t *testing.T) *cache.MemoryCache {
+		headers := cache.NewMemoryCache(1 << 20)
+		t.Cleanup(headers.Close)
+		return headers
+	}
+	firstKey := cache.Key("crypto", "header", int64(11), int64(101), salt)
+
+	t.Run("each part reads its own header once", func(t *testing.T) {
+		_, seek := setup(newCache(t))
+		expect(t, seek, 70_000, plain, 2)
+		expect(t, seek, 70_001, plain, 1)
+		expect(t, seek, partSize+70_000, plain, 2)
+		expect(t, seek, partSize+10, plain, 1)
+		expect(t, seek, 140_000, plain, 1)
+	})
+	t.Run("a read from the start of a part fills the cache", func(t *testing.T) {
+		_, seek := setup(newCache(t))
+		expect(t, seek, 0, plain, 1)
+		expect(t, seek, 70_000, plain, 1)
+	})
+	t.Run("a bad cached header is replaced", func(t *testing.T) {
+		wrongMagic, wrongNonce := [contentcrypto.FileHeaderSize]byte(first), [contentcrypto.FileHeaderSize]byte(second)
+		wrongMagic[0] ^= 1
+		for _, tc := range []struct {
+			name   string
+			value  any
+			ranges int32
+		}{
+			{"wrong magic", wrongMagic, 2},
+			{"nonce of another part", wrongNonce, 3},
+			{"short value", first[:20], 3},
+			{"other type", "header", 2},
+		} {
+			headers := newCache(t)
+			if err := headers.Set(context.Background(), firstKey, tc.value, time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			_, seek := setup(headers)
+			t.Log(tc.name)
+			expect(t, seek, 70_000, plain, tc.ranges)
+			expect(t, seek, 70_000, plain, 1)
+		}
+	})
+	t.Run("a replaced part", func(t *testing.T) {
+		storage, seek := setup(newCache(t))
+		expect(t, seek, 70_000, plain, 2)
+		replaced := bytes.Repeat([]byte("new"), partSize)[:partSize]
+		storage.data[101] = encrypt(replaced)
+		expect(t, seek, 70_000, replaced, 3)
+		expect(t, seek, 0, replaced, 1)
+		expect(t, seek, 70_000, replaced, 1)
+	})
+	t.Run("a tampered block still fails", func(t *testing.T) {
+		headers := newCache(t)
+		storage, seek := setup(headers)
+		expect(t, seek, 70_000, plain, 2)
+		storage.data[101] = bytes.Clone(first)
+		storage.data[101][80_000] ^= 1
+		for _, ranges := range []int32{3, 2} {
+			if got, opened, err := seek(70_000); !errors.Is(err, contentcrypto.ErrorAuthentication) || len(got) != 0 || opened != ranges {
+				t.Fatalf("got %d bytes from %d ranges, error %v; want ErrorAuthentication from %d", len(got), opened, err, ranges)
+			}
+		}
+		var header [contentcrypto.FileHeaderSize]byte
+		if err := headers.Get(context.Background(), firstKey, &header); !errors.Is(err, cache.ErrNotFound) {
+			t.Fatalf("the header of a failed part is cached: %v", err)
+		}
+	})
+	t.Run("a failing cache", func(t *testing.T) {
+		_, seek := setup(failingCache{})
+		expect(t, seek, 70_000, plain, 2)
+		expect(t, seek, 70_000, plain, 2)
+	})
+}
+
+type failingCache struct{}
+
+func (failingCache) Get(context.Context, string, any) error { return errors.New("cache is down") }
+func (failingCache) Set(context.Context, string, any, time.Duration) error {
+	return errors.New("cache is down")
+}
+func (failingCache) Delete(context.Context, ...string) error { return errors.New("cache is down") }
