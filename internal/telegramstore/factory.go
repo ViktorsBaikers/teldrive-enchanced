@@ -262,7 +262,7 @@ func (f *Factory) PooledAPI(client *telegram.Client, accountID int64, size int) 
 		return nil, nil, fmt.Errorf("%w: the client is from another factory", ErrTelegramConfiguration)
 	}
 	pacer := value.(*redialPacer)
-	pacer.pooled()
+	pacer.started()
 	return f.pooledAPI(client, accountID, size, pacer)
 }
 
@@ -445,9 +445,7 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 		return nil, ErrTelegramConfiguration
 	}
 	pacer := newRedialPacer(f.resolver)
-	// Only a pool redials without a backoff, so count a caller as waiting until it exists.
-	pacer.wait(true)
-	pacer.pooled = sync.OnceFunc(func() { pacer.wait(false) })
+	pacer.start()
 	options := telegram.Options{
 		SessionStorage: storage,
 		UpdateHandler:  handler,
@@ -456,7 +454,7 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 		MaxRetries:     f.config.MaxRetries,
 		Device:         f.config.Device,
 		Resolver:       pacer,
-		Middlewares:    append([]telegram.Middleware{observeRPCs}, f.accountMiddleware(accountID)...),
+		Middlewares:    append(append([]telegram.Middleware{observeRPCs}, f.accountMiddleware(accountID)...), telegram.MiddlewareFunc(pacer.observe)),
 		Logger:         f.config.Logger,
 		Clock:          f.clock,
 		RetryInterval:  2 * time.Second,

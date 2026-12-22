@@ -5,7 +5,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/dcs"
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"github.com/gotd/td/transport"
 )
 
@@ -13,68 +17,122 @@ import (
 // one connection that keeps failing.
 const redialInterval = time.Second
 
-// waitedRedialInterval replaces redialInterval while a caller waits. It only
-// keeps an instant failure, such as a refused dial, from spinning: Telegram was
-// seen to end connections of healthy reads 9 ms after their dial, not earlier.
-const waitedRedialInterval = 5 * time.Millisecond
+// minRedialInterval keeps an instant failure, such as a refused dial, from
+// spinning while a caller waits. The remote side was seen to end connections of
+// healthy reads 7 ms after their dial, not earlier.
+const minRedialInterval = 5 * time.Millisecond
 
 // redialPacer paces the dials of one client. A gotd pool replaces a connection
 // that died while opening at once and without end, also when no caller waits for
 // it. The failure may be the dial or anything later, such as the key exchange,
 // so every connection that ends within redialInterval of its dial counts as
 // failed. The first redial after a failure is immediate; the next ones wait,
-// but only while no caller waits for a connection: healthy connections also end
-// right after their dial, and a transport cannot tell the two apart.
+// but hardly while a caller waits for a connection (see pause): healthy
+// connections also end right after their dial, and look the same here.
 type redialPacer struct {
 	resolver dcs.Resolver
 	mu       sync.Mutex
 	failed   map[int][]failedDial // by DC; each delays one later dial
 	waiting  int                  // callers without a connection
-	wake     chan struct{}        // closed while waiting > 0
-	pooled   func()               // ends the wait that newClient starts
+	since    time.Time            // start of waiting, or the last sign that requests get through
+	changed  chan struct{}        // closed when waiting starts or ends, or since moves
+	started  func()               // ends the wait of start
 }
 
 type failedDial struct {
 	failures int // in a row
-	retryAt  time.Time
+	dialed   time.Time
 }
 
 func newRedialPacer(resolver dcs.Resolver) *redialPacer {
-	return &redialPacer{resolver: resolver, failed: make(map[int][]failedDial), wake: make(chan struct{})}
+	return &redialPacer{resolver: resolver, failed: make(map[int][]failedDial), changed: make(chan struct{})}
+}
+
+// start counts a caller until started is called: whoever starts a client waits
+// for its first connection.
+func (p *redialPacer) start() {
+	p.wait(true)
+	p.started = sync.OnceFunc(func() {
+		p.wait(false)
+		p.progress()
+	})
 }
 
 // wait records that a caller starts or ends to wait for a connection. The start
-// also ends the current pauses: the caller may need one of those connections.
+// also shortens the current pauses: the caller may need one of those connections.
 func (p *redialPacer) wait(on bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if on {
 		if p.waiting++; p.waiting == 1 {
-			close(p.wake)
+			p.restart()
 		}
 	} else if p.waiting--; p.waiting == 0 {
-		p.wake = make(chan struct{})
+		p.restart()
 	}
 }
 
-// pause waits for d, or only for least when a caller waits for a connection.
-func (p *redialPacer) pause(ctx context.Context, d, least time.Duration) error {
-	started := time.Now()
-	if err := sleepContext(ctx, least); err != nil {
+// progress records that a request got through, so quick closes are no outage.
+func (p *redialPacer) progress() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.restart()
+}
+
+// restart lets the current pauses start over. The caller must hold p.mu.
+func (p *redialPacer) restart() {
+	p.since = time.Now()
+	close(p.changed)
+	p.changed = make(chan struct{})
+}
+
+// observe is the middleware for requests outside a pool of PooledAPI. It cannot
+// see when they get a connection, so they count as waiting until they end.
+func (p *redialPacer) observe(next tg.Invoker) telegram.InvokeFunc {
+	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		p.wait(true)
+		defer p.wait(false)
+		p.started()
+		err := next.Invoke(ctx, input, output)
+		if _, answered := tgerr.As(err); answered || err == nil {
+			p.progress()
+		}
 		return err
 	}
-	p.mu.Lock()
-	wake := p.wake
-	p.mu.Unlock()
-	timer := time.NewTimer(d - time.Since(started))
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-wake:
-	case <-timer.C:
+}
+
+// pause waits until redialInterval after the failed dial. While a caller waits
+// it is shorter, and grows with the time in which no request got through: the
+// number of quick closes does not tell an outage from healthy opens.
+func (p *redialPacer) pause(ctx context.Context, dialed time.Time) error {
+	latest := dialed.Add(redialInterval)
+	if deadline, ok := ctx.Deadline(); ok {
+		// The dial timeout also covers the pause: keep half of it to connect.
+		if half := time.Now().Add(time.Until(deadline) / 2); half.Before(latest) {
+			latest = half
+		}
 	}
-	return nil
+	for {
+		p.mu.Lock()
+		changed, until := p.changed, latest
+		if p.waiting > 0 {
+			interval := max(minRedialInterval, time.Since(p.since)/10)
+			if early := dialed.Add(interval); early.Before(latest) {
+				until = early
+			}
+		}
+		p.mu.Unlock()
+		timer := time.NewTimer(time.Until(until))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		case <-changed:
+			timer.Stop()
+		}
+	}
 }
 
 func (p *redialPacer) Primary(ctx context.Context, dc int, list dcs.List) (transport.Conn, error) {
@@ -92,17 +150,11 @@ func (p *redialPacer) CDN(ctx context.Context, dc int, list dcs.List) (transport
 func (p *redialPacer) dial(ctx context.Context, dc int, list dcs.List, open func(context.Context, int, dcs.List) (transport.Conn, error)) (transport.Conn, error) {
 	last := p.take(dc)
 	if last.failures > 1 {
-		pause := time.Until(last.retryAt)
-		least := pause - redialInterval + waitedRedialInterval
-		if deadline, ok := ctx.Deadline(); ok {
-			// The dial timeout also covers the pause: keep half of it to connect.
-			pause = min(pause, time.Until(deadline)/2)
-		}
-		if err := p.pause(ctx, pause, min(pause, least)); err != nil {
+		if err := p.pause(ctx, last.dialed); err != nil {
 			return nil, err
 		}
 	}
-	failure := failedDial{failures: last.failures + 1, retryAt: time.Now().Add(redialInterval)}
+	failure := failedDial{failures: last.failures + 1, dialed: time.Now()}
 	conn, err := open(ctx, dc, list)
 	if err != nil {
 		p.add(dc, failure)
@@ -115,7 +167,7 @@ func (p *redialPacer) dial(ctx context.Context, dc int, list dcs.List, open func
 func (p *redialPacer) add(dc int, failure failedDial) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if time.Now().Before(failure.retryAt) {
+	if time.Since(failure.dialed) < redialInterval {
 		p.failed[dc] = append(p.failed[dc], failure)
 	}
 }
@@ -128,7 +180,7 @@ func (p *redialPacer) take(dc int) failedDial {
 	var last failedDial
 	now, kept := time.Now(), p.failed[dc][:0]
 	for _, failure := range p.failed[dc] {
-		if !now.Before(failure.retryAt) {
+		if now.Sub(failure.dialed) >= redialInterval {
 			continue
 		}
 		if failure.failures > last.failures {

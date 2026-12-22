@@ -14,6 +14,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/pool"
@@ -36,6 +37,11 @@ type fakeDC struct {
 	answer func(ctx context.Context, conn *fakeConn, output bin.Decoder) error
 	conns  atomic.Int32
 	sent   atomic.Int32
+	kills  sync.Map // of the connections of pacedPool, by id
+}
+
+func (d *fakeDC) killAll() {
+	d.kills.Range(func(_, kill any) bool { kill.(context.CancelFunc)(); return true })
 }
 
 type fakeConn struct {
@@ -628,6 +634,80 @@ func TestPooledAPIDoesNotPaceWaitingCallers(t *testing.T) {
 	})
 }
 
+func TestPooledAPIBoundsRedialsInOutage(t *testing.T) {
+	for _, accept := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accept=%t", accept), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const size = 4
+				resolver := &failingResolver{accept: accept, limit: 20000}
+				runFailingClient(t, resolver, size, func(api *tg.Client, closePool func() error) {
+					var reads sync.WaitGroup
+					for range 2 * size { // callers come and go, but some always wait
+						reads.Go(func() {
+							for range 2 {
+								if err := getFileTimeout(api, 10*time.Second); !errors.Is(err, context.DeadlineExceeded) {
+									t.Errorf("read = %v", err)
+								}
+							}
+						})
+						time.Sleep(100 * time.Millisecond)
+					}
+					time.Sleep(200 * time.Millisecond)
+					if got := resolver.dials.Load(); got > 60*size {
+						t.Errorf("dials after 1 s = %d", got)
+					}
+					reads.Wait()
+					if got := resolver.dials.Load(); got > 100*size {
+						t.Errorf("dials after 20 s = %d", got)
+					}
+					if err := closePool(); err != nil && !errors.Is(err, context.Canceled) {
+						t.Error(err)
+					}
+				})
+			})
+		})
+	}
+}
+
+// TestRedialPacerObservesRequests covers clients without PooledAPI. Each request
+// of an old client opens a connection after several that end quickly.
+func TestRedialPacerObservesRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const life = 40 * time.Millisecond
+		pacer := newRedialPacer(resolverFunc(func(ctx context.Context) (transport.Conn, error) { return nopConn{}, ctx.Err() }))
+		pacer.start()
+		time.Sleep(time.Hour)
+		redial := func(times int, life time.Duration) time.Duration {
+			started := time.Now()
+			err := pacer.observe(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+				for range times {
+					conn, err := pacer.Primary(ctx, 2, dcs.List{})
+					if err != nil {
+						return err
+					}
+					time.Sleep(life)
+					conn.Close()
+				}
+				return nil
+			}))(context.Background(), nil, nil)
+			if err != nil {
+				t.Error(err)
+			}
+			return time.Since(started)
+		}
+		pacer.wait(true) // another request runs all the time
+		defer pacer.wait(false)
+		for range 3 {
+			if took := redial(5, life); took != 5*life {
+				t.Errorf("5 quick closes took %s, want %s", took, 5*life)
+			}
+		}
+		if took := redial(80, 0); took < 10*time.Second {
+			t.Errorf("80 instant failures took %s", took)
+		}
+	})
+}
+
 // hangingResolver opens connections whose peer never answers and hangs up.
 type hangingResolver struct {
 	dcs.Resolver
@@ -666,7 +746,9 @@ func pacedPool(dc *fakeDC, size int, bad func(dial int32) bool) *cancelSafePool 
 	pacer := newRedialPacer(resolverFunc(func(ctx context.Context) (transport.Conn, error) { return nopConn{}, ctx.Err() }))
 	return newCancelSafePool(pool.NewDC(context.Background(), 2, func() pool.Conn {
 		lost, kill := context.WithCancel(context.Background())
-		return pacedFakeConn{&fakeConn{dc: dc, id: dc.conns.Add(1), ready: make(chan struct{}), lost: lost, kill: kill}, pacer, bad}
+		conn := pacedFakeConn{&fakeConn{dc: dc, id: dc.conns.Add(1), ready: make(chan struct{}), lost: lost, kill: kill}, pacer, bad}
+		dc.kills.Store(conn.id, kill)
+		return conn
 	}, pool.DCOptions{MaxOpenConnections: int64(size)}), size, pacer)
 }
 
@@ -696,12 +778,72 @@ func TestPooledOpensSurviveShortConnections(t *testing.T) {
 						})
 					}
 					reads.Wait()
-					if took, want := time.Since(started), (rounds+1)*life+open; took != want {
+					// A gotd pool may miss a death while a request joins its queue
+					// (pool.DC.acquire); that request waits for the next free connection.
+					took, want := time.Since(started), (rounds+1)*life+open
+					if took != want && (open > life || took != want+life) {
 						t.Errorf("reads took %s, want %s", took, want)
 					}
 				})
 			})
 		}
+	}
+}
+
+// Under steady load some caller always waits. That alone is no outage.
+func TestPooledSteadyLoadKeepsQuickRedials(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const size = 4
+		var bad atomic.Int32
+		dc := &fakeDC{open: 10 * time.Millisecond, answer: func(ctx context.Context, c *fakeConn, output bin.Decoder) error {
+			select {
+			case <-c.lost.Done():
+				return rpc.ErrEngineClosed
+			case <-time.After(100 * time.Millisecond):
+				return serveOneByte(ctx, c, output)
+			}
+		}}
+		safe := pacedPool(dc, size, func(int32) bool { return bad.Add(-1) >= 0 })
+		defer safe.Close()
+		started := time.Now()
+		var worst atomic.Int64
+		var reads sync.WaitGroup
+		for range 3 * size {
+			reads.Go(func() {
+				for time.Since(started) < time.Minute {
+					begun := time.Now()
+					if err := getFileTimeout(tg.NewClient(safe), time.Minute); err != nil {
+						t.Error(err)
+					}
+					worst.Store(max(worst.Load(), int64(time.Since(begun))))
+				}
+			})
+		}
+		time.Sleep(30 * time.Second)
+		bad.Store(4 * size)
+		dc.killAll()
+		reads.Wait()
+		if got := time.Duration(worst.Load()); got > time.Second {
+			t.Errorf("slowest read = %s", got)
+		}
+	})
+}
+
+func TestClientAPIRequestCountsAsWaiting(t *testing.T) {
+	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := factory.NewForAccount(&session.StorageMemory{}, 42, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := factory.pacers.Load(weak.Make(client))
+	pacer := value.(*redialPacer)
+	pacer.started()
+	before := pacer.since
+	if err := getFileTimeout(client.API(), time.Millisecond); err == nil || pacer.since == before || pacer.waiting != 0 {
+		t.Errorf("request = %v, waiting = %d, seen by the pacer = %t", err, pacer.waiting, pacer.since != before)
 	}
 }
 

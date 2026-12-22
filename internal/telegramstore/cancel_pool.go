@@ -193,6 +193,7 @@ func (c *pooledCall) Encode(b *bin.Buffer) error {
 	}
 	c.sent = true
 	c.setWaiting(false)
+	c.pacer.progress()
 	input := c.input
 	c.mu.Unlock()
 	return input.Encode(b)
