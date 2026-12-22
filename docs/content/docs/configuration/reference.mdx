@@ -179,7 +179,7 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"telegram.download-client-pool"} flag={"--telegram-download-client-pool"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_CLIENT_POOL"} defaultValue={"false"} description={"Keep authenticated Telegram download clients warm between HTTP requests"} />
 
-<ConfigOption name={"telegram.download-pool-connections"} flag={"--telegram-download-pool-connections"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_POOL_CONNECTIONS"} defaultValue={"0"} description={"Telegram connections per warm download client, and the load each stream reserves on its account; zero uses download-read-parallel; applies only with download-client-pool"} />
+<ConfigOption name={"telegram.download-pool-connections"} flag={"--telegram-download-pool-connections"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_POOL_CONNECTIONS"} defaultValue={"0"} description={"Maximum Telegram connections per DC of each warm download client, opened on demand; zero uses download-read-parallel; with a value from 2 up to below download-read-parallel, reads wait for a free connection and that wait counts against the attempt timeout; applies only with download-client-pool"} />
 
 <ConfigOption name={"telegram.download-read-buffers"} flag={"--telegram-download-read-buffers"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_READ_BUFFERS"} defaultValue={"32"} description={"Number of prefetched Telegram download chunks buffered in memory per stream"} />
 

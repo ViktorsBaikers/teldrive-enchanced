@@ -292,14 +292,14 @@ func TestDownloadClientPoolUsesConfiguredConnections(t *testing.T) {
 }
 
 func TestDownloadPoolConnectionsIndependentOfReadParallel(t *testing.T) {
-	assertDownloadPoolConnections(t, DownloadClientPoolConfig{ReadParallel: 4, PoolConnections: 8}, 8, 4)
+	assertDownloadPoolConnections(t, DownloadClientPoolConfig{ReadParallel: 4, PoolConnections: 8}, 4, 8)
 }
 
 func TestDownloadPoolConnectionsZeroKeepsReadParallel(t *testing.T) {
 	assertDownloadPoolConnections(t, DownloadClientPoolConfig{ReadParallel: 6}, 6, 6)
 }
 
-func assertDownloadPoolConnections(t *testing.T, config DownloadClientPoolConfig, wantConnections, wantParallel int) {
+func assertDownloadPoolConnections(t *testing.T, config DownloadClientPoolConfig, wantParallel, wantConnections int) {
 	t.Helper()
 	runner := newAccountLeaserStub()
 	pool := newTestDownloadClientPool(t, runner, config)
@@ -310,8 +310,8 @@ func assertDownloadPoolConnections(t *testing.T, config DownloadClientPoolConfig
 	runner.mu.Lock()
 	leased, connections := runner.leased, runner.connections
 	runner.mu.Unlock()
-	if len(leased) != 1 || leased[0] != wantConnections || len(connections) != 1 || connections[0] != wantConnections {
-		t.Fatalf("leased connections = %v, client connections = %v, want [%d] for both", leased, connections, wantConnections)
+	if len(leased) != 1 || leased[0] != wantParallel || len(connections) != 1 || connections[0] != wantConnections {
+		t.Fatalf("leased connections = %v, client connections = %v, want [%d] and [%d]", leased, connections, wantParallel, wantConnections)
 	}
 	if got := session.(*gotdDownloadSession).downloadReadParallel; got != wantParallel {
 		t.Fatalf("per-stream parallelism = %d, want %d", got, wantParallel)

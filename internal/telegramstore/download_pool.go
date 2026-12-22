@@ -38,10 +38,12 @@ type AccountLeaser interface {
 }
 
 type DownloadClientPoolConfig struct {
-	ReadBuffers  int
+	ReadBuffers int
+	// ReadParallel is the fetch limit of one session and so the load it reserves
+	// on its account.
 	ReadParallel int
-	// PoolConnections is the connection count of each warm client and the load
-	// each session reserves on its account. Zero means ReadParallel.
+	// PoolConnections is the most connections each warm client opens per DC, on
+	// demand. It does not change account load. Zero means ReadParallel.
 	PoolConnections int
 	// IdleTimeout is how long a warm client without sessions stays open. Zero
 	// means five minutes.
@@ -124,7 +126,7 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 }
 
 func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
-	lease, err := p.leaser.LeaseAccount(ctx, userID, OperationDownload, p.config.PoolConnections)
+	lease, err := p.leaser.LeaseAccount(ctx, userID, OperationDownload, p.config.ReadParallel)
 	if err != nil {
 		return nil, err
 	}
