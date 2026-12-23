@@ -28,7 +28,8 @@ every hour, for up to 48 hours.
 4. Verify you still have `security.data-key` and content-encryption keys.
 5. Keep the previous image/binary available.
 6. Remove unknown keys from the configuration file. Versions up to 2.0.19 ignored a misspelled or obsolete key; now `run` and `check` refuse to start with `unknown configuration key "..."`. The [configuration reference](/configuration/reference) lists the valid keys. Environment variables are not checked.
-7. Stop every instance of the old version completely.
+7. Finish or abort open uploads whose part size is not a multiple of 16 MiB. This version cannot continue them; abort such an upload and start it again.
+8. Stop every instance of the old version completely.
 
 **Two versions must never run on the same database, not even with workers off.** Stop the old version before you start anything of the new one, including `check`. The purge of 2.0.19 and earlier can delete the Telegram messages of a file that the new version has just restored, and no setting of the new version prevents that. For a rollback it is the other way round: stop the new version completely before the old one starts.
 

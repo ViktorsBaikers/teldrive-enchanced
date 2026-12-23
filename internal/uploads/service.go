@@ -984,7 +984,17 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 		}
 		hashAlgorithm, hashValue, err = validateStoredParts(proofSession, in, proofParts)
 		if err != nil {
-			return nil, err
+			// The parts are also gone when the same completion has just won elsewhere.
+			current, readErr := s.queries.GetUploadSessionForUser(ctx, sqlcgen.GetUploadSessionForUserParams{UserID: userID, UploadID: dbtypes.UUID(uploadID)})
+			if errors.Is(readErr, pgx.ErrNoRows) {
+				return replayReceipt(s.queries)
+			}
+			if readErr != nil {
+				return nil, readErr
+			}
+			if current.State != sqlcgen.UploadStateCompleted {
+				return nil, err
+			}
 		}
 	}
 	opts := pgx.TxOptions{}
@@ -1053,6 +1063,13 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 			return nil, e
 		}
 	}
+	if len(replacing) > 0 {
+		// Each share of the replaced file that ends here emits an event. Only the row cap is
+		// lifted; the gate wait and the absolute budget stay.
+		if _, err := tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+			return nil, fmt.Errorf("select bulk event lane: %w", err)
+		}
+	}
 	if err := lifecycle.LockHierarchyTx(ctx, tx, userID, replacing, []uuid.UUID{uploadID}); err != nil {
 		return nil, err
 	}
@@ -1111,11 +1128,11 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 	if in.Guarded {
 		guardedBinding, err = s.lockGuardedDestination(ctx, q, session)
 		if err != nil {
-			return nil, err
+			return nil, s.holdGuardedConflict(ctx, tx, userID, uploadID, err)
 		}
 		guardedParentSegments, err = s.lockGuardedAncestry(ctx, q, session, guardedBinding)
 		if err != nil {
-			return nil, err
+			return nil, s.holdGuardedConflict(ctx, tx, userID, uploadID, err)
 		}
 		if err := s.compareGuardedSlot(ctx, q, session, guardedBinding, true); err != nil {
 			return nil, s.holdGuardedConflict(ctx, tx, userID, uploadID, err)
@@ -1452,7 +1469,7 @@ func (s *Service) verifyGuardedBinding(ctx context.Context, q *sqlcgen.Queries, 
 	if err != nil {
 		return fmt.Errorf("get recovery incarnation: %w", err)
 	}
-	if incarnation, ok := dbtypes.GoogleUUID(current); !ok || incarnation != uuid.UUID(binding.RecoveryIncarnation.Bytes) {
+	if incarnation, ok := dbtypes.GoogleUUID(current); !ok || incarnation != uuid.UUID(binding.RecoveryIncarnation.Bytes) || incarnation != in.Guard.RecoveryIncarnation {
 		return ErrRecoveryChanged
 	}
 	if session.GuardConflictCode.Valid {
@@ -1864,7 +1881,8 @@ func (s *Service) Abort(ctx context.Context, userID int64, uploadID uuid.UUID) (
 	case sqlcgen.UploadStateAborted, sqlcgen.UploadStateExpired:
 		return session, nil
 	}
-	if err := s.validateOpenSession(session); err != nil {
+	// Not the geometry: 2.0.19 also stored part sizes that this version cannot continue.
+	if err := s.requireOpenSession(session); err != nil {
 		return nil, err
 	}
 	aborted, err := q.AbortUploadSession(ctx, sqlcgen.AbortUploadSessionParams{
@@ -1913,6 +1931,13 @@ func validateSessionGeometry(session *sqlcgen.UploadSession) error {
 }
 
 func (s *Service) validateOpenSession(session *sqlcgen.UploadSession) error {
+	if err := s.requireOpenSession(session); err != nil {
+		return err
+	}
+	return validateSessionGeometry(session)
+}
+
+func (s *Service) requireOpenSession(session *sqlcgen.UploadSession) error {
 	if session.TerminalFailureCode.Valid {
 		return ErrParentUnavailable
 	}
@@ -1922,7 +1947,7 @@ func (s *Service) validateOpenSession(session *sqlcgen.UploadSession) error {
 	if !session.ExpiresAt.Time.After(s.now()) {
 		return ErrExpired
 	}
-	return validateSessionGeometry(session)
+	return nil
 }
 
 func (s *Service) lockLeaseSession(ctx context.Context, q *sqlcgen.Queries, uploadID uuid.UUID) (*sqlcgen.UploadSession, error) {
@@ -2276,6 +2301,13 @@ func normalizeCreateInput(in *CreateInput) error {
 	default:
 		return ErrInvalidInput
 	}
+	if in.Guard == nil {
+		switch in.PartSize {
+		case 2016 << 20, 2032 << 20, 2048 << 20:
+			// A tab or client of 2.0.19 still asks for these block-aligned sizes above the limit.
+			in.PartSize = maxPartSize
+		}
+	}
 	partSize, err := negotiatePartSize(in.PartSize, in.ExpectedSize)
 	if err != nil {
 		return err
@@ -2603,6 +2635,14 @@ type importFolder struct {
 // valid, and a lookup per file would overrun the event transaction budget.
 func ensureImportPath(ctx context.Context, q *sqlcgen.Queries, userID int64, parent *uuid.UUID, parts []string, known map[importFolder]uuid.UUID) (*uuid.UUID, error) {
 	for _, name := range parts {
+		key := importFolder{name: name}
+		if parent != nil {
+			key.parent = *parent
+		}
+		if id, ok := known[key]; ok {
+			parent = &id
+			continue
+		}
 		child, err := q.ResolveActiveChild(ctx, sqlcgen.ResolveActiveChildParams{UserID: userID, ParentID: dbtypes.OptionalUUID(parent), Name: name})
 		if errors.Is(err, pgx.ErrNoRows) {
 			child, err = q.CreateFolder(ctx, sqlcgen.CreateFolderParams{ID: dbtypes.UUID(uuid.New()), UserID: userID, ParentID: dbtypes.OptionalUUID(parent), Name: name, ModTime: dbtypes.Time(time.Now().UTC())})
@@ -2614,6 +2654,7 @@ func ensureImportPath(ctx context.Context, q *sqlcgen.Queries, userID int64, par
 			return nil, ErrNameConflict
 		}
 		id := uuid.UUID(child.ID.Bytes)
+		known[key] = id
 		parent = &id
 	}
 	return parent, nil
@@ -2635,14 +2676,6 @@ func (s *Service) ReserveImportBatchTx(ctx context.Context, tx pgx.Tx, in Reserv
 	if !slices.Equal(b.RequestFingerprint, in.RequestFingerprint[:]) {
 		return nil, lifecycle.ErrRequestMismatch
 	}
-		key := importFolder{name: name}
-		if parent != nil {
-			key.parent = *parent
-		}
-		if id, ok := known[key]; ok {
-			parent = &id
-			continue
-		}
 	pins, err := q.ListImportDestinationPins(ctx, sqlcgen.ListImportDestinationPinsParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID)})
 	if err != nil {
 		return nil, err
@@ -2654,7 +2687,6 @@ func (s *Service) ReserveImportBatchTx(ctx context.Context, tx pgx.Tx, in Reserv
 		spec := ""
 		if i > 0 {
 			spec = in.SourceDestinations[i-1]
-		known[key] = id
 		}
 		digest := importSpec(in.BaseParentID, in.Destination, spec)
 		if pin.DestinationOrdinal != int32(i)-1 || !slices.Equal(pin.SpecFingerprint, digest[:]) {
@@ -2690,6 +2722,7 @@ func (s *Service) ReserveImportBatchTx(ctx context.Context, tx pgx.Tx, in Reserv
 		return nil, err
 	}
 	// Validate every saved anchor and original spec before creating the first folder.
+	anchors := make([]*uuid.UUID, len(in.SourceDestinations))
 	for i, spec := range in.SourceDestinations {
 		segments, e := importSegments(spec, false)
 		if e != nil {
@@ -2723,7 +2756,6 @@ func (s *Service) ReserveImportBatchTx(ctx context.Context, tx pgx.Tx, in Reserv
 		directory, e := importSegments(source.Directory, false)
 		if e != nil {
 			return nil, e
-	anchors := make([]*uuid.UUID, len(in.SourceDestinations))
 		}
 		if len(declared) > 0 && !slices.Equal(directory, declared[:len(declared)-1]) && (len(directory) < len(declared) || !slices.Equal(directory[:len(declared)], declared)) {
 			return nil, lifecycle.ErrRequestMismatch
@@ -2761,8 +2793,16 @@ func (s *Service) RecordImportChildrenTx(ctx context.Context, tx pgx.Tx, in Reco
 	if err = importParent(ctx, q, in.UserID, in.Destinations.ParentID); err != nil {
 		return err
 	}
+	type importChild struct {
+		AttemptID   uuid.UUID  `json:"attempt_id"`
+		SourceIndex int32      `json:"source_index"`
+		JobID       int64      `json:"job_id"`
+		ParentID    *uuid.UUID `json:"parent_id"`
+	}
 	seen := make(map[int32]bool, len(in.Children))
 	jobs := make(map[int64]bool, len(in.Children))
+	parents := make(map[uuid.UUID]bool)
+	children := make([]importChild, len(in.Children))
 	for i, child := range in.Children {
 		d := in.Destinations.Sources[i]
 		if child.JobID <= 0 || child.AttemptID != d.AttemptID || child.SourceIndex != d.SourceIndex || seen[child.SourceIndex] || jobs[child.JobID] {
@@ -2776,6 +2816,18 @@ func (s *Service) RecordImportChildrenTx(ctx context.Context, tx pgx.Tx, in Reco
 			}
 			parents[*d.ParentID] = true
 		}
+		children[i] = importChild{AttemptID: child.AttemptID, SourceIndex: child.SourceIndex, JobID: child.JobID, ParentID: d.ParentID}
+	}
+	encoded, err := json.Marshal(children)
+	if err != nil {
+		return err
+	}
+	inserted, err := q.InsertImportChildren(ctx, sqlcgen.InsertImportChildrenParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID), Children: encoded})
+	if err != nil {
+		return err
+	}
+	if inserted != int64(len(children)) {
+		return ErrInvalidState
 	}
 	n, err := q.DispatchImportBatch(ctx, sqlcgen.DispatchImportBatchParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID), OriginJobID: in.OriginJobID, ParentID: dbtypes.OptionalUUID(in.Destinations.ParentID), DestinationIsRoot: pgtype.Bool{Bool: in.Destinations.ParentID == nil, Valid: true}, SourceCount: dbtypes.Int4(int32(len(in.Children)))})
 	if err != nil {
@@ -2793,16 +2845,8 @@ func lockSourceSelection(ctx context.Context, q *sqlcgen.Queries, userID int64, 
 	}
 	if err != nil {
 		return nil, err
-	type importChild struct {
-		AttemptID   uuid.UUID  `json:"attempt_id"`
-		SourceIndex int32      `json:"source_index"`
-		JobID       int64      `json:"job_id"`
-		ParentID    *uuid.UUID `json:"parent_id"`
-	}
 	}
 	a, err := lockCreateImport(ctx, q, userID, uuid.UUID(hint.AttemptID.Bytes))
-	parents := make(map[uuid.UUID]bool)
-	children := make([]importChild, len(in.Children))
 	if err != nil {
 		return nil, err
 	}
@@ -2816,18 +2860,6 @@ func lockSourceSelection(ctx context.Context, q *sqlcgen.Queries, userID int64, 
 	}
 	if err = importParent(ctx, q, userID, parent); err != nil {
 		return nil, err
-		children[i] = importChild{AttemptID: child.AttemptID, SourceIndex: child.SourceIndex, JobID: child.JobID, ParentID: d.ParentID}
-	}
-	encoded, err := json.Marshal(children)
-	if err != nil {
-		return err
-	}
-	inserted, err := q.InsertImportChildren(ctx, sqlcgen.InsertImportChildrenParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID), Children: encoded})
-	if err != nil {
-		return err
-	}
-	if inserted != int64(len(children)) {
-		return ErrInvalidState
 	}
 	return a, nil
 }
