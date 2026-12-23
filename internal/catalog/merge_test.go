@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -149,6 +150,25 @@ func TestMergeRefusesTwoSourcesWithOneName(t *testing.T) {
 		}
 		if _, _, err := tr.merge(t, to, "replace", tr.add(a.ID, "same", sqlcgen.FileKindFile), tr.add(b.ID, "same", sqlcgen.FileKindFile)); !errors.Is(err, ErrConflict) {
 			t.Fatalf("occupied=%t: error = %v", occupied, err)
+		}
+	}
+}
+
+func TestMergeMovesAnEntryOutBeforeItsFolderIsMerged(t *testing.T) {
+	for i, policy := range []string{"replace", "replace", "skip", "skip"} {
+		var tr tree
+		to, other := tr.add(pgtype.UUID{}, "to", sqlcgen.FileKindFolder), tr.add(pgtype.UUID{}, "other", sqlcgen.FileKindFolder)
+		target, source := tr.add(to.ID, "a", sqlcgen.FileKindFolder), tr.add(other.ID, "a", sqlcgen.FileKindFolder)
+		leaving, arriving := tr.add(target.ID, "c", sqlcgen.FileKindFile), tr.add(source.ID, "c", sqlcgen.FileKindFile)
+		selected := []*sqlcgen.File{leaving, source}
+		if i%2 == 1 {
+			slices.Reverse(selected)
+		}
+		if _, _, err := tr.merge(t, to, policy, selected...); err != nil {
+			t.Fatalf("%s: %v", policy, err)
+		}
+		if leaving.ParentID != to.ID || arriving.ParentID != target.ID || leaving.Status != sqlcgen.FileStatusActive || arriving.Status != sqlcgen.FileStatusActive {
+			t.Fatalf("%s: leaving = %+v, arriving = %+v", policy, leaving, arriving)
 		}
 	}
 }

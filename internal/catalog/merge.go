@@ -67,6 +67,7 @@ func moveAndMerge(ctx context.Context, queries *sqlcgen.Queries, userID int64, s
 	result := make([]*sqlcgen.File, len(sources))
 	var replaced, movedIDs []uuid.UUID
 	var movedNames []string
+	var merges [][2]uuid.UUID
 	for index, source := range sources {
 		sourceID, ok := fileUUID(source)
 		if !ok {
@@ -86,9 +87,7 @@ func moveAndMerge(ctx context.Context, queries *sqlcgen.Queries, userID int64, s
 				return nil, ErrConflict
 			}
 			if source.Kind == sqlcgen.FileKindFolder {
-				if err := mergeFolder(ctx, queries, userID, sourceID, id, policy, requested, destinations, invalidated, retire, depth); err != nil {
-					return nil, err
-				}
+				merges = append(merges, [2]uuid.UUID{sourceID, id})
 				result[index] = destination
 				continue
 			}
@@ -106,29 +105,34 @@ func moveAndMerge(ctx context.Context, queries *sqlcgen.Queries, userID int64, s
 			return nil, err
 		}
 	}
-	if len(movedIDs) == 0 {
-		return result, nil
-	}
-	rows, err := queries.MoveFilesWithNames(ctx, sqlcgen.MoveFilesWithNamesParams{
-		UserID: userID, ParentID: dbtypes.OptionalUUID(parentID),
-		FileIds: pgUUIDs(movedIDs), Names: movedNames,
-	})
-	if err != nil {
-		return nil, classifyWriteError("move merged entries", err)
-	}
-	moved := make(map[uuid.UUID]*sqlcgen.File, len(rows))
-	for _, row := range rows {
-		moved[uuid.UUID(row.ID.Bytes)] = row
-	}
-	for index, source := range sources {
-		if result[index] != nil {
-			continue
+	if len(movedIDs) > 0 {
+		rows, err := queries.MoveFilesWithNames(ctx, sqlcgen.MoveFilesWithNamesParams{
+			UserID: userID, ParentID: dbtypes.OptionalUUID(parentID),
+			FileIds: pgUUIDs(movedIDs), Names: movedNames,
+		})
+		if err != nil {
+			return nil, classifyWriteError("move merged entries", err)
 		}
-		if result[index] = moved[uuid.UUID(source.ID.Bytes)]; result[index] == nil {
-			return nil, ErrNotFound
+		moved := make(map[uuid.UUID]*sqlcgen.File, len(rows))
+		for _, row := range rows {
+			moved[uuid.UUID(row.ID.Bytes)] = row
+		}
+		for index, source := range sources {
+			if result[index] != nil {
+				continue
+			}
+			if result[index] = moved[uuid.UUID(source.ID.Bytes)]; result[index] == nil {
+				return nil, ErrNotFound
+			}
 		}
 	}
 	*invalidated = append(append(*invalidated, replaced...), movedIDs...)
+	// Last: a requested entry may have to leave one of these folders first.
+	for _, merge := range merges {
+		if err := mergeFolder(ctx, queries, userID, merge[0], merge[1], policy, requested, destinations, invalidated, retire, depth); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 
