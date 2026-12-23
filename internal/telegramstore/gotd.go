@@ -836,13 +836,20 @@ func (s *GotdStorage) DeleteMessages(ctx context.Context, userID, channelID int6
 		}
 		return nil
 	})
-	if err != nil && len(remaining) == len(unique) && !deletionUndecided(ctx, err) {
+	if err != nil && len(remaining) == len(unique) && !deletionUndecided(ctx, err) && channelRefused(err) {
 		refused = remaining
 	}
 	if err = errors.Join(refusal, err); err != nil {
 		return &lifecycle.DeleteError{Deleted: deleted, Refused: refused, Err: err}
 	}
 	return nil
+}
+
+// channelRefused tells an answer of Telegram about the channel from a failure that kept the
+// deletion from being sent: no session, no connection or a fault at Telegram.
+func channelRefused(err error) bool {
+	answer, answered := tgerr.As(err)
+	return errors.Is(err, ErrInvalidChannel) || answered && answer.Code >= 400 && answer.Code < 500
 }
 
 // deletionUndecided reports a delete that ended without an answer about the messages:

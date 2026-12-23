@@ -405,38 +405,43 @@ func TestDeleteMessagesReportsWhatEachBlockReached(t *testing.T) {
 		"deadline":         {failure: context.DeadlineExceeded, deleted: first},
 		"shutdown":         {failure: errors.New("transport closed"), cancel: true, deleted: first},
 		"connection_lost":  {failure: errors.New("connection reset by peer"), deleted: first, refused: second},
+		"never_sent":       {lookup: errors.New("Telegram session is not authorized")},
+		"lookup_fault":     {lookup: tgerr.New(500, "RPC_CALL_FAIL")},
+		"missing_channel":  {lookup: ErrInvalidChannel, refused: ids},
 		"no_channel":       {lookup: tgerr.New(400, "CHANNEL_PRIVATE"), refused: ids},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			storage := b2Storage(t, func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
-				switch r := in.(type) {
-				case *tg.ChannelsGetChannelsRequest:
-					if tc.lookup != nil {
-						return tc.lookup
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				storage := b2Storage(t, func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+					switch r := in.(type) {
+					case *tg.ChannelsGetChannelsRequest:
+						if tc.lookup != nil {
+							return tc.lookup
+						}
+						return b2Reply(out, &tg.MessagesChats{Chats: []tg.ChatClass{b2Channel(202)}})
+					case *tg.ChannelsDeleteMessagesRequest:
+						if r.ID[0] != int(second[0]) {
+							return b2Reply(out, &tg.MessagesAffectedMessages{})
+						}
+						if tc.cancel {
+							cancel()
+						}
+						return tc.failure
+					default:
+						return fmt.Errorf("unexpected %T", in)
 					}
-					return b2Reply(out, &tg.MessagesChats{Chats: []tg.ChatClass{b2Channel(202)}})
-				case *tg.ChannelsDeleteMessagesRequest:
-					if r.ID[0] != int(second[0]) {
-						return b2Reply(out, &tg.MessagesAffectedMessages{})
-					}
-					if tc.cancel {
-						cancel()
-					}
-					return tc.failure
-				default:
-					return fmt.Errorf("unexpected %T", in)
+				}, nil)
+				err := storage.DeleteMessages(ctx, 1, 202, ids)
+				var deletion *lifecycle.DeleteError
+				if !errors.As(err, &deletion) || !slices.Equal(deletion.Deleted, tc.deleted) || !slices.Equal(deletion.Refused, tc.refused) {
+					t.Fatalf("outcome = %+v, want %d deleted and %d refused: %v", deletion, len(tc.deleted), len(tc.refused), err)
 				}
-			}, nil)
-			err := storage.DeleteMessages(ctx, 1, 202, ids)
-			var deletion *lifecycle.DeleteError
-			if !errors.As(err, &deletion) || !slices.Equal(deletion.Deleted, tc.deleted) || !slices.Equal(deletion.Refused, tc.refused) {
-				t.Fatalf("outcome = %+v, want %d deleted and %d refused: %v", deletion, len(tc.deleted), len(tc.refused), err)
-			}
-			if cause := cmp.Or(tc.lookup, tc.failure); !errors.Is(err, cause) {
-				t.Fatalf("lost cause %v: %v", cause, err)
-			}
+				if cause := cmp.Or(tc.lookup, tc.failure); !errors.Is(err, cause) {
+					t.Fatalf("lost cause %v: %v", cause, err)
+				}
+			})
 		})
 	}
 }
