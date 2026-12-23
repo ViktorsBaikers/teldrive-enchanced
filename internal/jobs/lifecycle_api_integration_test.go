@@ -5,6 +5,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,11 @@ func TestB2CleanupJobVisibility(t *testing.T) {
 			}
 			if !seen[first] {
 				t.Fatal("first report omitted from merged pages")
+			}
+			// An administrator has no user scope and sees the jobs that the statistics count.
+			all, _, err := f.runtime.List(ctx, ListInput{Kind: ReceiptCleanupKind, Queue: CleanupQueue, Limit: 200})
+			if err != nil || !slices.ContainsFunc(all, func(item Job) bool { return item.ID == first }) {
+				t.Fatalf("administrator list lacks job %d: %+v %v", first, all, err)
 			}
 			stats, err := f.runtime.StatisticsForUser(ctx, 1001)
 			if err != nil {

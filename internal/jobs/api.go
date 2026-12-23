@@ -129,8 +129,11 @@ func (r *Runtime) List(ctx context.Context, input ListInput) ([]Job, string, err
 	for _, row := range result.Jobs {
 		items = append(items, jobFromRiver(row))
 	}
-	if input.UserID > 0 && (input.Kind == "" || input.Kind == ReceiptCleanupKind) && (input.Queue == "" || input.Queue == CleanupQueue) {
-		before := pgtype.Int8{}
+	if (input.Kind == "" || input.Kind == ReceiptCleanupKind) && (input.Queue == "" || input.Queue == CleanupQueue) {
+		user, before := pgtype.Int8{}, pgtype.Int8{}
+		if input.UserID > 0 {
+			user = dbtypes.Int8(input.UserID)
+		}
 		if beforeID > 0 {
 			before = dbtypes.Int8(beforeID)
 		}
@@ -139,7 +142,7 @@ func (r *Runtime) List(ctx context.Context, input ListInput) ([]Job, string, err
 			state = dbtypes.Text(input.State)
 		}
 		reports, err := r.policy.ListReceiptJobReports(ctx, sqlcgen.ListReceiptJobReportsParams{
-			UserID: input.UserID, BeforeJobID: before, State: state, PageSize: input.Limit + 1,
+			UserID: user, BeforeJobID: before, State: state, PageSize: input.Limit + 1,
 		})
 		if err != nil {
 			return nil, "", fmt.Errorf("list durable receipt reports: %w", err)
