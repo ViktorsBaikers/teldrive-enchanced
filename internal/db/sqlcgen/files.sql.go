@@ -572,7 +572,7 @@ func (q *Queries) InsertCopiedFiles(ctx context.Context, files []byte) ([]*File,
 }
 
 const listActiveDestinationEntries = `-- name: ListActiveDestinationEntries :many
-SELECT id,name FROM /* TEMPLATE: schema */files
+SELECT id,name,kind FROM /* TEMPLATE: schema */files
 WHERE user_id=$1::bigint
  AND parent_id IS NOT DISTINCT FROM $2::uuid AND status='active'
 ORDER BY id
@@ -586,6 +586,7 @@ type ListActiveDestinationEntriesParams struct {
 type ListActiveDestinationEntriesRow struct {
 	ID   pgtype.UUID `json:"id"`
 	Name string      `json:"name"`
+	Kind FileKind    `json:"kind"`
 }
 
 func (q *Queries) ListActiveDestinationEntries(ctx context.Context, arg ListActiveDestinationEntriesParams) ([]*ListActiveDestinationEntriesRow, error) {
@@ -597,7 +598,7 @@ func (q *Queries) ListActiveDestinationEntries(ctx context.Context, arg ListActi
 	items := []*ListActiveDestinationEntriesRow{}
 	for rows.Next() {
 		var i ListActiveDestinationEntriesRow
-		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+		if err := rows.Scan(&i.ID, &i.Name, &i.Kind); err != nil {
 			return nil, err
 		}
 		items = append(items, &i)

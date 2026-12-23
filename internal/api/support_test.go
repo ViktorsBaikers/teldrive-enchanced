@@ -97,6 +97,14 @@ func TestMapServiceErrorCopyTooLargeIsFinal(t *testing.T) {
 	}
 }
 
+func TestMapServiceErrorNamesARefusedCopyReplacement(t *testing.T) {
+	var problem *Problem
+	err := mapServiceError(errors.Join(fileops.ErrCopyReplacesSource, errors.New("abandon copy")))
+	if !errors.As(err, &problem) || problem.Status != http.StatusConflict || problem.Code != "conflict" || !strings.Contains(problem.Message, "cannot replace its source") {
+		t.Fatalf("mapServiceError() = %#v, want a 409 that names the reason", err)
+	}
+}
+
 func TestMapServiceErrorNamesWhatExpired(t *testing.T) {
 	for cause, code := range map[error]string{
 		uploads.ErrExpired: "upload_expired", shares.ErrExpired: "share_expired", authn.ErrFlowNotFound: "login_expired",

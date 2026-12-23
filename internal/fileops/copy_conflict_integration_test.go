@@ -12,6 +12,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	fixture "github.com/tgdrive/teldrive/v2/internal/testutil/lifecycle"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
 
@@ -82,6 +83,64 @@ func TestCopyConflictPolicies(t *testing.T) {
 		assertFileStatus(t, db, replaceChildID, sqlcgen.FileStatusDeletionPending)
 		assertActiveNameCount(t, db, "replace-target", 1)
 	})
+}
+
+func TestCopyReplaceKeepsItsSource(t *testing.T) {
+	for name, tc := range map[string]struct {
+		during string // what happens to the source while its parts are copied
+		sent   int
+	}{
+		"the source itself":                       {},
+		"a folder with the source":                {},
+		"a folder for a file":                     {},
+		"the source, moved there in the meantime": {during: "UPDATE files SET parent_id=$2,name='copied.bin' WHERE id=$1", sent: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCopyFixture(t)
+			ctx := context.Background()
+			in := f.input()
+			in.ConflictPolicy = sqlcgen.NameConflictPolicyReplace
+			switch name {
+			case "the source itself":
+				in.ParentID, in.Name = nil, nil
+			case "a folder with the source":
+				inner := insertFolder(t, &testpostgres.Database{Pool: f.pool}, &f.parent, "destination")
+				in.FileID, in.ParentID, in.Name = inner, &f.ancestor, nil
+			case "a folder for a file":
+				target := "destination"
+				in.ParentID, in.Name = &f.ancestor, &target
+			}
+			if tc.during != "" {
+				barrier := fixture.NewBarrier(t, nil)
+				f.storage.SetSendFaults(fixture.SendFaults{BeforeCopy: barrier})
+				done := make(chan error, 1)
+				go func() {
+					err := barrier.Wait(ctx)
+					if err == nil {
+						_, err = f.pool.Exec(ctx, tc.during, f.source, f.parent)
+					}
+					barrier.Release()
+					done <- err
+				}()
+				defer func() {
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			if _, err := f.service.Copy(ctx, in); !errors.Is(err, ErrCopyReplacesSource) {
+				t.Fatalf("Copy() error = %v", err)
+			}
+			if got := f.storage.count(); got != tc.sent {
+				t.Fatalf("refused copy sent %d parts, want %d", got, tc.sent)
+			}
+			var lost int
+			if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM files WHERE status<>'active'").Scan(&lost); err != nil || lost != 0 {
+				t.Fatalf("refused copy removed %d entries: %v", lost, err)
+			}
+			f.noLoser(t)
+		})
+	}
 }
 
 func insertFolder(t testing.TB, db *testpostgres.Database, parentID *uuid.UUID, name string) uuid.UUID {

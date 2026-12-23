@@ -34,6 +34,7 @@ var (
 	ErrLifecycleUnavailable = errors.New("file operation lifecycle is not configured")
 	ErrPurgeIncomplete      = errors.New("physical purge is incomplete")
 	ErrCopyTooLarge         = errors.New("copy is too large to be published in one transaction")
+	ErrCopyReplacesSource   = fmt.Errorf("copy would replace its source or an entry of another kind: %w", catalog.ErrConflict)
 )
 
 type Service struct {
@@ -265,7 +266,7 @@ func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error)
 			idMap[oldID] = uuid.New()
 		}
 	}
-	rootName := source.Name
+	rootName := nodes[0].File.Name
 	if in.Name != nil {
 		rootName = *in.Name
 	}
@@ -279,7 +280,7 @@ func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error)
 	if err != nil {
 		return fail(fmt.Errorf("list copied file parts: %w", err))
 	}
-	_, replacing, err := copyConflict(ctx, s.queries, in, rootName)
+	_, replacing, err := copyConflict(ctx, s.queries, in, rootName, nodes)
 	if err != nil {
 		return fail(err)
 	}
@@ -498,8 +499,9 @@ func (s *Service) abandonCopy(ctx context.Context, owner int64, operationID uuid
 }
 
 // copyConflict returns the active destination entry that has the name of the copy and, when
-// the policy replaces it, its whole subtree.
-func copyConflict(ctx context.Context, q *sqlcgen.Queries, in CopyInput, rootName string) (*uuid.UUID, []uuid.UUID, error) {
+// the policy replaces it, its whole subtree. What is replaced does not go to the trash, so it
+// is never the source, a part of it, a folder that holds it or an entry of another kind.
+func copyConflict(ctx context.Context, q *sqlcgen.Queries, in CopyInput, rootName string, nodes []treeNode) (*uuid.UUID, []uuid.UUID, error) {
 	entries, err := q.ListActiveDestinationEntries(ctx, sqlcgen.ListActiveDestinationEntriesParams{UserID: in.UserID, ParentID: dbtypes.OptionalUUID(in.ParentID)})
 	if err != nil {
 		return nil, nil, err
@@ -512,6 +514,10 @@ func copyConflict(ctx context.Context, q *sqlcgen.Queries, in CopyInput, rootNam
 	if in.ConflictPolicy != sqlcgen.NameConflictPolicyReplace {
 		return &conflictID, nil, nil
 	}
+	inSource := func(node treeNode) bool { return node.File.ID == entries[index].ID }
+	if entries[index].Kind != nodes[0].File.Kind || slices.ContainsFunc(nodes, inSource) {
+		return nil, nil, ErrCopyReplacesSource
+	}
 	ids, err := q.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: in.UserID, RootIds: pgUUIDs([]uuid.UUID{conflictID})})
 	if err != nil {
 		return nil, nil, err
@@ -519,6 +525,9 @@ func copyConflict(ctx context.Context, q *sqlcgen.Queries, in CopyInput, rootNam
 	replaced := make([]uuid.UUID, len(ids))
 	for i, id := range ids {
 		replaced[i] = uuid.UUID(id.Bytes)
+	}
+	if slices.Contains(replaced, in.FileID) {
+		return nil, nil, ErrCopyReplacesSource
 	}
 	return &conflictID, replaced, nil
 }
@@ -539,7 +548,7 @@ func (s *Service) publishCopy(ctx context.Context, in CopyInput, operationID, to
 		return nil, nil, err, false
 	}
 	q := s.queries.WithTx(tx)
-	conflictID, replaced, err := copyConflict(ctx, q, in, rootName)
+	conflictID, replaced, err := copyConflict(ctx, q, in, rootName, nodes)
 	if err != nil {
 		return nil, nil, err, false
 	}
