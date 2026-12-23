@@ -590,7 +590,7 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	}
 	partSource := func(int64, int64) io.Reader { return buffered }
 	if localFile != nil {
-		partSource = func(offset, size int64) io.Reader { return io.NewSectionReader(localFile, offset, size) }
+		partSource = fileParts(localFile)
 	}
 	if err := sendSourceParts(ctx, session.ExpectedSize, session.PartSize, concurrency, tracker, partSource, func(ctx context.Context, partNo int32, size int64, body io.Reader) error {
 		_, err := w.pipeline.UploadPart(ctx, transfer.UploadPartRequest{UserID: job.Args.UserID, UploadID: uploadID, PartNo: partNo, PlainSize: size, Body: body})
@@ -632,6 +632,10 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	}
 	fileID, _ := dbtypes.GoogleUUID(file.ID)
 	return tracker.finish(ctx, "completed", &fileID)
+}
+
+func fileParts(file io.ReaderAt) func(offset, size int64) io.Reader {
+	return func(offset, size int64) io.Reader { return io.NewSectionReader(file, offset, size) }
 }
 
 // sendSourceParts sends up to concurrency parts at once. A source that can be read

@@ -148,6 +148,15 @@ func TestUploadSourceWorkerSendsLocalPartsInParallel(t *testing.T) {
 	if storage.uploads != 2 {
 		t.Fatalf("Telegram uploads = %d, want 2", storage.uploads)
 	}
+	for part := range int64(2) {
+		var messageID int64
+		if err := db.Pool.QueryRow(context.Background(), "SELECT message_id FROM file_parts WHERE part_no = $1", part+1).Scan(&messageID); err != nil {
+			t.Fatal(err)
+		}
+		if payload := storage.payloads[messageID]; payload[0] != byte(part+1) || bytes.ContainsFunc(payload[1:], func(r rune) bool { return r != 0 }) {
+			t.Fatalf("part %d holds the bytes of another part, first byte %d", part+1, payload[0])
+		}
+	}
 }
 
 func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.T) {

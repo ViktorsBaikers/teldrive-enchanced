@@ -36,7 +36,7 @@ func TestSendSourcePartsConcurrency(t *testing.T) {
 				stream := bytes.NewReader(data)
 				source := func(int64, int64) io.Reader { return stream }
 				if test.local {
-					source = func(offset, size int64) io.Reader { return io.NewSectionReader(bytes.NewReader(data), offset, size) }
+					source = fileParts(bytes.NewReader(data))
 				}
 				var active, parallel, starts int
 				got := make([]byte, len(data))
