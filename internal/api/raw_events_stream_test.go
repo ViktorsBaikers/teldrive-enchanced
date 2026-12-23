@@ -33,6 +33,24 @@ func (a *switchAuthenticator) AuthenticateAPIKey(context.Context, string) (Ident
 	return Identity{UserID: 1001}, nil
 }
 
+func (a *switchAuthenticator) CheckUserEnabled(_ context.Context, userID int64) error {
+	if userID != 1001 {
+		return authn.ErrInvalidCredential
+	}
+	_, err := a.AuthenticateAPIKey(context.Background(), "")
+	return err
+}
+
+// singleUseTickets accepts a ticket once, like one that runs out while its stream is open.
+type singleUseTickets struct{ used atomic.Bool }
+
+func (s *singleUseTickets) AuthenticateTicket(context.Context, string) (int64, error) {
+	if s.used.Swap(true) {
+		return 0, userevents.ErrInvalidTicket
+	}
+	return 1001, nil
+}
+
 // serveEventRows answers the event queries of an account without events, or fails them while down is set.
 func serveEventRows(conn net.Conn, down *atomic.Bool) {
 	defer conn.Close()
@@ -88,7 +106,7 @@ func (l pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 // Released rclone clients stop listening for good after ten closed streams.
 func TestLegacyEventStreamEndsOnlyWithARejectedCredential(t *testing.T) {
-	for _, test := range []struct{ header, lastEventID string }{{"X-Api-Key", ""}, {"Authorization", ""}, {"X-Api-Key", "10"}} {
+	for _, test := range []struct{ header, lastEventID string }{{"X-Api-Key", ""}, {"Authorization", ""}, {"X-Api-Key", "10"}, {"ticket", ""}} {
 		t.Run(test.header+test.lastEventID, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var down atomic.Bool
@@ -119,7 +137,7 @@ func TestLegacyEventStreamEndsOnlyWithARejectedCredential(t *testing.T) {
 				defer func() { _ = service.Close(context.Background()) }()
 
 				authenticator := &switchAuthenticator{}
-				handler, err := NewServer(NewHandler(nil, nil, nil, nil, nil, 0, service), NewSecurity(authenticator))
+				handler, err := NewServer(NewHandler(nil, nil, nil, nil, nil, 0, service), NewSecurity(authenticator, &singleUseTickets{}))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -138,7 +156,11 @@ func TestLegacyEventStreamEndsOnlyWithARejectedCredential(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				request.Header.Set(test.header, "Bearer credential")
+				if test.header == "ticket" {
+					request.URL.RawQuery = "ticket=credential"
+				} else {
+					request.Header.Set(test.header, "Bearer credential")
+				}
 				if test.lastEventID != "" {
 					request.Header.Set("Last-Event-ID", test.lastEventID)
 				}

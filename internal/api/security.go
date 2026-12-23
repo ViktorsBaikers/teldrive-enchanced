@@ -61,6 +61,11 @@ type OrderedEventTicketAuthenticator interface {
 	AuthenticateOrderedTicketSnapshot(context.Context, string) (events.TicketIdentity, error)
 }
 
+// userChecker is implemented by authn.Service.
+type userChecker interface {
+	CheckUserEnabled(context.Context, int64) error
+}
+
 type Security struct {
 	authenticator     Authenticator
 	eventTickets      EventTicketAuthenticator
@@ -236,9 +241,17 @@ func (s *Security) HandleEventTicketAuth(ctx context.Context, operation gen.Oper
 		return ctx, ErrInvalidIdentity
 	}
 	ctx = principal.WithIdentity(ctx, principal.Identity{UserID: userID, Source: "event_ticket"})
+	// A ticket opens the stream and may end before it: EventSource cannot come back with
+	// an expired one. It does not name the session that asked for it.
 	return withStreamRecheck(ctx, operation, func(ctx context.Context) error {
-		_, err := s.HandleEventTicketAuth(ctx, operation, auth)
-		return err
+		users, ok := s.authenticator.(userChecker)
+		if !ok {
+			return ErrUnauthenticated
+		}
+		if err := users.CheckUserEnabled(ctx, userID); err != nil {
+			return classifyAuthError(ctx, err)
+		}
+		return nil
 	}), nil
 }
 

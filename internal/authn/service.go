@@ -943,6 +943,12 @@ func (s *Service) rolesForUser(ctx context.Context, userID int64) ([]string, err
 	return rolesForRole(user.Role), nil
 }
 
+// CheckUserEnabled returns ErrInvalidCredential for a deleted or disabled user.
+func (s *Service) CheckUserEnabled(ctx context.Context, userID int64) error {
+	_, err := s.rolesForUser(ctx, userID)
+	return err
+}
+
 func rolesForRole(role sqlcgen.UserRole) []string {
 	roles := []string{"user"}
 	switch role {
