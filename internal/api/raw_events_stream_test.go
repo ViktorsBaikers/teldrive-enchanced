@@ -58,9 +58,10 @@ func serveEventRows(conn net.Conn, down *atomic.Bool) {
 		case strings.Contains(query.String, "cursor_exists"):
 			backend.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{
 				{Name: []byte("cursor_exists"), DataTypeOID: 16}, {Name: []byte("oldest_id"), DataTypeOID: 20},
-				{Name: []byte("newest_id"), DataTypeOID: 20}, {Name: []byte("last_event_id"), DataTypeOID: 20},
+				{Name: []byte("newest_id"), DataTypeOID: 20}, {Name: []byte("latest_id"), DataTypeOID: 20},
+				{Name: []byte("last_event_id"), DataTypeOID: 20},
 			}})
-			backend.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("f"), []byte("0"), []byte("0"), []byte("50")}})
+			backend.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("f"), []byte("0"), []byte("0"), []byte("0"), []byte("50")}})
 			backend.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
 		default:
 			backend.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 0")})

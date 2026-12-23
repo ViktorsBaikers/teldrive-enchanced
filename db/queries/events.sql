@@ -1,13 +1,46 @@
+-- Ids are drawn at the insert and positions at the commit, so a transaction can commit an id
+-- after a higher one. The list follows the positions and returns every event that was
+-- committed after the event after_id. Rows from before the ordered stream have no position
+-- and come first. An unknown after_id leaves out nothing.
 -- name: ListUserEventsAfter :many
+WITH resumed AS (
+  SELECT COALESCE((
+    SELECT cursor_event.strict_position
+    FROM /* TEMPLATE: schema */user_events AS cursor_event
+    WHERE cursor_event.user_id = sqlc.arg(user_id) AND cursor_event.id = sqlc.arg(after_id)
+  ), 0) AS position
+), legacy AS (
+  SELECT event.* FROM /* TEMPLATE: schema */user_events AS event
+  WHERE (SELECT position FROM resumed) = 0
+    AND event.user_id = sqlc.arg(user_id)
+    AND event.strict_position IS NULL
+    AND event.id > sqlc.arg(after_id)
+    AND (
+      COALESCE(cardinality(sqlc.arg(event_types)::text[]), 0) = 0
+      OR event.event_type = ANY(sqlc.arg(event_types)::text[])
+    )
+  ORDER BY event.id
+  LIMIT sqlc.arg(event_limit)
+), positioned AS (
+  SELECT event.* FROM /* TEMPLATE: schema */user_events AS event
+  WHERE event.owner_incarnation = (
+      SELECT owner.incarnation
+      FROM /* TEMPLATE: schema */event_owner_incarnations AS owner
+      WHERE owner.user_id = sqlc.arg(user_id)
+    )
+    AND event.strict_position > (SELECT position FROM resumed)
+    AND (
+      COALESCE(cardinality(sqlc.arg(event_types)::text[]), 0) = 0
+      OR event.event_type = ANY(sqlc.arg(event_types)::text[])
+    )
+  ORDER BY event.strict_position
+  LIMIT sqlc.arg(event_limit)
+), page AS (
+  SELECT * FROM legacy UNION ALL SELECT * FROM positioned
+)
 SELECT id, user_id, event_type, resource_type, resource_id, generation, payload, occurred_at
-FROM /* TEMPLATE: schema */user_events
-WHERE user_id = sqlc.arg(user_id)
-  AND id > sqlc.arg(after_id)
-  AND (
-    COALESCE(cardinality(sqlc.arg(event_types)::text[]), 0) = 0
-    OR event_type = ANY(sqlc.arg(event_types)::text[])
-  )
-ORDER BY id
+FROM page
+ORDER BY strict_position NULLS FIRST, id
 LIMIT sqlc.arg(event_limit);
 
 -- name: GetUserEventCursorState :one
@@ -20,6 +53,18 @@ SELECT
     ) AS cursor_exists,
     COALESCE(MIN(event_rows.id), 0)::bigint AS oldest_id,
     COALESCE(MAX(event_rows.id), 0)::bigint AS newest_id,
+    COALESCE((
+        SELECT latest.id
+        FROM /* TEMPLATE: schema */user_events AS latest
+        WHERE latest.owner_incarnation = (
+              SELECT owner.incarnation
+              FROM /* TEMPLATE: schema */event_owner_incarnations AS owner
+              WHERE owner.user_id = sqlc.arg(cursor_user_id)
+          )
+          AND latest.strict_position IS NOT NULL
+        ORDER BY latest.strict_position DESC
+        LIMIT 1
+    ), 0)::bigint AS latest_id,
     COALESCE((
         SELECT stream_state.last_event_id
         FROM /* TEMPLATE: schema */user_event_stream_state AS stream_state

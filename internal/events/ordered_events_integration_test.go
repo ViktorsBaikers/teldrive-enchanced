@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -367,6 +368,42 @@ func TestB3CommittedEventOrder(t *testing.T) {
 		state := f.state(userID)
 		if state.High != lowPosition || state.Floor != 0 {
 			t.Fatalf("state = %#v, want high %d floor 0", state, lowPosition)
+		}
+	})
+
+	t.Run("legacy_reader_low_id_late_commit", func(t *testing.T) {
+		f := f.forTest(t)
+		userID := f.user()
+		read := func(after int64, want ...int64) {
+			t.Helper()
+			list, err := f.service.ListAfter(f.ctx, userID, after, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([]int64, 0, len(list))
+			for _, event := range list {
+				got = append(got, event.ID)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("legacy events after %d = %v, want %v", after, got, want)
+			}
+		}
+		firstID := f.insertEvent(userID, "test.first")
+		lowTx := f.transaction()
+		lowID := f.insertEventTx(lowTx, userID, "test.low")
+		highID := f.insertEvent(userID, "test.high")
+		read(firstID, highID)
+		if err := lowTx.Commit(f.ctx); err != nil {
+			t.Fatalf("commit low-id transaction: %v", err)
+		}
+		read(highID, lowID)
+		read(lowID)
+		read(0, firstID, highID, lowID)
+		if cursor, err := f.service.CurrentCursor(f.ctx, userID); err != nil || cursor != lowID {
+			t.Fatalf("current cursor = %d %v, want the last committed event %d", cursor, err, lowID)
+		}
+		if expired, err := f.service.CursorExpired(f.ctx, userID, lowID); err != nil || expired {
+			t.Fatalf("current cursor expired = %v %v", expired, err)
 		}
 	})
 

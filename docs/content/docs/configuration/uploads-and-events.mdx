@@ -306,6 +306,8 @@ events:
 
 The UI uses Server-Sent Events. Reverse proxies must allow long-lived, unbuffered responses.
 
+Without `mode=ordered`, events arrive in the order of their commit and their ids can go down. Resume with the id of the last event that you processed, not with the highest one.
+
 `max-connections-per-user` is per API instance. `retention` controls how long replayable events remain in PostgreSQL.
 
 ## Transfer timeouts

@@ -225,6 +225,10 @@ type Querier interface {
 	ListUploadPublicationReceipts(ctx context.Context, arg ListUploadPublicationReceiptsParams) ([]*RemoteWriteReceipt, error)
 	ListUploadSessions(ctx context.Context, arg ListUploadSessionsParams) ([]*UploadSession, error)
 	ListUploadSessionsPendingCleanup(ctx context.Context, arg ListUploadSessionsPendingCleanupParams) ([]*UploadSession, error)
+	// Ids are drawn at the insert and positions at the commit, so a transaction can commit an id
+	// after a higher one. The list follows the positions and returns every event that was
+	// committed after the event after_id. Rows from before the ordered stream have no position
+	// and come first. An unknown after_id leaves out nothing.
 	ListUserEventsAfter(ctx context.Context, arg ListUserEventsAfterParams) ([]*ListUserEventsAfterRow, error)
 	ListUsers(ctx context.Context, arg ListUsersParams) ([]*User, error)
 	LoadFileSubtree(ctx context.Context, arg LoadFileSubtreeParams) ([]*LoadFileSubtreeRow, error)

@@ -317,7 +317,8 @@ func (s *Service) ListAfter(ctx context.Context, userID, afterID int64, eventTyp
 	return events, nil
 }
 
-// CurrentCursor returns the newest event ID known for the user.
+// CurrentCursor returns the ID of the event that the user committed last. It can be lower
+// than an earlier one, see ListUserEventsAfter.
 func (s *Service) CurrentCursor(ctx context.Context, userID int64) (int64, error) {
 	if s == nil || s.queries == nil || userID <= 0 {
 		return 0, errors.New("invalid event cursor request")
@@ -328,6 +329,9 @@ func (s *Service) CurrentCursor(ctx context.Context, userID int64) (int64, error
 	})
 	if err != nil {
 		return 0, fmt.Errorf("get current event cursor: %w", err)
+	}
+	if state.LatestID > 0 {
+		return state.LatestID, nil
 	}
 	return state.LastEventID, nil
 }

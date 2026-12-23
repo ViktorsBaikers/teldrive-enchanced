@@ -155,6 +155,18 @@ SELECT
     COALESCE(MIN(event_rows.id), 0)::bigint AS oldest_id,
     COALESCE(MAX(event_rows.id), 0)::bigint AS newest_id,
     COALESCE((
+        SELECT latest.id
+        FROM /* TEMPLATE: schema */user_events AS latest
+        WHERE latest.owner_incarnation = (
+              SELECT owner.incarnation
+              FROM /* TEMPLATE: schema */event_owner_incarnations AS owner
+              WHERE owner.user_id = $1
+          )
+          AND latest.strict_position IS NOT NULL
+        ORDER BY latest.strict_position DESC
+        LIMIT 1
+    ), 0)::bigint AS latest_id,
+    COALESCE((
         SELECT stream_state.last_event_id
         FROM /* TEMPLATE: schema */user_event_stream_state AS stream_state
         WHERE stream_state.user_id = $1
@@ -172,6 +184,7 @@ type GetUserEventCursorStateRow struct {
 	CursorExists bool  `json:"cursor_exists"`
 	OldestID     int64 `json:"oldest_id"`
 	NewestID     int64 `json:"newest_id"`
+	LatestID     int64 `json:"latest_id"`
 	LastEventID  int64 `json:"last_event_id"`
 }
 
@@ -182,6 +195,7 @@ func (q *Queries) GetUserEventCursorState(ctx context.Context, arg GetUserEventC
 		&i.CursorExists,
 		&i.OldestID,
 		&i.NewestID,
+		&i.LatestID,
 		&i.LastEventID,
 	)
 	return &i, err
@@ -317,23 +331,52 @@ func (q *Queries) ListOrderedUserEvents(ctx context.Context, arg ListOrderedUser
 }
 
 const listUserEventsAfter = `-- name: ListUserEventsAfter :many
+WITH resumed AS (
+  SELECT COALESCE((
+    SELECT cursor_event.strict_position
+    FROM /* TEMPLATE: schema */user_events AS cursor_event
+    WHERE cursor_event.user_id = $2 AND cursor_event.id = $3
+  ), 0) AS position
+), legacy AS (
+  SELECT event.id, event.user_id, event.event_type, event.resource_type, event.resource_id, event.generation, event.payload, event.occurred_at, event.owner_incarnation, event.strict_position, event.location FROM /* TEMPLATE: schema */user_events AS event
+  WHERE (SELECT position FROM resumed) = 0
+    AND event.user_id = $2
+    AND event.strict_position IS NULL
+    AND event.id > $3
+    AND (
+      COALESCE(cardinality($4::text[]), 0) = 0
+      OR event.event_type = ANY($4::text[])
+    )
+  ORDER BY event.id
+  LIMIT $1
+), positioned AS (
+  SELECT event.id, event.user_id, event.event_type, event.resource_type, event.resource_id, event.generation, event.payload, event.occurred_at, event.owner_incarnation, event.strict_position, event.location FROM /* TEMPLATE: schema */user_events AS event
+  WHERE event.owner_incarnation = (
+      SELECT owner.incarnation
+      FROM /* TEMPLATE: schema */event_owner_incarnations AS owner
+      WHERE owner.user_id = $2
+    )
+    AND event.strict_position > (SELECT position FROM resumed)
+    AND (
+      COALESCE(cardinality($4::text[]), 0) = 0
+      OR event.event_type = ANY($4::text[])
+    )
+  ORDER BY event.strict_position
+  LIMIT $1
+), page AS (
+  SELECT id, user_id, event_type, resource_type, resource_id, generation, payload, occurred_at, owner_incarnation, strict_position, location FROM legacy UNION ALL SELECT id, user_id, event_type, resource_type, resource_id, generation, payload, occurred_at, owner_incarnation, strict_position, location FROM positioned
+)
 SELECT id, user_id, event_type, resource_type, resource_id, generation, payload, occurred_at
-FROM /* TEMPLATE: schema */user_events
-WHERE user_id = $1
-  AND id > $2
-  AND (
-    COALESCE(cardinality($3::text[]), 0) = 0
-    OR event_type = ANY($3::text[])
-  )
-ORDER BY id
-LIMIT $4
+FROM page
+ORDER BY strict_position NULLS FIRST, id
+LIMIT $1
 `
 
 type ListUserEventsAfterParams struct {
+	EventLimit int32    `json:"event_limit"`
 	UserID     int64    `json:"user_id"`
 	AfterID    int64    `json:"after_id"`
 	EventTypes []string `json:"event_types"`
-	EventLimit int32    `json:"event_limit"`
 }
 
 type ListUserEventsAfterRow struct {
@@ -347,12 +390,16 @@ type ListUserEventsAfterRow struct {
 	OccurredAt   pgtype.Timestamptz `json:"occurred_at"`
 }
 
+// Ids are drawn at the insert and positions at the commit, so a transaction can commit an id
+// after a higher one. The list follows the positions and returns every event that was
+// committed after the event after_id. Rows from before the ordered stream have no position
+// and come first. An unknown after_id leaves out nothing.
 func (q *Queries) ListUserEventsAfter(ctx context.Context, arg ListUserEventsAfterParams) ([]*ListUserEventsAfterRow, error) {
 	rows, err := q.db.Query(ctx, listUserEventsAfter,
+		arg.EventLimit,
 		arg.UserID,
 		arg.AfterID,
 		arg.EventTypes,
-		arg.EventLimit,
 	)
 	if err != nil {
 		return nil, err
