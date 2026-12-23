@@ -317,17 +317,17 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 
 // accountMiddleware returns a fresh invoke middleware chain for one Telegram
 // account. A positive accountID shares its flood gate and limiter with every
-// other client of that account; zero gets its own. observeAttempts stays
-// innermost, so it counts only what passes the gate, retries, and limiter.
+// other client of that account; zero gets its own. observeAttempts and
+// limitSaves stay innermost, so they see only what passes the gate, retries, and limiter.
 func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 	middleware := append([]telegram.Middleware{
 		f.floodGate(accountID).Middleware(f.config.FloodWaitMaxWait, f.config.FloodWaitMaxRetries, slog.Default()),
 	}, f.middleware...)
 	if !f.config.RateLimit {
-		return append(middleware, observeAttempts)
+		return append(middleware, observeAttempts, limitSaves)
 	}
 	if accountID <= 0 {
-		return append(middleware, f.newLimiter(), observeAttempts)
+		return append(middleware, f.newLimiter(), observeAttempts, limitSaves)
 	}
 	f.limitersMu.Lock()
 	limiter, ok := f.limiters[accountID]
@@ -336,7 +336,7 @@ func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 		f.limiters[accountID] = limiter
 	}
 	f.limitersMu.Unlock()
-	return append(middleware, limiter, observeAttempts)
+	return append(middleware, limiter, observeAttempts, limitSaves)
 }
 
 // observeRPCs records one metrics sample per request. It must be the outermost

@@ -257,12 +257,12 @@ func TestRetryMiddlewareSaveWithoutAnswer(t *testing.T) {
 	t.Run("repeated", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			started, calls := time.Now(), 0
-			err := retryMiddleware{max: 1}.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+			err := retryMiddleware{max: 1}.Handle(limitSaves.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
 				if calls++; calls == 1 {
 					return silent(ctx)
 				}
 				return nil
-			}))(t.Context(), &tg.UploadSaveBigFilePartRequest{}, nil)
+			})))(t.Context(), &tg.UploadSaveBigFilePartRequest{}, nil)
 			if took := time.Since(started); err != nil || calls != 2 || took != saveAnswerLimit+500*time.Millisecond {
 				t.Fatalf("%d calls in %s, error %v", calls, took, err)
 			}
@@ -271,10 +271,10 @@ func TestRetryMiddlewareSaveWithoutAnswer(t *testing.T) {
 	t.Run("bounded", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			calls := 0
-			err := retryMiddleware{max: 1}.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+			err := retryMiddleware{max: 1}.Handle(limitSaves.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
 				calls++
 				return silent(ctx)
-			}))(t.Context(), &tg.UploadSaveFilePartRequest{}, nil)
+			})))(t.Context(), &tg.UploadSaveFilePartRequest{}, nil)
 			if !errors.Is(err, context.DeadlineExceeded) || calls != 2 {
 				t.Fatalf("%d calls, error %v", calls, err)
 			}
@@ -285,13 +285,50 @@ func TestRetryMiddlewareSaveWithoutAnswer(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 			defer cancel()
 			started, calls := time.Now(), 0
-			err := retryMiddleware{max: 1}.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+			err := retryMiddleware{max: 1}.Handle(limitSaves.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
 				calls++
 				return silent(ctx)
-			}))(ctx, &tg.MessagesSendMediaRequest{}, nil)
+			})))(ctx, &tg.MessagesSendMediaRequest{}, nil)
 			if took := time.Since(started); !errors.Is(err, context.DeadlineExceeded) || calls != 1 || took != time.Hour {
 				t.Fatalf("%d calls in %s, error %v", calls, took, err)
 			}
 		})
 	})
+}
+
+// Neither the rate limiter nor a pool that opens its connection is Telegram's silence.
+func TestSaveLimitDoesNotCountAQueue(t *testing.T) {
+	for _, silent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("silent=%t", silent), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dc := &fakeDC{open: 2 * saveAnswerLimit}
+				dc.answer = func(ctx context.Context, _ *fakeConn, _ bin.Decoder) error {
+					if silent && dc.sent.Load() == 1 {
+						<-ctx.Done()
+						return ctx.Err()
+					}
+					return nil
+				}
+				pool := newCancelSafePool(dc.pool(1), 1, newRedialPacer(nil))
+				defer pool.Close()
+				limiter := telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-time.After(2 * saveAnswerLimit):
+					}
+					return limitSaves.Handle(pool)(ctx, input, output)
+				})
+				started := time.Now()
+				err := retryMiddleware{max: 1}.Handle(limiter)(t.Context(), &tg.UploadSaveFilePartRequest{}, &tg.BoolBox{})
+				want, sent := 4*saveAnswerLimit, int32(1)
+				if silent {
+					want, sent = 7*saveAnswerLimit+500*time.Millisecond, 2 // on the open connection
+				}
+				if took := time.Since(started); err != nil || took != want || dc.sent.Load() != sent {
+					t.Fatalf("sent %d times in %s, error %v; want %d times in %s", dc.sent.Load(), took, err, sent, want)
+				}
+			})
+		})
+	}
 }

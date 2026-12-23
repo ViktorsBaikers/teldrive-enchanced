@@ -43,12 +43,16 @@ func newCancelSafePool(pool telegram.CloseInvoker, size int, pacer *redialPacer)
 
 func (p *cancelSafePool) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 	p.pacer.wait(true)
+	saveTimer, _ := ctx.Value(saveTimerKey{}).(*time.Timer)
+	if saveTimer != nil {
+		saveTimer.Stop()
+	}
 	if err := p.slots.Acquire(ctx, 1); err != nil {
 		p.pacer.wait(false)
 		return fmt.Errorf("acquire connection: %w", err)
 	}
 	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	call := &pooledCall{Context: callCtx, cancel: cancel, caller: ctx, input: input, done: make(chan struct{}), pacer: p.pacer, onReady: p.onReady, waiting: true}
+	call := &pooledCall{Context: callCtx, cancel: cancel, caller: ctx, input: input, done: make(chan struct{}), pacer: p.pacer, onReady: p.onReady, saveTimer: saveTimer, waiting: true}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -129,6 +133,8 @@ type pooledCall struct {
 
 	pacer   *redialPacer
 	onReady func()
+	// saveTimer, if set, runs while the request is on a connection; see limitSaves.
+	saveTimer *time.Timer
 
 	mu      sync.Mutex
 	sent    bool // the request is on a ready connection
@@ -200,6 +206,9 @@ func (c *pooledCall) Encode(b *bin.Buffer) error {
 	c.sent = true
 	c.setWaiting(false)
 	c.pacer.progress()
+	if c.saveTimer != nil {
+		c.saveTimer.Reset(saveAnswerLimit)
+	}
 	input := c.input
 	c.mu.Unlock()
 	return input.Encode(b)
@@ -215,6 +224,9 @@ func (c *pooledCall) Err() error {
 	if err == nil {
 		c.sent = false
 		c.setWaiting(true)
+		if c.saveTimer != nil {
+			c.saveTimer.Stop()
+		}
 	}
 	return err
 }
