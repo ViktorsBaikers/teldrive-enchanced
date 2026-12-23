@@ -48,7 +48,7 @@ shared folder does not let former folder editors replay completion to read its n
 Chunk geometry must align to 16 MiB blocks. Resume requires immutable checksums for stored
 parts and comparison with the current source bytes. Metadata equality alone does not prove
 that a source is unchanged. Legacy unaligned sessions and stored parts without usable proof
-cannot be safely resumed.
+cannot be safely resumed; with hashing disabled that check is not possible (see below).
 
 Session responses preserve fractional RFC3339 `modTime` values. Resume identity compares
 source and stored timestamps at PostgreSQL's microsecond precision, not whole seconds.
@@ -59,6 +59,10 @@ digests, so its root is BLAKE3 of an empty digest sequence.
 
 Disabling `hashing-enabled` does not authorize an unverified replay. Clients that require
 part checksums, including the updated rclone backend, fail closed when proof is unavailable.
+The server refuses a stored part without a checksum when it is sent again. The browser and an
+interrupted import job therefore keep such parts and send only the missing ones, without comparing
+bytes. The import job compares size, modification time and, for HTTP, the strong `ETag` or
+`Last-Modified` with what it saw at the start, and stops if they differ.
 
 HTTP imports consume one full response for MIME detection, part replay, and publication.
 Queued metadata, matching validators, or matching destination metadata cannot replace
