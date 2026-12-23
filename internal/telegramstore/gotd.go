@@ -853,10 +853,11 @@ func channelRefused(err error) bool {
 }
 
 // deletionUndecided reports a delete that ended without an answer about the messages:
-// a flood wait, a timeout here or at Telegram, or a client that is being closed.
+// a flood wait, a timeout here or at Telegram, a client that is being closed, or a session
+// that is not authorized (401), for which Telegram runs no request.
 func deletionUndecided(ctx context.Context, err error) bool {
 	_, flood := tgerr.AsFloodWait(err)
-	return flood || ctx.Err() != nil || tgerr.IsCode(err, -503) ||
+	return flood || ctx.Err() != nil || tgerr.IsCode(err, -503, 401) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, rpc.ErrEngineClosed) || errors.Is(err, pool.ErrConnDead)
 }

@@ -405,6 +405,8 @@ func TestDeleteMessagesReportsWhatEachBlockReached(t *testing.T) {
 		"deadline":         {failure: context.DeadlineExceeded, deleted: first},
 		"shutdown":         {failure: errors.New("transport closed"), cancel: true, deleted: first},
 		"connection_lost":  {failure: errors.New("connection reset by peer"), deleted: first, refused: second},
+		"session_revoked":  {failure: tgerr.New(401, "SESSION_REVOKED"), deleted: first},
+		"no_session":       {lookup: tgerr.New(401, "AUTH_KEY_UNREGISTERED")},
 		"never_sent":       {lookup: errors.New("Telegram session is not authorized")},
 		"lookup_fault":     {lookup: tgerr.New(500, "RPC_CALL_FAIL")},
 		"missing_channel":  {lookup: ErrInvalidChannel, refused: ids},
