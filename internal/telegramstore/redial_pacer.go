@@ -2,10 +2,13 @@ package telegramstore
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gotd/td/bin"
+	"github.com/gotd/td/pool"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/tg"
@@ -21,6 +24,12 @@ const redialInterval = time.Second
 // spinning while a caller waits. The remote side was seen to end connections of
 // healthy reads 7 ms after their dial, not earlier.
 const minRedialInterval = 5 * time.Millisecond
+
+// sendLimit lets one message, at most a 512 KiB file part, through a link of 9 KiB/s, about the slowest gotd expects.
+const sendLimit = 60 * time.Second
+
+// errSendTimeout is transient for retryMiddleware, which looks for "timeout".
+var errSendTimeout = errors.New("Telegram send timeout")
 
 // redialPacer paces the dials of one client. A gotd pool replaces a connection
 // that died while opening at once and without end, also when no caller waits for
@@ -160,7 +169,7 @@ func (p *redialPacer) dial(ctx context.Context, dc int, list dcs.List, open func
 		p.add(dc, failure)
 		return nil, err
 	}
-	return &pacedConn{Conn: conn, ended: sync.OnceFunc(func() { p.add(dc, failure) })}, nil
+	return &pacedConn{Conn: conn, ended: sync.OnceFunc(func() { p.add(dc, failure) }), limit: sendLimit, writing: make(chan struct{}, 1)}, nil
 }
 
 // add records a failure, unless its pause has already passed.
@@ -196,10 +205,50 @@ func (p *redialPacer) take(dc int) failedDial {
 
 type pacedConn struct {
 	transport.Conn
-	ended func()
+	ended   func()
+	limit   time.Duration // of one Send
+	writing chan struct{} // holds the running Send
+	closed  atomic.Bool
+}
+
+// Send bounds a write that blocks because the link is dead: gotd has no limit
+// for it, and waits for the blocked request before it closes the connection.
+// Any unfinished write closes the connection, as it may have left a part of a
+// message on it. The limit does not include the wait for other writes.
+func (c *pacedConn) Send(ctx context.Context, b *bin.Buffer) error {
+	select {
+	case c.writing <- struct{}{}:
+		defer func() { <-c.writing }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if c.closed.Load() {
+		return pool.ErrConnDead // nothing was written: gotd sends it on another connection
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, c.limit)
+	defer cancel()
+	stop := context.AfterFunc(sendCtx, func() { _ = c.Close() })
+	// Without the deadline, which could end the write just before sendCtx does.
+	err := c.Conn.Send(context.WithoutCancel(ctx), b)
+	if stop() && err == nil {
+		return nil
+	}
+	_ = c.Close()
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case sendCtx.Err() != nil:
+		return errSendTimeout
+	default:
+		return err
+	}
 }
 
 func (c *pacedConn) Close() error {
+	c.closed.Store(true)
 	c.ended()
 	return c.Conn.Close()
 }
