@@ -406,6 +406,35 @@ func (q *Queries) DeleteCompletedUploadSession(ctx context.Context, arg DeleteCo
 	return err
 }
 
+const deleteUnsentUploadParts = `-- name: DeleteUnsentUploadParts :execrows
+DELETE FROM /* TEMPLATE: schema */upload_parts AS part
+USING (
+    SELECT p.upload_id, p.part_no
+    FROM /* TEMPLATE: schema */upload_parts p
+    JOIN /* TEMPLATE: schema */upload_sessions s ON s.id = p.upload_id
+    WHERE p.message_id IS NULL
+      AND s.state IN ('aborted', 'expired')
+      AND s.terminal_failure_code IS DISTINCT FROM 'upload_destination_unknown'
+      AND NOT EXISTS (
+        SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
+        WHERE r.origin_kind = 'upload' AND r.upload_id = p.upload_id
+          AND r.part_no = p.part_no AND r.state <> 'deleted')
+    FOR UPDATE OF p SKIP LOCKED
+    LIMIT 1000
+) AS unsent
+WHERE part.upload_id = unsent.upload_id AND part.part_no = unsent.part_no
+`
+
+// A part without a message cannot be stored any more once its upload has ended. It stays while
+// a receipt of it may still name a message.
+func (q *Queries) DeleteUnsentUploadParts(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnsentUploadParts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteUploadPartsForCleanup = `-- name: DeleteUploadPartsForCleanup :execrows
 DELETE FROM /* TEMPLATE: schema */upload_parts AS part
 USING /* TEMPLATE: schema */upload_sessions AS session,

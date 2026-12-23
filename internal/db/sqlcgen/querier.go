@@ -65,6 +65,9 @@ type Querier interface {
 	// The child has its parent's user by the foreign key; naming it lets files_list_idx find it.
 	DeleteFileCatalogRowsByIDs(ctx context.Context, arg DeleteFileCatalogRowsByIDsParams) (int64, error)
 	DeleteFileViewState(ctx context.Context, arg DeleteFileViewStateParams) (int64, error)
+	// A part without a message cannot be stored any more once its upload has ended. It stays while
+	// a receipt of it may still name a message.
+	DeleteUnsentUploadParts(ctx context.Context) (int64, error)
 	DeleteUploadPartsForCleanup(ctx context.Context, parts []byte) (int64, error)
 	DeleteUserEventsBefore(ctx context.Context, arg DeleteUserEventsBeforeParams) (int64, error)
 	DisableUnhealthyBot(ctx context.Context, arg DisableUnhealthyBotParams) (int64, error)

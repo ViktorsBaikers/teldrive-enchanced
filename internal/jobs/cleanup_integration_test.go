@@ -327,6 +327,46 @@ func TestCleanupSweepExpiresAndDeletesTelegramParts(t *testing.T) {
 	cleanupDeleted(t, f.storage, "1001/9001/77")
 }
 
+func TestCleanupSweepRemovesUnsentParts(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	want := map[string]bool{"open": true, "aborted": false, "expired": false, "destination unknown": true, "receipt reserved": true, "receipt deleted": false}
+	for name := range want {
+		id := uuid.New()
+		state, code := "aborted", (*string)(nil)
+		switch name {
+		case "open", "expired":
+			state = name
+		case "destination unknown":
+			unknown := "upload_destination_unknown"
+			code = &unknown
+		}
+		if _, err := f.pool.Exec(ctx, `INSERT INTO upload_sessions(id,user_id,name,expected_size,mod_time,part_size,state,expires_at,terminal_failure_code)
+ VALUES($1,1001,$2,4,now(),16777216,$3,now()+interval '1 day',$4)`, id, name, state, code); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(ctx, "INSERT INTO upload_parts(upload_id,part_no,channel_id,plain_size,state) VALUES($1,1,9001,4,'failed')", id); err != nil {
+			t.Fatal(err)
+		}
+		if receipt, ok := strings.CutPrefix(name, "receipt "); ok {
+			if _, err := f.pool.Exec(ctx, `INSERT INTO remote_write_receipts(id,row_kind,user_id,channel_id,message_id,origin_kind,upload_id,part_no,lease_token,lease_expires_at,state)
+ VALUES(gen_random_uuid(),'message_attempt',1001,9001,CASE WHEN $2='deleted' THEN 990001 END,'upload',$1,1,gen_random_uuid(),now(),$2)`, id, receipt); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// What else the sweep reports about these sessions is not the subject.
+	if err := f.run(t); err != nil && !errors.Is(err, jobs.ErrUploadCleanupIncomplete) {
+		t.Fatal(err)
+	}
+	for name, kept := range want {
+		var parts int
+		if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM upload_parts p JOIN upload_sessions s ON s.id=p.upload_id WHERE s.name=$1", name).Scan(&parts); err != nil || (parts == 1) != kept {
+			t.Errorf("%s: %d parts remain, kept=%t: %v", name, parts, kept, err)
+		}
+	}
+}
+
 func TestCleanupSweepRetainsReferencesWhenTelegramFails(t *testing.T) {
 	f := newCleanupFixture(t)
 	id, receipt := f.owned(t, 1001, 9001, 88, true)
