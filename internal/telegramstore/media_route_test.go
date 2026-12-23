@@ -774,6 +774,66 @@ func TestMediaRouteCloseWithSilentRequests(t *testing.T) {
 	})
 }
 
+func TestMediaRouteCloseSendsNothingMore(t *testing.T) {
+	for name, wait := range map[string]time.Duration{"first request": time.Millisecond, "waiting for a turn": mediaAnswerLimit + time.Second} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sim := newMediaSim(t, true)
+				api, closePool := sim.client(8)
+				sim.warm(api, 2)
+				sim.answer, sim.before = silentConn, hangingRegular
+				var reads sync.WaitGroup
+				for range 2 * mediaSecondRequests {
+					reads.Go(func() {
+						if _, err := readFrom(context.Background(), api, 2); !errors.Is(err, errMigratingPoolClosed) {
+							t.Errorf("read = %v", err)
+						}
+					})
+				}
+				time.Sleep(wait)
+				synctest.Wait()
+				sent := sim.regular.Load()
+				closePool()
+				reads.Wait()
+				if got := sim.regular.Load() - sent; got != 0 {
+					t.Errorf("%d requests to the regular pool during the close", got)
+				}
+			})
+		})
+	}
+}
+
+// A connection that got ready after its limit works like any other.
+func TestMediaWatchCountsLateConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var failures []error
+		watch := &mediaWatch{limit: mediaOpenLimit, dials: map[*mediaDial]struct{}{}, fail: func(err error) { failures = append(failures, err) }}
+		defer watch.stop()
+		connect := func() *watchedConn {
+			dial := watch.dialing()
+			watch.dialed(t.Context(), dial, nil)
+			return &watchedConn{Conn: answeringConn{}, watch: watch, dial: dial}
+		}
+		answer := func(conn *watchedConn) { _ = conn.Recv(t.Context(), nil); watch.ready() }
+		first, slow := connect(), connect()
+		answer(first)
+		time.Sleep(mediaOpenLimit + time.Second)
+		answer(slow)
+		_ = first.Close()
+		connect() // hangs
+		time.Sleep(mediaOpenLimit + time.Second)
+		if synctest.Wait(); len(failures) != 0 {
+			t.Errorf("the route ended although a connection works: %v", failures)
+		}
+		_ = slow.Close()
+		connect()
+		time.Sleep(mediaOpenLimit + time.Second)
+		if synctest.Wait(); len(failures) != 1 {
+			t.Errorf("failures without a connection = %v, want 1", failures)
+		}
+	})
+}
+
 func TestMediaRoutePanicReachesCaller(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, true)

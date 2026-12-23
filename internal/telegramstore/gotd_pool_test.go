@@ -67,23 +67,25 @@ func TestGotdDownloadSessionUsesConnectionPool(t *testing.T) {
 	}
 }
 
-func TestAttachmentDownloadBypassesWarmPoolAndKeepsParallelism(t *testing.T) {
+func TestAttachmentDownloadUsesWarmPool(t *testing.T) {
+	leaser := newAccountLeaserStub()
+	pool := newTestDownloadClientPool(t, leaser, DownloadClientPoolConfig{StreamBots: 4})
 	runner := &recordingPooledRunner{}
-	// A closed warm pool would reject the request if attachment policy did
-	// not bypass it.
-	pool := &DownloadClientPool{closed: true}
-	storage := NewGotdStorage(runner, nil, WithDownloadReadParallel(8), WithDownloadClientPool(pool))
+	storage := NewGotdStorage(runner, nil, WithDownloadClientPool(pool))
 	for range 2 {
 		session, err := storage.OpenDownloadSession(WithAttachmentDownload(context.Background()), 42)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if warm := session.(*gotdDownloadSession); warm.accounts == nil {
+			t.Error("attachment download cannot go on through further bots")
+		}
 		if err := session.Close(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if runner.pooledCalls != 2 || runner.connections != 8 {
-		t.Fatalf("fresh calls=%d connections=%d, want 2 and 8", runner.pooledCalls, runner.connections)
+	if warm := leaser.runs.Load(); runner.pooledCalls != 0 || warm != 1 {
+		t.Fatalf("fresh clients = %d, warm clients = %d, want 0 and 1", runner.pooledCalls, warm)
 	}
 }
 

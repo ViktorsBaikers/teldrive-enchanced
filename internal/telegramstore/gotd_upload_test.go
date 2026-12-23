@@ -5,8 +5,13 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 )
 
 type interruptedUploadRunner struct {
@@ -46,6 +51,32 @@ func TestGotdUploadWithoutCompletedCallback(t *testing.T) {
 			if part != (StoredPart{}) {
 				t.Fatalf("Upload() returned a stored part on failure: %+v", part)
 			}
+		})
+	}
+}
+
+func TestGotdUploadReturnsFloodWaitTheGateGaveUp(t *testing.T) {
+	for name, size := range map[string]int64{"small": 4, "big": 11 << 20} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+					if _, ok := input.(*tg.ChannelsGetChannelsRequest); ok {
+						output.(*tg.MessagesChatsBox).Chats = &tg.MessagesChats{Chats: []tg.ChatClass{&tg.Channel{ID: 2, AccessHash: 3}}}
+						return nil
+					}
+					return tgerr.New(420, "FLOOD_WAIT_3600")
+				}))
+				started := time.Now()
+				_, err := NewGotdStorage(channelSelectionRunner{api: api}, nil).Upload(t.Context(), UploadRequest{
+					UserID: 1, ChannelID: 2, Name: "part", Size: size, Reader: strings.NewReader(strings.Repeat("x", int(size))),
+				})
+				if wait, flood := tgerr.AsFloodWait(err); !flood || wait != time.Hour {
+					t.Errorf("Upload() = %v, want the flood wait of an hour", err)
+				}
+				if took := time.Since(started); took > time.Second {
+					t.Errorf("Upload() took %s", took)
+				}
+			})
 		})
 	}
 }

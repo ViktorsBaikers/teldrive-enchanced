@@ -99,6 +99,29 @@ func NewGotdStorage(runner Runner, c cache.Cacher, options ...GotdStorageOption)
 	return storage
 }
 
+// uploadParts hides a flood wait that the middleware gave up on from the gotd
+// uploader, which would sleep it and repeat without end.
+type uploadParts struct{ api *tg.Client }
+
+type uploadFloodError struct{ err error }
+
+func (e *uploadFloodError) Error() string { return "Telegram flood wait" }
+
+func hideUploadFlood(saved bool, err error) (bool, error) {
+	if _, flood := tgerr.AsFloodWait(err); flood {
+		return false, &uploadFloodError{err: err}
+	}
+	return saved, err
+}
+
+func (u uploadParts) UploadSaveFilePart(ctx context.Context, request *tg.UploadSaveFilePartRequest) (bool, error) {
+	return hideUploadFlood(u.api.UploadSaveFilePart(ctx, request))
+}
+
+func (u uploadParts) UploadSaveBigFilePart(ctx context.Context, request *tg.UploadSaveBigFilePartRequest) (bool, error) {
+	return hideUploadFlood(u.api.UploadSaveBigFilePart(ctx, request))
+}
+
 func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (StoredPart, error) {
 	if s.runner == nil || request.UserID <= 0 || request.ChannelID == 0 || request.Reader == nil || request.Size < 0 || strings.TrimSpace(request.Name) == "" {
 		return StoredPart{}, ErrInvalidRequest
@@ -114,10 +137,13 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 		if err != nil {
 			return err
 		}
-		uploaded, err := uploader.NewUploader(api).
+		uploaded, err := uploader.NewUploader(uploadParts{api}).
 			WithThreads(threads).
 			WithPartSize(telegramUploadPart).
 			Upload(runCtx, uploader.NewUpload(request.Name, request.Reader, request.Size))
+		if flood, ok := errors.AsType[*uploadFloodError](err); ok {
+			err = flood.err
+		}
 		if err != nil {
 			return fmt.Errorf("upload Telegram document bytes: %w", err)
 		}
@@ -273,7 +299,7 @@ func (s *GotdStorage) OpenDownloadSession(ctx context.Context, userID int64) (Do
 	if s == nil || s.runner == nil || userID <= 0 {
 		return nil, ErrInvalidRequest
 	}
-	if s.downloadPool != nil && !IsAttachmentDownload(ctx) {
+	if s.downloadPool != nil {
 		return s.downloadPool.OpenDownloadSession(ctx, userID)
 	}
 	sessionCtx, cancel := context.WithCancel(ctx)

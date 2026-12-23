@@ -143,6 +143,7 @@ type mediaDial struct {
 	over   bool // the next dial takes its place
 	alive  bool // the server has sent something
 	others bool // another connection got ready meanwhile
+	late   bool // its limit has passed, but other connections work
 	ready  bool // counted in open
 }
 
@@ -150,7 +151,9 @@ func (w *mediaWatch) dialing() *mediaDial {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for dial := range w.dials {
-		if dial.over {
+		if dial.over && dial.late {
+			delete(w.dials, dial) // the next dial has a limit of its own
+		} else if dial.over {
 			dial.over, dial.alive = false, false
 			return dial
 		}
@@ -162,8 +165,10 @@ func (w *mediaWatch) dialing() *mediaDial {
 	dial.timer = time.AfterFunc(w.limit, func() {
 		w.mu.Lock()
 		_, waiting := w.dials[dial]
-		delete(w.dials, dial)
 		others := w.others(dial)
+		if dial.late = others; !others {
+			delete(w.dials, dial)
+		}
 		w.mu.Unlock()
 		if waiting && !others {
 			w.fail(fmt.Errorf("no connection got ready within %s", w.limit))
@@ -578,6 +583,9 @@ func (r *mediaRoute) invokeMedia(ctx context.Context, attempt *mediaAttempt, inp
 }
 
 func (r *mediaRoute) invokeRegular(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+	if r.ctx.Err() != nil {
+		return errMigratingPoolClosed // the regular pools close next
+	}
 	regular, err := r.regular(ctx, r.dc)
 	if err != nil {
 		return hideOpenAnswer(err)
