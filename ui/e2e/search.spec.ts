@@ -626,6 +626,26 @@ test("search selection exposes bounded actions and renames the selected result",
   expect(renamed?.body).toEqual({ name: "renamed.txt" });
 });
 
+test("a copy that is too large names the way out in the chosen language", async ({ page }) => {
+  await installResults(page);
+  await page.route("**/api/v1/files/*/copy", (route) =>
+    route.fulfill({
+      status: 422,
+      json: { error: { code: "copy_too_large", message: "server text" } },
+    }),
+  );
+  await page.addInitScript(() => localStorage.setItem("teldrive-locale", "de"));
+  await page.goto("/search?q=alpha");
+  await page
+    .getByRole("row", { name: /alpha\.txt/ })
+    .locator('[data-slot="checkbox-control"]')
+    .click();
+  await page.getByRole("button", { name: "Kopieren", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Hierher kopieren" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Kopiere die Unterordner einzeln.");
+});
+
 test("failed copies retain retry context and pending confirmation cannot submit twice", async ({
   page,
 }) => {

@@ -450,6 +450,42 @@ func TestB2CopyCompensation(t *testing.T) {
 	}
 }
 
+func TestCopyTooLargeToPublishIsRefusedBeforeTheFirstPart(t *testing.T) {
+	for name, tc := range map[string]struct{ source, replaced int }{
+		"many entries":          {source: copyPublishLimit},
+		"many replaced entries": {source: 1, replaced: copyPublishLimit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCopyFixture(t)
+			ctx := context.Background()
+			folder, old := uuid.New(), uuid.New()
+			seed := func(id uuid.UUID, parent *uuid.UUID, files int) {
+				if _, err := f.pool.Exec(ctx, "INSERT INTO files(id,user_id,parent_id,name,kind,mod_time) VALUES($1,1001,$2,'large','folder',now())", id, parent); err != nil {
+					t.Fatal(err)
+				}
+				seedBulkRows(t, ctx, f.pool, "INSERT INTO files(user_id,parent_id,name,kind,size,mod_time) SELECT 1001,$1,'child-'||n,'file',0,now() FROM generate_series(1,$2::int) n", id, files)
+			}
+			seed(folder, nil, tc.source)
+			seed(old, &f.parent, tc.replaced)
+			if _, err := f.pool.Exec(ctx, "UPDATE files SET parent_id=$1 WHERE id=$2", folder, f.source); err != nil {
+				t.Fatal(err)
+			}
+			actor := int64(1001)
+			in := CopyInput{UserID: 1001, FileID: folder, ParentID: &f.parent, ConflictPolicy: sqlcgen.NameConflictPolicyReplace,
+				Admission: &lifecycle.RequestAdmissionInput{Scope: lifecycle.RequestScope{ActorUserID: &actor}, RequestKey: uuid.New(), RequestFingerprint: sha256.Sum256([]byte("large copy"))}}
+			for range 2 {
+				if _, err := f.service.Copy(ctx, in); !errors.Is(err, ErrCopyTooLarge) {
+					t.Fatalf("Copy() error = %v", err)
+				}
+			}
+			if f.storage.count() != 0 {
+				t.Fatalf("refused copy sent %d parts", f.storage.count())
+			}
+			f.noLoser(t)
+		})
+	}
+}
+
 func TestB2CopyRequestAdmission(t *testing.T) {
 	for _, name := range []string{"success_reply_lost", "terminal_reply_lost", "conflict_terminal_replay", "concurrent_restart", "fingerprint_mismatch", "source_removed", "current_result_move", "current_result_trash", "current_result_purge", "scope_mismatch", "retained_expired"} {
 		t.Run(name, func(t *testing.T) {

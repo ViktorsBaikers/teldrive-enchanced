@@ -2000,7 +2000,9 @@ func (s *Server) handleCookieTelegramQRLoginPollRequest(args [0]string, argsEsca
 // response, without another copy. Changed requests or inflight operations return ordinary 409/conflict
 // after authorization. Destination loss returns 409/upload_parent_unavailable with message "upload
 // destination folder is unavailable"; restore cannot revive that attempt. Current result access, not
-// former source or destination access, governs completed replay.
+// former source or destination access, governs completed replay. A folder with more than 8000 entries
+// and file parts, counting the entries that it replaces, returns 422/copy_too_large before anything is
+// copied. A retry cannot succeed.
 //
 // POST /v1/files/{fileId}/copy
 func (s *Server) handleCopyFileRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {

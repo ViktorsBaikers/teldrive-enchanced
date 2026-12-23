@@ -33,6 +33,7 @@ var (
 	ErrNotTrashed           = errors.New("file must be trashed before permanent deletion")
 	ErrLifecycleUnavailable = errors.New("file operation lifecycle is not configured")
 	ErrPurgeIncomplete      = errors.New("physical purge is incomplete")
+	ErrCopyTooLarge         = errors.New("copy is too large to be published in one transaction")
 )
 
 type Service struct {
@@ -143,7 +144,13 @@ func (s *Service) GetCopyOperation(ctx context.Context, userID int64, operationI
 	return operation, nil
 }
 
-const copyLeaseTTL = time.Minute
+const (
+	copyLeaseTTL = time.Minute
+	// copyPublishLimit bounds the entries, the file parts and the replaced entries that one
+	// copy publishes. They share a transaction, which has five seconds because of its events.
+	// Measured beside 540,000 other parts, 8,000 took 1.1 to 2.7 seconds and 15,000 up to 4.9.
+	copyPublishLimit = 8000
+)
 
 func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error) {
 	if in.UserID <= 0 || in.FileID == uuid.Nil {
@@ -235,6 +242,8 @@ func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error)
 			code = "copy_conflict"
 		case errors.Is(primary, ErrNotFound), errors.Is(primary, catalog.ErrNotFound):
 			code = "copy_source_unavailable"
+		case errors.Is(primary, ErrCopyTooLarge):
+			code = "copy_too_large"
 		}
 		return nil, errors.Join(primary, s.abandonCopy(cleanupContext(), in.UserID, operationID, code))
 	}
@@ -267,6 +276,13 @@ func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error)
 	parts, err := s.queries.ListFilePartsByFileIDs(ctx, pgUUIDs(sourceIDs))
 	if err != nil {
 		return fail(fmt.Errorf("list copied file parts: %w", err))
+	}
+	_, replacing, err := copyConflict(ctx, s.queries, in, rootName)
+	if err != nil {
+		return fail(err)
+	}
+	if len(nodes)+len(parts)+len(replacing) > copyPublishLimit {
+		return fail(ErrCopyTooLarge)
 	}
 	destinationChannels, err := s.channels.ResolveMany(ctx, in.UserID, len(parts))
 	if err != nil {
@@ -363,6 +379,8 @@ func (s *Service) copyOutcome(ctx context.Context, userID int64, operationID pgt
 			return nil, catalog.ErrConflict
 		case "copy_source_unavailable":
 			return nil, ErrNotFound
+		case "copy_too_large":
+			return nil, ErrCopyTooLarge
 		default:
 			return nil, fmt.Errorf("original copy operation failed: %s", op.TerminalFailureCode.String)
 		}
@@ -453,6 +471,9 @@ func (s *Service) abandonCopy(ctx context.Context, owner int64, operationID uuid
 	for i, r := range rows {
 		ids[i] = uuid.UUID(r.ID.Bytes)
 	}
+	if len(ids) == 0 {
+		return tx.Commit(ctx)
+	}
 	if err = s.lifecycle.StageCleanupTx(ctx, tx, lifecycle.StageCleanupInput{UserID: owner, ReceiptIDs: ids, PrimaryCode: code}); err != nil {
 		return err
 	}
@@ -460,6 +481,32 @@ func (s *Service) abandonCopy(ctx context.Context, owner int64, operationID uuid
 		return err
 	}
 	return s.lifecycle.RecoverWithinBudget(ctx, owner, ids)
+}
+
+// copyConflict returns the active destination entry that has the name of the copy and, when
+// the policy replaces it, its whole subtree.
+func copyConflict(ctx context.Context, q *sqlcgen.Queries, in CopyInput, rootName string) (*uuid.UUID, []uuid.UUID, error) {
+	entries, err := q.ListActiveDestinationEntries(ctx, sqlcgen.ListActiveDestinationEntriesParams{UserID: in.UserID, ParentID: dbtypes.OptionalUUID(in.ParentID)})
+	if err != nil {
+		return nil, nil, err
+	}
+	index := slices.IndexFunc(entries, func(entry *sqlcgen.ListActiveDestinationEntriesRow) bool { return entry.Name == rootName })
+	if index < 0 {
+		return nil, nil, nil
+	}
+	conflictID := uuid.UUID(entries[index].ID.Bytes)
+	if in.ConflictPolicy != sqlcgen.NameConflictPolicyReplace {
+		return &conflictID, nil, nil
+	}
+	ids, err := q.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: in.UserID, RootIds: pgUUIDs([]uuid.UUID{conflictID})})
+	if err != nil {
+		return nil, nil, err
+	}
+	replaced := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		replaced[i] = uuid.UUID(id.Bytes)
+	}
+	return &conflictID, replaced, nil
 }
 
 func (s *Service) publishCopy(ctx context.Context, in CopyInput, operationID, token, rootID uuid.UUID, rootName string, nodes []treeNode, idMap map[uuid.UUID]uuid.UUID, copied map[uuid.UUID][]copiedPart) (*sqlcgen.File, []uuid.UUID, error, bool) {
@@ -478,27 +525,9 @@ func (s *Service) publishCopy(ctx context.Context, in CopyInput, operationID, to
 		return nil, nil, err, false
 	}
 	q := s.queries.WithTx(tx)
-	entries, err := q.ListActiveDestinationEntries(ctx, sqlcgen.ListActiveDestinationEntriesParams{UserID: in.UserID, ParentID: dbtypes.OptionalUUID(in.ParentID)})
+	conflictID, replaced, err := copyConflict(ctx, q, in, rootName)
 	if err != nil {
 		return nil, nil, err, false
-	}
-	var conflictID *uuid.UUID
-	for _, entry := range entries {
-		if entry.Name == rootName {
-			id := uuid.UUID(entry.ID.Bytes)
-			conflictID = &id
-			break
-		}
-	}
-	var replaced []uuid.UUID
-	if conflictID != nil && in.ConflictPolicy == sqlcgen.NameConflictPolicyReplace {
-		ids, err := q.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: in.UserID, RootIds: pgUUIDs([]uuid.UUID{*conflictID})})
-		if err != nil {
-			return nil, nil, err, false
-		}
-		for _, id := range ids {
-			replaced = append(replaced, uuid.UUID(id.Bytes))
-		}
 	}
 	// Include this result and destination so all origins precede any physical/catalog locks.
 	affected := append(slices.Clone(replaced), rootID)

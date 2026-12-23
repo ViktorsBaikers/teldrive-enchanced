@@ -172,16 +172,15 @@ WHERE r.id = sqlc.arg(receipt_id)::uuid AND r.user_id = sqlc.arg(user_id)::bigin
   AND r.state IN ('reserved','observed','unresolved','cleanup_pending')
 RETURNING r.*;
 
--- name: BindMessageReceipt :one
+-- The caller must not commit unless every receipt was bound. The status is looked up per receipt as in StageReceiptCleanups.
+-- name: BindMessageReceipts :execrows
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = 'bound',result_file_id = COALESCE(r.result_file_id,sqlc.narg(result_file_id)::uuid),updated_at = clock_timestamp()
-FROM /* TEMPLATE: schema */lifecycle_receipt_status status
-WHERE r.id = sqlc.arg(receipt_id)::uuid AND r.user_id = sqlc.arg(user_id)::bigint AND status.id = r.id
+WHERE r.id = ANY(sqlc.arg(receipt_ids)::uuid[]) AND r.user_id = sqlc.arg(user_id)::bigint
   AND r.row_kind = 'message_attempt' AND r.message_id IS NOT NULL AND r.state IN ('observed','bound')
-  AND NOT status.origin_eligible
+  AND (SELECT NOT status.origin_eligible FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
   AND (sqlc.narg(result_file_id)::uuid IS NULL OR r.result_file_id IS NULL OR r.result_file_id = sqlc.narg(result_file_id)::uuid)
-  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents g WHERE g.channel_id = r.channel_id)
-RETURNING r.*;
+  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents g WHERE g.channel_id = r.channel_id);
 
 -- name: HasPhysicalDeletionFence :one
 SELECT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts

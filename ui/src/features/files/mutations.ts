@@ -1,10 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { $api } from "@/api/client";
+import { ApiError } from "@/api/errors";
 import type { FileEntry, MoveConflictPolicy, NameConflictPolicy } from "@/api/types";
 import { newIdempotencyKey } from "@/features/shared/idempotency";
+import { useAppLocale } from "@/lib/locale";
 
 export function useFileActions() {
   const queryClient = useQueryClient();
+  const { t } = useAppLocale();
   const createFolderMutation = $api.useMutation("post", "/v1/folders");
   const renameMutation = $api.useMutation("patch", "/v1/files/{fileId}");
   const moveMutation = $api.useMutation("post", "/v1/files/{fileId}/move");
@@ -67,13 +70,27 @@ export function useFileActions() {
     return result;
   }
 
+  async function sendCopy(variables: Parameters<typeof copyMutation.mutateAsync>[0]) {
+    try {
+      return await copyMutation.mutateAsync(variables);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "copy_too_large") throw error;
+      throw new ApiError({
+        status: error.status,
+        code: error.code,
+        message: t("files.copyTooLarge"),
+        requestId: error.requestId,
+      });
+    }
+  }
+
   async function copy(
     file: FileEntry,
     parentId?: string,
     name?: string,
     conflictPolicy: NameConflictPolicy = "fail",
   ) {
-    const result = await copyMutation.mutateAsync({
+    const result = await sendCopy({
       params: {
         path: { fileId: file.id },
         header: { "Idempotency-Key": newIdempotencyKey() },
@@ -91,7 +108,7 @@ export function useFileActions() {
   ) {
     const results = await Promise.all(
       files.map((file) =>
-        copyMutation.mutateAsync({
+        sendCopy({
           params: {
             path: { fileId: file.id },
             header: { "Idempotency-Key": newIdempotencyKey() },

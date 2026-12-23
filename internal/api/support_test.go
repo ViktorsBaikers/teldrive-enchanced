@@ -26,6 +26,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
 	"github.com/tgdrive/teldrive/v2/internal/events"
+	"github.com/tgdrive/teldrive/v2/internal/fileops"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
@@ -85,6 +86,14 @@ func TestMapServiceErrorMissingTelegramContent(t *testing.T) {
 		if !errors.Is(err, cause) {
 			t.Fatalf("mapping lost cause %v", cause)
 		}
+	}
+}
+
+func TestMapServiceErrorCopyTooLargeIsFinal(t *testing.T) {
+	var problem *Problem
+	err := mapServiceError(errors.Join(fileops.ErrCopyTooLarge, errors.New("abandon copy")))
+	if !errors.As(err, &problem) || problem.Status != http.StatusUnprocessableEntity || problem.Code != "copy_too_large" {
+		t.Fatalf("mapServiceError() = %#v, want HTTP 422 copy_too_large", err)
 	}
 }
 

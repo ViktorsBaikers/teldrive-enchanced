@@ -56,58 +56,29 @@ func (q *Queries) AssignReceiptCleanupJob(ctx context.Context, arg AssignReceipt
 	return result.RowsAffected(), nil
 }
 
-const bindMessageReceipt = `-- name: BindMessageReceipt :one
+const bindMessageReceipts = `-- name: BindMessageReceipts :execrows
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = 'bound',result_file_id = COALESCE(r.result_file_id,$1::uuid),updated_at = clock_timestamp()
-FROM /* TEMPLATE: schema */lifecycle_receipt_status status
-WHERE r.id = $2::uuid AND r.user_id = $3::bigint AND status.id = r.id
+WHERE r.id = ANY($2::uuid[]) AND r.user_id = $3::bigint
   AND r.row_kind = 'message_attempt' AND r.message_id IS NOT NULL AND r.state IN ('observed','bound')
-  AND NOT status.origin_eligible
+  AND (SELECT NOT status.origin_eligible FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
   AND ($1::uuid IS NULL OR r.result_file_id IS NULL OR r.result_file_id = $1::uuid)
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents g WHERE g.channel_id = r.channel_id)
-RETURNING r.id, r.row_kind, r.user_id, r.channel_id, r.message_id, r.origin_kind, r.upload_id, r.part_no, r.lease_token, r.operation_id, r.result_file_id, r.destination_parent_id, r.destination_is_root, r.terminal_failure_code, r.terminal_at, r.published_at, r.origin_part_created_at, r.origin_part_updated_at, r.state, r.lease_expires_at, r.next_attempt_at, r.attempts, r.primary_code, r.cleanup_code, r.job_id, r.wakeup_job_id, r.created_at, r.updated_at
 `
 
-type BindMessageReceiptParams struct {
-	ResultFileID pgtype.UUID `json:"result_file_id"`
-	ReceiptID    pgtype.UUID `json:"receipt_id"`
-	UserID       int64       `json:"user_id"`
+type BindMessageReceiptsParams struct {
+	ResultFileID pgtype.UUID   `json:"result_file_id"`
+	ReceiptIds   []pgtype.UUID `json:"receipt_ids"`
+	UserID       int64         `json:"user_id"`
 }
 
-func (q *Queries) BindMessageReceipt(ctx context.Context, arg BindMessageReceiptParams) (*RemoteWriteReceipt, error) {
-	row := q.db.QueryRow(ctx, bindMessageReceipt, arg.ResultFileID, arg.ReceiptID, arg.UserID)
-	var i RemoteWriteReceipt
-	err := row.Scan(
-		&i.ID,
-		&i.RowKind,
-		&i.UserID,
-		&i.ChannelID,
-		&i.MessageID,
-		&i.OriginKind,
-		&i.UploadID,
-		&i.PartNo,
-		&i.LeaseToken,
-		&i.OperationID,
-		&i.ResultFileID,
-		&i.DestinationParentID,
-		&i.DestinationIsRoot,
-		&i.TerminalFailureCode,
-		&i.TerminalAt,
-		&i.PublishedAt,
-		&i.OriginPartCreatedAt,
-		&i.OriginPartUpdatedAt,
-		&i.State,
-		&i.LeaseExpiresAt,
-		&i.NextAttemptAt,
-		&i.Attempts,
-		&i.PrimaryCode,
-		&i.CleanupCode,
-		&i.JobID,
-		&i.WakeupJobID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return &i, err
+// The caller must not commit unless every receipt was bound. The status is looked up per receipt as in StageReceiptCleanups.
+func (q *Queries) BindMessageReceipts(ctx context.Context, arg BindMessageReceiptsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bindMessageReceipts, arg.ResultFileID, arg.ReceiptIds, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const claimReceiptDeletion = `-- name: ClaimReceiptDeletion :many

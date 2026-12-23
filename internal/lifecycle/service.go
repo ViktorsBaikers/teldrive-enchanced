@@ -378,19 +378,22 @@ func (s *Service) BindTx(ctx context.Context, tx pgx.Tx, in BindInput) error {
 	if err != nil {
 		return err
 	}
-	q := sqlcgen.New(tx)
-	for _, r := range rows {
+	channels, ids := make([]int64, len(rows)), make([]pgtype.UUID, len(rows))
+	for i, r := range rows {
 		if !r.ChannelID.Valid || !r.MessageID.Valid {
 			return ErrReceiptConflict
 		}
-		if err = RequireWritableChannelsTx(ctx, tx, []int64{r.ChannelID.Int64}); err != nil {
-			return err
-		}
-		if _, err = q.BindMessageReceipt(ctx, sqlcgen.BindMessageReceiptParams{ReceiptID: r.ID, UserID: in.UserID, ResultFileID: dbtypes.OptionalUUID(in.ResultFileID)}); errors.Is(err, pgx.ErrNoRows) {
-			return ErrDeletionFenced
-		} else if err != nil {
-			return fmt.Errorf("bind message receipt: %w", err)
-		}
+		channels[i], ids[i] = r.ChannelID.Int64, r.ID
+	}
+	if err = RequireWritableChannelsTx(ctx, tx, channels); err != nil {
+		return err
+	}
+	bound, err := sqlcgen.New(tx).BindMessageReceipts(ctx, sqlcgen.BindMessageReceiptsParams{ReceiptIds: ids, UserID: in.UserID, ResultFileID: dbtypes.OptionalUUID(in.ResultFileID)})
+	if err != nil {
+		return fmt.Errorf("bind message receipts: %w", err)
+	}
+	if bound != int64(len(rows)) {
+		return ErrDeletionFenced
 	}
 	return nil
 }

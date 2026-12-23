@@ -706,6 +706,8 @@ FROM jsonb_to_recordset(sqlc.arg(files)::jsonb) AS input(
 )
 RETURNING file.*;
 
+-- The receipt is looked up per part: the planner takes the rows of a join for one and may
+-- compare every part with every receipt, which overruns the event transaction budget.
 -- name: InsertCopiedFileParts :execrows
 INSERT INTO /* TEMPLATE: schema */file_parts (
     file_id, part_no, channel_id, message_id, plain_size, stored_size,
@@ -719,18 +721,17 @@ FROM jsonb_to_recordset(sqlc.arg(parts)::jsonb) AS input(
     plain_size bigint, stored_size bigint, checksum text, salt text,
     block_hashes text, receipt_id uuid
 )
-JOIN /* TEMPLATE: schema */remote_write_receipts receipt
-  ON receipt.id=input.receipt_id AND receipt.row_kind='message_attempt'
- AND receipt.origin_kind='copy' AND receipt.result_file_id=input.file_id
- AND receipt.part_no=input.part_no AND receipt.channel_id=input.channel_id
- AND receipt.message_id=input.message_id AND receipt.state='bound'
-JOIN /* TEMPLATE: schema */files result ON result.id=input.file_id AND result.user_id=receipt.user_id
-JOIN /* TEMPLATE: schema */remote_write_receipts operation
-  ON operation.id=receipt.operation_id AND operation.row_kind='copy_operation'
- AND operation.user_id=receipt.user_id AND operation.lease_token=receipt.lease_token
- AND operation.state='reserved' AND operation.terminal_at IS NULL AND operation.published_at IS NULL
- AND operation.lease_expires_at>clock_timestamp()
-WHERE NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents gate WHERE gate.channel_id=input.channel_id)
+WHERE (SELECT receipt.row_kind='message_attempt' AND receipt.origin_kind='copy'
+  AND receipt.result_file_id=input.file_id AND receipt.part_no=input.part_no
+  AND receipt.channel_id=input.channel_id AND receipt.message_id=input.message_id AND receipt.state='bound'
+  AND EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files result WHERE result.id=receipt.result_file_id AND result.user_id=receipt.user_id)
+  AND EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts operation
+   WHERE operation.id=receipt.operation_id AND operation.row_kind='copy_operation'
+    AND operation.user_id=receipt.user_id AND operation.lease_token=receipt.lease_token
+    AND operation.state='reserved' AND operation.terminal_at IS NULL AND operation.published_at IS NULL
+    AND operation.lease_expires_at>clock_timestamp())
+  FROM /* TEMPLATE: schema */remote_write_receipts receipt WHERE receipt.id=input.receipt_id)
+ AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents gate WHERE gate.channel_id=input.channel_id)
  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts fence
  WHERE fence.row_kind='message_attempt' AND fence.channel_id=input.channel_id AND fence.message_id=input.message_id
  AND fence.state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved'));

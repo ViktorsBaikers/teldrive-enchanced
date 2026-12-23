@@ -23,7 +23,8 @@ type Querier interface {
 	// is not a valid identity, gets none: it stays in the catalog as unknown ownership.
 	AdoptPurgedLegacyParts(ctx context.Context, arg AdoptPurgedLegacyPartsParams) (int64, error)
 	AssignReceiptCleanupJob(ctx context.Context, arg AssignReceiptCleanupJobParams) (int64, error)
-	BindMessageReceipt(ctx context.Context, arg BindMessageReceiptParams) (*RemoteWriteReceipt, error)
+	// The caller must not commit unless every receipt was bound. The status is looked up per receipt as in StageReceiptCleanups.
+	BindMessageReceipts(ctx context.Context, arg BindMessageReceiptsParams) (int64, error)
 	CaptureCompletedUploadPartOrigins(ctx context.Context, arg CaptureCompletedUploadPartOriginsParams) (int64, error)
 	// River owns job retry backoff. next_attempt_at fences an in-flight claim and
 	// duplicate discovery, not delivery of an already admitted cleanup wakeup.
@@ -138,6 +139,8 @@ type Querier interface {
 	IncrementShareDownloadCount(ctx context.Context, id pgtype.UUID) (*FileShare, error)
 	InsertAuditEvent(ctx context.Context, arg InsertAuditEventParams) (*AuditEvent, error)
 	InsertChannelDeletionIntent(ctx context.Context, arg InsertChannelDeletionIntentParams) (*ChannelDeletionIntent, error)
+	// The receipt is looked up per part: the planner takes the rows of a join for one and may
+	// compare every part with every receipt, which overruns the event transaction budget.
 	InsertCopiedFileParts(ctx context.Context, parts []byte) (int64, error)
 	InsertCopiedFiles(ctx context.Context, files []byte) ([]*File, error)
 	InsertFileFromUpload(ctx context.Context, arg InsertFileFromUploadParams) (*File, error)

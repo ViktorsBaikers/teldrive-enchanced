@@ -121,6 +121,11 @@ replay reads the full current body through EOF, verifies its hash, then rechecks
 result identity, full active ancestry and actor/share access. Zero-byte results still require
 the exact manifest and current authorization.
 
+A copy is published in one transaction with a fixed time limit. The server counts the
+entries and file parts of the folder, plus the entries of a folder that the copy replaces.
+Above 8,000 it refuses the copy with `422 copy_too_large` before it sends anything to
+Telegram. Copy the subfolders one at a time instead.
+
 Existing event names and payloads remain unchanged. Same-key creation/copy replay emits
 no duplicate publication. Admission/pins add no SSE stream. A batch fenced before session
 creation records its retained failure without inventing `upload.aborted`. Losers emit no
