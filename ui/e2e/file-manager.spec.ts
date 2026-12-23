@@ -1392,7 +1392,9 @@ test("a copy that a restart interrupted can be started over", async ({ page, isM
   const paste = secondary.getByRole("button", { name: "Paste 1 clipboard item" });
   await copy();
   await paste.press("Enter");
-  await expect(page.getByText(/could not reach the server/)).toBeVisible();
+  const unreachable = page.getByText(/could not reach the server/);
+  await expect(unreachable).toBeVisible();
+  await expect(unreachable).toBeHidden({ timeout: 8000 });
   await paste.press("Enter");
   const wayOut = page.getByText(
     /clear the clipboard or close this dialog, then select the item and choose Copy/,

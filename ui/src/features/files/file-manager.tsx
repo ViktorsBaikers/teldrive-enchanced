@@ -500,9 +500,11 @@ export function FileManagerPage({
         setPasteConflictPane(pane);
         return;
       }
+      const description = userMessage(error);
       toast.error(t("manager.pasteFailed"), {
-        description: userMessage(error),
-        duration: 15_000, // it may explain how to start over
+        description,
+        // The way to start over takes longer to read. Others must not cover the paste bar.
+        duration: description.includes(t("files.copyUnfinished")) ? 15_000 : undefined,
       });
     } finally {
       operationLock.current = false;
