@@ -81,7 +81,8 @@ function file(
 const lostCopyAnswers = new Set<string>();
 // The first copies of these files fail for good, and the server remembers that for their keys.
 const failingCopies = new Set<string>();
-// The first copies of these files are interrupted by a restart, so their keys stay unfinished.
+// The first copies of these files are interrupted by a restart: their keys answer once with a
+// conflict and then, when the lease has ended, with a failure.
 const interruptedCopies = new Set<string>();
 
 async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<PreferencesApi> {
@@ -362,11 +363,13 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
         };
         const key = request.headers()["idempotency-key"];
         const known = copies.get(key);
-        if (typeof known === "string")
+        if (typeof known === "string") {
+          copies.set(key, "copy_failed");
           return route.fulfill({
             status: known === "conflict" ? 409 : 503,
             json: { error: { code: known, message: "Server text" } },
           });
+        }
         if (known) return route.fulfill({ status: 201, json: known });
         if (interruptedCopies.delete(id)) {
           copies.set(key, "conflict");
@@ -1372,7 +1375,7 @@ test("a copy that failed for good can be made again", async ({ page, isMobile })
   await expect(copies).toHaveCount(1);
 });
 
-test("a copy that a restart interrupted can be started over", async ({ page, isMobile }) => {
+test("a copy that a restart interrupted can be repeated", async ({ page, isMobile }) => {
   test.skip(isMobile, "desktop split view");
   interruptedCopies.clear();
   interruptedCopies.add(alphaId);
@@ -1385,32 +1388,27 @@ test("a copy that a restart interrupted can be started over", async ({ page, isM
   const primary = page.getByTestId("file-pane-primary");
   const secondary = page.getByTestId("file-pane-secondary");
   await secondary.getByRole("row", { name: /Destination/ }).dblclick();
-  const copy = async () => {
-    await primary.getByRole("row", { name: /alpha\.txt/ }).click();
-    await primary.getByRole("button", { name: "Copy", exact: true }).press("Enter");
-  };
+  await primary.getByRole("row", { name: /alpha\.txt/ }).click();
+  await primary.getByRole("button", { name: "Copy", exact: true }).press("Enter");
   const paste = secondary.getByRole("button", { name: "Paste 1 clipboard item" });
-  await copy();
   await paste.press("Enter");
   const unreachable = page.getByText(/could not reach the server/);
   await expect(unreachable).toBeVisible();
   await expect(unreachable).toBeHidden({ timeout: 8000 });
   await paste.press("Enter");
-  const wayOut = page.getByText(
-    /clear the clipboard or close this dialog, then select the item and choose Copy/,
-  );
-  await expect(wayOut).toBeVisible();
-  expect(keys[1]).toBe(keys[0]);
+  const wait = page.getByText(/Try again in two minutes\. Nothing is copied twice\./);
+  await expect(wait).toBeVisible();
   // An ordinary message closes after 4 seconds, too early to read this one.
   await page.waitForTimeout(5000);
-  await expect(wayOut).toBeVisible();
+  await expect(wait).toBeVisible();
 
-  await secondary.getByRole("button", { name: "Clear copied items" }).press("Enter");
-  await copy();
+  await paste.press("Enter");
+  await expect(page.getByText("This item was not copied. You can copy it again.")).toBeVisible();
+  expect(new Set(keys).size).toBe(1);
   await paste.press("Enter");
   await expect(page.getByText("1 item copied", { exact: true })).toBeVisible();
-  expect(keys).toHaveLength(3);
-  expect(keys[2]).not.toBe(keys[0]);
+  expect(keys).toHaveLength(4);
+  expect(keys[3]).not.toBe(keys[0]);
   await expect(secondary.getByRole("row", { name: /\.txt/ })).toHaveCount(1);
 });
 

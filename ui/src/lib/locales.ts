@@ -326,7 +326,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Teldrive encountered a server error. If you were changing something, check the result before you try again.",
     "files.copyFailed": "This item was not copied. You can copy it again.",
     "files.copyUnfinished":
-      "The first copy is still running or was interrupted. If the item does not appear in the destination, clear the clipboard or close this dialog, then select the item and choose Copy again.",
+      "The first copy is still running or was interrupted. Try again in two minutes. Nothing is copied twice.",
     "files.copyTooLarge":
       "This folder has too many files for one copy. Copy its subfolders one at a time.",
     "files.folderCreateFailed": "Folder could not be created",
@@ -1394,7 +1394,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Teldrive encontró un error del servidor. Si estabas cambiando algo, comprueba el resultado antes de volver a intentarlo.",
     "files.copyFailed": "Este elemento no se copió. Puedes volver a copiarlo.",
     "files.copyUnfinished":
-      "La primera copia sigue en curso o se interrumpió. Si el elemento no aparece en el destino, vacía el portapapeles o cierra este diálogo, selecciona el elemento y vuelve a elegir Copiar.",
+      "La primera copia sigue en curso o se interrumpió. Vuelve a intentarlo en dos minutos. Nada se copia dos veces.",
     "files.copyTooLarge":
       "Esta carpeta tiene demasiados archivos para una sola copia. Copia sus subcarpetas una por una.",
     "files.folderCreateFailed": "No se pudo crear la carpeta",
@@ -2465,7 +2465,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "O Teldrive encontrou um erro no servidor. Se você estava alterando algo, confira o resultado antes de tentar novamente.",
     "files.copyFailed": "Este item não foi copiado. Você pode copiá-lo novamente.",
     "files.copyUnfinished":
-      "A primeira cópia ainda está em andamento ou foi interrompida. Se o item não aparecer no destino, limpe a área de transferência ou feche esta janela, selecione o item e escolha Copiar novamente.",
+      "A primeira cópia ainda está em andamento ou foi interrompida. Tente novamente em dois minutos. Nada é copiado duas vezes.",
     "files.copyTooLarge":
       "Esta pasta tem arquivos demais para uma única cópia. Copie as subpastas uma de cada vez.",
     "files.folderCreateFailed": "Não foi possível criar a pasta",
@@ -3531,7 +3531,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "На сервере Teldrive произошла ошибка. Если вы что-то меняли, проверьте результат, прежде чем повторить попытку.",
     "files.copyFailed": "Этот элемент не скопирован. Его можно скопировать ещё раз.",
     "files.copyUnfinished":
-      "Первое копирование ещё выполняется или было прервано. Если элемент не появится в папке назначения, очистите буфер обмена или закройте это окно, затем выберите элемент и снова нажмите «Копировать».",
+      "Первое копирование ещё выполняется или было прервано. Повторите попытку через две минуты. Ничего не будет скопировано дважды.",
     "files.copyTooLarge":
       "В этой папке слишком много файлов для одного копирования. Копируйте вложенные папки по одной.",
     "files.folderCreateFailed": "Не удалось создать папку",
@@ -4601,7 +4601,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Teldrive a rencontré une erreur du serveur. Si vous modifiiez quelque chose, vérifiez le résultat avant de réessayer.",
     "files.copyFailed": "Cet élément n'a pas été copié. Vous pouvez le copier à nouveau.",
     "files.copyUnfinished":
-      "La première copie est encore en cours ou a été interrompue. Si l'élément n'apparaît pas dans la destination, videz le presse-papiers ou fermez cette fenêtre, puis sélectionnez l'élément et choisissez à nouveau Copier.",
+      "La première copie est encore en cours ou a été interrompue. Réessayez dans deux minutes. Rien n'est copié deux fois.",
     "files.copyTooLarge":
       "Ce dossier contient trop de fichiers pour une seule copie. Copiez ses sous-dossiers un par un.",
     "files.folderCreateFailed": "Impossible de créer le dossier",
@@ -5681,7 +5681,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Auf dem Teldrive-Server ist ein Fehler aufgetreten. Falls du etwas ändern wolltest, prüfe das Ergebnis, bevor du es erneut versuchst.",
     "files.copyFailed": "Dieses Element wurde nicht kopiert. Du kannst es erneut kopieren.",
     "files.copyUnfinished":
-      "Der erste Kopiervorgang läuft noch oder wurde unterbrochen. Wenn das Element nicht am Ziel erscheint, leere die Zwischenablage oder schließe diesen Dialog, wähle das Element aus und klicke erneut auf Kopieren.",
+      "Der erste Kopiervorgang läuft noch oder wurde unterbrochen. Versuche es in zwei Minuten erneut. Nichts wird doppelt kopiert.",
     "files.copyTooLarge":
       "Dieser Ordner enthält zu viele Dateien für einen Kopiervorgang. Kopiere die Unterordner einzeln.",
     "files.folderCreateFailed": "Ordner konnte nicht erstellt werden",
@@ -6745,8 +6745,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "文件夹已创建",
     "errors.serverResultUnknown": "Teldrive 服务器出错。如果您正在进行更改，请先检查结果再重试。",
     "files.copyFailed": "此项目未被复制。您可以再次复制。",
-    "files.copyUnfinished":
-      "第一次复制仍在进行或已中断。如果目标位置没有出现该项目，请清空剪贴板或关闭此对话框，然后选择该项目并再次点击“复制”。",
+    "files.copyUnfinished": "第一次复制仍在进行或已中断。请在两分钟后重试。不会重复复制。",
     "files.copyTooLarge": "此文件夹中的文件过多，无法一次复制。请逐个复制其子文件夹。",
     "files.folderCreateFailed": "无法创建文件夹",
     "files.renamed": "项目已重命名",

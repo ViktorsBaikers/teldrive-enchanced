@@ -503,7 +503,7 @@ export function FileManagerPage({
       const description = userMessage(error);
       toast.error(t("manager.pasteFailed"), {
         description,
-        // The way to start over takes longer to read. Others must not cover the paste bar.
+        // This text takes longer to read. Others must not cover the paste bar.
         duration: description.includes(t("files.copyUnfinished")) ? 15_000 : undefined,
       });
     } finally {
