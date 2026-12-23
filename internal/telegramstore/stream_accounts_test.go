@@ -959,6 +959,7 @@ func TestStreamBotsBoundReadAhead(t *testing.T) {
 
 func TestStreamBotsReportWideningOnce(t *testing.T) {
 	log := captureLog(t)
+	slog.SetDefault(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	before := metricSamples(t, widenMetric)[widenMetric]
 	inSim(t, 60*telegramReadChunk, 4, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 		if _, err := readSim(t, sim, pool, 0); err != nil {

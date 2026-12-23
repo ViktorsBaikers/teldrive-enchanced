@@ -119,7 +119,7 @@ func (a *streamAccounts) done(account *streamAccount, served bool) {
 	a.mu.Unlock()
 	if report {
 		metrics.AddTelegramDownloadStreamWidened()
-		slog.InfoContext(a.ctx, "telegram.download_stream_widened", "limit", a.max)
+		slog.DebugContext(a.ctx, "telegram.download_stream_widened", "limit", a.max)
 	}
 }
 

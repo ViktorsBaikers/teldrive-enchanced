@@ -791,6 +791,6 @@ func (r *mediaRoute) fail(attempt *mediaAttempt, err error, shared bool) {
 		known = !r.failures.add(r.dc)
 	}
 	if !known {
-		slog.Warn("telegram.media_only_failed", "dc", r.dc, "retry_in", mediaRetry, "error", err)
+		slog.Warn("telegram.media_only_failed", "dc", r.dc, "retry_in", mediaRetry, "consequence", "downloads use the regular connections until then", "error", err)
 	}
 }
