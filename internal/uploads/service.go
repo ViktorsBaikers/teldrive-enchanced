@@ -257,12 +257,6 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*sqlcgen.UploadSe
 		if s.lifecycle == nil {
 			return nil, ErrLifecycleUnavailable
 		}
-		hint, err := s.lifecycle.GetRequestAdmission(ctx, in.Admission.Scope, "upload", in.Admission.RequestKey)
-		if err == nil {
-			id = uuid.UUID(hint.UploadID.Bytes)
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
-		}
 		if id == uuid.Nil {
 			id = uuid.New()
 		}
@@ -843,12 +837,7 @@ func (s *Service) FailPart(ctx context.Context, in FailPartInput) (*sqlcgen.Uplo
 	if in.UploadID == uuid.Nil || in.PartNo <= 0 || in.LeaseToken == uuid.Nil || strings.TrimSpace(in.ErrorCode) == "" {
 		return nil, ErrInvalidInput
 	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("begin part failure: %w", err)
-	}
-	defer tx.Rollback(ctx)
-	q := s.queries.WithTx(tx)
+	var ownerID int64
 	if in.ReceiptID != uuid.Nil {
 		hint, err := s.GetAnyOwner(ctx, in.UploadID)
 		if err != nil {
@@ -857,7 +846,16 @@ func (s *Service) FailPart(ctx context.Context, in FailPartInput) (*sqlcgen.Uplo
 		if s.lifecycle == nil {
 			return nil, ErrLifecycleUnavailable
 		}
-		if err := lockUploadLifecycle(ctx, tx, hint.UserID, in.UploadID); err != nil {
+		ownerID = hint.UserID
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("begin part failure: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+	if in.ReceiptID != uuid.Nil {
+		if err := lockUploadLifecycle(ctx, tx, ownerID, in.UploadID); err != nil {
 			return nil, err
 		}
 	}

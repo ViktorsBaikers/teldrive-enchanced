@@ -542,7 +542,7 @@ func (s *Service) Restore(ctx context.Context, userID int64, fileID uuid.UUID) (
 		return nil, classifyWriteError("restore file subtree", err)
 	}
 	if len(files) == 0 {
-		file, err := s.queries.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{
+		file, err := q.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{
 			FileID: dbtypes.UUID(fileID), UserID: userID,
 		})
 		if err == nil && file.Status == sqlcgen.FileStatusTrashed {

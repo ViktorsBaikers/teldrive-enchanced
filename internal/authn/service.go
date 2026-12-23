@@ -378,10 +378,11 @@ func (s *Service) completeLogin(ctx context.Context, conn *pgxpool.Conn, flowID 
 	if err := q.AcquireUserBootstrapLock(ctx); err != nil {
 		return nil, fmt.Errorf("lock user bootstrap: %w", err)
 	}
-	if _, err := q.UpsertUser(ctx, sqlcgen.UpsertUserParams{
+	user, err := q.UpsertUser(ctx, sqlcgen.UpsertUserParams{
 		UserID: step.User.ID, DisplayName: dbtypes.OptionalText(nonEmpty(step.User.DisplayName)),
 		Username: dbtypes.OptionalText(nonEmpty(step.User.Username)), Premium: step.User.Premium,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("upsert authenticated user: %w", err)
 	}
 	if _, err := q.CreateSession(ctx, sqlcgen.CreateSessionParams{
@@ -397,7 +398,11 @@ func (s *Service) completeLogin(ctx context.Context, conn *pgxpool.Conn, flowID 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit authenticated session: %w", err)
 	}
-	access, err := s.issueAccessToken(ctx, step.User.ID, sessionID)
+	roles, err := userRoles(user)
+	if err != nil {
+		return nil, err
+	}
+	access, err := s.signAccessToken(step.User.ID, sessionID, roles)
 	if err != nil {
 		return nil, err
 	}
@@ -937,6 +942,10 @@ func (s *Service) rolesForUser(ctx context.Context, userID int64) ([]string, err
 	if err != nil {
 		return nil, fmt.Errorf("get user roles: %w", err)
 	}
+	return userRoles(user)
+}
+
+func userRoles(user *sqlcgen.User) ([]string, error) {
 	if user.DisabledAt.Valid {
 		return nil, ErrInvalidCredential
 	}
@@ -965,6 +974,10 @@ func (s *Service) issueAccessToken(ctx context.Context, userID int64, sessionID 
 	if err != nil {
 		return "", err
 	}
+	return s.signAccessToken(userID, sessionID, roles)
+}
+
+func (s *Service) signAccessToken(userID int64, sessionID uuid.UUID, roles []string) (string, error) {
 	now := s.now().UTC()
 	claims := accessClaims{
 		SessionID: sessionID, Roles: roles,
