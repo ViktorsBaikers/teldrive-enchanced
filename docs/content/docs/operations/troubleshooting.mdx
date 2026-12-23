@@ -201,7 +201,7 @@ Tune parallelism only after ruling out client/proxy/host bottlenecks. Add bots o
 WARN  api.content_unavailable  file_id=…  name=…  reason="the content of this file is gone from Telegram"  consequence="it cannot be played or downloaded; upload the file again"  repeated=0
 ```
 
-Teldrive still lists the file, but the Telegram message with its content, or with a part of it, no longer exists. A retry or a restart does not help: upload the file again. For a list of all such files run `teldrive diagnose-content`, which only reads.
+Teldrive still lists the file, but the Telegram message with its content, or with a part of it, no longer exists. A retry or a restart does not help: upload the file again. For a list of all such files run `teldrive diagnose-content`. It only reads, in the database and in Telegram, but it lists every channel completely: one connection and three Telegram requests per 100 messages, so about 16,000 requests for 540,000 parts. Run it when nobody watches or uploads. If one channel cannot be listed, the command ends with the error and prints no list.
 
 The line returns at most every 10 minutes for the same file. `repeated` is the number of failed reads since the last line.
 
