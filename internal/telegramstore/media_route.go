@@ -17,6 +17,7 @@ import (
 	"github.com/gotd/td/tgerr"
 	"github.com/gotd/td/transport"
 
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
 
@@ -175,7 +176,7 @@ func (w *mediaWatch) dialing() *mediaDial {
 		}
 		w.mu.Unlock()
 		if waiting && !others {
-			w.fail(fmt.Errorf("no connection got ready within %s", w.limit))
+			w.fail(logging.Reason(fmt.Sprintf("no connection got ready within %s", w.limit)))
 		}
 	})
 	w.dials[dial] = struct{}{}
@@ -690,7 +691,7 @@ func (r *mediaRoute) unanswered(attempt *mediaAttempt, seen int) {
 	failed := attempt.silent >= mediaSilentRequests
 	r.mu.Unlock()
 	if failed {
-		r.fail(attempt, fmt.Errorf("%d requests in a row without an answer", mediaSilentRequests), false)
+		r.fail(attempt, logging.Reason(fmt.Sprintf("%d requests in a row without an answer", mediaSilentRequests)), false)
 	}
 }
 
@@ -791,6 +792,9 @@ func (r *mediaRoute) fail(attempt *mediaAttempt, err error, shared bool) {
 		known = !r.failures.add(r.dc)
 	}
 	if !known {
-		slog.Warn("telegram.media_only_failed", "dc", r.dc, "retry_in", mediaRetry, "consequence", "downloads use the regular connections until then", "error", err)
+		slog.LogAttrs(r.ctx, slog.LevelWarn, "telegram.media_only_failed", append([]slog.Attr{
+			slog.Int("dc", r.dc), slog.Duration("retry_in", mediaRetry),
+			slog.String("consequence", "downloads use the regular connections until then"),
+		}, logging.ErrorAttrs(err)...)...)
 	}
 }

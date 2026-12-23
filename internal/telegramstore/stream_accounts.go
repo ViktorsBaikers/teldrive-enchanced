@@ -13,6 +13,7 @@ import (
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
 
@@ -106,7 +107,7 @@ func (a *streamAccounts) drop(account *streamAccount, cause error) bool {
 	}
 	a.live = slices.Delete(a.live, index, index+1)
 	a.leave(account)
-	slog.WarnContext(a.ctx, "telegram.download_stream_account_dropped", "accounts_left", len(a.live), "error", cause)
+	slog.LogAttrs(a.ctx, slog.LevelWarn, "telegram.download_stream_account_dropped", append([]slog.Attr{slog.Int("accounts_left", len(a.live))}, logging.ErrorAttrs(cause)...)...)
 	return true
 }
 
@@ -391,7 +392,7 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 	}
 }
 
-var errDocumentReplaced = errors.New("the Telegram message has another document now")
+var errDocumentReplaced error = logging.Reason("the Telegram message has another document now")
 
 func chunkError(plan telegramReadPlan, err error) error {
 	return fmt.Errorf("download Telegram document chunk at %d: %w", plan.offset, err)

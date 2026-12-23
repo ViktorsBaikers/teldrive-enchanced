@@ -11,6 +11,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 	"github.com/tgdrive/teldrive/v2/internal/database"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
@@ -177,7 +178,7 @@ func (a *App) BackfillPartSizes(ctx context.Context, batchSize int, delay time.D
 
 			session, err := openUserSession(userID)
 			if err != nil {
-				slog.Error("backfill.session_failed", "user_id", userID, "error", err)
+				slog.LogAttrs(ctx, slog.LevelError, "backfill.session_failed", append(logging.ErrorAttrs(err), slog.Int64("user_id", userID))...)
 				skippedTotal += int64(len(chunk))
 				continue
 			}
@@ -203,7 +204,7 @@ func (a *App) BackfillPartSizes(ctx context.Context, batchSize int, delay time.D
 			}
 
 			if err != nil {
-				slog.Warn("backfill.batch_failed", "user_id", userID, "channel_id", channelID, "error", err)
+				slog.LogAttrs(ctx, slog.LevelWarn, "backfill.batch_failed", append(logging.ErrorAttrs(err), slog.Int64("user_id", userID), slog.Int64("channel_id", channelID))...)
 				skippedTotal += int64(len(chunk))
 				continue
 			}
@@ -234,7 +235,7 @@ func (a *App) BackfillPartSizes(ctx context.Context, batchSize int, delay time.D
 			chunkUpdated := int64(0)
 			for fID, partSizes := range fileUpdates {
 				if updateErr := a.catalog.UpdatePartSizesMany(ctx, fID, partSizes); updateErr != nil {
-					slog.Error("backfill.update_db_failed", "file_id", fID, "error", updateErr)
+					slog.LogAttrs(ctx, slog.LevelError, "backfill.update_db_failed", append(logging.ErrorAttrs(updateErr), slog.Any("file_id", fID))...)
 				} else {
 					chunkUpdated += int64(len(partSizes))
 				}

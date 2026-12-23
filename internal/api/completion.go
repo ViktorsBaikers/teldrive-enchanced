@@ -4,16 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/gotd/td/tgerr"
-
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
@@ -87,20 +84,6 @@ func canceledCompletion(ctx context.Context) string {
 	return CompletionClientCancel
 }
 
-// Stream error kinds are a closed set so log lines carry no free-form text.
-const (
-	ErrorKindCanceled         = "canceled"
-	ErrorKindDeadlineExceeded = "deadline_exceeded"
-	ErrorKindBrokenPipe       = "broken_pipe"
-	ErrorKindConnectionReset  = "connection_reset"
-	ErrorKindMessageMissing   = "telegram_message_missing"
-	ErrorKindStreamTruncated  = "stream_truncated"
-	ErrorKindDBConnectFailed  = "database_connect_failed"
-	ErrorKindDBConnectionLost = "database_connection_lost"
-	ErrorKindDBBusy           = "database_busy"
-	ErrorKindUpstream         = "upstream"
-)
-
 // ClassifyResponse categorises an access log record from handler-written bytes
 // and the declared Content-Length. expected is meaningful only when hasExpected.
 func ClassifyResponse(ctx context.Context, status int, written, expected int64, hasExpected bool) string {
@@ -138,58 +121,22 @@ func ClassifyStream(ctx context.Context, written, expected int64, err error) str
 	return CompletionBackendError
 }
 
-// ErrorTypes names the Go types of an error chain. They tell where an unknown
-// error comes from, and unlike its text they hold nothing private.
-func ErrorTypes(err error) string {
-	names := fmt.Sprintf("%T", err)
-	switch wrapped := err.(type) {
-	case interface{ Unwrap() error }:
-		if cause := wrapped.Unwrap(); cause != nil {
-			names += " > " + ErrorTypes(cause)
-		}
-	case interface{ Unwrap() []error }:
-		var causes []string
-		for _, cause := range wrapped.Unwrap() {
-			causes = append(causes, ErrorTypes(cause))
-		}
-		names += " > (" + strings.Join(causes, ", ") + ")"
-	}
-	return names
-}
-
-// failureAttrs says why a request failed. telegram_error is the name of the answer, such as
-// FLOOD_WAIT or Timeout, without its text and number.
+// failureAttrs is logging.ErrorAttrs with the kinds of ErrorKind.
 func failureAttrs(err error) []slog.Attr {
-	attrs := []slog.Attr{slog.String("error_kind", ErrorKind(err)), slog.String("error_types", ErrorTypes(err))}
-	if state := sqlState(err); state != "" {
-		attrs = append(attrs, slog.String("sqlstate", state))
-	}
-	if answer, ok := tgerr.As(err); ok {
-		attrs = append(attrs, slog.String("telegram_error", answer.Type))
-	}
+	attrs := logging.ErrorAttrs(err)
+	attrs[0] = slog.String("error_kind", ErrorKind(err))
 	return attrs
 }
 
+// ErrorKindMessageMissing extends the closed set of logging.ErrorKind.
+const ErrorKindMessageMissing = "telegram_message_missing"
+
 // ErrorKind maps err into a closed set without exposing its message.
 func ErrorKind(err error) string {
-	switch {
-	case err == nil:
-		return ""
-	case errors.Is(err, context.Canceled):
-		return ErrorKindCanceled
-	case dbUnavailable(err):
-		return databaseErrorKind(err)
-	case errors.Is(err, context.DeadlineExceeded):
-		return ErrorKindDeadlineExceeded
-	case errors.Is(err, syscall.EPIPE):
-		return ErrorKindBrokenPipe
-	case errors.Is(err, syscall.ECONNRESET):
-		return ErrorKindConnectionReset
-	case errors.Is(err, telegramstore.ErrMessageNotFound), errors.Is(err, telegramstore.ErrDocumentNotFound):
+	kind := logging.ErrorKind(err)
+	missing := errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound)
+	if missing && (kind == logging.ErrorKindUpstream || kind == logging.ErrorKindStreamTruncated) {
 		return ErrorKindMessageMissing
-	case errors.Is(err, io.ErrUnexpectedEOF):
-		return ErrorKindStreamTruncated
-	default:
-		return ErrorKindUpstream
 	}
+	return kind
 }

@@ -1,10 +1,11 @@
 package events
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -66,7 +67,7 @@ func (c *fakeListenerConn) Close() {
 func TestListenerReconnectsAndDelivers(t *testing.T) {
 	t.Parallel()
 
-	first := &fakeListenerConn{err: errors.New("connection lost")}
+	first := &fakeListenerConn{err: errors.New("read tcp: db.example lost")}
 	second := &fakeListenerConn{notifications: []*pgconn.Notification{{
 		Channel: notificationChannel,
 		Payload: `{"user_id":42}`,
@@ -79,7 +80,8 @@ func TestListenerReconnectsAndDelivers(t *testing.T) {
 	}
 	defer unsubscribe()
 
-	listener := newListenerWithConnector(connector, hub, slog.New(slog.NewTextHandler(io.Discard, nil)), listenerConfig{
+	var log bytes.Buffer
+	listener := newListenerWithConnector(connector, hub, slog.New(slog.NewTextHandler(&log, nil)), listenerConfig{
 		ConnectTimeout: time.Second,
 		PingInterval:   10 * time.Millisecond,
 		ReconnectMin:   time.Millisecond,
@@ -105,5 +107,8 @@ func TestListenerReconnectsAndDelivers(t *testing.T) {
 	connector.mu.Unlock()
 	if calls < 2 {
 		t.Fatalf("Connect() calls = %d, want at least 2", calls)
+	}
+	if got := log.String(); !strings.Contains(got, "disconnected; reconnecting") || strings.Contains(got, "db.example") {
+		t.Fatalf("log = %s, want the disconnect without the host", got)
 	}
 }

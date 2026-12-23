@@ -20,6 +20,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/treehash"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
@@ -579,7 +580,10 @@ func (p *Pipeline) renewPartLease(ctx context.Context, cancel context.CancelCaus
 			mu.Lock()
 			lastErr = err
 			mu.Unlock()
-			slog.Log(ctx, level, "upload.lease_renew_failed", "upload_id", request.UploadID, "part", request.PartNo, "consequence", "this part fails if the database does not answer in time", "error", err)
+			slog.LogAttrs(ctx, level, "upload.lease_renew_failed", append([]slog.Attr{
+				slog.Any("upload_id", request.UploadID), slog.Any("part", request.PartNo),
+				slog.String("consequence", "this part fails if the database does not answer in time"),
+			}, logging.ErrorAttrs(err)...)...)
 			level = slog.LevelDebug
 			timer.Reset(min(leaseRenewRetryDelay, remaining))
 		}

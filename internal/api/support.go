@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -18,7 +17,6 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/gotd/td/tgerr"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/ogen-go/ogen/ogenerrors"
 
@@ -33,6 +31,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/fileops"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -104,7 +103,7 @@ func mapServiceError(err error) error {
 		return problem(http.StatusConflict, "conflict", "operation conflicts with current state", err)
 	case errors.Is(err, context.Canceled):
 		return err
-	case databaseErrorKind(err) == ErrorKindDBConnectFailed: // may be a connect timeout, which is not the request's deadline
+	case logging.DatabaseErrorKind(err) == logging.ErrorKindDBConnectFailed: // may be a connect timeout, which is not the request's deadline
 		return problem(http.StatusServiceUnavailable, "service_unavailable", "database is temporarily unavailable", err)
 	case errors.Is(err, context.DeadlineExceeded):
 		return problem(http.StatusGatewayTimeout, "request_timeout", "request timed out", err)
@@ -175,45 +174,12 @@ func floodWait(err error) time.Duration {
 	return wait
 }
 
-// databaseErrorKind names a PostgreSQL failure that a retry may outlive, or returns "": a refused or lost
-// connection, or a transaction that ended with a lock or time limit, a deadlock or a lack of memory.
-// A bare io.ErrUnexpectedEOF stays out: pgx returns it untyped, so it looks the same as a cut upload or Telegram read.
-func databaseErrorKind(err error) string {
-	var connectErr *pgconn.ConnectError
-	if errors.As(err, &connectErr) {
-		return ErrorKindDBConnectFailed
-	}
-	state := sqlState(err)
-	if errors.Is(err, pgconn.ErrConnClosed) || strings.HasPrefix(state, "08") || state == "57P01" || state == "57P02" || state == "57P03" {
-		return ErrorKindDBConnectionLost
-	}
-	switch state {
-	case "55P03", "57014", "25P04", "40P01", "53200":
-		return ErrorKindDBBusy
-	}
-	// A failed write on an idle connection that was reset: pgconn has no other mark for it.
-	var driverErr interface{ SafeToRetry() bool }
-	var networkErr *net.OpError
-	if errors.As(err, &driverErr) && errors.As(err, &networkErr) {
-		return ErrorKindDBConnectionLost
-	}
-	return ""
-}
-
-func dbUnavailable(err error) bool { return databaseErrorKind(err) != "" }
-
-func sqlState(err error) string {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return pgErr.Code
-	}
-	return ""
-}
+func dbUnavailable(err error) bool { return logging.DatabaseErrorKind(err) != "" }
 
 // isPgxError recognises server errors and pgconn's unexported ones, which share only the SafeToRetry method.
 func isPgxError(err error) bool {
 	var driverErr interface{ SafeToRetry() bool }
-	return sqlState(err) != "" || errors.As(err, &driverErr)
+	return logging.SQLState(err) != "" || errors.As(err, &driverErr)
 }
 
 func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, err error) {

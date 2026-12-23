@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"time"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 var (
@@ -12,7 +14,7 @@ var (
 	ErrInvalidChannel   = errors.New("invalid Telegram channel")
 	ErrMessageNotFound  = errors.New("Telegram message not found")
 	ErrDocumentNotFound = errors.New("Telegram document not found")
-	ErrSizeMismatch     = errors.New("Telegram stored size mismatch")
+	ErrSizeMismatch     = error(logging.Reason("Telegram stored size mismatch"))
 )
 
 type Operation string

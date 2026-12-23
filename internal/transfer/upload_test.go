@@ -302,7 +302,7 @@ func TestUploadPartCancelsAtDeadlineWhileRenewalBlocks(t *testing.T) {
 func TestUploadPartCancelsWhenLeaseCannotBeRenewedInTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		catalog := newLeaseCatalog()
-		renewErr := errors.New("db")
+		renewErr := errors.New("failed to connect to `user=owner database=drive`: db.example")
 		catalog.renewResult = func(int) error { return renewErr }
 		var log bytes.Buffer
 		previous := slog.Default()
@@ -324,6 +324,9 @@ func TestUploadPartCancelsWhenLeaseCannotBeRenewedInTime(t *testing.T) {
 		synctest.Wait()
 		if got := strings.Count(log.String(), "\n"); got != 1 {
 			t.Errorf("%d log lines for one outage: %s", got, &log)
+		}
+		if strings.Contains(log.String(), "owner") || strings.Contains(log.String(), "db.example") {
+			t.Errorf("the log names the database: %s", &log)
 		}
 	})
 }

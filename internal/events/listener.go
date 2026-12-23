@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 const notificationChannel = "teldrive_events"
@@ -172,7 +174,7 @@ func (l *Listener) run(ctx context.Context, conn listenerConn, done chan struct{
 
 		delay := jitterDelay(reconnectDelay(l.config.ReconnectMin, l.config.ReconnectMax, attempt))
 		attempt++
-		l.logger.ErrorContext(ctx, "event listener disconnected; reconnecting", "error", err, "delay", delay)
+		l.logger.LogAttrs(ctx, slog.LevelError, "event listener disconnected; reconnecting", append(logging.ErrorAttrs(err), slog.Duration("delay", delay))...)
 		if err := sleepContext(ctx, delay); err != nil {
 			return
 		}
@@ -185,7 +187,7 @@ func (l *Listener) run(ctx context.Context, conn listenerConn, done chan struct{
 			}
 			delay = jitterDelay(reconnectDelay(l.config.ReconnectMin, l.config.ReconnectMax, attempt))
 			attempt++
-			l.logger.ErrorContext(ctx, "event listener reconnect failed", "error", connectErr, "delay", delay)
+			l.logger.LogAttrs(ctx, slog.LevelError, "event listener reconnect failed", append(logging.ErrorAttrs(connectErr), slog.Duration("delay", delay))...)
 			if err := sleepContext(ctx, delay); err != nil {
 				return
 			}

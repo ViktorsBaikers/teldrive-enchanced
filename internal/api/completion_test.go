@@ -19,6 +19,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
@@ -93,14 +94,14 @@ func TestErrorKind(t *testing.T) {
 		want string
 	}{
 		{name: "nil", want: ""},
-		{name: "cancelled", err: context.Canceled, want: ErrorKindCanceled},
-		{name: "deadline", err: context.DeadlineExceeded, want: ErrorKindDeadlineExceeded},
-		{name: "broken pipe", err: syscall.EPIPE, want: ErrorKindBrokenPipe},
-		{name: "connection reset", err: syscall.ECONNRESET, want: ErrorKindConnectionReset},
+		{name: "cancelled", err: context.Canceled, want: logging.ErrorKindCanceled},
+		{name: "deadline", err: context.DeadlineExceeded, want: logging.ErrorKindDeadlineExceeded},
+		{name: "broken pipe", err: syscall.EPIPE, want: logging.ErrorKindBrokenPipe},
+		{name: "connection reset", err: syscall.ECONNRESET, want: logging.ErrorKindConnectionReset},
 		{name: "missing message", err: errors.Join(telegramstore.ErrMessageNotFound, errors.New("wrapped")), want: ErrorKindMessageMissing},
 		{name: "missing document", err: telegramstore.ErrDocumentNotFound, want: ErrorKindMessageMissing},
-		{name: "truncated stream", err: io.ErrUnexpectedEOF, want: ErrorKindStreamTruncated},
-		{name: "unknown", err: errors.New("dial https://user:secret@example.invalid/?token=planted"), want: ErrorKindUpstream},
+		{name: "truncated stream", err: io.ErrUnexpectedEOF, want: logging.ErrorKindStreamTruncated},
+		{name: "unknown", err: errors.New("dial https://user:secret@example.invalid/?token=planted"), want: logging.ErrorKindUpstream},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -206,8 +207,8 @@ func TestStreamFailureLogFields(t *testing.T) {
 		errorKind  string
 		bytes      int64
 	}{
-		{name: "backend failure", storage: shortStorage{}, ctx: context.Background(), level: slog.LevelError, completion: CompletionBackendError, errorKind: ErrorKindUpstream, bytes: 3},
-		{name: "upstream broken pipe", storage: pipeStorage{}, ctx: context.Background(), level: slog.LevelError, completion: CompletionBackendError, errorKind: ErrorKindBrokenPipe, bytes: 3},
+		{name: "backend failure", storage: shortStorage{}, ctx: context.Background(), level: slog.LevelError, completion: CompletionBackendError, errorKind: logging.ErrorKindUpstream, bytes: 3},
+		{name: "upstream broken pipe", storage: pipeStorage{}, ctx: context.Background(), level: slog.LevelError, completion: CompletionBackendError, errorKind: logging.ErrorKindBrokenPipe, bytes: 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			downloader := transfer.NewDownloader(shortCatalog{file: file, parts: []*sqlcgen.FilePart{part}}, test.storage, nil)

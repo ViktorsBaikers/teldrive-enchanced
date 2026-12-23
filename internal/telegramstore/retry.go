@@ -13,6 +13,8 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 var transientTelegramErrors = []string{
@@ -143,11 +145,9 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 			last = err
 			clientID, _ := ClientID(ctx)
 			if attempt >= m.max {
-				slog.WarnContext(ctx, "telegram.rpc_retry_exhausted",
-					"client_id", clientID,
-					"attempts", attempt,
-					"error", err,
-				)
+				slog.LogAttrs(ctx, slog.LevelWarn, "telegram.rpc_retry_exhausted", append([]slog.Attr{
+					slog.Int64("client_id", clientID), slog.Int("attempts", attempt),
+				}, logging.ErrorAttrs(err)...)...)
 				return err
 			}
 			delay := telegramRetryDelay(attempt)

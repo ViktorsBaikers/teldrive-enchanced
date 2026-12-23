@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 var (
@@ -632,7 +633,7 @@ func (s *Service) runTicketCleanup(ctx context.Context, done chan struct{}) {
 		case <-ticker.C:
 			cleanupCtx, cancel := context.WithTimeout(ctx, s.config.ConnectTimeout)
 			if _, err := s.queries.DeleteExpiredEventStreamTickets(cleanupCtx); err != nil && !errors.Is(err, context.Canceled) {
-				s.logger.ErrorContext(ctx, "delete expired event stream tickets", "error", err)
+				s.logger.LogAttrs(ctx, slog.LevelError, "delete expired event stream tickets", logging.ErrorAttrs(err)...)
 			}
 			cancel()
 		}

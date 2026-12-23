@@ -27,6 +27,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/channels"
 	"github.com/tgdrive/teldrive/v2/internal/events"
 	"github.com/tgdrive/teldrive/v2/internal/fileops"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
@@ -257,8 +258,8 @@ func TestErrorHandlerRedactsCause(t *testing.T) {
 	if attrs["error_types"] != "*api.Problem > *errors.errorString" {
 		t.Fatalf("error_types = %#v", attrs["error_types"])
 	}
-	if attrs["error_kind"] != ErrorKindUpstream {
-		t.Fatalf("error_kind = %#v, want %q", attrs["error_kind"], ErrorKindUpstream)
+	if attrs["error_kind"] != logging.ErrorKindUpstream {
+		t.Fatalf("error_kind = %#v, want %q", attrs["error_kind"], logging.ErrorKindUpstream)
 	}
 	for _, value := range attrs {
 		text, ok := value.(string)
