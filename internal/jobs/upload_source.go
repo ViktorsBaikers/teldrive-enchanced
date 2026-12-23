@@ -667,7 +667,8 @@ func partsToSkip(parts []*sqlcgen.UploadPart, partCount int, hashing bool, sourc
 	}
 	// As with If-Range, a weak ETag does not prove equal bytes.
 	proven := inspected != "" && !strings.HasPrefix(inspected, "W/")
-	if !proven && len(skip) > 0 {
+	// When all parts are stored, one attempt sent them, because a stream is sent in order.
+	if !proven && len(skip) > 0 && stored < partCount {
 		return nil, river.JobCancel(fmt.Errorf("%w: nothing proves that the HTTP source is unchanged since the interruption (no ETag and no Last-Modified, or a weak ETag) while uploads.hashing-enabled is off; start a new import", errInvalidUploadSource))
 	}
 	if proven && inspected != source.Validator { // another mirror may have answered, so River tries again

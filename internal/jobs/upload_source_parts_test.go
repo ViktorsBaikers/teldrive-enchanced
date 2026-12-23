@@ -152,6 +152,7 @@ func TestPartsToSkip(t *testing.T) {
 		{"weak ETag", bare, 2, false, "http", `W/"a"`, `W/"a"`, 0, "nothing proves", true},
 		{"nothing to compare", bare, 2, false, "http", "", "", 0, "nothing proves", true},
 		{"nothing to compare then", bare, 2, false, "http", "", `"a"`, 0, "nothing proves", true},
+		{"nothing to compare, all stored", bare[:1], 1, false, "http", "", "", 1, "", false},
 		{"first part, nothing to compare", none, 2, false, "http", "", "", 0, "", false},
 		{"first part, weak ETag", none, 2, false, "http", `W/"a"`, `W/"b"`, 0, "", false},
 		{"hashing on", hashed, 2, true, "http", `"a"`, `"b"`, 0, "", false},
