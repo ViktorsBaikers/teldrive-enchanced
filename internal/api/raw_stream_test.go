@@ -309,7 +309,7 @@ func TestStreamFileNamesWhoEndedASilentStream(t *testing.T) {
 		level      slog.Level
 	}{
 		{"server", idleTestTimeout, CompletionIdleTimeout, slog.LevelError},
-		{"client", time.Hour, CompletionClientCancel, slog.LevelWarn},
+		{"client", time.Hour, CompletionClientCancel, slog.LevelDebug},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			capture := &captureRecords{}
@@ -636,8 +636,8 @@ func TestStreamFileWriteErrorIsAClientCancel(t *testing.T) {
 				if err := handler.streamFile(context.Background(), w, file.UserID, uuid.UUID(file.ID.Bytes), file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false); err != nil {
 					t.Fatalf("streamFile() = %v", err)
 				}
-				if completion, _, level := streamFailure(capture); completion != CompletionClientCancel || level != slog.LevelWarn {
-					t.Fatalf("logged %s %s, want %s WARN", completion, level, CompletionClientCancel)
+				if completion, _, level := streamFailure(capture); completion != CompletionClientCancel || level != slog.LevelDebug {
+					t.Fatalf("logged %s %s, want %s DEBUG", completion, level, CompletionClientCancel)
 				}
 			})
 		}

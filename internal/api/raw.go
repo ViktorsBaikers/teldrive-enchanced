@@ -228,7 +228,9 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 		}
 		metrics.ObserveStreamFailure(completion, ErrorKind(err))
 		level := slog.LevelError
-		if completion == CompletionClientCancel || completion == CompletionShutdown {
+		if completion == CompletionClientCancel {
+			level = slog.LevelDebug // a player that skips or closes the film
+		} else if completion == CompletionShutdown {
 			level = slog.LevelWarn
 		} else if isContentLost(err) {
 			h.lost.report(ctx, time.Now(), fileID, file.Name, err)
