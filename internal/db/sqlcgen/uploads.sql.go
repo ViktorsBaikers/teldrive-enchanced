@@ -242,6 +242,29 @@ func (q *Queries) CompleteUploadSession(ctx context.Context, arg CompleteUploadS
 	return &i, err
 }
 
+const countUnfinishedUploadReceipts = `-- name: CountUnfinishedUploadReceipts :one
+SELECT count(*)
+FROM /* TEMPLATE: schema */upload_sessions s
+JOIN /* TEMPLATE: schema */remote_write_receipts r ON r.upload_id = s.id
+WHERE s.user_id = $1
+  AND s.parent_id = ANY($2::uuid[])
+  AND s.state <> 'completed'
+  AND r.origin_kind = 'upload'
+  AND r.state NOT IN ('deleted', 'exhausted')
+`
+
+type CountUnfinishedUploadReceiptsParams struct {
+	UserID    int64         `json:"user_id"`
+	ParentIds []pgtype.UUID `json:"parent_ids"`
+}
+
+func (q *Queries) CountUnfinishedUploadReceipts(ctx context.Context, arg CountUnfinishedUploadReceiptsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countUnfinishedUploadReceipts, arg.UserID, arg.ParentIds)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createUploadCompletionReceipt = `-- name: CreateUploadCompletionReceipt :execrows
 INSERT INTO /* TEMPLATE: schema */upload_completion_receipts
     (upload_id, file_id, parent_id, part_size, expires_at)

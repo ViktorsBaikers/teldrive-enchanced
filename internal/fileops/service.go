@@ -147,8 +147,9 @@ func (s *Service) GetCopyOperation(ctx context.Context, userID int64, operationI
 const (
 	copyLeaseTTL      = time.Minute
 	observeRetryDelay = 3 * time.Second
-	// copyPublishLimit bounds the entries, the file parts and the replaced entries that one
-	// copy publishes. They share a transaction, which has five seconds because of its events.
+	// copyPublishLimit bounds the entries, the file parts, the replaced entries and the parts
+	// of unfinished uploads in them that one copy publishes. They share a transaction, which
+	// has five seconds because of its events.
 	// Measured beside 540,000 other parts, 8,000 took 1.1 to 2.7 seconds and 15,000 up to 4.9.
 	copyPublishLimit = 8000
 )
@@ -282,7 +283,11 @@ func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error)
 	if err != nil {
 		return fail(err)
 	}
-	if len(nodes)+len(parts)+len(replacing) > copyPublishLimit {
+	uploading, err := s.queries.CountUnfinishedUploadReceipts(ctx, sqlcgen.CountUnfinishedUploadReceiptsParams{UserID: in.UserID, ParentIds: pgUUIDs(replacing)})
+	if err != nil {
+		return fail(fmt.Errorf("count replaced upload parts: %w", err))
+	}
+	if len(nodes)+len(parts)+len(replacing)+int(uploading) > copyPublishLimit {
 		return fail(ErrCopyTooLarge)
 	}
 	destinationChannels, err := s.channels.ResolveMany(ctx, in.UserID, len(parts))

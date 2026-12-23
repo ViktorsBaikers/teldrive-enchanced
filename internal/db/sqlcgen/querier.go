@@ -38,6 +38,7 @@ type Querier interface {
 	CountBookmarkableFiles(ctx context.Context, arg CountBookmarkableFilesParams) (int32, error)
 	CountChannelReferences(ctx context.Context, targetChannelID int64) (int64, error)
 	CountChannelStoredMessages(ctx context.Context, targetChannelID int64) (int64, error)
+	CountUnfinishedUploadReceipts(ctx context.Context, arg CountUnfinishedUploadReceiptsParams) (int64, error)
 	// The row lock makes a concurrent disable wait for this key and revoke it, or this
 	// insert wait for the disable and find no enabled user.
 	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (*ApiKey, error)

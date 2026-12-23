@@ -131,7 +131,8 @@ result identity, full active ancestry and actor/share access. Zero-byte results 
 the exact manifest and current authorization.
 
 A copy is published in one transaction with a fixed time limit. The server counts the
-entries and file parts of the folder, plus the entries of a folder that the copy replaces.
+entries and file parts of the folder, plus the entries of a folder that the copy replaces
+and the parts that unfinished uploads have stored for that folder.
 Above 8,000 it refuses the copy with `422 copy_too_large` before it sends anything to
 Telegram. Copy the subfolders one at a time instead.
 

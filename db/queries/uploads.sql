@@ -269,6 +269,16 @@ FROM /* TEMPLATE: schema */upload_parts
 WHERE upload_id = ANY(sqlc.arg(upload_ids)::uuid[])
 ORDER BY upload_id, part_no;
 
+-- name: CountUnfinishedUploadReceipts :one
+SELECT count(*)
+FROM /* TEMPLATE: schema */upload_sessions s
+JOIN /* TEMPLATE: schema */remote_write_receipts r ON r.upload_id = s.id
+WHERE s.user_id = sqlc.arg(user_id)
+  AND s.parent_id = ANY(sqlc.arg(parent_ids)::uuid[])
+  AND s.state <> 'completed'
+  AND r.origin_kind = 'upload'
+  AND r.state NOT IN ('deleted', 'exhausted');
+
 -- name: LockUploadSessionForUser :one
 SELECT *
 FROM /* TEMPLATE: schema */upload_sessions

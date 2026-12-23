@@ -452,9 +452,10 @@ func TestB2CopyCompensation(t *testing.T) {
 }
 
 func TestCopyTooLargeToPublishIsRefusedBeforeTheFirstPart(t *testing.T) {
-	for name, tc := range map[string]struct{ source, replaced int }{
+	for name, tc := range map[string]struct{ source, replaced, uploading int }{
 		"many entries":          {source: copyPublishLimit},
 		"many replaced entries": {source: 1, replaced: copyPublishLimit},
+		"many uploading parts":  {source: 1, replaced: 1, uploading: copyPublishLimit},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCopyFixture(t)
@@ -468,6 +469,14 @@ func TestCopyTooLargeToPublishIsRefusedBeforeTheFirstPart(t *testing.T) {
 			}
 			seed(folder, nil, tc.source)
 			seed(old, &f.parent, tc.replaced)
+			upload := uuid.New()
+			if _, err := f.pool.Exec(ctx, "INSERT INTO upload_sessions(id,user_id,parent_id,name,expected_size,mod_time,part_size,expires_at) VALUES($1,1001,$2,'open',$3,now(),1,now()+interval '1 day')", upload, old, tc.uploading+1); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.pool.Exec(ctx, `INSERT INTO remote_write_receipts(id,row_kind,user_id,channel_id,message_id,origin_kind,upload_id,part_no,lease_token,lease_expires_at,state)
+ SELECT gen_random_uuid(),'message_attempt',1001,9001,100000+n,'upload',$1,n,gen_random_uuid(),now()+interval '1 hour','bound' FROM generate_series(1,$2::int) n`, upload, tc.uploading); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := f.pool.Exec(ctx, "UPDATE files SET parent_id=$1 WHERE id=$2", folder, f.source); err != nil {
 				t.Fatal(err)
 			}

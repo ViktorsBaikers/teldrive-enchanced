@@ -462,7 +462,7 @@ namespace Files {
    * "upload destination folder is unavailable"; restore cannot revive that attempt.
    * Current result access, not former source or destination access, governs completed replay.
    * A folder with more than 8000 entries and file parts, counting the entries that it
-   * replaces, returns 422/copy_too_large before anything is copied. A retry cannot succeed.
+   * replaces and the parts of unfinished uploads in them, returns 422/copy_too_large before anything is copied. A retry cannot succeed.
    */
   @post
   @route("/{fileId}/copy")
