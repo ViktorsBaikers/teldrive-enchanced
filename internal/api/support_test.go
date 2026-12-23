@@ -24,6 +24,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/events"
+	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
 )
@@ -80,6 +81,17 @@ func TestMapServiceErrorMissingTelegramContent(t *testing.T) {
 		}
 		if !errors.Is(err, cause) {
 			t.Fatalf("mapping lost cause %v", cause)
+		}
+	}
+}
+
+func TestMapServiceErrorNamesWhatExpired(t *testing.T) {
+	for cause, code := range map[error]string{
+		uploads.ErrExpired: "upload_expired", shares.ErrExpired: "share_expired", authn.ErrFlowNotFound: "login_expired",
+	} {
+		var problem *Problem
+		if err := mapServiceError(fmt.Errorf("resolve: %w", cause)); !errors.As(err, &problem) || problem.Status != http.StatusGone || problem.Code != code {
+			t.Errorf("mapServiceError(%v) = %#v, want HTTP 410 %s", cause, err, code)
 		}
 	}
 }

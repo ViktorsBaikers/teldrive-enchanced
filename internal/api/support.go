@@ -120,8 +120,12 @@ func mapServiceError(err error) error {
 		return problem(http.StatusNotFound, "not_found", "resource was not found", err)
 	case errors.Is(err, telegramstore.ErrMessageNotFound), errors.Is(err, telegramstore.ErrDocumentNotFound):
 		return problem(http.StatusGone, "content_unavailable", "file content is unavailable", err)
-	case errors.Is(err, uploads.ErrExpired), errors.Is(err, authn.ErrFlowNotFound), errors.Is(err, shares.ErrExpired):
+	case errors.Is(err, uploads.ErrExpired):
 		return problem(http.StatusGone, "upload_expired", "upload session has expired", err)
+	case errors.Is(err, shares.ErrExpired):
+		return problem(http.StatusGone, "share_expired", "share has expired or reached its download limit", err)
+	case errors.Is(err, authn.ErrFlowNotFound):
+		return problem(http.StatusGone, "login_expired", "login flow has expired", err)
 	case errors.Is(err, uploads.ErrPartBusy):
 		return problem(http.StatusConflict, "upload_part_busy", "upload part is still being uploaded; retry after the active attempt finishes", err)
 	case errors.Is(err, uploads.ErrPartConflict):

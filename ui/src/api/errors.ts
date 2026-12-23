@@ -103,6 +103,10 @@ export function userMessage(error: unknown): string {
       return "The content of this file is no longer available in Telegram.";
     case "upload_expired":
       return "This upload has expired. Add the file again to start over.";
+    case "share_expired":
+      return "This share has expired or reached its download limit.";
+    case "login_expired":
+      return "This sign-in attempt has expired. Start again.";
     case "request_too_large":
       return "The request is larger than the server allows.";
   }
