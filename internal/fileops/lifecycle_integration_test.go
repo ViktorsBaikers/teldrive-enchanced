@@ -497,7 +497,7 @@ func TestCopyTooLargeToPublishIsRefusedBeforeTheFirstPart(t *testing.T) {
 }
 
 func TestB2CopyRequestAdmission(t *testing.T) {
-	for _, name := range []string{"success_reply_lost", "terminal_reply_lost", "conflict_terminal_replay", "concurrent_restart", "fingerprint_mismatch", "source_removed", "current_result_move", "current_result_trash", "current_result_purge", "scope_mismatch", "retained_expired"} {
+	for _, name := range []string{"success_reply_lost", "terminal_reply_lost", "conflict_terminal_replay", "failed_terminal_replay", "concurrent_restart", "fingerprint_mismatch", "source_removed", "current_result_move", "current_result_trash", "current_result_purge", "scope_mismatch", "retained_expired"} {
 		t.Run(name, func(t *testing.T) {
 			f := newCopyFixture(t)
 			ctx := context.Background()
@@ -520,6 +520,12 @@ func TestB2CopyRequestAdmission(t *testing.T) {
 				if _, err := f.service.Copy(ctx, in); !errors.Is(err, catalog.ErrConflict) {
 					t.Fatalf("initial conflict outcome: %v", err)
 				}
+			} else if name == "failed_terminal_replay" {
+				f.storage.SetSendFaults(fixture.SendFaults{CopyError: errors.New("synthetic remote failure"), CopyWithoutReceipt: true})
+				if _, err := f.service.Copy(ctx, in); err == nil || errors.Is(err, ErrCopyFailed) {
+					t.Fatalf("first failure must keep its cause: %v", err)
+				}
+				f.storage.SetSendFaults(fixture.SendFaults{})
 			} else if name == "terminal_reply_lost" {
 				barrier := fixture.NewBarrier(t, nil)
 				f.storage.SetSendFaults(fixture.SendFaults{BeforeCopy: barrier})
@@ -620,8 +626,12 @@ func TestB2CopyRequestAdmission(t *testing.T) {
 					t.Fatalf("mismatch %v", err)
 				}
 			case "conflict_terminal_replay":
-				if !errors.Is(err, catalog.ErrConflict) {
+				if !errors.Is(err, ErrCopyConflict) {
 					t.Fatalf("retained conflict changed: %v", err)
+				}
+			case "failed_terminal_replay":
+				if !errors.Is(err, ErrCopyFailed) {
+					t.Fatalf("retained failure: %v", err)
 				}
 			case "terminal_reply_lost", "retained_expired", "current_result_trash", "current_result_purge":
 				if err == nil {

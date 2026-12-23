@@ -105,6 +105,17 @@ func TestMapServiceErrorNamesARefusedCopyReplacement(t *testing.T) {
 	}
 }
 
+func TestMapServiceErrorNamesAStoredCopyFailure(t *testing.T) {
+	for cause, code := range map[error]string{
+		fileops.ErrCopyFailed: "copy_failed", fileops.ErrCopyConflict: "copy_conflict", catalog.ErrConflict: "conflict",
+	} {
+		var problem *Problem
+		if err := mapServiceError(fmt.Errorf("replay: %w", cause)); !errors.As(err, &problem) || problem.Status != http.StatusConflict || problem.Code != code {
+			t.Errorf("mapServiceError(%v) = %#v, want HTTP 409 %s", cause, err, code)
+		}
+	}
+}
+
 func TestMapServiceErrorNamesWhatExpired(t *testing.T) {
 	for cause, code := range map[error]string{
 		uploads.ErrExpired: "upload_expired", shares.ErrExpired: "share_expired", authn.ErrFlowNotFound: "login_expired",

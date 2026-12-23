@@ -2175,6 +2175,12 @@ paths:
         Changed requests or inflight operations return ordinary 409/conflict
         after authorization.
 
+        The key of a copy that has finally failed returns 409/copy_failed, or
+        409/copy_conflict if it
+
+        ended in a conflict. Nothing was created; only a request with a new key
+        can succeed.
+
         Destination loss returns 409/upload_parent_unavailable with message
 
         "upload destination folder is unavailable"; restore cannot revive that

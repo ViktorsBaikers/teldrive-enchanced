@@ -35,6 +35,10 @@ var (
 	ErrPurgeIncomplete      = errors.New("physical purge is incomplete")
 	ErrCopyTooLarge         = errors.New("copy is too large to be published in one transaction")
 	ErrCopyReplacesSource   = fmt.Errorf("copy would replace its source or an entry of another kind: %w", catalog.ErrConflict)
+	// Stored results of a copy: its key can never succeed. The database forbids that such an
+	// operation is published.
+	ErrCopyFailed   = errors.New("the original copy failed")
+	ErrCopyConflict = fmt.Errorf("the original copy ended in a conflict: %w", catalog.ErrConflict)
 )
 
 type Service struct {
@@ -391,13 +395,13 @@ func (s *Service) copyOutcome(ctx context.Context, userID int64, operationID pgt
 		case "copy_destination_unavailable":
 			return nil, lifecycle.ErrCopyDestinationUnavailable
 		case "copy_conflict":
-			return nil, catalog.ErrConflict
+			return nil, ErrCopyConflict
 		case "copy_source_unavailable":
 			return nil, ErrNotFound
 		case "copy_too_large":
 			return nil, ErrCopyTooLarge
 		default:
-			return nil, fmt.Errorf("original copy operation failed: %s", op.TerminalFailureCode.String)
+			return nil, fmt.Errorf("%w: %s", ErrCopyFailed, op.TerminalFailureCode.String)
 		}
 	}
 	if !op.PublishedAt.Valid {
