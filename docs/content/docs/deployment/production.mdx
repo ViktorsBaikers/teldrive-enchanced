@@ -78,9 +78,12 @@ At `info` one event makes one line, and successful routine requests make none:
 | `api.content_unavailable` | The content of this file is gone from Telegram. Written once per file and 10 minutes; `repeated` counts the failed reads since the last line. See [Troubleshooting](/operations/troubleshooting#a-film-does-not-play-and-the-log-says-content_unavailable). |
 | `api.stream_failed` | A download ended early. `backend_error` and `idle_timeout` are failed reads from Telegram, `server_shutdown` is a restart of Teldrive. A player that skips or closes the file (`client_cancel`) has this line only at `debug`. |
 | `telegram.flood_wait` | Telegram told an account to wait. Written once per wait, with the first `wait_seconds`. |
+| `job.failed` | One attempt of a background job failed. `job_kind`, `job_id` and `queue` find it in **Tasks**. `WARN` means that it is tried again, `ERROR` that `attempt` reached `max_attempts`. A crash in a job is `job.panicked`. |
 | `telegram.media_only_failed` | The connections for downloads failed or stalled. Downloads use the regular connections until the next attempt, and `telegram.media_only_restored` tells that they work again. |
 
 Failures are named by `error_kind`, `error_types`, `sqlstate` and `telegram_error`. The full text of a PostgreSQL error is left out because it can name the host and the user.
+
+Lines such as `producer: Error fetching jobs` come from River, the job queue. They have the same `error_kind` and `sqlstate`. At `debug` River's lines hold the full text of the error, which can name the database host and user, a file or a channel: read such a log before you share it.
 
 At `debug` every request has a line. Metrics (`metrics.enabled`) count all of them at any level.
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path"
 	"strings"
@@ -190,6 +191,8 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 		Workers:         workers,
 		Queues:          runtimeQueues(),
 		SoftStopTimeout: 30 * time.Second,
+		Logger:          slog.New(riverLog{slog.Default().Handler()}),
+		ErrorHandler:    jobFailures{slog.Default()},
 	}
 	if encryptor != nil {
 		kinds := make([]string, 0, 3)
