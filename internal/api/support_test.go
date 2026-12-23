@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
@@ -167,6 +168,12 @@ func TestErrorHandlerAnswersCancelWith503(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestErrorHandlerPassesOnTheFloodWait(t *testing.T) {
+	flood := fmt.Errorf("upload with bot 101: %w", tgerr.New(420, "FLOOD_WAIT_600"))
+	assertErrorResponse(t, context.Background(), mapServiceError(flood), http.StatusServiceUnavailable, "service_unavailable", "600")
+	assertErrorResponse(t, cancelledContext(), mapServiceError(flood), http.StatusServiceUnavailable, "service_unavailable", "1")
 }
 
 func TestErrorHandlerKeepsAStartedResponse(t *testing.T) {

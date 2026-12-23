@@ -412,14 +412,22 @@ func (f *Factory) floodGate(accountID int64) *floodGate {
 
 // DownloadFlooded reports whether the account must wait before upload.getFile.
 func (f *Factory) DownloadFlooded(accountID int64) bool {
+	return f.flooded(accountID, tg.UploadGetFileRequestTypeID)
+}
+
+// UploadFlooded reports whether the account must wait before it may store or publish a file.
+func (f *Factory) UploadFlooded(accountID int64) bool {
+	return f.flooded(accountID, tg.UploadSaveFilePartRequestTypeID, tg.UploadSaveBigFilePartRequestTypeID, tg.MessagesSendMediaRequestTypeID)
+}
+
+func (f *Factory) flooded(accountID int64, methods ...uint32) bool {
 	f.limitersMu.Lock()
 	gate := f.gates[accountID]
 	f.limitersMu.Unlock()
-	if gate == nil {
-		return false
-	}
-	left, _ := gate.remaining(tg.UploadGetFileRequestTypeID)
-	return left > 0
+	return gate != nil && slices.ContainsFunc(methods, func(method uint32) bool {
+		left, _ := gate.remaining(method)
+		return left > 0
+	})
 }
 
 func (f *Factory) newLimiter() *ratelimit.RateLimiter {

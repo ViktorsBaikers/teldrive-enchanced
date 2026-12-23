@@ -1,9 +1,18 @@
 import { expect, test } from "@playwright/test";
 import { ApiError, userMessage } from "../src/api/errors";
+import { queryClient } from "../src/api/query-client";
 
 test("an expired share or sign-in is not reported as an expired upload", () => {
   const text = (code: string) => userMessage(new ApiError({ status: 410, code, message: "" }));
   expect(text("upload_expired")).toContain("upload has expired");
   expect(text("share_expired")).toContain("share has expired");
   expect(text("login_expired")).toContain("sign-in attempt has expired");
+});
+
+test("a long wait of Telegram is shown and not waited out", () => {
+  const retry = queryClient.getDefaultOptions().queries?.retry as (n: number, e: Error) => boolean;
+  const wait = (retryAfterSeconds: number) =>
+    retry(0, new ApiError({ status: 503, code: "", message: "", retryAfterSeconds }));
+  expect(wait(1)).toBe(true);
+  expect(wait(3600)).toBe(false);
 });

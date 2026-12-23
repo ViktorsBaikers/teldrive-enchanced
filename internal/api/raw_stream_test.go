@@ -35,6 +35,7 @@ func TestStreamFileAnswersErrorWhenTelegramFailsBeforeTheFirstByte(t *testing.T)
 	}{
 		{"-503 behind the retry deadline", fmt.Errorf("download Telegram document chunk at 0: %w", errors.Join(context.DeadlineExceeded, tgerr.New(-503, "Timeout"))), http.StatusBadGateway, "telegram_part_unavailable"},
 		{"message gone", telegramstore.ErrMessageNotFound, http.StatusGone, "content_unavailable"},
+		{"flood wait", fmt.Errorf("download Telegram document chunk at 0: %w", tgerr.New(420, "FLOOD_WAIT_600")), http.StatusBadGateway, "telegram_read_failed"},
 		{"connection trouble", errors.New("engine was closed"), http.StatusBadGateway, "telegram_read_failed"},
 	} {
 		file, parts := streamTestFile(64 * 1024)

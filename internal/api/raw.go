@@ -274,8 +274,10 @@ func mapStreamError(err error) error {
 		return problem(http.StatusBadGateway, "telegram_read_failed", "reading this file from Telegram failed", err)
 	}
 	mapped := mapServiceError(err)
-	var p *Problem
-	if errors.As(mapped, &p) && p.Status == http.StatusInternalServerError && !isPgxError(err) {
+	p, _ := errors.AsType[*Problem](mapped)
+	// A flood wait gets no Retry-After here: another bot can often serve the next read at once.
+	flooded := p != nil && p.Status == http.StatusServiceUnavailable && floodWait(err) > 0
+	if flooded || p != nil && p.Status == http.StatusInternalServerError && !isPgxError(err) {
 		return problem(http.StatusBadGateway, "telegram_read_failed", "reading this file from Telegram failed", err)
 	}
 	return mapped

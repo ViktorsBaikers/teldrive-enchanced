@@ -68,7 +68,16 @@ func TestLeaseFurtherAccount(t *testing.T) {
 		}
 	}
 
+	runner.uploadFlooded = func(botID int64) bool { return botID == flooded }
 	flooded = 101
+	for range 5 {
+		bot, err := runner.acquireBot(t.Context(), 1001, telegramstore.OperationUpload, 4)
+		if err != nil || bot.BotID == 101 {
+			t.Fatalf("upload got bot %+v, %v; want one that need not wait", bot, err)
+		}
+		runner.load.release(bot.BotID, 4)
+	}
+	runner.selector = &memoryBotSelector{}
 	want(102) // also a first lease prefers a bot that need not wait
 	runner.load.release(102, 4)
 	flooded = 0

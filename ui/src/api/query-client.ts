@@ -9,6 +9,8 @@ export const queryClient = new QueryClient({
       refetchOnWindowFocus: false,
       retry(failures, error) {
         if (error instanceof ApiError && !error.retryable) return false;
+        // Telegram can ask for hours: show the error instead of loading that long.
+        if (error instanceof ApiError && (error.retryAfterSeconds ?? 0) > 30) return false;
         return failures < 2;
       },
       retryDelay(attempt, error) {

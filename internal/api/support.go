@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/ogen-go/ogen/ogenerrors"
@@ -102,6 +103,8 @@ func mapServiceError(err error) error {
 		return problem(http.StatusServiceUnavailable, "service_unavailable", "database is temporarily unavailable", err)
 	case errors.Is(err, context.DeadlineExceeded):
 		return problem(http.StatusGatewayTimeout, "request_timeout", "request timed out", err)
+	case floodWait(err) > 0:
+		return problem(http.StatusServiceUnavailable, "service_unavailable", "Telegram asked to wait before the next request", err)
 	case errors.Is(err, authn.ErrPasswordInvalid):
 		return problem(http.StatusUnauthorized, "telegram_password_invalid", "Telegram two-step password is invalid", err)
 	case errors.Is(err, ErrUnauthenticated), errors.Is(err, authn.ErrInvalidCredential), errors.Is(err, authn.ErrUserNotAllowed):
@@ -153,6 +156,12 @@ func mapServiceError(err error) error {
 	default:
 		return problem(http.StatusInternalServerError, "internal_error", "request failed", err)
 	}
+}
+
+// floodWait is how long Telegram asked to wait, or 0.
+func floodWait(err error) time.Duration {
+	wait, _ := tgerr.AsFloodWait(err)
+	return wait
 }
 
 // databaseErrorKind names a PostgreSQL failure that a retry may outlive, or returns "": a refused or lost
@@ -273,6 +282,8 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	}
 	if interrupted || status == http.StatusGatewayTimeout || (status == http.StatusServiceUnavailable && dbUnavailable(err)) {
 		w.Header().Set("Retry-After", "1")
+	} else if wait := floodWait(err); wait > 0 && status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)))
 	}
 	if status >= http.StatusInternalServerError && (failed || !canceled) {
 		attrs := []any{"status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err), "error_types", ErrorTypes(err)}

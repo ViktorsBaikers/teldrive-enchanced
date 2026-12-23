@@ -251,3 +251,16 @@ func TestDownloadFloodedOnlyDuringGetFileWait(t *testing.T) {
 		t.Fatal("account is flooded after its wait")
 	}
 }
+
+func TestUploadFloodedByEachRequestOfAnUpload(t *testing.T) {
+	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", FloodWaitMaxWait: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for account, method := range []uint32{tg.UploadGetFileRequestTypeID, tg.UploadSaveFilePartRequestTypeID, tg.UploadSaveBigFilePartRequestTypeID, tg.MessagesSendMediaRequestTypeID} {
+		factory.floodGate(int64(account)).Note(method, time.Hour)
+		if got := factory.UploadFlooded(int64(account)); got != (account > 0) {
+			t.Errorf("UploadFlooded() = %t during a wait for method %#x", got, method)
+		}
+	}
+}
