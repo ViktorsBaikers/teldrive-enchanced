@@ -746,11 +746,9 @@ func (s *Service) queuePurge(ctx context.Context, userID int64, roots []uuid.UUI
 		if err := ctx.Err(); i > 0 && err != nil {
 			return count, errors.Join(append(failures, err)...)
 		}
-		failures = append(failures, isolateRoots(ctx, batch, func(entries []purgeEntry) error {
-			_, marked, err := s.markPurge(ctx, userID, entries, strict)
-			count += marked
-			return err
-		}))
+		_, marked, err := s.markEntries(ctx, userID, batch, strict)
+		count += marked
+		failures = append(failures, err)
 	}
 	return count, errors.Join(failures...)
 }
@@ -777,12 +775,8 @@ func (s *Service) PurgeMany(ctx context.Context, userID int64, rootIDs []uuid.UU
 		if err := ctx.Err(); i > 0 && err != nil {
 			return errors.Join(append(failures, err)...)
 		}
-		var receipts []uuid.UUID
-		failures = append(failures, isolateRoots(ctx, batch, func(entries []purgeEntry) error {
-			staged, _, err := s.markPurge(ctx, userID, entries, false)
-			receipts = append(receipts, staged...)
-			return err
-		}))
+		receipts, _, err := s.markEntries(ctx, userID, batch, false)
+		failures = append(failures, err)
 		for start := 0; start < len(receipts); start += purgeRecoveryLimit {
 			if err := ctx.Err(); start > 0 && err != nil {
 				return errors.Join(append(failures, err)...)
@@ -796,7 +790,7 @@ func (s *Service) PurgeMany(ctx context.Context, userID int64, rootIDs []uuid.UU
 		if err := ctx.Err(); i < len(batches)-1 && err != nil {
 			return errors.Join(append(failures, err)...)
 		}
-		failures = append(failures, isolateRoots(ctx, batch, func(entries []purgeEntry) error {
+		failures = append(failures, isolateRoots(ctx, batch, true, func(entries []purgeEntry) error {
 			// Finalization is bounded separately: wide subtrees exceed the recovery
 			// budget even when each depth batch is a single statement.
 			budget, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -884,8 +878,10 @@ func purgeBatches(rows []*sqlcgen.ListPurgeEntriesRow) [][]purgeEntry {
 }
 
 // isolateRoots runs a batch and, when the database refuses one of its rows, runs the
-// halves of its roots alone, so that one bad root does not hold back the others.
-func isolateRoots(ctx context.Context, batch []purgeEntry, run func([]purgeEntry) error) error {
+// halves of its roots alone, so that one bad root does not hold back the others. A
+// single root that is too large for one transaction is halved by its entries, which
+// keeps the parents before their children or, with childrenFirst, behind them.
+func isolateRoots(ctx context.Context, batch []purgeEntry, childrenFirst bool, run func([]purgeEntry) error) error {
 	err := run(batch)
 	if err == nil || ctx.Err() != nil || !refusedByRow(err) {
 		return err
@@ -896,24 +892,31 @@ func isolateRoots(ctx context.Context, batch []purgeEntry, run func([]purgeEntry
 			roots[entry.root] = len(roots)
 		}
 	}
-	if len(roots) < 2 {
+	var first, second []purgeEntry
+	switch {
+	case len(roots) > 1:
+		for _, entry := range batch {
+			if roots[entry.root] < len(roots)/2 {
+				first = append(first, entry)
+			} else {
+				second = append(second, entry)
+			}
+		}
+	case len(batch) > 1 && transactionTooLong(err):
+		first, second = batch[:len(batch)/2], batch[len(batch)/2:]
+	default:
 		return err
 	}
-	var first, second []purgeEntry
-	for _, entry := range batch {
-		if roots[entry.root] < len(roots)/2 {
-			first = append(first, entry)
-		} else {
-			second = append(second, entry)
-		}
+	if childrenFirst {
+		first, second = second, first
 	}
-	return errors.Join(isolateRoots(ctx, first, run), isolateRoots(ctx, second, run))
+	return errors.Join(isolateRoots(ctx, first, childrenFirst, run), isolateRoots(ctx, second, childrenFirst, run))
 }
 
 // refusedByRow tells a constraint, a trigger or a transaction bound from a database
 // that is not available, where more and smaller transactions would not help.
 func refusedByRow(err error) bool {
-	if errors.Is(err, lifecycle.ErrReceiptConflict) {
+	if errors.Is(err, lifecycle.ErrReceiptConflict) || transactionTooLong(err) {
 		return true
 	}
 	var refusal *pgconn.PgError
@@ -924,13 +927,38 @@ func refusedByRow(err error) bool {
 	case "22", "23", "54", "P0":
 		return true
 	}
-	return refusal.Code == "57014"
+	return false
+}
+
+// transactionTooLong reports a canceled statement or the end of the time that a
+// transaction with events has.
+func transactionTooLong(err error) bool {
+	var refusal *pgconn.PgError
+	return errors.As(err, &refusal) && (refusal.Code == "57014" || refusal.Code == "25P04")
+}
+
+// markEntries runs markPurge for a batch in as many transactions as it needs.
+func (s *Service) markEntries(ctx context.Context, userID int64, batch []purgeEntry, strict bool) (receipts []uuid.UUID, count int64, err error) {
+	err = isolateRoots(ctx, batch, false, func(entries []purgeEntry) error {
+		staged, marked, err := s.markPurge(ctx, userID, entries, strict, false)
+		if len(entries) == 1 && transactionTooLong(err) {
+			// One file has more parts than fit beside its event. Once its status is
+			// committed, staging the parts raises no event and has no such limit.
+			if _, marked, err = s.markPurge(ctx, userID, entries, strict, true); err == nil {
+				staged, _, err = s.markPurge(ctx, userID, entries, strict, false)
+			}
+		}
+		receipts = append(receipts, staged...)
+		count += marked
+		return err
+	})
+	return receipts, count, err
 }
 
 // markPurge moves the entries that are still due for deletion to deletion_pending and
-// stages the messages of their parts. It returns the receipts to recover and the number
-// of rows whose status changed.
-func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEntry, strict bool) ([]uuid.UUID, int64, error) {
+// stages the messages of their parts, unless statusOnly. It returns the receipts to
+// recover and the number of rows whose status changed.
+func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEntry, strict, statusOnly bool) ([]uuid.UUID, int64, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -974,19 +1002,9 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 	if err != nil {
 		return nil, 0, err
 	}
-	if _, err = q.AdoptPurgedLegacyParts(ctx, sqlcgen.AdoptPurgedLegacyPartsParams{UserID: userID, FileIds: rows}); err != nil {
-		return nil, 0, fmt.Errorf("record parts stored without receipts: %w", err)
-	}
-	receiptRows, err := q.ListPurgeReceiptIDs(ctx, sqlcgen.ListPurgeReceiptIDsParams{UserID: userID, FileIds: rows})
-	if err != nil {
-		return nil, 0, err
-	}
-	receipts := make([]uuid.UUID, len(receiptRows))
-	for i, id := range receiptRows {
-		receipts[i] = uuid.UUID(id.Bytes)
-	}
-	if len(receipts) > 0 {
-		if err = s.lifecycle.StageCleanupTx(ctx, tx, lifecycle.StageCleanupInput{UserID: userID, ReceiptIDs: receipts, PrimaryCode: "file_purge"}); err != nil {
+	var receipts []uuid.UUID
+	if !statusOnly {
+		if receipts, err = s.stagePurge(ctx, tx, userID, rows); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -995,6 +1013,27 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 	}
 	s.catalog.InvalidateFiles(ctx, userID, ids...)
 	return receipts, count, nil
+}
+
+func (s *Service) stagePurge(ctx context.Context, tx pgx.Tx, userID int64, files []pgtype.UUID) ([]uuid.UUID, error) {
+	q := s.queries.WithTx(tx)
+	if _, err := q.AdoptPurgedLegacyParts(ctx, sqlcgen.AdoptPurgedLegacyPartsParams{UserID: userID, FileIds: files}); err != nil {
+		return nil, fmt.Errorf("record parts stored without receipts: %w", err)
+	}
+	receiptRows, err := q.ListPurgeReceiptIDs(ctx, sqlcgen.ListPurgeReceiptIDsParams{UserID: userID, FileIds: files})
+	if err != nil {
+		return nil, err
+	}
+	receipts := make([]uuid.UUID, len(receiptRows))
+	for i, id := range receiptRows {
+		receipts[i] = uuid.UUID(id.Bytes)
+	}
+	if len(receipts) > 0 {
+		if err := s.lifecycle.StageCleanupTx(ctx, tx, lifecycle.StageCleanupInput{UserID: userID, ReceiptIDs: receipts, PrimaryCode: "file_purge"}); err != nil {
+			return nil, err
+		}
+	}
+	return receipts, nil
 }
 
 // duePurge returns the entries that are to be deleted now, parents before children: a

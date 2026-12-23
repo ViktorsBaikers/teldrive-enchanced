@@ -104,7 +104,7 @@ func TestIsolateRootsRunsTheOthersWithoutTheRefusedOne(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			done := make(map[uuid.UUID]bool)
-			err := isolateRoots(context.Background(), batch, func(entries []purgeEntry) error {
+			err := isolateRoots(context.Background(), batch, false, func(entries []purgeEntry) error {
 				if slices.Contains(entries, batch[5]) {
 					return tc.refusal
 				}
@@ -115,6 +115,45 @@ func TestIsolateRootsRunsTheOthersWithoutTheRefusedOne(t *testing.T) {
 			})
 			if !errors.Is(err, tc.refusal) || len(done) != tc.done || done[batch[4].id] || done[batch[5].id] {
 				t.Fatalf("done = %d, want %d without the refused root: %v", len(done), tc.done, err)
+			}
+		})
+	}
+}
+
+func TestIsolateRootsHalvesOneRootThatIsTooLargeForATransaction(t *testing.T) {
+	t.Parallel()
+	root := uuid.New()
+	batch := []purgeEntry{{id: root, root: root}}
+	for range 8 {
+		batch = append(batch, purgeEntry{id: uuid.New(), root: root})
+	}
+	reversed := slices.Clone(batch)
+	slices.Reverse(reversed)
+	for name, tc := range map[string]struct {
+		code          string
+		limit         int
+		childrenFirst bool
+		want          []purgeEntry
+	}{
+		"statement canceled":     {"57014", 2, false, batch},
+		"transaction terminated": {"25P04", 2, false, batch},
+		"children first":         {"25P04", 1, true, reversed},
+		"one entry too large":    {"25P04", 0, false, nil},
+		"refused row":            {"P0001", 2, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var done []purgeEntry
+			runs := 0
+			err := isolateRoots(context.Background(), batch, tc.childrenFirst, func(entries []purgeEntry) error {
+				runs++
+				if len(entries) > tc.limit {
+					return &pgconn.PgError{Code: tc.code}
+				}
+				done = append(done, entries...)
+				return nil
+			})
+			if (err == nil) != (tc.want != nil) || !slices.Equal(done, tc.want) || runs > 2*len(batch) {
+				t.Fatalf("%d of %d entries in %d runs: %v", len(done), len(batch), runs, err)
 			}
 		})
 	}

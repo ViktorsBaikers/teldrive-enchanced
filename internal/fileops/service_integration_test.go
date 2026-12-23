@@ -452,6 +452,45 @@ SELECT gen_random_uuid(), 'message_attempt', 1001, channel_id, message_id, 'lega
 	}
 }
 
+// A folder, and a file, that do not fit into one transaction are purged in several.
+func TestPurgeEntriesTooLargeForOneTransaction(t *testing.T) {
+	f := newPurgeFixture(t)
+	ctx := context.Background()
+	if _, err := f.pool.Exec(ctx, `
+CREATE FUNCTION slow_mark() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF (SELECT count(*) FROM changed) > 21 THEN PERFORM pg_sleep(6); END IF; RETURN NULL; END $$;
+CREATE TRIGGER slow_mark AFTER UPDATE ON files REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION slow_mark();
+CREATE FUNCTION slow_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF (SELECT count(*) FROM changed) > 15 THEN RAISE EXCEPTION 'too slow' USING ERRCODE='57014'; END IF; RETURN NULL; END $$;
+CREATE TRIGGER slow_delete AFTER DELETE ON files REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION slow_delete();
+CREATE FUNCTION slow_adoption() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF current_setting('transaction_timeout') <> '0' AND (SELECT count(*) FROM changed) > 25 THEN RAISE EXCEPTION 'too slow' USING ERRCODE='57014'; END IF; RETURN NULL; END $$;
+CREATE TRIGGER slow_adoption AFTER INSERT ON remote_write_receipts REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION slow_adoption()`); err != nil {
+		t.Fatal(err)
+	}
+	folder := f.folder(t, "folder", 40, 1)
+	if err := f.service.Purge(ctx, 1001, folder); err != nil {
+		t.Fatalf("Purge(folder) error = %v", err)
+	}
+	if deleted := f.deleted(); deleted != 40 {
+		t.Fatalf("deleted messages = %d, want 40", deleted)
+	}
+	parent := f.folder(t, "parent", 1, 30)
+	if count, err := f.service.CleanTrash(ctx, 1001); err != nil || count != 2 {
+		t.Fatalf("CleanTrash() = %d %v, want 2", count, err)
+	}
+	if err := f.service.Purge(ctx, 1001, parent); err != nil {
+		t.Fatalf("Purge(parent) error = %v", err)
+	}
+	var files, parts int
+	if err := f.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM files),(SELECT count(*) FROM file_parts)").Scan(&files, &parts); err != nil {
+		t.Fatal(err)
+	}
+	if deleted := f.deleted(); deleted != 70 || files != 0 || parts != 0 {
+		t.Fatalf("deleted messages = %d, want 70; left %d files and %d parts", deleted, files, parts)
+	}
+}
+
 type purgeFixture struct {
 	pool    *pgxpool.Pool
 	storage *fileStorage
