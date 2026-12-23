@@ -101,6 +101,18 @@ func TestB2CleanupJobVisibility(t *testing.T) {
 					t.Fatalf("retained exhausted retry accepted: %v", err)
 				}
 			}
+			if opened, err := f.runtime.Get(ctx, first); err != nil || opened.ID != first || opened.State != retained.State || string(opened.Output) != string(retained.Output) {
+				t.Fatalf("administrator opened %+v, %v; want %+v", opened, err, retained)
+			}
+			if _, err = f.runtime.Cancel(ctx, first); !errors.Is(err, ErrJobReportOnly) {
+				t.Fatalf("cancel of a report: %v", err)
+			}
+			if err = f.runtime.Delete(ctx, first); !errors.Is(err, ErrJobReportOnly) {
+				t.Fatalf("delete of a report: %v", err)
+			}
+			if err = f.runtime.Delete(ctx, first+1_000_000); !errors.Is(err, river.ErrNotFound) {
+				t.Fatalf("delete of an unknown job: %v", err)
+			}
 			items, next, err := f.runtime.List(ctx, ListInput{UserID: 1001, Kind: ReceiptCleanupKind, Queue: CleanupQueue, Limit: 1})
 			if err != nil || len(items) != 1 {
 				t.Fatalf("retained filtered page: %+v %v", items, err)
