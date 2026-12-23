@@ -208,6 +208,7 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 	client, err := riverpro.NewClient(riverpropgxv5.New(pool), &riverpro.Config{
 		Config: riverConfig,
 		// Ten missed heartbeats: the jobs of a killed process start again after this time.
+		// RiverPro compares the clocks of the two processes, see multi-instance.mdx.
 		ProducerStaleRetentionPeriod: 5 * time.Minute,
 		DurablePeriodicJobs: riverpro.DurablePeriodicJobsConfig{
 			Enabled: true,
