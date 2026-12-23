@@ -72,12 +72,18 @@ Verify:
 
 ## Rollback
 
-An older binary may not work against a newer migrated schema. A full rollback may require:
+An older binary may not work against a newer migrated schema, and passing `teldrive check` or listing the root folder does not prove that uploads, trash and bulk operations work. Never migrate the schema down by hand.
 
-1. stop the new version;
-2. restore the pre-upgrade PostgreSQL backup;
-3. restore the previous binary/image and matching configuration;
-4. run `teldrive check` before serving traffic.
+**Restoring the pre-upgrade backup loses every upload made after it.** The files are missing from the restored catalog, but their Telegram messages still exist. Versions up to 2.0.19 run an *Orphaned Telegram-part cleanup* that deletes every older document the database does not know, so with workers on these uploads become unrecoverable. Set `jobs.run-workers: false` (`TELDRIVE_JOBS_RUN_WORKERS=false`) before you start the older version, and keep it off until nothing uploaded after the backup is needed any more. Imports, purges and other background tasks do not run in the meantime.
+
+A full rollback:
+
+1. stop new uploads and let the running ones finish. Let rclone mounts write back their pending files, and never delete a VFS cache that still holds unsent files;
+2. back up the current database as well, with its keys and configuration;
+3. stop the new version;
+4. restore the pre-upgrade PostgreSQL backup;
+5. restore the previous binary/image and matching configuration, with `jobs.run-workers: false`;
+6. run `teldrive check`, then verify listing, a download and an upload before serving traffic.
 
 For multi-instance deployments, coordinate the rollout and avoid unsupported mixed-version operation.
 

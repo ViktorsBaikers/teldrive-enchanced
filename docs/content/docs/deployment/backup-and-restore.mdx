@@ -158,6 +158,25 @@ restic check
 
 Run `exit` when finished. Periodically perform a real restore into an isolated PostgreSQL instance.
 
+### Never run workers on a restored copy
+
+**A second Teldrive on a restored copy can delete Telegram messages that your live installation still uses.** The copy only knows the state at backup time. An upload that was still open then looks abandoned to it, and a file that was in the trash looks ready to be purged, even when the live installation has completed or restored them since. The databases cannot see each other, so nothing stops the deletion.
+
+If you start Teldrive on a copy to check it, while the original installation or its channels are still in use:
+
+- turn the background workers off before the first start, also for `teldrive check`:
+
+  ```yaml
+  jobs:
+    run-workers: false
+  ```
+
+  or `TELDRIVE_JOBS_RUN_WORKERS=false`;
+- do not empty the trash, delete files, channels or bots, or abort uploads in the copy;
+- delete the copy when the check is done. Do not turn its workers on later: overdue cleanup starts soon after.
+
+Checking the restored database with `psql` alone, without starting Teldrive, needs none of this.
+
 ## Restore
 
 Stop Teldrive before restoring. The backup contains `--clean` statements that replace database objects; never test a restore against a live production database.
@@ -186,12 +205,16 @@ docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
 
 Then restore the same `security.data-key`, signing key, content-encryption keys, and deployment configuration before starting Teldrive.
 
+Set `TELDRIVE_JOBS_RUN_WORKERS=false` for the first start. The restored database does not know what happened after the backup, and the cleanup workers would act on that old state.
+
 Validate:
 
 ```bash
 docker compose -f /opt/teldrive/compose.yaml run --rm teldrive check
 docker compose -f /opt/teldrive/compose.yaml up -d teldrive
 ```
+
+Before you turn the workers on again, check the trash and restore every file you want to keep: the next cleanup run purges files whose trash retention has passed. Uploads that were open at backup time and are older than their session lifetime are removed together with their Telegram messages. Make sure that no other installation uses the same channels.
 
 Verify login, listing, upload, download, channels, bots, shares, and encrypted files if used.
 
