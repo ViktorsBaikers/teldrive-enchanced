@@ -811,6 +811,92 @@ func TestUploadPartSavesAStoredPartInASlowDatabase(t *testing.T) {
 	}
 }
 
+type flakyReceipts struct {
+	unitUploadReceipts
+	errs     []error
+	observed []lifecycle.ObserveInput
+	hold     bool // the first call uses up its context
+}
+
+func (r *flakyReceipts) Observe(ctx context.Context, in lifecycle.ObserveInput) (*sqlcgen.RemoteWriteReceipt, error) {
+	r.observed = append(r.observed, in)
+	if r.hold && len(r.observed) == 1 {
+		<-ctx.Done()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if n := len(r.observed); n <= len(r.errs) {
+		return nil, r.errs[n-1]
+	}
+	return &sqlcgen.RemoteWriteReceipt{}, nil
+}
+
+func TestUploadPartRecordsThePostedMessageAtASecondTry(t *testing.T) {
+	down := errors.New("connection refused")
+	for _, test := range []struct {
+		name     string
+		receipts *flakyReceipts
+		want     error
+		observed int
+	}{
+		{"short outage", &flakyReceipts{errs: []error{down}}, nil, 2},
+		{"first try took the whole time", &flakyReceipts{hold: true}, context.DeadlineExceeded, 2}, // StorePart has no time left
+		{"long outage", &flakyReceipts{errs: []error{down, down}}, down, 2},
+		{"refused", &flakyReceipts{errs: []error{lifecycle.ErrReceiptConflict}}, lifecycle.ErrReceiptConflict, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				catalog := &storeCatalog{leaseCatalog: newLeaseCatalog()}
+				pipeline := NewPipeline(catalog, fixedChannelResolver(9), &leaseStorage{}, nil, Config{Receipts: test.receipts})
+				_, err := pipeline.UploadPart(t.Context(), UploadPartRequest{UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Body: bytes.NewBufferString("data")})
+				if !errors.Is(err, test.want) || len(test.receipts.observed) != test.observed {
+					t.Fatalf("error = %v after %d tries, want %v after %d", err, len(test.receipts.observed), test.want, test.observed)
+				}
+				if last := test.receipts.observed[test.observed-1]; last != test.receipts.observed[0] || last.MessageID != 7 {
+					t.Fatalf("observed %+v", test.receipts.observed)
+				}
+				// Once the message is recorded, a failure hands it to the clean-up.
+				if want := map[bool]int{true: 1}[test.receipts.hold]; test.receipts.recoveries != want {
+					t.Fatalf("recoveries = %d, want %d", test.receipts.recoveries, want)
+				}
+			})
+		})
+	}
+}
+
+// storeCatalog fails StorePart with storeErr or its context; then GetPart answers with after.
+type storeCatalog struct {
+	*leaseCatalog
+	storeErr error
+	after    func() (*sqlcgen.UploadPart, error)
+	stored   bool
+	failed   []string
+}
+
+func (c *storeCatalog) StorePart(ctx context.Context, in uploads.StorePartInput) (*sqlcgen.UploadPart, error) {
+	c.stored = true
+	if err := errors.Join(c.storeErr, ctx.Err()); err != nil {
+		return nil, err
+	}
+	return c.leaseCatalog.StorePart(ctx, in)
+}
+
+func (c *storeCatalog) GetPart(ctx context.Context, userID int64, uploadID uuid.UUID, partNo int32) (*sqlcgen.UploadPart, error) {
+	switch {
+	case !c.stored:
+		return c.leaseCatalog.GetPart(ctx, userID, uploadID, partNo)
+	case c.after != nil:
+		return c.after()
+	}
+	return &sqlcgen.UploadPart{State: sqlcgen.UploadPartStateUploading}, nil
+}
+
+func (c *storeCatalog) FailPart(_ context.Context, in uploads.FailPartInput) (*sqlcgen.UploadPart, error) {
+	c.failed = append(c.failed, in.ErrorCode)
+	return &sqlcgen.UploadPart{}, nil
+}
+
 type unitUploadReceipts struct {
 	recoverErr                 error
 	recoveries                 int

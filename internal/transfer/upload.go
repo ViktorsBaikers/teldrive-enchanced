@@ -40,6 +40,7 @@ const partCleanupTimeout = 5 * time.Second
 
 // partSaveTimeout is longer: what it saves is a finished upload, which would be sent again.
 const partSaveTimeout = 30 * time.Second
+const observeRetryDelay = 3 * time.Second
 const defaultLeaseRenewInterval = 20 * time.Second
 const leaseRenewRetryDelay = 3 * time.Second
 
@@ -252,10 +253,19 @@ func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*
 	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), partSaveTimeout)
 	defer cancelSave()
 	if stored.ChannelID == channelID && stored.MessageID > 0 {
-		if _, observeErr := p.config.Receipts.Observe(saveCtx, lifecycle.ObserveInput{
+		observed := lifecycle.ObserveInput{
 			ReceiptID: receiptID, UserID: request.UserID, ChannelID: channelID, MessageID: stored.MessageID,
 			LeaseToken: claim.LeaseToken, UploadID: &request.UploadID, PartNo: request.PartNo,
-		}); observeErr != nil {
+		}
+		_, observeErr := p.config.Receipts.Observe(saveCtx, observed)
+		if observeErr != nil && !errors.Is(observeErr, lifecycle.ErrReceiptConflict) {
+			// Without this record nothing ever finds the message again.
+			time.Sleep(observeRetryDelay)
+			again, cancelAgain := partCleanupContext(ctx)
+			_, observeErr = p.config.Receipts.Observe(again, observed)
+			cancelAgain()
+		}
+		if observeErr != nil {
 			return nil, p.failPart(ctx, request, claim.LeaseToken, "receipt_observation_failed", errors.Join(err, observeErr))
 		}
 	} else if err == nil {
