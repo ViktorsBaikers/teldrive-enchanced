@@ -332,3 +332,27 @@ func TestSaveLimitDoesNotCountAQueue(t *testing.T) {
 		})
 	}
 }
+
+func TestSaveLimitStartsOncePerConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		fired := make(chan time.Duration, 1)
+		timer := time.AfterFunc(saveAnswerLimit, func() { fired <- time.Since(started) })
+		timer.Stop()
+		call := &pooledCall{Context: t.Context(), input: &tg.UploadSaveFilePartRequest{}, pacer: newRedialPacer(nil), saveTimer: timer}
+		encode := func() {
+			if err := call.Encode(&bin.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		encode()
+		time.Sleep(time.Minute)
+		_ = call.Err() // the pool asks before it takes another connection
+		encode()
+		time.Sleep(time.Minute)
+		encode() // a resend on the same one
+		if got := <-fired; got != time.Minute+saveAnswerLimit {
+			t.Fatalf("the limit passed after %s, want %s", got, time.Minute+saveAnswerLimit)
+		}
+	})
+}

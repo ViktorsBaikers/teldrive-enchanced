@@ -203,12 +203,12 @@ func (c *pooledCall) Encode(b *bin.Buffer) error {
 		c.mu.Unlock()
 		return errRequestEnded
 	}
+	if c.saveTimer != nil && !c.sent { // gotd encodes again for every resend
+		c.saveTimer.Reset(saveAnswerLimit)
+	}
 	c.sent = true
 	c.setWaiting(false)
 	c.pacer.progress()
-	if c.saveTimer != nil {
-		c.saveTimer.Reset(saveAnswerLimit)
-	}
 	input := c.input
 	c.mu.Unlock()
 	return input.Encode(b)
