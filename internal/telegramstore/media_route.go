@@ -26,6 +26,10 @@ const (
 	mediaRetry = 5 * time.Minute
 	// mediaOpenLimit leaves the regular addresses the other half of a read attempt.
 	mediaOpenLimit = defaultTelegramReadTimeout / 2
+	// mediaPoolLimit is for the opening of a pool with everything that it asks
+	// Telegram. An acknowledged request has no limit in gotd, and the authorization
+	// transfer keeps the regular addresses waiting.
+	mediaPoolLimit = time.Minute
 	// mediaFailedDials in a row are a failure; one may be bad luck.
 	mediaFailedDials = 2
 	// mediaResends is how often one attempt is sent again after its connection
@@ -716,7 +720,9 @@ func (r *mediaRoute) start() *mediaAttempt {
 func (r *mediaRoute) run(attempt *mediaAttempt) {
 	defer attempt.watch.stop()
 	defer r.pacer.watchMedia(r.dc, attempt.watch)()
-	pool, err := r.open(attempt.ctx, r.dc)
+	opening, opened := context.WithTimeout(attempt.ctx, mediaPoolLimit)
+	defer opened()
+	pool, err := r.open(opening, r.dc)
 	if err != nil {
 		r.fail(attempt, err, false)
 		return
@@ -728,7 +734,7 @@ func (r *mediaRoute) run(attempt *mediaAttempt) {
 	}
 	if attempt.again {
 		// The home DC and a DC with a stored key open without a connection.
-		err := pool.Invoke(attempt.ctx, &tg.HelpGetConfigRequest{}, &tg.Config{})
+		err := pool.Invoke(opening, &tg.HelpGetConfigRequest{}, &tg.Config{})
 		if _, answered := tgerr.As(err); err != nil && !answered {
 			r.fail(attempt, err, false)
 		} else {

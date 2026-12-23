@@ -43,6 +43,8 @@ type mediaSim struct {
 	before func(ctx context.Context) error
 	// refuseRegular is the error of DC, if any.
 	refuseRegular error
+	// transfer, if set, is the authorization transfer that opens a pool.
+	transfer func(ctx context.Context) error
 
 	asked, opened, closed, dials atomic.Int32 // of media-only pools
 	regular                      atomic.Int32 // getFile on a regular pool
@@ -141,14 +143,24 @@ func (s *mediaSim) client(size int) (*tg.Client, func()) {
 	pacer := newRedialPacer(mediaResolver{s})
 	client := &recordingDCPoolClient{
 		home: s.serve(2), homeDC: 2,
-		openDC: func(_ context.Context, dc int, _ int64) (telegram.CloseInvoker, error) {
+		openDC: func(ctx context.Context, dc int, _ int64) (telegram.CloseInvoker, error) {
 			if s.refuseRegular != nil {
 				return nil, s.refuseRegular
 			}
+			if s.transfer != nil {
+				if err := s.factory.authTransferHandler(42)(ctx, nil, s.transfer); err != nil {
+					return nil, err
+				}
+			}
 			return s.serve(dc), nil
 		},
-		openMedia: func(_ context.Context, dc int, size int64) (telegram.CloseInvoker, error) {
+		openMedia: func(ctx context.Context, dc int, size int64) (telegram.CloseInvoker, error) {
 			s.asked.Add(1)
+			if s.transfer != nil {
+				if err := s.factory.authTransferHandler(42)(ctx, nil, s.transfer); err != nil {
+					return nil, err
+				}
+			}
 			if s.refuse != nil {
 				if err := s.refuse(dc); err != nil {
 					return nil, err
@@ -325,6 +337,97 @@ func TestMediaRouteOpenError(t *testing.T) {
 				}
 				if got := log.String(); strings.Count(got, "media_only_failed") != 1 || strings.Count(got, "media_only_restored") != 1 {
 					t.Errorf("log = %s", got)
+				}
+			})
+		})
+	}
+}
+
+// Telegram never answers the authorization export of the first opening. It holds
+// the transfer lock of the account, which the regular addresses need as well.
+func TestMediaRouteOpeningWithoutAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		var transfers atomic.Int32
+		sim.transfer = func(ctx context.Context) error {
+			if transfers.Add(1) == 1 {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return nil
+		}
+		api, closePool := sim.client(4)
+		defer closePool()
+		started, failed := time.Now(), 0
+		for {
+			ctx, cancel := context.WithTimeout(t.Context(), defaultTelegramReadTimeout)
+			got, err := readFrom(ctx, api, 4)
+			cancel()
+			if err == nil {
+				if got != 4 {
+					t.Errorf("read = %d, want 4", got)
+				}
+				break
+			}
+			if failed++; failed > 3 {
+				t.Fatalf("%d reads failed within %s: %v", failed, time.Since(started), err)
+			}
+		}
+		if took := time.Since(started); took > mediaPoolLimit+time.Second {
+			t.Errorf("first answer after %s", took)
+		}
+		time.Sleep(mediaRetry)
+		sim.expect(api, 4, 4, 0) // starts the next opening
+		time.Sleep(time.Second)
+		sim.expect(api, 4, 40, 0)
+	})
+}
+
+func TestMediaRouteProbeWithoutAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		sim.refuse = func(int) error { return errors.New("transfer failed") }
+		api, closePool := sim.client(4)
+		defer closePool()
+		sim.expect(api, 4, 4, 0)
+		sim.refuse = nil
+		sim.answer = func(ctx context.Context, _ *fakeConn, _ bin.Decoder) error { <-ctx.Done(); return ctx.Err() }
+		time.Sleep(mediaRetry)
+		sim.expect(api, 4, 4, 0)
+		time.Sleep(mediaPoolLimit - time.Second)
+		if sim.opened.Load() != 1 || sim.closed.Load() != 0 {
+			t.Errorf("pools = %d, closed = %d before the limit", sim.opened.Load(), sim.closed.Load())
+		}
+		time.Sleep(time.Second)
+		if synctest.Wait(); sim.closed.Load() != 1 {
+			t.Error("the pool without an answer to its probe stays open")
+		}
+		sim.answer = nil
+		time.Sleep(mediaRetry)
+		sim.expect(api, 4, 4, 0)
+		time.Sleep(time.Second)
+		sim.expect(api, 4, 40, 0)
+	})
+}
+
+func TestMediaRouteSlowOpening(t *testing.T) {
+	for _, took := range []time.Duration{8 * time.Second, 45 * time.Second} {
+		t.Run(took.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sim := newMediaSim(t, true)
+				sim.media.open = 8 * time.Second
+				sim.transfer = func(ctx context.Context) error { return sleepContext(ctx, took) }
+				api, closePool := sim.client(4)
+				defer closePool()
+				if got, err := readFrom(t.Context(), api, 4); err != nil {
+					t.Errorf("read = %d, %v", got, err)
+				}
+				time.Sleep(10 * time.Second)
+				sim.expect(api, 4, 40, 0)
+				time.Sleep(2 * mediaPoolLimit) // the limit does not end an open pool
+				sim.expect(api, 4, 40, 0)
+				if sim.asked.Load() != 1 || sim.closed.Load() != 0 {
+					t.Errorf("openings = %d, closed = %d", sim.asked.Load(), sim.closed.Load())
 				}
 			})
 		})
