@@ -1181,7 +1181,7 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 	}
 	if in.Guarded {
 		if hashAlgorithm == nil || hashValue == nil {
-			return nil, s.holdGuardedConflict(ctx, tx, userID, uploadID, ErrIncomplete)
+			return nil, ErrIncomplete
 		}
 		segments := guardedParentSegments
 		if segments == nil {
@@ -1203,7 +1203,7 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 			ExpectedFileID:     guardedBinding.ExpectedFileID,
 			ExpectedGeneration: guardedBinding.ExpectedGeneration,
 		}); err != nil {
-			return nil, s.holdGuardedConflict(ctx, tx, userID, uploadID, errors.Join(ErrGuardConflict, err))
+			return nil, fmt.Errorf("record guarded upload result: %w", err)
 		}
 	}
 	if _, err := q.CompleteUploadSession(ctx, sqlcgen.CompleteUploadSessionParams{
@@ -1211,9 +1211,6 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 		UploadID: dbtypes.UUID(uploadID),
 		UserID:   userID,
 	}); err != nil {
-		if in.Guarded {
-			return nil, s.holdGuardedConflict(ctx, tx, userID, uploadID, errors.Join(ErrGuardConflict, err))
-		}
 		return nil, fmt.Errorf("complete upload session: %w", err)
 	}
 	owned, err := q.ListUploadPublicationReceipts(ctx, sqlcgen.ListUploadPublicationReceiptsParams{UserID: userID, UploadID: session.ID})
@@ -1292,12 +1289,10 @@ func (s *Service) VerifyGuardedPart(ctx context.Context, userID int64, uploadID,
 	}
 	segments, _, err := s.guardedAncestry(ctx, q, userID, session.ParentID, binding.MountRoot)
 	if err != nil {
-		_ = s.recordGuardedConflict(ctx, userID, uploadID)
-		return nil, err
+		return nil, s.holdGuardedConflict(ctx, tx, userID, uploadID, err)
 	}
 	if err := s.compareGuardedSlot(ctx, q, session, binding, false); err != nil {
-		_ = s.recordGuardedConflict(ctx, userID, uploadID)
-		return nil, err
+		return nil, s.holdGuardedConflict(ctx, tx, userID, uploadID, err)
 	}
 	return &GuardedPartOrigin{ParentSegments: segments}, nil
 }
@@ -1638,7 +1633,12 @@ func (s *Service) prepareGuardedConflictPolicy(ctx context.Context, tx pgx.Tx, s
 	return &expectedID, nil
 }
 
+// holdGuardedConflict stores a changed destination, which blocks the upload for good.
+// Any other cause says nothing about the destination.
 func (s *Service) holdGuardedConflict(ctx context.Context, tx pgx.Tx, userID int64, uploadID uuid.UUID, cause error) error {
+	if !errors.Is(cause, ErrGuardConflict) {
+		return cause
+	}
 	_ = tx.Rollback(context.WithoutCancel(ctx))
 	if err := s.recordGuardedConflict(ctx, userID, uploadID); err != nil {
 		return errors.Join(cause, err)

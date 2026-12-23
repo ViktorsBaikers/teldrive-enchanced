@@ -8,9 +8,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -347,6 +350,65 @@ func TestCompleteGuardedSessionKeepsSessionAndWritesReceipt(t *testing.T) {
 	}
 	if state != "completed" || receipts != 1 {
 		t.Fatalf("guarded state=%q receipts=%d", state, receipts)
+	}
+}
+
+// Neither a database fault nor a cancelled request says that the destination changed.
+func TestGuardedFaultsLeaveTheUploadOpen(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUploadOwner(t, db.Pool, 1001, 9001)
+	svc, policy := newUploadFixtureService(t, db.Pool)
+	incarnation := recoveryIncarnation(t, db.Pool)
+	source := guardedSource("guarded fault")
+	name := uuid.NewString() + ".bin"
+	replaced := insertExternalFile(t, db.Pool, nil, name, 4)
+	var generation int64
+	if err := db.Pool.QueryRow(ctx, "SELECT generation FROM files WHERE id=$1", replaced).Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	input, _ := guardedInput(name, int64(len(source)), incarnation)
+	input.Guard.ExpectedFileID, input.Guard.ExpectedGeneration = &replaced, &generation
+	input.ConflictPolicy = sqlcgen.NameConflictPolicyReplace
+	session, err := svc.Create(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadID := mustUploadUUID(t, session.ID)
+	guardedClaimAndStore(t, ctx, svc, policy, uploadID, source, 901, incarnation)
+	if _, err := db.Pool.Exec(ctx, `CREATE FUNCTION guarded_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'synthetic fault' USING ERRCODE='57014'; END $$`); err != nil {
+		t.Fatal(err)
+	}
+	manifest := guardedManifest(uploadID, source, completeAdmissionKey(), incarnation)
+	for _, trigger := range []string{
+		"BEFORE UPDATE ON files", "BEFORE INSERT ON files", "BEFORE INSERT ON guarded_upload_results",
+		"BEFORE UPDATE OF file_id ON upload_sessions",
+	} {
+		if _, err := db.Pool.Exec(ctx, "CREATE TRIGGER a_guarded_fault "+trigger+" FOR EACH ROW EXECUTE FUNCTION guarded_fault()"); err != nil {
+			t.Fatal(err)
+		}
+		var cause *pgconn.PgError
+		if _, err := svc.Complete(ctx, manifest); !errors.As(err, &cause) || cause.Code != "57014" || errors.Is(err, uploads.ErrGuardConflict) {
+			t.Fatalf("%s: completion = %v, want the database fault", trigger, err)
+		}
+		if _, err := db.Pool.Exec(ctx, "DROP TRIGGER a_guarded_fault ON "+trigger[strings.LastIndex(trigger, " ")+1:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Every moment of the check can meet the cancellation of the request.
+	for wait := time.Duration(0); wait < 20*time.Millisecond; wait += 500 * time.Microsecond {
+		short, cancel := context.WithTimeout(ctx, wait)
+		if _, err := svc.VerifyGuardedPart(short, 1001, uploadID, incarnation); errors.Is(err, uploads.ErrGuardConflict) {
+			t.Fatalf("cancelled check = %v", err)
+		}
+		cancel()
+	}
+	if _, err := svc.VerifyGuardedPart(ctx, 1001, uploadID, incarnation); err != nil {
+		t.Fatalf("upload held after faults: %v", err)
+	}
+	if _, err := svc.Complete(ctx, manifest); err != nil {
+		t.Fatalf("completion after faults: %v", err)
 	}
 }
 
