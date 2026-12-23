@@ -264,6 +264,9 @@ func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*
 			again, cancelAgain := partCleanupContext(ctx)
 			_, observeErr = p.config.Receipts.Observe(again, observed)
 			cancelAgain()
+			cancelSave()
+			saveCtx, cancelSave = context.WithTimeout(context.WithoutCancel(ctx), partSaveTimeout)
+			defer cancelSave()
 		}
 		if observeErr != nil {
 			return nil, p.failPart(ctx, request, claim.LeaseToken, "receipt_observation_failed", errors.Join(err, observeErr))

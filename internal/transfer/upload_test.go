@@ -842,7 +842,7 @@ func TestUploadPartRecordsThePostedMessageAtASecondTry(t *testing.T) {
 		observed int
 	}{
 		{"short outage", &flakyReceipts{errs: []error{down}}, nil, 2},
-		{"first try took the whole time", &flakyReceipts{hold: true}, context.DeadlineExceeded, 2}, // StorePart has no time left
+		{"first try took the whole time", &flakyReceipts{hold: true}, nil, 2},
 		{"long outage", &flakyReceipts{errs: []error{down, down}}, down, 2},
 		{"refused", &flakyReceipts{errs: []error{lifecycle.ErrReceiptConflict}}, lifecycle.ErrReceiptConflict, 1},
 	} {
@@ -850,16 +850,23 @@ func TestUploadPartRecordsThePostedMessageAtASecondTry(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				catalog := &storeCatalog{leaseCatalog: newLeaseCatalog()}
 				pipeline := NewPipeline(catalog, fixedChannelResolver(9), &leaseStorage{}, nil, Config{Receipts: test.receipts})
+				started := time.Now()
 				_, err := pipeline.UploadPart(t.Context(), UploadPartRequest{UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Body: bytes.NewBufferString("data")})
+				wait := time.Duration(test.observed-1) * observeRetryDelay
+				if test.receipts.hold {
+					wait += partSaveTimeout
+				}
+				if took := time.Since(started); took != wait {
+					t.Fatalf("took %s, want %s", took, wait)
+				}
 				if !errors.Is(err, test.want) || len(test.receipts.observed) != test.observed {
 					t.Fatalf("error = %v after %d tries, want %v after %d", err, len(test.receipts.observed), test.want, test.observed)
 				}
 				if last := test.receipts.observed[test.observed-1]; last != test.receipts.observed[0] || last.MessageID != 7 {
 					t.Fatalf("observed %+v", test.receipts.observed)
 				}
-				// Once the message is recorded, a failure hands it to the clean-up.
-				if want := map[bool]int{true: 1}[test.receipts.hold]; test.receipts.recoveries != want {
-					t.Fatalf("recoveries = %d, want %d", test.receipts.recoveries, want)
+				if test.receipts.recoveries != 0 {
+					t.Fatalf("recoveries = %d, want none", test.receipts.recoveries)
 				}
 			})
 		})
