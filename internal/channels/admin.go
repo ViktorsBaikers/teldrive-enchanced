@@ -14,6 +14,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 var (
@@ -206,13 +207,17 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 	remoteCtx, stop := context.WithTimeout(ctx, channelDeletionTimeout)
 	defer stop()
 	remoteErr := s.creator.Delete(remoteCtx, userID, channelID)
+	if closed && errors.Is(remoteErr, telegramstore.ErrInvalidChannel) {
+		// The earlier request deleted the channel, but its answer or the finalization was lost.
+		remoteErr = nil
+	}
 	finalCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if remoteErr != nil {
-		return s.recordDeletionFailure(finalCtx, channelID, intentID, "remote_delete_failed", fmt.Errorf("delete Telegram channel: %w", remoteErr))
+		return s.recordDeletionFailure(channelID, intentID, "remote_delete_failed", fmt.Errorf("delete Telegram channel: %w", remoteErr))
 	}
 	if err := s.finalizeChannelDeletion(finalCtx, userID, channelID, intentID); err != nil {
-		return s.recordDeletionFailure(finalCtx, channelID, intentID, "finalization_failed", err)
+		return s.recordDeletionFailure(channelID, intentID, "finalization_failed", err)
 	}
 	return nil
 }
@@ -250,7 +255,10 @@ func (s *Service) finalizeChannelDeletion(finalCtx context.Context, userID, chan
 	return nil
 }
 
-func (s *Service) recordDeletionFailure(ctx context.Context, channelID int64, intentID pgtype.UUID, code string, primary error) error {
+func (s *Service) recordDeletionFailure(channelID int64, intentID pgtype.UUID, code string, primary error) error {
+	// A finalization that ran out of time has used up its own limit.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	count, err := s.queries.RecordChannelDeletionFailure(ctx, sqlcgen.RecordChannelDeletionFailureParams{
 		ChannelID: channelID, IntentID: intentID, FailureCode: code,
 	})

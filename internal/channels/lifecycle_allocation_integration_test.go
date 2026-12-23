@@ -554,7 +554,7 @@ func TestB2ChannelAdminControls(t *testing.T) {
 					if f.remote.deletes.Load() != 1 {
 						t.Fatal("failed Delete retried whole-channel RPC")
 					}
-					allocationDeleteAgain(t, f, mode == "accepted_ack_lost")
+					allocationDeleteAgain(t, f)
 				})
 			}
 			if name == "delete_cancelled_or_ambiguous_ack" {
@@ -967,8 +967,39 @@ func allocationDeleteACKLoss(t *testing.T, stage string) {
 	}
 }
 
+func TestChannelDeletionRecordsAFinalizationThatTimedOut(t *testing.T) {
+	f := newAllocation(t)
+	insertChannel(t, f.db.Pool, 1001, 9002, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	f.remote.deleteRelease, f.remote.deleteEntered = make(chan struct{}), make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() { done <- f.ch.Delete(ctx, 1001, 9002) }()
+	allocationWait(t, ctx, f.remote.deleteEntered)
+	blocker, e := f.db.Pool.Begin(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer blocker.Rollback(ctx)
+	if e = lifecycle.LockOwnerTx(ctx, blocker, 1001); e != nil {
+		t.Fatal(e)
+	}
+	close(f.remote.deleteRelease)
+	if e = <-done; e == nil {
+		t.Fatal("Delete finished without the owner lock")
+	}
+	var code *string
+	if e = f.db.Pool.QueryRow(ctx, "SELECT failure_code FROM channel_deletion_intents WHERE channel_id=9002").Scan(&code); e != nil || code == nil || *code != "finalization_failed" {
+		t.Fatalf("recorded failure = %v %v", code, e)
+	}
+	if e = blocker.Rollback(ctx); e != nil {
+		t.Fatal(e)
+	}
+	allocationDeleteAgain(t, f)
+}
+
 // allocationDeleteAgain requests the deletion of a channel that an earlier one left closed.
-func allocationDeleteAgain(t *testing.T, f *allocationFixture, gone bool) {
+func allocationDeleteAgain(t *testing.T, f *allocationFixture) {
 	t.Helper()
 	ctx := context.Background()
 	f.remote.deleteRelease, f.remote.deleteErr = nil, nil
@@ -1006,12 +1037,6 @@ func allocationDeleteAgain(t *testing.T, f *allocationFixture, gone bool) {
 	}
 	if f.remote.deletes.Load() != 2 {
 		t.Fatalf("second Delete made %d RPCs", f.remote.deletes.Load()-1)
-	}
-	if gone {
-		if e == nil || state != "closing" || registrations != 2 {
-			t.Fatalf("Delete of a missing channel = %v, %s with %d registrations", e, state, registrations)
-		}
-		return
 	}
 	if e != nil || state != "deleted" || registrations != 0 {
 		t.Fatalf("second Delete = %v, %s with %d registrations", e, state, registrations)

@@ -956,6 +956,9 @@ func (s *GotdStorage) DeleteChannel(ctx context.Context, userID, channelID int64
 	}
 	return s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
 		channel, err := fullChannel(runCtx, api, channelID)
+		if tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE") {
+			return fmt.Errorf("%w: %w", ErrInvalidChannel, err)
+		}
 		if err != nil {
 			return err
 		}

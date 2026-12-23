@@ -121,8 +121,12 @@ func TestB2StorageReceipt(t *testing.T) {
 				}
 				return failure
 			}, nil)
-			if err := s.DeleteChannel(context.Background(), 1, 202); !errors.Is(err, failure) || deletes != 0 {
+			err := s.DeleteChannel(context.Background(), 1, 202)
+			if !errors.Is(err, failure) || deletes != 0 {
 				t.Fatalf("false deletion ACK: %v %d", err, deletes)
+			}
+			if missing := errors.Is(failure, ErrInvalidChannel) || tgerr.Is(failure, "CHANNEL_PRIVATE"); errors.Is(err, ErrInvalidChannel) != missing {
+				t.Fatalf("missing channel = %v: %v", !missing, err)
 			}
 			if err := s.DeleteMessages(context.Background(), 1, 202, []int64{8}); !errors.Is(err, failure) {
 				t.Fatalf("false message ACK: %v", err)
