@@ -13,6 +13,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 	"github.com/tgdrive/teldrive/v2/internal/testutil/querytrace"
+	"github.com/tgdrive/teldrive/v2/internal/transfer"
 	"github.com/tgdrive/teldrive/v2/internal/treehash"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
 )
@@ -76,5 +77,21 @@ VALUES ($1,1,9001,77,10,10,'stored',$2,$3)`, matchingID, treehash.SumToHex(treeh
 	}
 	if got := tracer.Count("ListUploadSessions") + tracer.Count("ListUploadParts"); got != 0 {
 		t.Fatalf("paged resumable queries = %d, want 0", got)
+	}
+
+	// Another client may be about to fill an empty session: without hashing its parts could not be compared.
+	if _, err := db.Pool.Exec(ctx, `
+INSERT INTO upload_sessions (user_id,name,expected_size,mime_type,mod_time,encryption,conflict_policy,part_size,expires_at)
+VALUES (1001,'empty.bin',10,'application/octet-stream',$1,false,'replace',16777216,now() + interval '1 day')`, modTime); err != nil {
+		t.Fatal(err)
+	}
+	for _, disabled := range []bool{false, true} {
+		worker.pipeline = transfer.NewPipeline(nil, nil, nil, nil, transfer.Config{DisableHashing: disabled})
+		session, _, err := worker.findResumableUpload(ctx, 1001, nil, "empty.bin", UploadFileSource{
+			Size: 10, MIMEType: "application/octet-stream", ModTime: modTime, HasModTime: true,
+		}, false)
+		if err != nil || (session == nil) != disabled {
+			t.Fatalf("empty session with hashing disabled %t = %#v, %v", disabled, session, err)
+		}
 	}
 }

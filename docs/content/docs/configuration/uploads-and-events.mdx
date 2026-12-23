@@ -71,6 +71,10 @@ a file cannot be completed from parts with and without checksums. With `hashing-
 source that sends a new strong `ETag` or a new `Last-Modified` with every response cannot be
 imported, because it always counts as changed. Enable hashing for such a source.
 
+A failed import job is tried again by itself, up to five times. Use **Retry** on it, or cancel it
+before you start a new import of the same file: otherwise both send the file, and the one that
+finishes last replaces the other's result, including its share links.
+
 HTTP imports consume one full response for MIME detection, part replay, and publication.
 With hashing enabled, queued metadata, matching validators, or matching destination metadata
 cannot replace current-byte verification. Local imports also compare actual source bytes before skipping a file.
