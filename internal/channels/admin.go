@@ -19,7 +19,11 @@ import (
 var (
 	ErrSelectedChannel = errors.New("selected channel cannot be deleted")
 	ErrChannelInUse    = errors.New("channel still contains referenced objects")
+	ErrChannelDeleting = errors.New("channel is already being deleted")
 )
+
+// channelDeletionTimeout bounds the request to Telegram, see RestartChannelDeletion.
+const channelDeletionTimeout = time.Minute
 
 type ListInput struct {
 	UserID         int64
@@ -182,6 +186,13 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 	intentID := dbtypes.UUID(uuid.New())
 	if closed {
 		intentID = intent.IntentID
+		count, err := q.RestartChannelDeletion(ctx, sqlcgen.RestartChannelDeletionParams{ChannelID: channelID, IntentID: intentID})
+		if err != nil {
+			return fmt.Errorf("restart channel deletion: %w", err)
+		}
+		if count != 1 {
+			return ErrChannelDeleting
+		}
 	} else if _, err := q.InsertChannelDeletionIntent(ctx, sqlcgen.InsertChannelDeletionIntentParams{
 		ChannelID: channelID, IntentID: intentID, RequestedBy: userID,
 	}); err != nil {
@@ -192,7 +203,9 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 		return fmt.Errorf("commit channel closing intent: %w", err)
 	}
 	// Remote work starts only after the intent transaction releases its locks.
-	remoteErr := s.creator.Delete(ctx, userID, channelID)
+	remoteCtx, stop := context.WithTimeout(ctx, channelDeletionTimeout)
+	defer stop()
+	remoteErr := s.creator.Delete(remoteCtx, userID, channelID)
 	finalCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if remoteErr != nil {

@@ -452,7 +452,17 @@ func TestB2ChannelAdminControls(t *testing.T) {
 		if e := f.remote.Seed(fixture.Message{UserID: 1001, ChannelID: 9002, MessageID: 10, Bytes: []byte("explicit unknown content")}); e != nil {
 			t.Fatal(e)
 		}
-		if e := f.ch.Delete(context.Background(), 1001, 9002); e != nil {
+		f.remote.deleteRelease, f.remote.deleteEntered = make(chan struct{}), make(chan struct{}, 1)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		deleted := make(chan error, 1)
+		go func() { deleted <- f.ch.Delete(ctx, 1001, 9002) }()
+		allocationWait(t, ctx, f.remote.deleteEntered)
+		if e := f.ch.Delete(ctx, 1001, 9002); !errors.Is(e, channels.ErrChannelDeleting) {
+			t.Fatalf("second Delete at the same moment: %v", e)
+		}
+		close(f.remote.deleteRelease)
+		if e := <-deleted; e != nil {
 			t.Fatal(e)
 		}
 		if _, ok := f.remote.Bytes(9002, 10); ok || f.remote.deletes.Load() != 1 {
@@ -938,7 +948,16 @@ func allocationDeleteACKLoss(t *testing.T, stage string) {
 	if e := <-done; e == nil {
 		t.Fatal("lost SQL ACK became successful Delete")
 	}
-	// Only a new request of the user goes on, and only while the channel is still closing.
+	// Only a new request of the user goes on, only while the channel is still closing and
+	// only when the request that got no answer cannot run any more.
+	if want == "closing" {
+		if e := f.ch.Delete(ctx, 1001, 9002); !errors.Is(e, channels.ErrChannelDeleting) || f.remote.deletes.Load() != 0 {
+			t.Fatalf("Delete beside an uncertain one = %v, RPC %d", e, f.remote.deletes.Load())
+		}
+		if _, e := f.db.Pool.Exec(ctx, "UPDATE channel_deletion_intents SET updated_at=clock_timestamp()-interval '2 minutes' WHERE channel_id=9002"); e != nil {
+			t.Fatal(e)
+		}
+	}
 	e := f.ch.Delete(ctx, 1001, 9002)
 	if (e == nil) != (want == "closing") || f.remote.deletes.Load() != 1 {
 		t.Fatalf("Delete after an uncertain one = %v, RPC %d", e, f.remote.deletes.Load())

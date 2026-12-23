@@ -291,6 +291,9 @@ type Querier interface {
 	// The two arms use the two unique name indexes; IS NOT DISTINCT FROM uses neither.
 	ResolveActiveChildFolder(ctx context.Context, arg ResolveActiveChildFolderParams) (pgtype.UUID, error)
 	ResolveFileAccessMany(ctx context.Context, arg ResolveFileAccessManyParams) ([]*ResolveFileAccessManyRow, error)
+	// A request ends with a recorded failure or with its time limit, so a second one starts
+	// only when no other is under way. The interval is longer than channelDeletionTimeout.
+	RestartChannelDeletion(ctx context.Context, arg RestartChannelDeletionParams) (int64, error)
 	RestoreFileSubtree(ctx context.Context, arg RestoreFileSubtreeParams) ([]*File, error)
 	RetireCompletedUploadPartAliases(ctx context.Context, arg RetireCompletedUploadPartAliasesParams) (int64, error)
 	RevokeAPIKey(ctx context.Context, arg RevokeAPIKeyParams) (int64, error)

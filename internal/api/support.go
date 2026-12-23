@@ -141,6 +141,8 @@ func mapServiceError(err error) error {
 		return problem(http.StatusConflict, "upload_invalid_state", "upload session is no longer open", err)
 	case errors.Is(err, uploads.ErrNameConflict):
 		return problem(http.StatusConflict, "upload_name_conflict", "destination name already exists", err)
+	case errors.Is(err, channels.ErrChannelDeleting):
+		return problem(http.StatusConflict, "channel_deleting", "channel is already being deleted; try again in two minutes if it is still listed", err)
 	case errors.Is(err, catalog.ErrConflict), errors.Is(err, catalog.ErrCycle), errors.Is(err, channels.ErrSelectedChannel), errors.Is(err, channels.ErrChannelInUse), errors.Is(err, channels.ErrChannelFull), errors.Is(err, channels.ErrChannelUnhealthy), errors.Is(err, fileops.ErrNotTrashed):
 		return problem(http.StatusConflict, "conflict", "operation conflicts with current state", err)
 	case errors.Is(err, catalog.ErrPrecondition):

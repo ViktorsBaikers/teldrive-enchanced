@@ -340,6 +340,14 @@ INSERT INTO /* TEMPLATE: schema */channel_deletion_intents(channel_id,intent_id,
 VALUES (sqlc.arg(channel_id)::bigint,sqlc.arg(intent_id)::uuid,sqlc.arg(requested_by)::bigint)
 RETURNING *;
 
+-- A request ends with a recorded failure or with its time limit, so a second one starts
+-- only when no other is under way. The interval is longer than channelDeletionTimeout.
+-- name: RestartChannelDeletion :execrows
+UPDATE /* TEMPLATE: schema */channel_deletion_intents
+SET failure_code = NULL,updated_at = clock_timestamp()
+WHERE channel_id = sqlc.arg(channel_id)::bigint AND intent_id = sqlc.arg(intent_id)::uuid AND state = 'closing'
+  AND (failure_code IS NOT NULL OR updated_at < clock_timestamp() - interval '90 seconds');
+
 -- name: FinalizeChannelDeletionIntent :execrows
 UPDATE /* TEMPLATE: schema */channel_deletion_intents
 SET state = 'deleted',updated_at = clock_timestamp()

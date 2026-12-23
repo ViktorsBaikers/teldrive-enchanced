@@ -1560,6 +1560,28 @@ func (q *Queries) ReserveMessageReceipt(ctx context.Context, arg ReserveMessageR
 	return &i, err
 }
 
+const restartChannelDeletion = `-- name: RestartChannelDeletion :execrows
+UPDATE /* TEMPLATE: schema */channel_deletion_intents
+SET failure_code = NULL,updated_at = clock_timestamp()
+WHERE channel_id = $1::bigint AND intent_id = $2::uuid AND state = 'closing'
+  AND (failure_code IS NOT NULL OR updated_at < clock_timestamp() - interval '90 seconds')
+`
+
+type RestartChannelDeletionParams struct {
+	ChannelID int64       `json:"channel_id"`
+	IntentID  pgtype.UUID `json:"intent_id"`
+}
+
+// A request ends with a recorded failure or with its time limit, so a second one starts
+// only when no other is under way. The interval is longer than channelDeletionTimeout.
+func (q *Queries) RestartChannelDeletion(ctx context.Context, arg RestartChannelDeletionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, restartChannelDeletion, arg.ChannelID, arg.IntentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const stageReceiptCleanups = `-- name: StageReceiptCleanups :many
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = CASE

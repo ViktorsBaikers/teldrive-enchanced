@@ -24,6 +24,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
+	"github.com/tgdrive/teldrive/v2/internal/channels"
 	"github.com/tgdrive/teldrive/v2/internal/events"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -56,6 +57,7 @@ func TestMapServiceErrorUploadConflicts(t *testing.T) {
 		{uploads.ErrPartConflict, "upload_part_conflict"},
 		{uploads.ErrInvalidState, "upload_invalid_state"},
 		{uploads.ErrNameConflict, "upload_name_conflict"},
+		{channels.ErrChannelDeleting, "channel_deleting"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			t.Parallel()
