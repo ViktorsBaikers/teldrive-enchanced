@@ -787,6 +787,9 @@ func (s *Service) CreateAPIKey(ctx context.Context, userID int64, name string, e
 		ID: dbtypes.UUID(uuid.New()), UserID: userID, Name: name, KeyPrefix: prefix,
 		SecretHash: hash, ExpiresAt: dbtypes.OptionalTime(expiresAt),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrUserNotAllowed
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create API key: %w", err)
 	}

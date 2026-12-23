@@ -171,6 +171,8 @@ WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 -- name: CreateAPIKey :one
+-- The row lock makes a concurrent disable wait for this key and revoke it, or this
+-- insert wait for the disable and find no enabled user.
 INSERT INTO /* TEMPLATE: schema */api_keys (
     id,
     user_id,
@@ -178,14 +180,18 @@ INSERT INTO /* TEMPLATE: schema */api_keys (
     key_prefix,
     secret_hash,
     expires_at
-) VALUES (
-    sqlc.arg(id),
-    sqlc.arg(user_id),
-    sqlc.arg(name),
-    sqlc.arg(key_prefix),
-    sqlc.arg(secret_hash),
-    sqlc.narg(expires_at)
 )
+SELECT
+    sqlc.arg(id)::uuid,
+    users.user_id,
+    sqlc.arg(name)::text,
+    sqlc.arg(key_prefix)::text,
+    sqlc.arg(secret_hash)::bytea,
+    sqlc.narg(expires_at)::timestamptz
+FROM /* TEMPLATE: schema */users AS users
+WHERE users.user_id = sqlc.arg(user_id)
+  AND users.disabled_at IS NULL
+FOR SHARE
 RETURNING *;
 
 -- name: ListAPIKeys :many

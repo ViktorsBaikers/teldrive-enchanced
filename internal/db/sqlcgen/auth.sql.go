@@ -52,34 +52,40 @@ INSERT INTO /* TEMPLATE: schema */api_keys (
     key_prefix,
     secret_hash,
     expires_at
-) VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6
 )
+SELECT
+    $1::uuid,
+    users.user_id,
+    $2::text,
+    $3::text,
+    $4::bytea,
+    $5::timestamptz
+FROM /* TEMPLATE: schema */users AS users
+WHERE users.user_id = $6
+  AND users.disabled_at IS NULL
+FOR SHARE
 RETURNING id, user_id, name, key_prefix, secret_hash, last_used_at, expires_at, revoked_at, created_at
 `
 
 type CreateAPIKeyParams struct {
 	ID         pgtype.UUID        `json:"id"`
-	UserID     int64              `json:"user_id"`
 	Name       string             `json:"name"`
 	KeyPrefix  string             `json:"key_prefix"`
 	SecretHash []byte             `json:"secret_hash"`
 	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	UserID     int64              `json:"user_id"`
 }
 
+// The row lock makes a concurrent disable wait for this key and revoke it, or this
+// insert wait for the disable and find no enabled user.
 func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (*ApiKey, error) {
 	row := q.db.QueryRow(ctx, createAPIKey,
 		arg.ID,
-		arg.UserID,
 		arg.Name,
 		arg.KeyPrefix,
 		arg.SecretHash,
 		arg.ExpiresAt,
+		arg.UserID,
 	)
 	var i ApiKey
 	err := row.Scan(

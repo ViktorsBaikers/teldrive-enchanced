@@ -700,6 +700,49 @@ CREATE TRIGGER reject_touch BEFORE UPDATE OF last_used_at ON api_keys FOR EACH R
 	}
 }
 
+func TestCreateAPIKeyDoesNotOutliveADisable(t *testing.T) {
+	db, service, _, _, _ := newTracedSession(t)
+	ctx := context.Background()
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	q := sqlcgen.New(tx)
+	if _, err := q.SetUserDisabled(ctx, sqlcgen.SetUserDisabledParams{Disabled: true, UserID: 1001}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.RevokeAllAPIKeysForUser(ctx, 1001); err != nil {
+		t.Fatal(err)
+	}
+	created := make(chan error, 1)
+	go func() {
+		_, err := service.CreateAPIKey(ctx, 1001, "racing", nil)
+		created <- err
+	}()
+	for waiting, deadline := false, time.Now().Add(5*time.Second); !waiting; time.Sleep(10 * time.Millisecond) {
+		if err := db.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("CreateAPIKey() did not wait for the disable")
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-created; !errors.Is(err, ErrUserNotAllowed) {
+		t.Fatalf("CreateAPIKey() during a disable = %v", err)
+	}
+	if _, err := service.CreateAPIKey(ctx, 1001, "late", nil); !errors.Is(err, ErrUserNotAllowed) {
+		t.Fatalf("CreateAPIKey() of a disabled user = %v", err)
+	}
+	var active int
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE user_id = 1001 AND revoked_at IS NULL").Scan(&active); err != nil || active != 0 {
+		t.Fatalf("active API keys of a disabled user = %d, %v", active, err)
+	}
+}
+
 func TestSetUserDisabledIsAtomic(t *testing.T) {
 	db, service, _, _, token := newTracedSession(t)
 	ctx := context.Background()
