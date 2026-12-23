@@ -18,6 +18,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/images"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
 
@@ -138,12 +139,25 @@ func TestResizeImageMapsUpstreamCancel(t *testing.T) {
 	}
 	defer service.Close()
 	file, parts := streamTestFile(1)
-	storage := &failingSessionStorage{err: context.Canceled}
-	handler := &RawHandler{handler: &Handler{Images: service, Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil)}}
-	response := httptest.NewRecorder()
-	err = handler.resizeImage(context.Background(), response, uuid.UUID(file.ID.Bytes), file, gen.DownloadFileParams{W: gen.NewOptInt32(40)})
-	ErrorHandler(context.Background(), response, httptest.NewRequest(http.MethodGet, "/", nil), err)
-	if response.Code != http.StatusBadGateway {
-		t.Fatalf("status %d, body %q; want 502", response.Code, response.Body)
+	for name, storage := range map[string]telegramstore.Storage{
+		"open":       &failingSessionStorage{err: context.Canceled},
+		"first read": &failingReadStorage{err: context.Canceled},
+	} {
+		handler := &RawHandler{handler: &Handler{Images: service, Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil)}}
+		response := httptest.NewRecorder()
+		err = handler.resizeImage(context.Background(), response, uuid.UUID(file.ID.Bytes), file, gen.DownloadFileParams{W: gen.NewOptInt32(40)})
+		ErrorHandler(context.Background(), response, httptest.NewRequest(http.MethodGet, "/", nil), err)
+		if response.Code != http.StatusBadGateway {
+			t.Errorf("%s: status %d, body %q; want 502", name, response.Code, response.Body)
+		}
 	}
+}
+
+type failingReadStorage struct {
+	streamTestStorage
+	err error
+}
+
+func (s *failingReadStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
+	return io.NopCloser(failingReader{s.err}), nil
 }

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/divyam234/gimg/process"
@@ -63,6 +64,7 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 		return nil
 	}
 	var output bytes.Buffer
+	var readErr atomic.Pointer[error] // the decoder hides it
 	source := process.Source{
 		Key: fmt.Sprintf("%d/%s", file.UserID, fileID), Version: version,
 		Open: func(ctx context.Context) (io.ReadCloser, error) {
@@ -75,10 +77,13 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 				_ = download.Reader.Close()
 				return nil, problem(http.StatusConflict, "image_changed", "image changed during resize; retry", err)
 			}
-			return imageSourceReader{download.Reader}, nil
+			return imageSourceReader{download.Reader, &readErr}, nil
 		},
 	}
 	if err := h.handler.Images.Transform(ctx, &output, source, width, height, quality); err != nil {
+		if cause := readErr.Load(); cause != nil {
+			err = *cause
+		}
 		var p *Problem
 		switch {
 		case errors.As(err, &p):
@@ -105,18 +110,22 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 	w.WriteHeader(http.StatusOK)
 	_, err = output.WriteTo(w)
 	if err != nil && !isExpectedStreamEnd(ctx, err) {
-		slog.ErrorContext(ctx, "api.image_write_failed", "file_id", fileID, "error", err)
+		slog.ErrorContext(ctx, "api.image_write_failed", "file_id", fileID, "error_kind", ErrorKind(err))
 	}
 	return nil
 }
 
 // Keep storage failures distinct from codec failures (which become 415).
-type imageSourceReader struct{ io.ReadCloser }
+type imageSourceReader struct {
+	io.ReadCloser
+	failure *atomic.Pointer[error]
+}
 
 func (r imageSourceReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
 	if err != nil && !errors.Is(err, io.EOF) {
 		err = mapStreamError(err)
+		r.failure.Store(&err)
 	}
 	return n, err
 }

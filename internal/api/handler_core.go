@@ -263,7 +263,7 @@ func (h *Handler) ListFiles(ctx context.Context, params gen.ListFilesParams) (ge
 func (h *Handler) listExactName(ctx context.Context, params gen.ListFilesParams, userID int64, scope string, parentID *uuid.UUID, name string) (gen.ListFilesRes, error) {
 	if scope != "folder" || len(name) > 255 || params.ParentId.IsSet() == params.Path.IsSet() ||
 		params.Cursor.IsSet() || params.Search.IsSet() || params.Kind.IsSet() || len(params.Category) > 0 ||
-		params.UpdatedAfter.IsSet() || params.UpdatedBefore.IsSet() || params.Encrypted.IsSet() ||
+		params.UpdatedAfter.IsSet() || params.UpdatedBefore.IsSet() || params.Encrypted.IsSet() || params.Bookmarked.Or(false) ||
 		params.Status.Or(gen.FileListQueryStatusActive) != gen.FileListQueryStatusActive {
 		return nil, mapServiceError(uploads.ErrInvalidInput)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"syscall"
 
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -81,6 +82,25 @@ func ClassifyStream(ctx context.Context, written, expected int64, err error) str
 		return CompletionNoFirstByte
 	}
 	return CompletionBackendError
+}
+
+// ErrorTypes names the Go types of an error chain. They tell where an unknown
+// error comes from, and unlike its text they hold nothing private.
+func ErrorTypes(err error) string {
+	names := fmt.Sprintf("%T", err)
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() error }:
+		if cause := wrapped.Unwrap(); cause != nil {
+			names += " > " + ErrorTypes(cause)
+		}
+	case interface{ Unwrap() []error }:
+		var causes []string
+		for _, cause := range wrapped.Unwrap() {
+			causes = append(causes, ErrorTypes(cause))
+		}
+		names += " > (" + strings.Join(causes, ", ") + ")"
+	}
+	return names
 }
 
 // ErrorKind maps err into a closed set without exposing its message.

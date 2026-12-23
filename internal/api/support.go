@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -166,6 +167,12 @@ func databaseErrorKind(err error) string {
 	case "55P03", "57014", "25P04", "40P01", "53200":
 		return ErrorKindDBBusy
 	}
+	// A failed write on an idle connection that was reset: pgconn has no other mark for it.
+	var driverErr interface{ SafeToRetry() bool }
+	var networkErr *net.OpError
+	if errors.As(err, &driverErr) && errors.As(err, &networkErr) {
+		return ErrorKindDBConnectionLost
+	}
 	return ""
 }
 
@@ -264,7 +271,7 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 		w.Header().Set("Retry-After", "1")
 	}
 	if status >= http.StatusInternalServerError && (failed || !canceled) {
-		attrs := []any{"status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err)}
+		attrs := []any{"status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err), "error_types", ErrorTypes(err)}
 		if state := sqlState(err); state != "" {
 			attrs = append(attrs, "sqlstate", state)
 		}

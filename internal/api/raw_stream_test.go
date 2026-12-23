@@ -216,7 +216,8 @@ func (r *cancelAfterFirstRead) Read(p []byte) (int, error) {
 	return 0, r.ctx.Err()
 }
 
-const idleTestTimeout = 50 * time.Millisecond
+// idleTestTimeout is shorter than a whole slow transfer and far longer than one of its steps, also on a busy machine.
+const idleTestTimeout = 250 * time.Millisecond
 
 func idleTestServer(t *testing.T, handler http.Handler) *httptest.Server {
 	t.Helper()

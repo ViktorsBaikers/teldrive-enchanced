@@ -201,6 +201,9 @@ func TestErrorHandlerRedactsCause(t *testing.T) {
 	if attrs["status"] != int64(http.StatusInternalServerError) || attrs["code"] != "internal_error" || attrs["request_id"] != requestID {
 		t.Fatalf("attrs = %#v", attrs)
 	}
+	if attrs["error_types"] != "*api.Problem > *errors.errorString" {
+		t.Fatalf("error_types = %#v", attrs["error_types"])
+	}
 	if attrs["error_kind"] != ErrorKindUpstream {
 		t.Fatalf("error_kind = %#v, want %q", attrs["error_kind"], ErrorKindUpstream)
 	}
@@ -371,6 +374,17 @@ func TestDBUnavailableClassification(t *testing.T) {
 		t.Fatalf("next error = %v, want a connection lock failure wrapping ErrConnClosed", next)
 	}
 
+	resetConn, err := pgx.Connect(ctx, cutPostgres(t, func(*net.TCPConn) {}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resetConn.Close(ctx)
+	_ = resetConn.PgConn().Conn().(*net.TCPConn).CloseWrite()
+	_, reset := resetConn.Exec(ctx, "SELECT 1", pgx.QueryExecModeSimpleProtocol)
+	if !pgconn.SafeToRetry(reset) || errors.Is(reset, pgconn.ErrConnClosed) {
+		t.Fatalf("reset error = %v, want a failed write", reset)
+	}
+
 	for _, tc := range []struct {
 		name       string
 		err        error
@@ -378,6 +392,7 @@ func TestDBUnavailableClassification(t *testing.T) {
 		code       string
 		retryAfter string
 	}{
+		{"write_after_reset", reset, http.StatusServiceUnavailable, "service_unavailable", "1"},
 		{"conn_busy", busy, http.StatusInternalServerError, "internal_error", ""},
 		{"cut_mid_query", cut, http.StatusServiceUnavailable, "service_unavailable", "1"},
 		{"statement_after_cut", next, http.StatusServiceUnavailable, "service_unavailable", "1"},
@@ -460,4 +475,13 @@ func TestDatabaseConnectTimeoutIs503(t *testing.T) {
 	defer cancel()
 	_, own := pool.Exec(expired, "SELECT 1")
 	assertErrorResponse(t, expired, mapServiceError(own), http.StatusGatewayTimeout, "request_timeout", "1")
+}
+
+func TestListExactNameRejectsOtherFilters(t *testing.T) {
+	params := gen.ListFilesParams{Path: gen.NewOptString("/"), Bookmarked: gen.NewOptBool(true)}
+	_, err := (&Handler{}).listExactName(t.Context(), params, 1, "folder", nil, "x")
+	var p *Problem
+	if !errors.As(err, &p) || p.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("listExactName() = %v, want 422", err)
+	}
 }

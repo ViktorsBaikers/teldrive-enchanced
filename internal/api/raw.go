@@ -159,7 +159,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	if err != nil {
 		if isTelegramPartGone(err) || ctx.Err() == nil && errors.Is(err, context.Canceled) {
 			// Opening asks Telegram for part sizes older uploads didn't record.
-			slog.WarnContext(ctx, "api.stream_unreadable", "file_id", fileID, "offset", rangeSpec.Offset, "length", rangeSpec.Length, "error", err)
+			slog.WarnContext(ctx, "api.stream_unreadable", "file_id", fileID, "offset", rangeSpec.Offset, "length", rangeSpec.Length, "error_kind", ErrorKind(err), "error_types", ErrorTypes(err))
 			return mapStreamError(err)
 		}
 		return mapServiceError(err)
@@ -184,7 +184,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 				"file_id", fileID.String(),
 				"offset", rangeSpec.Offset,
 				"expected_bytes", rangeSpec.Length,
-				"error_kind", ErrorKind(err))
+				"error_kind", ErrorKind(err), "error_types", ErrorTypes(err))
 			metrics.ObserveStreamFailure("preflight", ErrorKind(err))
 			return mapStreamError(err)
 		}
@@ -234,6 +234,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 			slog.Int64("expected_bytes", rangeSpec.Length),
 			slog.String("completion", completion),
 			slog.String("error_kind", ErrorKind(err)),
+			slog.String("error_types", ErrorTypes(err)),
 		)
 	}
 	return nil

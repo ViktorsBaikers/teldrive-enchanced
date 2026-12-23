@@ -40,7 +40,7 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 			defer func() {
 				status := ww.Status()
 				expected, hasExpected := responseContentLength(ww.Header())
-				completion := api.ClassifyResponse(r.Context(), status, int64(ww.BytesWritten()), expected, hasExpected)
+				completion := api.ClassifyResponse(r.Context(), status, int64(ww.BytesWritten()), expected, hasExpected && r.Method != http.MethodHead)
 				interrupted := completion == api.CompletionClientCancel || completion == api.CompletionShutdown
 				level := slog.LevelInfo
 				if status >= http.StatusInternalServerError && !interrupted {

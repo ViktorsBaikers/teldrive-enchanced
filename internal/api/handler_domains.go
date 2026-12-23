@@ -697,7 +697,7 @@ func (h *Handler) PurgeFile(ctx context.Context, params gen.PurgeFileParams) (ge
 	}
 	if h.Jobs != nil {
 		if err := h.Jobs.InsertPurge(ctx); err != nil {
-			slog.WarnContext(ctx, "queue immediate purge sweep", "error", err)
+			slog.WarnContext(ctx, "queue immediate purge sweep", "error_kind", ErrorKind(err))
 		}
 	}
 	return &gen.PurgeFileNoContent{}, nil

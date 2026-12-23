@@ -128,7 +128,7 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("X-Accel-Buffering", "no")
-	if err := writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
+	if err := writeAndFlushStream(ctx, w, h.handler.Events.WriteTimeout(), func() error {
 		w.WriteHeader(http.StatusOK)
 		_, err := fmt.Fprint(w, "retry: 3000\n\n")
 		return err
@@ -137,7 +137,7 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 	}
 
 	if expired {
-		if err := writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
+		if err := writeAndFlushStream(ctx, w, h.handler.Events.WriteTimeout(), func() error {
 			return writeStreamControl(w, "sync.required", map[string]string{"reason": "cursor_expired"})
 		}); err != nil {
 			return nil
@@ -161,7 +161,7 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 	defer authority.Stop()
 	for {
 		for len(pending) > 0 {
-			if err := writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
+			if err := writeAndFlushStream(ctx, w, h.handler.Events.WriteTimeout(), func() error {
 				for _, event := range pending {
 					if err := writeStreamEvent(w, event); err != nil {
 						return err
@@ -196,7 +196,7 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 		case <-heartbeat.C:
 			pending = listAfter()
 			if len(pending) == 0 {
-				if err := writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
+				if err := writeAndFlushStream(ctx, w, h.handler.Events.WriteTimeout(), func() error {
 					_, err := fmt.Fprint(w, ": keep-alive\n\n")
 					return err
 				}); err != nil {
@@ -251,7 +251,7 @@ func (h *RawHandler) streamOrderedEvents(ctx context.Context, params gen.StreamE
 	}
 
 	stream := &orderedStream{
-		w: w, writeTimeout: h.handler.Events.WriteTimeout(), deadline: deadline,
+		ctx: ctx, w: w, writeTimeout: h.handler.Events.WriteTimeout(), deadline: deadline,
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
@@ -539,6 +539,7 @@ func (h *RawHandler) checkOrderedAuthority(ctx context.Context, proof principal.
 }
 
 type orderedStream struct {
+	ctx          context.Context
 	w            http.ResponseWriter
 	writeTimeout time.Duration
 	deadline     time.Time
@@ -553,7 +554,7 @@ func (s *orderedStream) write(write func() error) error {
 	if timeout <= 0 || timeout > remaining {
 		timeout = remaining
 	}
-	return writeAndFlushStream(s.w, timeout, write)
+	return writeAndFlushStream(s.ctx, s.w, timeout, write)
 }
 
 type orderedReady struct {
@@ -796,18 +797,20 @@ func validEventName(value string) bool {
 	return true
 }
 
-func writeAndFlushStream(w http.ResponseWriter, timeout time.Duration, write func() error) error {
+func writeAndFlushStream(ctx context.Context, w http.ResponseWriter, timeout time.Duration, write func() error) error {
 	controller := http.NewResponseController(w)
-	deadlineSet := false
 	if timeout > 0 {
-		if err := controller.SetWriteDeadline(time.Now().Add(timeout)); err == nil {
-			deadlineSet = true
-		} else if !errors.Is(err, http.ErrNotSupported) {
+		if err := controller.SetWriteDeadline(time.Now().Add(timeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return err
 		}
-	}
-	if deadlineSet {
-		defer func() { _ = controller.SetWriteDeadline(time.Time{}) }()
+		if ctx.Err() != nil { // the cancel set its deadline before this one
+			_ = controller.SetWriteDeadline(time.Now().Add(min(timeout, StreamEndTimeout)))
+		}
+		defer func() {
+			if ctx.Err() == nil { // else the short deadline of the cancel stays
+				_ = controller.SetWriteDeadline(time.Time{})
+			}
+		}()
 	}
 	if err := write(); err != nil {
 		return err

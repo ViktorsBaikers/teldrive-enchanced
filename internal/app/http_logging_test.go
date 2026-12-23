@@ -238,6 +238,18 @@ func TestHTTPRequestLoggerCompletion(t *testing.T) {
 	}
 }
 
+func TestHTTPRequestLoggerHeadIsComplete(t *testing.T) {
+	handler := &recordHandler{}
+	wrapped := httpRequestLogger(slog.New(handler), nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+	}))
+	wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodHead, "/v1/files/abc/content", nil))
+	attrs := recordAttrs(handler.records[0])
+	if attrs["completion"] != "complete" || attrs["expected_bytes"] != int64(100) {
+		t.Fatalf("attrs = %#v", attrs)
+	}
+}
+
 func TestHTTPRequestLoggerClientCancelIsNotAServerError(t *testing.T) {
 	handler := &recordHandler{}
 	ctx, cancel := context.WithCancel(context.Background())
