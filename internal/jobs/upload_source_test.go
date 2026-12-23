@@ -61,7 +61,7 @@ func TestB1HTTPSourcePolicy(t *testing.T) {
 				return &http.Response{StatusCode: test.status, ContentLength: test.size, Header: http.Header{"Content-Encoding": []string{test.encoding}}, Body: io.NopCloser(strings.NewReader("body"))}, nil
 			})}
 			worker := NewUploadSourceWorker(nil, nil, nil, nil, client, 0, false, nil)
-			source := UploadFileSource{Type: "http", Location: "http://synthetic.invalid/source", Size: 99, Headers: map[string]string{"If-Range": "old", "Range": "bytes=1-2", "If-None-Match": "old", "Accept-Encoding": "gzip"}}
+			source := UploadFileSource{Type: "http", Location: "http://synthetic.invalid/source", Size: test.size, Headers: map[string]string{"If-Range": "old", "Range": "bytes=1-2", "If-None-Match": "old", "Accept-Encoding": "gzip"}}
 			reader, err := worker.openSource(context.Background(), &source)
 			if (err != nil) != test.reject {
 				t.Fatalf("openSource=%v", err)
@@ -70,7 +70,7 @@ func TestB1HTTPSourcePolicy(t *testing.T) {
 				_ = reader.Close()
 			}
 			if err == nil && source.Size != test.size {
-				t.Fatal("queued size retained")
+				t.Fatalf("size = %d, want %d", source.Size, test.size)
 			}
 		})
 	}
@@ -93,6 +93,31 @@ func TestB1HTTPSourcePolicy(t *testing.T) {
 	for _, address := range []string{"127.0.0.1", "::1", "10.1.1.1", "169.254.169.254", "::ffff:127.0.0.1"} {
 		if safeUploadAddress(netip.MustParseAddr(address)) {
 			t.Fatalf("unsafe address accepted: %s", address)
+		}
+	}
+}
+
+// The size filters of an import saw the queued size only.
+func TestOpenSourceRefusesAChangedSize(t *testing.T) {
+	root := t.TempDir()
+	location := filepath.Join(root, "source.txt")
+	if err := os.WriteFile(location, []byte("body"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: uploadRoundTripper(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: 4, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("body"))}, nil
+	})}
+	worker := NewUploadSourceWorker(nil, nil, nil, nil, client, 0, false, []string{root})
+	for _, source := range []UploadFileSource{{Type: "local", Location: location}, {Type: "http", Location: "http://synthetic.invalid/source"}} {
+		for _, queued := range []int64{3, 4, 5} {
+			source.Size = queued
+			reader, err := worker.openSource(context.Background(), &source)
+			if reader != nil {
+				_ = reader.Close()
+			}
+			if changed := queued != 4; changed != errors.Is(err, errInvalidUploadSource) || changed == (reader != nil) {
+				t.Errorf("%s source of 4 bytes, queued with %d: %v", source.Type, queued, err)
+			}
 		}
 	}
 }

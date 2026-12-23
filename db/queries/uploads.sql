@@ -98,16 +98,15 @@ LIMIT sqlc.arg(page_size);
 
 -- name: FindResumableUploadSessions :many
 SELECT *
-FROM /* TEMPLATE: schema */upload_sessions s
-WHERE s.user_id = sqlc.arg(user_id)
-  AND s.parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
+FROM /* TEMPLATE: schema */upload_sessions
+WHERE user_id = sqlc.arg(user_id)
+  AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
   AND name = sqlc.arg(name)
   AND expected_size = sqlc.arg(expected_size)
   AND encryption = sqlc.arg(encryption)
   AND conflict_policy = 'replace'
-  AND ((expires_at > now() AND state = 'open'
-        AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */import_job_attempts a WHERE a.upload_id = s.id))
-       OR s.terminal_failure_code = 'upload_destination_unknown')
+  AND ((expires_at > now() AND state = 'open')
+       OR terminal_failure_code = 'upload_destination_unknown')
   AND mime_type IS NOT DISTINCT FROM sqlc.narg(mime_type)::text
   AND (
     NOT sqlc.arg(has_mod_time)::boolean

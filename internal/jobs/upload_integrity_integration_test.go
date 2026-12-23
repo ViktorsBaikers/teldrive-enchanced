@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
@@ -30,7 +31,7 @@ func TestB1HTTPRepresentation(t *testing.T) {
 			payload := bytes.Repeat([]byte("x"), size)
 			gets := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if answerSourceProbe(w, r, "video/mp4", 999) {
+				if answerSourceProbe(w, r, "video/mp4", len(payload)) {
 					return
 				}
 				gets++
@@ -57,7 +58,7 @@ func TestB1HTTPRepresentation(t *testing.T) {
 			admission := newSourceAdmission(t, db.Pool, storage, catalogService, service, pipeline, policy, server.Client(), nil)
 			worker := jobs.NewUploadSourceWorker(db.Pool, catalogService, service, pipeline, server.Client(), 0, false, nil)
 			name := uuid.NewString() + ".txt"
-			args := jobs.UploadSourceArgs{UserID: 1001, ChunkSize: 64 * 1024 * 1024, Source: jobs.UploadFileSource{Type: "http", Location: server.URL, DestinationPath: name, Size: 999, MIMEType: "video/mp4", Headers: map[string]string{"If-Range": "stale", "Accept-Encoding": "gzip"}}}
+			args := jobs.UploadSourceArgs{UserID: 1001, ChunkSize: 64 * 1024 * 1024, Source: jobs.UploadFileSource{Type: "http", Location: server.URL, DestinationPath: name, Size: int64(len(payload)), MIMEType: "video/mp4", Headers: map[string]string{"If-Range": "stale", "Accept-Encoding": "gzip"}}}
 			if err := worker.Work(context.Background(), admission.job(t, args)); err != nil {
 				t.Fatal(err)
 			}
@@ -180,7 +181,18 @@ func TestB1HTTPResumeBytes(t *testing.T) {
 			if scenario == "changed-url" {
 				location += "/different"
 			}
-			err = worker.Work(ctx, admission.job(t, jobs.UploadSourceArgs{UserID: 1001, Source: jobs.UploadFileSource{Type: "http", Location: location, DestinationPath: name, Size: int64(len(original)), MIMEType: mimeType, Validator: `"old"`, Headers: map[string]string{"Authorization": "Bearer changed"}}}))
+			job := admission.job(t, jobs.UploadSourceArgs{UserID: 1001, Source: jobs.UploadFileSource{Type: "http", Location: location, DestinationPath: name, Size: int64(len(original)), MIMEType: mimeType, Validator: `"old"`, Headers: map[string]string{"Authorization": "Bearer changed"}}})
+			if scenario != "missing-proof" && scenario != "corrupt-proof" {
+				// The interrupted session is the one of this import. In the other scenarios it
+				// belongs to another client, and the import sends the file by itself.
+				if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+					_, err := service.ReserveImportAttemptTx(ctx, tx, uploads.ReserveImportAttemptInput{UserID: 1001, BatchID: uuid.MustParse(job.Args.BatchID), JobID: job.ID, UploadID: id, Candidate: true, Create: uploads.CreateInput{UserID: 1001, Name: name, ExpectedSize: int64(len(original)), MIMEType: &mimeType, ConflictPolicy: "replace"}})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = worker.Work(ctx, job)
 			conflict := scenario == "changed" || scenario == "changed-url" || scenario == "changed-auth"
 			if (err != nil) != conflict {
 				t.Fatalf("Work error=%v, conflict=%t", err, conflict)
