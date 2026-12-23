@@ -201,6 +201,7 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	var securityErr *ogenerrors.SecurityError
 	var decodeRequestErr *ogenerrors.DecodeRequestError
 	var decodeParamsErr *ogenerrors.DecodeParamsError
+	var tooLargeErr *http.MaxBytesError
 	switch {
 	case errors.Is(err, ErrAuthUnavailable):
 		status = http.StatusServiceUnavailable
@@ -220,6 +221,10 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 		status = http.StatusUnauthorized
 		code = "unauthorized"
 		message = "authentication is required"
+	case errors.As(err, &tooLargeErr):
+		status = http.StatusRequestEntityTooLarge
+		code = "request_too_large"
+		message = "request body is too large"
 	case errors.As(err, &decodeRequestErr), errors.As(err, &decodeParamsErr):
 		if decodeParamsErr != nil && decodeParamsErr.OperationContext.Name == gen.StreamEventsOperation {
 			facts := streamQueryContext(ctx)
@@ -306,7 +311,7 @@ func NewServer(handler *Handler, security *Security, opts ...gen.ServerOption) (
 	if err != nil {
 		return nil, err
 	}
-	server := streamQueryFactsHandler(idleUploadParts(handler, generated, generated))
+	server := streamQueryFactsHandler(boundRequestBodies(handler, generated, generated))
 	var result http.Handler = server
 	if security != nil && security.publicFileContent {
 		result = publicFileContentHandler(server)

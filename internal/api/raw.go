@@ -388,16 +388,29 @@ func idleUpload(w http.ResponseWriter, r *http.Request, read, write time.Duratio
 	return idleResponseWriter{ResponseWriter: w, deadlines: deadlines}
 }
 
-// idleUploadParts applies idleUpload to the upload-part routes only.
-func idleUploadParts(handler *Handler, routes *gen.Server, next http.Handler) http.Handler {
+// maxRequestBody bounds every body that is decoded in memory. The largest bulk
+// request, 500 file ids, needs 20 KB; 500 reader bookmarks still have 2 KB each.
+const maxRequestBody = 1 << 20
+
+// boundRequestBodies applies idleUpload to the upload-part routes, which stream
+// their body, and maxRequestBody to all others.
+func boundRequestBodies(handler *Handler, routes *gen.Server, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {
 			if route, ok := routes.FindPath(r.Method, r.URL); ok {
 				switch route.Name() {
 				case gen.PutUploadPartOperation, gen.PutGuardedUploadPartOperation, gen.PutPublicShareUploadPartOperation:
-					w = idleUpload(w, r, handler.StreamReadIdle, handler.StreamWriteIdle)
+					next.ServeHTTP(idleUpload(w, r, handler.StreamReadIdle, handler.StreamWriteIdle), r)
+					return
 				}
 			}
+		}
+		if r.ContentLength > maxRequestBody {
+			ErrorHandler(r.Context(), w, r, &http.MaxBytesError{Limit: maxRequestBody})
+			return
+		}
+		if r.ContentLength != 0 {
+			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 		}
 		next.ServeHTTP(w, r)
 	})
