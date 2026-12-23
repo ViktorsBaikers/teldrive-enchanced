@@ -28,7 +28,8 @@ every hour, for up to 48 hours.
 4. Verify you still have `security.data-key` and content-encryption keys.
 5. Keep the previous image/binary available.
 6. Remove unknown keys from the configuration file. Versions up to 2.0.19 ignored a misspelled or obsolete key; now `run` and `check` refuse to start with `unknown configuration key "..."`. The [configuration reference](/configuration/reference) lists the valid keys. Environment variables are not checked.
-7. Stop every instance of the old version completely.
+7. Coming from 2.0.19 or earlier: open **Tasks** and let running and queued imports finish, or cancel them. The new version cannot continue them; they fail with `upload not found`, also after **Retry**. The source files are not touched. Start these imports again after the upgrade.
+8. Stop every instance of the old version completely.
 
 **Two versions must never run on the same database, not even with workers off.** Stop the old version before you start anything of the new one, including `check`. The purge of 2.0.19 and earlier can delete the Telegram messages of a file that the new version has just restored, and no setting of the new version prevents that. For a rollback it is the other way round: stop the new version completely before the old one starts.
 
@@ -79,13 +80,13 @@ Verify:
 
 An older binary may not work against a newer migrated schema, and passing `teldrive check` or listing the root folder does not prove that uploads, trash and bulk operations work. Never migrate the schema down by hand.
 
-**Restoring the pre-upgrade backup loses every upload made after it.** The files are missing from the restored catalog, but their Telegram messages still exist. Versions up to 2.0.19 run an *Orphaned Telegram-part cleanup* that deletes every older document the database does not know, so with workers on these uploads become unrecoverable. Set `jobs.run-workers: false` (`TELDRIVE_JOBS_RUN_WORKERS=false`) before you start the older version, and keep it off until nothing uploaded after the backup is needed any more. Imports, purges and other background tasks do not run in the meantime.
+**Restoring the pre-upgrade backup loses every upload made after it.** The files are missing from the restored catalog, but their Telegram messages still exist. Versions up to 2.0.19 run an *Orphaned Telegram-part cleanup* that deletes every older document the database does not know, so with workers on these uploads become unrecoverable. Set `jobs.run-workers: false` before you start the older version ([how to do this with Compose](/deployment/backup-and-restore#turn-the-workers-off)), and keep it off until nothing uploaded after the backup is needed any more. Imports, purges and other background tasks do not run in the meantime.
 
 A full rollback:
 
 1. stop new uploads and let the running ones finish. Let rclone mounts write back their pending files, and never delete a VFS cache that still holds unsent files;
 2. back up the current database as well, with its keys and configuration;
-3. stop every instance of the new version completely;
+3. stop the rclone mounts and every instance of the new version completely;
 4. restore the pre-upgrade PostgreSQL backup;
 5. restore the previous binary/image and matching configuration, with `jobs.run-workers: false`;
 6. run `teldrive check`, then verify listing, a download and an upload before serving traffic.
