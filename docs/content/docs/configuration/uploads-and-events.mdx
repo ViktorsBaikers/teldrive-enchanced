@@ -150,8 +150,9 @@ Telegram. Copy the subfolders one at a time instead.
 A copy that failed stays failed: a repeated request with its `Idempotency-Key` gets
 `503 copy_failed`, or `409 copy_conflict` if it ended in a conflict. Nothing was created. Both
 codes are final for this key: a new try needs a new key. While the first request still runs, the
-answer is `409 conflict`; keep the key then, and also after any other `5xx` or no answer at all. A copy that a server restart
-interrupted keeps answering `409 conflict`; use a new key for it.
+answer is `409 conflict`; keep the key then, and also after any other `5xx` or no answer at all. A copy
+that a server restart interrupted answers `409 conflict` for up to two minutes and then
+`503 copy_failed`.
 
 Existing event names and payloads remain unchanged. Same-key creation/copy replay emits
 no duplicate publication. Admission/pins add no SSE stream. A batch fenced before session

@@ -559,25 +559,35 @@ func TestB2CopyRequestAdmission(t *testing.T) {
 				if err := barrier.Wait(ctx); err != nil {
 					t.Fatal(err)
 				}
-				if name == "retained_expired" {
-					if _, err := f.pool.Exec(ctx, "UPDATE remote_write_receipts SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE row_kind='copy_operation'"); err != nil {
+				repeat := func(ended string, want error) {
+					t.Helper()
+					if ended != "" {
+						if _, err := f.pool.Exec(ctx, "UPDATE remote_write_receipts SET lease_expires_at=clock_timestamp()-$1::interval WHERE row_kind='copy_operation'", ended); err != nil {
+							t.Fatal(err)
+						}
+					}
+					var operationBefore, operationAfter string
+					if err := f.pool.QueryRow(ctx, "SELECT to_jsonb(r)::text FROM remote_write_receipts r WHERE row_kind='copy_operation'").Scan(&operationBefore); err != nil {
 						t.Fatal(err)
 					}
+					sent := f.storage.count()
+					if _, err := f.service.Copy(ctx, in); !errors.Is(err, want) {
+						t.Fatalf("duplicate, lease ended %q ago: %v, want %v", ended, err, want)
+					}
+					if err := f.pool.QueryRow(ctx, "SELECT to_jsonb(r)::text FROM remote_write_receipts r WHERE row_kind='copy_operation'").Scan(&operationAfter); err != nil || operationBefore != operationAfter || f.storage.count() != sent {
+						t.Fatal("duplicate renewed, took over or repeated the original operation")
+					}
 				}
-				var operationBefore, operationAfter string
-				if err := f.pool.QueryRow(ctx, "SELECT to_jsonb(r)::text FROM remote_write_receipts r WHERE row_kind='copy_operation'").Scan(&operationBefore); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := f.service.Copy(ctx, in); !errors.Is(err, catalog.ErrConflict) {
-					t.Fatalf("duplicate in progress: %v", err)
-				}
-				if err := f.pool.QueryRow(ctx, "SELECT to_jsonb(r)::text FROM remote_write_receipts r WHERE row_kind='copy_operation'").Scan(&operationAfter); err != nil || operationBefore != operationAfter {
-					t.Fatal("duplicate renewed or took over original operation")
+				if name == "retained_expired" {
+					repeat("1 second", catalog.ErrConflict)
+					repeat("1 hour", ErrCopyFailed)
+				} else {
+					repeat("", catalog.ErrConflict)
 				}
 				barrier.Release()
 				err := <-done
-				if name == "concurrent_restart" && err != nil {
-					t.Fatal(err)
+				if (name == "retained_expired") != (err != nil) {
+					t.Fatalf("original copy: %v", err)
 				}
 			} else {
 				var err error

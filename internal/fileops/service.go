@@ -150,7 +150,10 @@ func (s *Service) GetCopyOperation(ctx context.Context, userID int64, operationI
 }
 
 const (
-	copyLeaseTTL      = time.Minute
+	copyLeaseTTL = time.Minute
+	// A copy without a result has failed this long after the end of its lease. Longer than the
+	// publishing transaction may take (5 s), with a reserve for a database clock that is set back.
+	copyEndMargin     = 30 * time.Second
 	observeRetryDelay = 3 * time.Second
 	// copyPublishLimit bounds the entries, the file parts, the replaced entries and the parts
 	// of unfinished uploads in them that one copy publishes. They share a transaction, which
@@ -390,6 +393,22 @@ func (s *Service) copyOutcome(ctx context.Context, userID int64, operationID pgt
 	if op.UserID != userID || op.RowKind != "copy_operation" {
 		return nil, lifecycle.ErrRequestMismatch
 	}
+	abandoned := false
+	if !op.TerminalAt.Valid && !op.PublishedAt.Valid {
+		now, err := s.queries.LifecycleDatabaseTime(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read database time: %w", err)
+		}
+		ended := func() bool { return now.Time.After(op.LeaseExpiresAt.Time.Add(copyEndMargin)) }
+		if ended() {
+			// Publishing needs a live lease and holds this row until its commit is visible. So the
+			// locked read waits for a late commit, and without one there can be none any more.
+			if op, err = s.queries.LockCopyOperation(ctx, sqlcgen.LockCopyOperationParams{UserID: userID, OperationID: operationID}); err != nil {
+				return nil, fmt.Errorf("lock original copy operation: %w", err)
+			}
+			abandoned = ended()
+		}
+	}
 	if op.TerminalAt.Valid {
 		switch op.TerminalFailureCode.String {
 		case "copy_destination_unavailable":
@@ -405,6 +424,9 @@ func (s *Service) copyOutcome(ctx context.Context, userID int64, operationID pgt
 		}
 	}
 	if !op.PublishedAt.Valid {
+		if abandoned {
+			return nil, fmt.Errorf("%w: its lease has ended", ErrCopyFailed)
+		}
 		return nil, catalog.ErrConflict
 	}
 	return s.activeCopyResult(ctx, userID, op.ResultFileID)
