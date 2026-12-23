@@ -319,7 +319,12 @@ func TestB2CopyDestinationFence(t *testing.T) {
 				// Replace the exact destination UUID through actual copy conflict publication.
 				f.storage.SetSendFaults(fixture.SendFaults{})
 				name := "destination"
-				if _, err := f.service.Copy(ctx, CopyInput{UserID: 1001, FileID: f.source, ParentID: &f.ancestor, Name: &name, ConflictPolicy: sqlcgen.NameConflictPolicyReplace}); err != nil {
+				in := CopyInput{UserID: 1001, FileID: f.source, ParentID: &f.ancestor, Name: &name, ConflictPolicy: sqlcgen.NameConflictPolicyReplace}
+				if _, err := f.service.Copy(ctx, in); !errors.Is(err, ErrCopyReplacesSource) {
+					t.Fatalf("a file replaced a folder: %v", err)
+				}
+				in.FileID = insertFolder(t, &testpostgres.Database{Pool: f.pool}, nil, "replacement")
+				if _, err := f.service.Copy(ctx, in); err != nil {
 					t.Fatal(err)
 				}
 			default:
@@ -465,7 +470,9 @@ func TestCopyTooLargeToPublishIsRefusedBeforeTheFirstPart(t *testing.T) {
 				if _, err := f.pool.Exec(ctx, "INSERT INTO files(id,user_id,parent_id,name,kind,mod_time) VALUES($1,1001,$2,'large','folder',now())", id, parent); err != nil {
 					t.Fatal(err)
 				}
-				seedBulkRows(t, ctx, f.pool, "INSERT INTO files(user_id,parent_id,name,kind,size,mod_time) SELECT 1001,$1,'child-'||n,'file',0,now() FROM generate_series(1,$2::int) n", id, files)
+				for first := 1; first <= files; first += 1000 { // a slow server needs more than one time budget for all
+					seedBulkRows(t, ctx, f.pool, "INSERT INTO files(user_id,parent_id,name,kind,size,mod_time) SELECT 1001,$1,'child-'||n,'file',0,now() FROM generate_series($2::int,$3::int) n", id, first, min(first+999, files))
+				}
 			}
 			seed(folder, nil, tc.source)
 			seed(old, &f.parent, tc.replaced)
