@@ -13,12 +13,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gotd/td/pool"
+	"github.com/gotd/td/rpc"
 	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
 
@@ -768,26 +771,61 @@ func (s *GotdStorage) DeleteMessages(ctx context.Context, userID, channelID int6
 			unique = append(unique, id)
 		}
 	}
-	return s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
+	remaining := unique
+	var deleted, refused []int64
+	var refusal error
+	err := s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
 		channel, err := inputChannelCached(runCtx, api, channelID, s.globalCache)
 		if err != nil {
 			return err
 		}
-		for start := 0; start < len(unique); start += deleteBatchSize {
+		for len(remaining) > 0 {
 			if err := runCtx.Err(); err != nil {
 				return err
 			}
-			end := min(start+deleteBatchSize, len(unique))
-			ids := make([]int, 0, end-start)
-			for _, id := range unique[start:end] {
-				ids = append(ids, int(id))
+			block := remaining[:min(deleteBatchSize, len(remaining))]
+			ids := make([]int, len(block))
+			for i, id := range block {
+				ids[i] = int(id)
 			}
-			if _, err := api.ChannelsDeleteMessages(runCtx, &tg.ChannelsDeleteMessagesRequest{Channel: channel, ID: ids}); err != nil {
-				return fmt.Errorf("delete Telegram messages: %w", err)
+			_, err := api.ChannelsDeleteMessages(runCtx, &tg.ChannelsDeleteMessagesRequest{Channel: channel, ID: ids})
+			if err == nil {
+				deleted = append(deleted, block...)
+				remaining = remaining[len(block):]
+				continue
+			}
+			err = fmt.Errorf("delete Telegram messages: %w", err)
+			if deletionUndecided(runCtx, err) {
+				return err
+			}
+			refused = append(refused, block...)
+			remaining = remaining[len(block):]
+			if _, answered := tgerr.As(err); !answered {
+				return err
+			}
+			// Telegram refused this block, which says nothing about the next one.
+			if refusal == nil {
+				refusal = err
 			}
 		}
 		return nil
 	})
+	if err != nil && len(remaining) == len(unique) && !deletionUndecided(ctx, err) {
+		refused = remaining
+	}
+	if err = errors.Join(refusal, err); err != nil {
+		return &lifecycle.DeleteError{Deleted: deleted, Refused: refused, Err: err}
+	}
+	return nil
+}
+
+// deletionUndecided reports a delete that ended without an answer about the messages:
+// a flood wait, a timeout here or at Telegram, or a client that is being closed.
+func deletionUndecided(ctx context.Context, err error) bool {
+	_, flood := tgerr.AsFloodWait(err)
+	return flood || ctx.Err() != nil || tgerr.IsCode(err, -503) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, rpc.ErrEngineClosed) || errors.Is(err, pool.ErrConnDead)
 }
 
 func (s *GotdStorage) ListDocumentMessages(ctx context.Context, request ListDocumentMessagesRequest) (DocumentMessagePage, error) {

@@ -1,9 +1,11 @@
 package telegramstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -13,6 +15,8 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 )
 
 type b2Runner struct {
@@ -377,4 +381,58 @@ func TestB2DestructiveInvocationBudget(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestDeleteMessagesReportsWhatEachBlockReached(t *testing.T) {
+	ids := make([]int64, 205)
+	for i := range ids {
+		ids[i] = int64(i + 1)
+	}
+	first, second, third := ids[:100], ids[100:200], ids[200:]
+	for name, tc := range map[string]struct {
+		failure          error // answer to the second block
+		lookup           error
+		cancel           bool
+		deleted, refused []int64
+	}{
+		"refused_block":    {failure: tgerr.New(400, "MESSAGE_ID_INVALID"), deleted: slices.Concat(first, third), refused: second},
+		"flood_wait":       {failure: tgerr.New(420, "FLOOD_WAIT_1"), deleted: first},
+		"telegram_timeout": {failure: tgerr.New(-503, "Timeout"), deleted: first},
+		"deadline":         {failure: context.DeadlineExceeded, deleted: first},
+		"shutdown":         {failure: errors.New("transport closed"), cancel: true, deleted: first},
+		"connection_lost":  {failure: errors.New("connection reset by peer"), deleted: first, refused: second},
+		"no_channel":       {lookup: tgerr.New(400, "CHANNEL_PRIVATE"), refused: ids},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			storage := b2Storage(t, func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+				switch r := in.(type) {
+				case *tg.ChannelsGetChannelsRequest:
+					if tc.lookup != nil {
+						return tc.lookup
+					}
+					return b2Reply(out, &tg.MessagesChats{Chats: []tg.ChatClass{b2Channel(202)}})
+				case *tg.ChannelsDeleteMessagesRequest:
+					if r.ID[0] != int(second[0]) {
+						return b2Reply(out, &tg.MessagesAffectedMessages{})
+					}
+					if tc.cancel {
+						cancel()
+					}
+					return tc.failure
+				default:
+					return fmt.Errorf("unexpected %T", in)
+				}
+			}, nil)
+			err := storage.DeleteMessages(ctx, 1, 202, ids)
+			var deletion *lifecycle.DeleteError
+			if !errors.As(err, &deletion) || !slices.Equal(deletion.Deleted, tc.deleted) || !slices.Equal(deletion.Refused, tc.refused) {
+				t.Fatalf("outcome = %+v, want %d deleted and %d refused: %v", deletion, len(tc.deleted), len(tc.refused), err)
+			}
+			if cause := cmp.Or(tc.lookup, tc.failure); !errors.Is(err, cause) {
+				t.Fatalf("lost cause %v: %v", cause, err)
+			}
+		})
+	}
 }

@@ -201,7 +201,7 @@ func (r *Runtime) RetryForUser(ctx context.Context, id, userID int64) (Job, erro
 	if _, err := r.GetForUser(ctx, id, userID); err != nil {
 		return Job{}, err
 	}
-	return r.Retry(ctx, id)
+	return r.retry(ctx, id, false)
 }
 
 func (r *Runtime) DeleteForUser(ctx context.Context, id, userID int64) error {
@@ -282,18 +282,32 @@ func (r *Runtime) Cancel(ctx context.Context, id int64) (Job, error) {
 	return jobFromRiver(row), nil
 }
 
+// Retry is the administrator's retry: it also reopens a receipt cleanup whose attempts
+// all ended with a recorded refusal.
 func (r *Runtime) Retry(ctx context.Context, id int64) (Job, error) {
+	return r.retry(ctx, id, true)
+}
+
+func (r *Runtime) retry(ctx context.Context, id int64, reopen bool) (Job, error) {
 	if r == nil || r.client == nil || r.pool == nil {
 		return Job{}, ErrRuntimeNotConfigured
 	}
 	var row *rivertype.JobRow
+	var ownerID, reportID int64
+	reopened := 0
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		var err error
-		var ownerID int64
 		receiptTable := pgx.Identifier{r.schema, "remote_write_receipts"}.Sanitize()
-		err = tx.QueryRow(ctx, "SELECT user_id FROM "+receiptTable+" WHERE job_id=$1 OR wakeup_job_id=$1 ORDER BY id LIMIT 1", id).Scan(&ownerID)
+		err = tx.QueryRow(ctx, "SELECT user_id,COALESCE(job_id,$1) FROM "+receiptTable+" WHERE job_id=$1 OR wakeup_job_id=$1 ORDER BY id LIMIT 1", id).Scan(&ownerID, &reportID)
 		if err == nil {
-			if err = lifecycleReceiptRetryTx(ctx, tx, r.schema, ownerID, id); err != nil {
+			err = lifecycleReceiptRetryTx(ctx, tx, r.schema, ownerID, id)
+			if reopen && errors.Is(err, ErrReceiptRetryUnavailable) {
+				var reopenErr error
+				if reopened, reopenErr = r.policy.ReopenExhaustedTx(ctx, tx, ownerID, id); reopenErr != nil || reopened > 0 {
+					return reopenErr
+				}
+			}
+			if err != nil {
 				return err
 			}
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -312,6 +326,9 @@ func (r *Runtime) Retry(ctx context.Context, id int64) (Job, error) {
 	})
 	if err != nil {
 		return Job{}, err
+	}
+	if reopened > 0 {
+		return r.GetForUser(ctx, reportID, ownerID)
 	}
 	return jobFromRiver(row), nil
 }

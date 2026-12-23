@@ -44,6 +44,19 @@ var (
 type MessageDeleter interface {
 	DeleteMessages(context.Context, int64, int64, []int64) error
 }
+
+// DeleteError reports how far a failed DeleteMessages call got. A requested message in
+// neither list was not decided: it was not sent, or a flood wait, a timeout or a shutdown
+// ended its request. Only a refused message has used its attempt.
+type DeleteError struct {
+	Deleted []int64
+	Refused []int64
+	Err     error
+}
+
+func (e *DeleteError) Error() string { return e.Err.Error() }
+func (e *DeleteError) Unwrap() error { return e.Err }
+
 type ReceiptCleanupInput struct {
 	UserID     int64
 	ReceiptIDs []uuid.UUID
@@ -564,10 +577,61 @@ func encodeClaims(claims []*sqlcgen.RemoteWriteReceipt) ([]byte, error) {
 	}
 	return encoded, nil
 }
-func (s *Service) recordFailure(ctx context.Context, userID int64, claims []*sqlcgen.RemoteWriteReceipt) error {
+
+// settleClaims records what is known about each claim of a delete call. The outcome of a
+// call that used up its budget is recorded in a short detached one: a lost
+// acknowledgement would cost the next attempt.
+func (s *Service) settleClaims(ctx context.Context, userID int64, claims []*sqlcgen.RemoteWriteReceipt, outcome error) error {
+	if deadline, ok := ctx.Deadline(); ctx.Err() != nil || (ok && time.Until(deadline) < time.Second) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+	}
+	if outcome == nil {
+		return s.AcknowledgeDelete(ctx, userID, claims)
+	}
+	var deletion *DeleteError
+	if !errors.As(outcome, &deletion) {
+		deletion = &DeleteError{}
+		if !errors.Is(outcome, context.Canceled) && !errors.Is(outcome, context.DeadlineExceeded) {
+			for _, r := range claims {
+				deletion.Refused = append(deletion.Refused, r.MessageID.Int64)
+			}
+		}
+	}
+	var deleted, refused, undecided []*sqlcgen.RemoteWriteReceipt
+	for _, r := range claims {
+		switch {
+		case slices.Contains(deletion.Deleted, r.MessageID.Int64):
+			deleted = append(deleted, r)
+		case slices.Contains(deletion.Refused, r.MessageID.Int64):
+			refused = append(refused, r)
+		default:
+			undecided = append(undecided, r)
+		}
+	}
+	return errors.Join(
+		s.AcknowledgeDelete(ctx, userID, deleted),
+		s.settleFailed(ctx, userID, refused, func(q *sqlcgen.Queries, encoded []byte) (int64, error) {
+			return q.RecordReceiptDeletionFailure(ctx, sqlcgen.RecordReceiptDeletionFailureParams{UserID: userID, Claims: encoded, FailureCode: "remote_delete_failed"})
+		}),
+		s.settleFailed(ctx, userID, undecided, func(q *sqlcgen.Queries, encoded []byte) (int64, error) {
+			return q.ReleaseReceiptDeletion(ctx, sqlcgen.ReleaseReceiptDeletionParams{UserID: userID, Claims: encoded, ReleaseCode: "remote_delete_undecided"})
+		}),
+	)
+}
+
+func (s *Service) settleFailed(ctx context.Context, userID int64, claims []*sqlcgen.RemoteWriteReceipt, record func(*sqlcgen.Queries, []byte) (int64, error)) error {
+	if len(claims) == 0 {
+		return nil
+	}
 	ids := make([]uuid.UUID, len(claims))
 	for i, r := range claims {
 		ids[i] = uuid.UUID(r.ID.Bytes)
+	}
+	encoded, err := encodeClaims(claims)
+	if err != nil {
+		return err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -577,11 +641,7 @@ func (s *Service) recordFailure(ctx context.Context, userID int64, claims []*sql
 	if _, err = s.lockRowsTx(ctx, tx, userID, ids, nil); err != nil {
 		return err
 	}
-	encoded, err := encodeClaims(claims)
-	if err != nil {
-		return err
-	}
-	n, err := sqlcgen.New(tx).RecordReceiptDeletionFailure(ctx, sqlcgen.RecordReceiptDeletionFailureParams{UserID: userID, Claims: encoded, FailureCode: "remote_delete_failed"})
+	n, err := record(sqlcgen.New(tx), encoded)
 	if err != nil {
 		return fmt.Errorf("persist receipt deletion failure: %w", err)
 	}
@@ -589,6 +649,35 @@ func (s *Service) recordFailure(ctx context.Context, userID int64, claims []*sql
 		return ErrReceiptConflict
 	}
 	return tx.Commit(ctx)
+}
+
+// ReopenExhaustedTx gives the exhausted receipts of a cleanup job a new attempt budget and
+// a new job. A budget without any recorded refusal stays closed: nothing is known about
+// what its requests did.
+func (s *Service) ReopenExhaustedTx(ctx context.Context, tx pgx.Tx, userID, jobID int64) (int, error) {
+	if err := LockOwnerTx(ctx, tx, userID); err != nil {
+		return 0, err
+	}
+	q := sqlcgen.New(tx)
+	rows, err := q.ListReopenableReceiptIDs(ctx, sqlcgen.ListReopenableReceiptIDsParams{UserID: userID, JobID: jobID})
+	if err != nil || len(rows) == 0 {
+		return 0, err
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, id := range rows {
+		ids[i] = uuid.UUID(id.Bytes)
+	}
+	if _, err = s.lockRowsTx(ctx, tx, userID, ids, nil); err != nil {
+		return 0, err
+	}
+	n, err := q.ReopenExhaustedReceipts(ctx, sqlcgen.ReopenExhaustedReceiptsParams{UserID: userID, ReceiptIds: rows})
+	if err != nil {
+		return 0, fmt.Errorf("reopen exhausted receipts: %w", err)
+	}
+	if n != int64(len(ids)) {
+		return 0, ErrReceiptConflict
+	}
+	return len(ids), s.enqueueTx(ctx, tx, userID, ids)
 }
 
 // Recover has one detached five-second budget across all claims, RPCs and ACKs.
@@ -630,9 +719,8 @@ func (s *Service) RecoverWithinBudget(ctx context.Context, userID int64, ids []u
 		for i, r := range group {
 			messages[i] = r.MessageID.Int64
 		}
-		if e := s.storage.DeleteMessages(ctx, userID, group[0].ChannelID.Int64, messages); e != nil {
-			failures = append(failures, errors.Join(e, s.recordFailure(ctx, userID, group)))
-		} else if e = s.AcknowledgeDelete(ctx, userID, group); e != nil {
+		outcome := s.storage.DeleteMessages(ctx, userID, group[0].ChannelID.Int64, messages)
+		if e := errors.Join(outcome, s.settleClaims(ctx, userID, group, outcome)); e != nil {
 			failures = append(failures, e)
 		}
 		start = end

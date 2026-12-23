@@ -1106,6 +1106,11 @@ func TestB2CleanupErrorVisibility(t *testing.T) {
 			if err := f.pool.QueryRow(context.Background(), "SELECT id FROM remote_write_receipts WHERE row_kind='message_attempt' AND origin_kind='copy'").Scan(&receiptID); err != nil {
 				t.Fatal(err)
 			}
+			var released bool
+			if err := f.pool.QueryRow(context.Background(), "SELECT state='cleanup_pending' AND attempts=0 FROM remote_write_receipts WHERE id=$1", receiptID).Scan(&released); err != nil || !released {
+				t.Fatalf("undecided deletion kept its attempt: %v", err)
+			}
+			f.storage.deleteErr = errors.New("synthetic refusal")
 			for range 4 {
 				var attempts int
 				var state string
@@ -1148,6 +1153,16 @@ func TestB2CleanupErrorVisibility(t *testing.T) {
 				if visible.Code != 200 {
 					t.Fatalf("retained report: %d %s", visible.Code, visible.Body.String())
 				}
+			}
+			r = performRequest(t, f.server, http.MethodPost, fmt.Sprintf("/v1/jobs/%d/retry", jobID), nil, map[string]string{"Authorization": "Bearer admin"})
+			var reopened bool
+			if err := f.pool.QueryRow(context.Background(), `SELECT r.state='cleanup_pending' AND r.attempts=0 AND r.job_id=$2 AND r.wakeup_job_id<>$2
+ AND EXISTS(SELECT FROM river_job j WHERE j.id=r.wakeup_job_id) FROM remote_write_receipts r WHERE r.id=$1`, receiptID, jobID).Scan(&reopened); err != nil || !reopened || r.Code/100 != 2 {
+				t.Fatalf("administrator retry: %d %s reopened=%v %v", r.Code, r.Body.String(), reopened, err)
+			}
+			f.storage.deleteErr = nil
+			if err := policy.Recover(context.Background(), 1001, []uuid.UUID{receiptID}); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

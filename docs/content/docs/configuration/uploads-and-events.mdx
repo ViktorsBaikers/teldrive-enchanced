@@ -88,8 +88,11 @@ Remote deletion runs outside SQL. Only confirmed deletion or confirmed absence a
 the exact committed claim. Publication ambiguity never authorizes compensating deletion.
 
 Each receipt has at most **four lifetime logical destructive invocations**, including immediate
-cleanup and later workers. Cancellation, ambiguous ACK, duplicate delivery, restart, removed
-River jobs and manual retry do not reset that budget. Destructive message/channel requests
+cleanup and later workers. An ambiguous ACK, duplicate delivery, a killed process, removed River
+jobs and the owner's retry do not reset that budget. A flood wait, a timeout or a shutdown ends a
+request without a decision; the receipt gets that attempt back. Results are recorded for each
+block of 100 messages. An administrator can retry a job whose receipts were exhausted by recorded
+refusals, which gives them a new budget. Destructive message/channel requests
 bypass both application retry and flood-wait middleware. This bounds forwarded logical
 invocations, not raw Telegram packets: lower gotd DC/reconnect/MTProto delivery remains a
 transport residual, not an exactly-once guarantee.
@@ -134,9 +137,12 @@ Unknown, referenced, live, foreign or exhausted entries remain retained; they ca
 the scan on its first page. Purge reports incomplete work while required physical cleanup
 is pending or unknown; catalog disappearance is not proof of remote deletion.
 
+A file from before the receipts has none. Its purge writes the missing receipt under the owner
+and channel locks, only when no other file, upload or receipt of any owner names the message.
+
 Owner job views retain the first report even after River cancellation/removal or replacement
 wakeups. Unknown/no-message work remains report-only. Unresolved or exhausted work rejects
-explicit retry with `409/conflict`; it does not acquire a fresh lifetime budget.
+the owner's retry with `409/conflict`; it does not acquire a fresh lifetime budget.
 
 The enabled system schedule `receipt_cleanup_sweep` is mandatory:
 

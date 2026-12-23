@@ -889,6 +889,39 @@ func (q *Queries) ListRemoteWriteReceipts(ctx context.Context, arg ListRemoteWri
 	return items, nil
 }
 
+const listReopenableReceiptIDs = `-- name: ListReopenableReceiptIDs :many
+SELECT id FROM /* TEMPLATE: schema */remote_write_receipts
+WHERE user_id = $1::bigint
+  AND (job_id = $2::bigint OR wakeup_job_id = $2::bigint)
+  AND state = 'exhausted' AND cleanup_code = 'remote_delete_failed'
+ORDER BY id
+`
+
+type ListReopenableReceiptIDsParams struct {
+	UserID int64 `json:"user_id"`
+	JobID  int64 `json:"job_id"`
+}
+
+func (q *Queries) ListReopenableReceiptIDs(ctx context.Context, arg ListReopenableReceiptIDsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listReopenableReceiptIDs, arg.UserID, arg.JobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCopyOperation = `-- name: LockCopyOperation :one
 SELECT id, row_kind, user_id, channel_id, message_id, origin_kind, upload_id, part_no, lease_token, operation_id, result_file_id, destination_parent_id, destination_is_root, terminal_failure_code, terminal_at, published_at, origin_part_created_at, origin_part_updated_at, state, lease_expires_at, next_attempt_at, attempts, primary_code, cleanup_code, job_id, wakeup_job_id, created_at, updated_at FROM /* TEMPLATE: schema */remote_write_receipts
 WHERE id = $1::uuid AND user_id = $2::bigint AND row_kind = 'copy_operation'
@@ -1275,6 +1308,29 @@ func (q *Queries) RecordReceiptDeletionFailure(ctx context.Context, arg RecordRe
 	return result.RowsAffected(), nil
 }
 
+const releaseReceiptDeletion = `-- name: ReleaseReceiptDeletion :execrows
+UPDATE /* TEMPLATE: schema */remote_write_receipts r
+SET state = 'cleanup_pending',attempts = r.attempts - 1,
+    cleanup_code = $1::text,next_attempt_at = clock_timestamp() + interval '5 seconds',updated_at = clock_timestamp()
+FROM jsonb_to_recordset($3::jsonb) AS claim(id uuid,attempts integer)
+WHERE r.id = claim.id AND r.user_id = $2::bigint
+  AND r.state = 'deleting' AND r.attempts = claim.attempts
+`
+
+type ReleaseReceiptDeletionParams struct {
+	ReleaseCode string `json:"release_code"`
+	UserID      int64  `json:"user_id"`
+	Claims      []byte `json:"claims"`
+}
+
+func (q *Queries) ReleaseReceiptDeletion(ctx context.Context, arg ReleaseReceiptDeletionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseReceiptDeletion, arg.ReleaseCode, arg.UserID, arg.Claims)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewCopyOperation = `-- name: RenewCopyOperation :one
 UPDATE /* TEMPLATE: schema */remote_write_receipts
 SET lease_expires_at = $1::timestamptz,updated_at = clock_timestamp()
@@ -1331,6 +1387,26 @@ func (q *Queries) RenewCopyOperation(ctx context.Context, arg RenewCopyOperation
 		&i.UpdatedAt,
 	)
 	return &i, err
+}
+
+const reopenExhaustedReceipts = `-- name: ReopenExhaustedReceipts :execrows
+UPDATE /* TEMPLATE: schema */remote_write_receipts
+SET state = 'cleanup_pending',attempts = 0,cleanup_code = NULL,next_attempt_at = clock_timestamp(),updated_at = clock_timestamp()
+WHERE id = ANY($1::uuid[]) AND user_id = $2::bigint
+  AND state = 'exhausted' AND cleanup_code = 'remote_delete_failed'
+`
+
+type ReopenExhaustedReceiptsParams struct {
+	ReceiptIds []pgtype.UUID `json:"receipt_ids"`
+	UserID     int64         `json:"user_id"`
+}
+
+func (q *Queries) ReopenExhaustedReceipts(ctx context.Context, arg ReopenExhaustedReceiptsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reopenExhaustedReceipts, arg.ReceiptIds, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const reserveCopyOperation = `-- name: ReserveCopyOperation :one

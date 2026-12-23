@@ -69,11 +69,11 @@ func TestB2DestructiveInvocationLifetimeBudget(t *testing.T) {
 			case 1:
 				return errors.New("connection reset by peer")
 			case 2:
-				return tgerr.New(420, "FLOOD_WAIT_1")
+				return tgerr.New(400, "MESSAGE_DELETE_FORBIDDEN")
 			case 3:
 				return b2Reply(out, &tg.MessagesAffectedMessages{})
 			default:
-				return tgerr.New(-503, "Timeout")
+				return tgerr.New(500, "INTERNAL")
 			}
 		default:
 			return fmt.Errorf("unexpected RPC %T", in)

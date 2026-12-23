@@ -245,6 +245,27 @@ FROM jsonb_to_recordset(sqlc.arg(claims)::jsonb) AS claim(id uuid,attempts integ
 WHERE r.id = claim.id AND r.user_id = sqlc.arg(user_id)::bigint
   AND r.state = 'deleting' AND r.attempts = claim.attempts;
 
+-- name: ReleaseReceiptDeletion :execrows
+UPDATE /* TEMPLATE: schema */remote_write_receipts r
+SET state = 'cleanup_pending',attempts = r.attempts - 1,
+    cleanup_code = sqlc.arg(release_code)::text,next_attempt_at = clock_timestamp() + interval '5 seconds',updated_at = clock_timestamp()
+FROM jsonb_to_recordset(sqlc.arg(claims)::jsonb) AS claim(id uuid,attempts integer)
+WHERE r.id = claim.id AND r.user_id = sqlc.arg(user_id)::bigint
+  AND r.state = 'deleting' AND r.attempts = claim.attempts;
+
+-- name: ListReopenableReceiptIDs :many
+SELECT id FROM /* TEMPLATE: schema */remote_write_receipts
+WHERE user_id = sqlc.arg(user_id)::bigint
+  AND (job_id = sqlc.arg(job_id)::bigint OR wakeup_job_id = sqlc.arg(job_id)::bigint)
+  AND state = 'exhausted' AND cleanup_code = 'remote_delete_failed'
+ORDER BY id;
+
+-- name: ReopenExhaustedReceipts :execrows
+UPDATE /* TEMPLATE: schema */remote_write_receipts
+SET state = 'cleanup_pending',attempts = 0,cleanup_code = NULL,next_attempt_at = clock_timestamp(),updated_at = clock_timestamp()
+WHERE id = ANY(sqlc.arg(receipt_ids)::uuid[]) AND user_id = sqlc.arg(user_id)::bigint
+  AND state = 'exhausted' AND cleanup_code = 'remote_delete_failed';
+
 -- name: ExhaustReceiptBudget :execrows
 UPDATE /* TEMPLATE: schema */remote_write_receipts
 SET state = 'exhausted',cleanup_code = COALESCE(cleanup_code,'cleanup_attempts_exhausted'),updated_at = clock_timestamp()

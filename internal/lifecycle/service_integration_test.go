@@ -710,6 +710,51 @@ func TestB2StageCleanupIsOneStatement(t *testing.T) {
 	}
 }
 
+func TestReceiptBudgetCountsOnlyDecidedDeletions(t *testing.T) {
+	f := newLedger(t)
+	ctx := context.Background()
+	ids := []uuid.UUID{receipt(t, f, 9001, 71), receipt(t, f, 9001, 72), receipt(t, f, 9001, 73)}
+	for _, id := range ids {
+		abandon(t, f, id)
+		stage(t, f, id)
+	}
+	check := func(step string, states []string, attempts []int32) {
+		t.Helper()
+		for i, id := range ids {
+			row, err := sqlcgen.New(f.pool).GetRemoteWriteReceipt(ctx, dbtypes.UUID(id))
+			if err != nil || row.State != states[i] || row.Attempts != attempts[i] {
+				t.Fatalf("%s: receipt %d is %s after %d attempts, want %s after %d: %v", step, i, row.State, row.Attempts, states[i], attempts[i], err)
+			}
+		}
+		if _, err := f.pool.Exec(ctx, "UPDATE remote_write_receipts SET next_attempt_at=clock_timestamp() WHERE state<>'deleted'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := []string{"cleanup_pending", "cleanup_pending", "cleanup_pending"}
+	flood := &lifecycle.DeleteError{Err: errors.New("flood wait")}
+	for _, fault := range []error{flood, context.DeadlineExceeded, context.Canceled, flood, context.DeadlineExceeded} {
+		f.storage.SetDeleteFaults(fixture.DeleteFaults{Error: fault})
+		if err := f.svc.Recover(ctx, 1001, ids); !errors.Is(err, fault) {
+			t.Fatalf("lost cause %v: %v", fault, err)
+		}
+		check(fault.Error(), pending, []int32{0, 0, 0})
+	}
+	// The budget of the caller ends while the request runs.
+	f.storage.SetDeleteFaults(fixture.DeleteFaults{BeforeDelete: fixture.NewBarrier(t, nil)})
+	short, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := f.svc.RecoverWithinBudget(short, 1001, ids); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ended budget: %v", err)
+	}
+	check("ended budget", pending, []int32{0, 0, 0})
+	refusal := errors.New("refused")
+	f.storage.SetDeleteFaults(fixture.DeleteFaults{Error: &lifecycle.DeleteError{Deleted: []int64{71}, Refused: []int64{72}, Err: refusal}})
+	if err := f.svc.Recover(ctx, 1001, ids); !errors.Is(err, refusal) {
+		t.Fatalf("partial result: %v", err)
+	}
+	check("partial result", []string{"deleted", "cleanup_pending", "cleanup_pending"}, []int32{1, 1, 0})
+}
+
 func TestB2ReceiptBudget(t *testing.T) {
 	f := newLedger(t)
 	ctx := context.Background()
