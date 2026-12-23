@@ -35,7 +35,7 @@ func New(t testing.TB) *Database {
 	approvalPath := os.Getenv("B2_ISOLATION_APPROVAL")
 	approval, err := LoadApproval(approvalPath)
 	if err != nil {
-		t.Fatal("fresh private B2_ISOLATION_APPROVAL is required")
+		t.Fatal("fresh private B2_ISOLATION_APPROVAL is required; only the CI workflow provides it, see CONTRIBUTING.md")
 	}
 	databaseName := approval.Namespace + strings.ReplaceAll(uuid.NewString(), "-", "")
 	if err := approval.ValidateTarget(baseURL, databaseName, time.Now().UTC()); err != nil {

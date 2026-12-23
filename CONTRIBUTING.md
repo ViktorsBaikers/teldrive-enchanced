@@ -71,8 +71,8 @@ direnv exec . just format
 # Backend unit tests.
 direnv exec . just test-unit
 
-# PostgreSQL-backed integration tests.
-direnv exec . just test-integration
+# PostgreSQL-backed integration tests: compile them here, CI runs them.
+direnv exec . go test -tags=integration -run '^$' ./...
 
 # UI generation, build, lint, typechecking, and selected browser tests.
 direnv exec . just ui-check
@@ -80,15 +80,11 @@ direnv exec . just ui-check
 # Complete browser suite, including specs outside the default UI test command.
 direnv exec . bash -c 'cd ui && bunx playwright test'
 
-# Full project validation, including generated artifacts and documentation.
+# Full project validation, including generated artifacts and documentation. Only CI can finish it.
 direnv exec . just check
 ```
 
-Integration tests must use the PostgreSQL harness rather than an arbitrary database. For a focused run:
-
-```bash
-direnv exec . scripts/test-postgres.sh go test -tags=integration ./internal/catalog
-```
+Integration tests must use the PostgreSQL harness (`scripts/test-postgres.sh`) rather than an arbitrary database. They create and drop databases, so the harness demands an approval for one disposable cluster, and only the CI workflow gives it (`B2_CI_APPROVAL` in `.github/workflows/pr-checks.yml`). Without it `just test-integration`, `just test-race` and `just check` stop with `fresh private B2_ISOLATION_APPROVAL is required`. The `PR checks` workflow runs for a pull request, or for a branch when you start it by hand.
 
 ## Generated files
 

@@ -9,6 +9,9 @@ database="teldrive_test"
 network=""
 approval_dir=""
 ci_approval="${B2_CI_APPROVAL:-0}"
+if [[ "$ci_approval" != "1" && -z "${B2_ISOLATION_APPROVAL:-}" ]]; then
+  echo "note: only the CI workflow approves the PostgreSQL tests, so they will fail here; see CONTRIBUTING.md" >&2
+fi
 
 runtime="${TELDRIVE_CONTAINER_RUNTIME:-}"
 if [[ -z "$runtime" ]]; then

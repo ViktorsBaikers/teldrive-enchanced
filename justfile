@@ -181,6 +181,7 @@ release version *args:
 update-bin version="":
     go run ./internal/tools/updatebin {{quote(version)}}
 
+# The PostgreSQL tests need the approval that only the CI workflow gives; see CONTRIBUTING.md.
 test-integration:
     ./scripts/test-postgres.sh go test -tags=integration ./...
 
