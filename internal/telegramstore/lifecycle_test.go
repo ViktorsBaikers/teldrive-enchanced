@@ -113,7 +113,7 @@ func TestB2StorageReceipt(t *testing.T) {
 		}
 	}
 	t.Run("truthful_delete_channel", func(t *testing.T) {
-		for _, failure := range []error{ErrInvalidChannel, tgerr.New(401, "AUTH_KEY_UNREGISTERED"), tgerr.New(400, "CHANNEL_PRIVATE"), tgerr.New(400, "CHAT_ADMIN_REQUIRED")} {
+		for _, failure := range []error{ErrInvalidChannel, tgerr.New(401, "AUTH_KEY_UNREGISTERED"), tgerr.New(400, "CHANNEL_PRIVATE"), tgerr.New(400, "CHANNEL_INVALID"), tgerr.New(400, "CHAT_ADMIN_REQUIRED")} {
 			deletes := 0
 			s := b2Storage(t, func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
 				if _, ok := in.(*tg.ChannelsDeleteChannelRequest); ok {
@@ -125,7 +125,7 @@ func TestB2StorageReceipt(t *testing.T) {
 			if !errors.Is(err, failure) || deletes != 0 {
 				t.Fatalf("false deletion ACK: %v %d", err, deletes)
 			}
-			if missing := errors.Is(failure, ErrInvalidChannel) || tgerr.Is(failure, "CHANNEL_PRIVATE"); errors.Is(err, ErrInvalidChannel) != missing {
+			if missing := errors.Is(failure, ErrInvalidChannel) || tgerr.Is(failure, "CHANNEL_PRIVATE", "CHANNEL_INVALID"); errors.Is(err, ErrInvalidChannel) != missing {
 				t.Fatalf("missing channel = %v: %v", !missing, err)
 			}
 			if err := s.DeleteMessages(context.Background(), 1, 202, []int64{8}); !errors.Is(err, failure) {
