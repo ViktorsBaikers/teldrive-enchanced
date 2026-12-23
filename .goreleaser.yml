@@ -20,8 +20,8 @@ builds:
       - -X main.version={{ .Version }}
       - -X main.commit={{ .FullCommit }}
       - -X main.date={{ .Date }}
-      - -X main.snapshot={{ .Env.SNAPSHOT }}
-      - -X main.dirty={{ .Env.DIRTY }}
+      - -X main.snapshot={{ envOrDefault "SNAPSHOT" "unknown" }}
+      - -X main.dirty={{ envOrDefault "DIRTY" "unknown" }}
     mod_timestamp: "{{ .CommitTimestamp }}"
     goos:
       - linux
@@ -51,7 +51,7 @@ dockers_v2:
     ids:
       - teldrive
     images:
-      - "ghcr.io/tgdrive/{{ .ProjectName }}"
+      - 'ghcr.io/{{ envOrDefault "GITHUB_REPOSITORY" "tgdrive/teldrive" | tolower }}'
     tags:
       - "{{ .Tag }}"
       - "{{ .Major }}"
@@ -66,10 +66,10 @@ dockers_v2:
       "org.opencontainers.image.revision": "{{.FullCommit}}"
       "org.opencontainers.image.source": "{{.GitURL}}"
       "org.opencontainers.image.version": "{{.Version}}"
-      "org.opencontainers.image.base.name": "{{ .Env.BASE_IMAGE_NAME }}"
-      "org.opencontainers.image.base.digest": "{{ .Env.BASE_IMAGE_DIGEST }}"
-      "io.enchanced.source.snapshot": "{{ .Env.SNAPSHOT }}"
-      "io.enchanced.source.dirty": "{{ .Env.DIRTY }}"
+      "org.opencontainers.image.base.name": '{{ envOrDefault "BASE_IMAGE_NAME" "unknown" }}'
+      "org.opencontainers.image.base.digest": '{{ envOrDefault "BASE_IMAGE_DIGEST" "unknown" }}'
+      "io.enchanced.source.snapshot": '{{ envOrDefault "SNAPSHOT" "unknown" }}'
+      "io.enchanced.source.dirty": '{{ envOrDefault "DIRTY" "unknown" }}'
 
 changelog:
   use: github

@@ -110,9 +110,9 @@ update-flake-hashes:
     vendor_hash=$(nix hash path --sri vendor)
     rm -rf vendor
     trap - EXIT
-    sed -i "s|vendorHash = \"[^\"]*\";|vendorHash = \"${vendor_hash}\";|" flake.nix
+    sed -i "s|vendorHash = \"[^\"]*\";|vendorHash = \"${vendor_hash}\";|" nix/package.nix
     echo "  vendorHash = ${vendor_hash}"
-    echo "done — flake.nix pinned (nixpkgs toolchains)"
+    echo "done — nix/package.nix pinned (nixpkgs toolchains)"
 
 dev:
     #!/usr/bin/env bash
