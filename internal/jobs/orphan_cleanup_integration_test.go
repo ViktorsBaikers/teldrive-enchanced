@@ -51,6 +51,31 @@ func TestDiagnoseBrokenContentIsReadOnly(t *testing.T) {
 	}
 }
 
+// The listing starts at the newest message, so it lacks the messages of a file that was completed meanwhile.
+func TestBrokenFilesLeaveOutAFileCompletedDuringTheListing(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	add := func(name string, message int64) string {
+		id := uuid.New()
+		if _, err := f.pool.Exec(ctx, `WITH f AS (INSERT INTO files(id,user_id,name,kind,size,status,mod_time) VALUES($1,1001,$2,'file',5,'active',now()) RETURNING id)
+INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,$3 FROM f`, id, name, message); err != nil {
+			t.Fatal(err)
+		}
+		return id.String()
+	}
+	broken := add("broken.bin", 77)
+	f.storage.pages[9001] = []telegramstore.DocumentMessagePage{{Exhausted: true}}
+	next := int64(100)
+	f.storage.onList = func() {
+		next++
+		add(fmt.Sprintf("completed-%d.bin", next), next)
+	}
+	files, err := jobs.DiagnoseBrokenContent(ctx, f.pool, f.storage)
+	if err != nil || len(files) != 1 || files[0].FileID != broken {
+		t.Fatalf("DiagnoseBrokenContent() = %+v, %v; want only %s", files, err, broken)
+	}
+}
+
 func TestOrphanCleanupDeletesOnlyExpiredUnreferencedDocuments(t *testing.T) {
 	// Age and absence alone never authorize the historical orphan expectation.
 	f := newCleanupFixture(t)

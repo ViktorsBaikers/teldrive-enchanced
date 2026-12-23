@@ -50,6 +50,7 @@ type cleanupStorage struct {
 	pages     map[int64][]telegramstore.DocumentMessagePage
 	listError map[int64]error
 	requests  []telegramstore.ListDocumentMessagesRequest
+	onList    func()
 }
 
 func (s *cleanupStorage) DeleteMessages(ctx context.Context, owner, channel int64, ids []int64) error {
@@ -63,6 +64,9 @@ func (s *cleanupStorage) DeleteMessages(ctx context.Context, owner, channel int6
 
 func (s *cleanupStorage) ListDocumentMessages(ctx context.Context, in telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
 	s.requests = append(s.requests, in)
+	if s.onList != nil {
+		s.onList()
+	}
 	if err := ctx.Err(); err != nil {
 		return telegramstore.DocumentMessagePage{}, err
 	}

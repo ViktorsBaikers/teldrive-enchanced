@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -110,6 +111,23 @@ func findBrokenFiles(seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferen
 	return files
 }
 
+// referencedThroughout returns the rows of after that were there before the listing as well. A file
+// completed in between has messages that the listing had already passed.
+func referencedThroughout(before, after []*sqlcgen.ListChannelReferencedPartsRow) []*sqlcgen.ListChannelReferencedPartsRow {
+	type part struct {
+		file    pgtype.UUID
+		message int64
+	}
+	known := make(map[part]struct{}, len(before))
+	for _, row := range before {
+		known[part{row.FileID, row.MessageID}] = struct{}{}
+	}
+	return slices.DeleteFunc(after, func(row *sqlcgen.ListChannelReferencedPartsRow) bool {
+		_, ok := known[part{row.FileID, row.MessageID}]
+		return !ok
+	})
+}
+
 // limitBrokenFilesSize drops the broken-file list, keeping counters, when
 // the marshaled output would exceed maxBytes. The sweep still completes
 // with full totals instead of failing on oversized job output.
@@ -144,6 +162,12 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 		if err := ctx.Err(); err != nil {
 			return brokenFiles, errors.Join(append(failures, err)...)
 		}
+		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
+		before, queryErr := queries.ListChannelReferencedParts(ctx, parts)
+		if queryErr != nil {
+			failures = append(failures, fmt.Errorf("list channel %d referenced parts: %w", channel.ChannelID, queryErr))
+			continue
+		}
 		seen := make(map[int64]struct{})
 		beforeID := int64(0)
 		complete := false
@@ -177,14 +201,12 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 		if !complete {
 			continue
 		}
-		referenced, queryErr := queries.ListChannelReferencedParts(ctx, sqlcgen.ListChannelReferencedPartsParams{
-			TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID,
-		})
+		after, queryErr := queries.ListChannelReferencedParts(ctx, parts)
 		if queryErr != nil {
 			failures = append(failures, fmt.Errorf("list channel %d referenced parts: %w", channel.ChannelID, queryErr))
 			continue
 		}
-		brokenFiles = append(brokenFiles, findBrokenFiles(seen, referenced, channel.ChannelID)...)
+		brokenFiles = append(brokenFiles, findBrokenFiles(seen, referencedThroughout(before, after), channel.ChannelID)...)
 	}
 	slices.SortFunc(brokenFiles, func(a, b BrokenFile) int {
 		if result := strings.Compare(a.Name, b.Name); result != 0 {
@@ -235,6 +257,12 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 	for _, channel := range channels {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(errors.Join(failures...), err)
+		}
+		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
+		before, e := w.queries.ListChannelReferencedParts(ctx, parts)
+		if e != nil {
+			output.FailedChannels++
+			return errors.Join(errors.Join(failures...), fmt.Errorf("list cleanup referenced parts: %w", e))
 		}
 		seen := make(map[int64]struct{})
 		beforeID := int64(0)
@@ -304,12 +332,12 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 		if !complete {
 			continue
 		}
-		referenced, e := w.queries.ListChannelReferencedParts(ctx, sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID})
+		after, e := w.queries.ListChannelReferencedParts(ctx, parts)
 		if e != nil {
 			output.FailedChannels++
 			return errors.Join(errors.Join(failures...), fmt.Errorf("list cleanup referenced parts: %w", e))
 		}
-		broken := findBrokenFiles(seen, referenced, channel.ChannelID)
+		broken := findBrokenFiles(seen, referencedThroughout(before, after), channel.ChannelID)
 		output.BrokenTotal += len(broken)
 		// Preserve exact owner-scoped diagnostics until the output size limit.
 		if !output.BrokenTruncated {
