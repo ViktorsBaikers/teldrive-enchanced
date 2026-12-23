@@ -18,6 +18,10 @@ type Querier interface {
 	AcquireUserBootstrapLock(ctx context.Context) error
 	ActivateBot(ctx context.Context, arg ActivateBotParams) (*Bot, error)
 	AddFileBookmarks(ctx context.Context, arg AddFileBookmarksParams) error
+	// Parts stored without a receipt get one here, under the owner and channel locks of the
+	// purge that has just marked their file. A part that any other row names, or whose message
+	// is not a valid identity, gets none: it stays in the catalog as unknown ownership.
+	AdoptPurgedLegacyParts(ctx context.Context, arg AdoptPurgedLegacyPartsParams) (int64, error)
 	AssignReceiptCleanupJob(ctx context.Context, arg AssignReceiptCleanupJobParams) (int64, error)
 	BindMessageReceipt(ctx context.Context, arg BindMessageReceiptParams) (*RemoteWriteReceipt, error)
 	CaptureCompletedUploadPartOrigins(ctx context.Context, arg CaptureCompletedUploadPartOriginsParams) (int64, error)
@@ -190,6 +194,7 @@ type Querier interface {
 	ListLifecycleSubtreeIDs(ctx context.Context, arg ListLifecycleSubtreeIDsParams) ([]pgtype.UUID, error)
 	ListOrderedUserEvents(ctx context.Context, arg ListOrderedUserEventsParams) ([]*ListOrderedUserEventsRow, error)
 	ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidatesParams) ([]*ListPurgeCandidatesRow, error)
+	ListPurgeChannelIDs(ctx context.Context, fileIds []pgtype.UUID) ([]int64, error)
 	ListPurgeEntries(ctx context.Context, arg ListPurgeEntriesParams) ([]*ListPurgeEntriesRow, error)
 	ListPurgeReceiptIDs(ctx context.Context, arg ListPurgeReceiptIDsParams) ([]pgtype.UUID, error)
 	ListReceiptJobReports(ctx context.Context, arg ListReceiptJobReportsParams) ([]*ListReceiptJobReportsRow, error)

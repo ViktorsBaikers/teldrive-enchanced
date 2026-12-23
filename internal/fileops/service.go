@@ -973,7 +973,11 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 		return nil, 0, nil
 	}
 	rows := pgUUIDs(ids)
-	if err = lifecycle.LockHierarchyTx(ctx, tx, userID, ids, nil); err != nil {
+	channelIDs, err := q.ListPurgeChannelIDs(ctx, rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = lifecycle.LockHierarchyTx(ctx, tx, userID, ids, nil, channelIDs...); err != nil {
 		return nil, 0, err
 	}
 	if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, ids); err != nil {
@@ -985,6 +989,9 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 	count, err := q.MarkFileIDsDeletionPending(ctx, sqlcgen.MarkFileIDsDeletionPendingParams{UserID: userID, FileIds: rows})
 	if err != nil {
 		return nil, 0, err
+	}
+	if _, err = q.AdoptPurgedLegacyParts(ctx, sqlcgen.AdoptPurgedLegacyPartsParams{UserID: userID, FileIds: rows}); err != nil {
+		return nil, 0, fmt.Errorf("record parts stored without receipts: %w", err)
 	}
 	receiptRows, err := q.ListPurgeReceiptIDs(ctx, sqlcgen.ListPurgeReceiptIDsParams{UserID: userID, FileIds: rows})
 	if err != nil {

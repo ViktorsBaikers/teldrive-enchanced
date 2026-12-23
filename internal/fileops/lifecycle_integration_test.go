@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -991,7 +992,12 @@ func TestB2ConservativePurge(t *testing.T) {
 			_, _, _, good, _ := f.upload(t)
 			goodID := uuid.UUID(good.ID.Bytes)
 			bad := f.source
-			if kind != "unknown" {
+			if kind == "unknown" {
+				// A part that names no valid message can never prove what it owns.
+				if _, err := f.pool.Exec(ctx, "UPDATE file_parts SET message_id=-message_id WHERE file_id=$1", bad); err != nil {
+					t.Fatal(err)
+				}
+			} else {
 				_, _, _, file, _ := f.uploadOn(t, "retained.bin", 9002)
 				bad = uuid.UUID(file.ID.Bytes)
 			}
@@ -1089,6 +1095,154 @@ func TestB2ConservativePurge(t *testing.T) {
 			f.preserve(t)
 		})
 	}
+}
+
+// A file stored before the receipts existed has none. Its purge must delete exactly
+// its own messages and keep every message that any other row names.
+func TestPurgeFilesStoredWithoutReceipts(t *testing.T) {
+	const reservation = `INSERT INTO remote_write_receipts(id,row_kind,user_id,channel_id,message_id,origin_kind,upload_id,part_no,lease_token,lease_expires_at,state)
+ VALUES(gen_random_uuid(),'message_attempt',$1,9001,40,'upload',gen_random_uuid(),1,gen_random_uuid(),clock_timestamp()+interval '1 hour','observed')`
+	const upload = `WITH s AS (INSERT INTO upload_sessions(user_id,name,expected_size,mod_time,part_size,expires_at)
+ VALUES($1,'independent',4,now(),4,now()+interval '1 day') RETURNING id)
+ INSERT INTO upload_parts(upload_id,part_no,channel_id,message_id,plain_size,stored_size,state) SELECT id,1,9001,40,4,4,'stored' FROM s`
+	for name, tc := range map[string]struct {
+		statement string
+		args      []any
+		retained  bool
+	}{
+		"plain":           {},
+		"foreign_upload":  {statement: upload, args: []any{int64(1002)}, retained: true},
+		"own_upload":      {statement: upload, args: []any{int64(1001)}, retained: true},
+		"foreign_receipt": {statement: reservation, args: []any{int64(1002)}, retained: true},
+		"own_receipt":     {statement: reservation, args: []any{int64(1001)}, retained: true},
+		"zero_message":    {statement: "UPDATE file_parts SET message_id=0 WHERE message_id=40", retained: true},
+		"no_channel":      {statement: "UPDATE file_parts SET channel_id=0 WHERE message_id=40", retained: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCopyFixture(t)
+			ctx := context.Background()
+			file := f.legacyFile(t, "legacy.bin", tc.retained)
+			if tc.statement != "" {
+				if _, err := f.pool.Exec(ctx, tc.statement, tc.args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.service.PurgeMany(ctx, 1001, []uuid.UUID{file}); !errors.Is(err, ErrNotTrashed) {
+				t.Fatalf("active file purge = %v", err)
+			}
+			var receipts int
+			if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM remote_write_receipts WHERE origin_kind='legacy'").Scan(&receipts); err != nil || receipts != 0 {
+				t.Fatalf("active file got %d receipts: %v", receipts, err)
+			}
+			if _, err := f.catalog.Trash(ctx, 1001, file); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.service.QueuePurge(ctx, 1001, file); err != nil {
+				t.Fatal(err)
+			}
+			err := f.service.PurgeMany(ctx, 1001, []uuid.UUID{file})
+			if tc.retained != errors.Is(err, ErrPurgeIncomplete) || (!tc.retained && err != nil) {
+				t.Fatalf("purge = %v", err)
+			}
+			var deleted []int64
+			for _, call := range f.storage.Deletes() {
+				if call.UserID != 1001 || call.ChannelID != 9001 {
+					t.Fatalf("delete outside the file: %+v", call)
+				}
+				deleted = append(deleted, call.DeletedIDs...)
+			}
+			want := []int64{40, 41}
+			if tc.retained {
+				want = []int64{41}
+			}
+			if !slices.Equal(deleted, want) {
+				t.Fatalf("deleted messages = %v, want %v", deleted, want)
+			}
+			var files, parts int
+			if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM files WHERE id=$1),(SELECT count(*) FROM file_parts WHERE file_id=$1),
+ (SELECT count(*) FROM remote_write_receipts WHERE origin_kind='legacy' AND state='deleted' AND result_file_id=$1)`, file).Scan(&files, &parts, &receipts); err != nil {
+				t.Fatal(err)
+			}
+			if kept := 2 - len(want); files != kept || parts != kept || receipts != len(want) {
+				t.Fatalf("catalog after purge: files=%d parts=%d receipts=%d", files, parts, receipts)
+			}
+			f.preserve(t)
+		})
+	}
+	t.Run("replaced", func(t *testing.T) {
+		f := newCopyFixture(t)
+		ctx := context.Background()
+		file := f.legacyFile(t, "legacy.bin", false)
+		service := uploads.NewService(f.pool)
+		if err := service.BindLifecycle(f.ledger); err != nil {
+			t.Fatal(err)
+		}
+		session, err := service.Create(ctx, uploads.CreateInput{UserID: 1001, Name: "legacy.bin", ExpectedSize: 0, ConflictPolicy: sqlcgen.NameConflictPolicyReplace})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = service.Complete(ctx, uploads.CompleteInput{UserID: 1001, UploadID: uuid.UUID(session.ID.Bytes)}); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.storage.Deletes()) != 0 {
+			t.Fatal("replacement deleted messages before the purge")
+		}
+		if err = f.service.PurgeMany(ctx, 1001, []uuid.UUID{file}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.catalog.Get(ctx, 1001, file); !errors.Is(err, catalog.ErrNotFound) {
+			t.Fatalf("replaced file remains: %v", err)
+		}
+		if calls := f.storage.Deletes(); len(calls) != 1 || !slices.Equal(calls[0].DeletedIDs, []int64{40, 41}) {
+			t.Fatalf("replaced file deletions: %+v", calls)
+		}
+		f.preserve(t)
+	})
+	t.Run("catalog_row_removed_elsewhere", func(t *testing.T) {
+		f := newCopyFixture(t)
+		ctx := context.Background()
+		file := f.legacyFile(t, "legacy.bin", true)
+		if _, err := f.catalog.Trash(ctx, 1001, file); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.service.QueuePurge(ctx, 1001, file); err != nil {
+			t.Fatal(err)
+		}
+		// A server without receipts deletes the row; the evidence of its receipts is gone with it.
+		if _, err := f.pool.Exec(ctx, "DELETE FROM files WHERE id=$1", file); err != nil {
+			t.Fatal(err)
+		}
+		var ids []uuid.UUID
+		if err := f.pool.QueryRow(ctx, "SELECT array_agg(id) FROM remote_write_receipts WHERE origin_kind='legacy'").Scan(&ids); err != nil || len(ids) != 2 {
+			t.Fatalf("legacy receipts = %d: %v", len(ids), err)
+		}
+		if err := f.ledger.Recover(ctx, 1001, ids); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.storage.Deletes()) != 0 {
+			t.Fatal("a receipt without its file deleted messages")
+		}
+		f.preserve(t)
+	})
+}
+
+// legacyFile stores messages 40 and 41 and a file of two parts that has no receipts.
+func (f *copyFixture) legacyFile(t *testing.T, name string, preserve bool) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	id := uuid.New()
+	if _, err := f.pool.Exec(ctx, "INSERT INTO files(id,user_id,name,kind,size,mod_time) VALUES($1,1001,$2,'file',8,now())", id, name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "INSERT INTO file_parts(file_id,part_no,channel_id,message_id,plain_size,stored_size) VALUES($1,1,9001,40,4,4),($1,2,9001,41,4,4)", id); err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []int64{40, 41} {
+		if err := f.storage.Seed(fixture.Message{UserID: 1001, ChannelID: 9001, MessageID: message, Bytes: f.body, Preserve: preserve && message == 40}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id
 }
 
 // A folder larger than one transaction is purged in several, and a folder that the

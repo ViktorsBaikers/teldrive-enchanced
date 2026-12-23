@@ -330,7 +330,7 @@ func testRetainedCatalogSweep(t *testing.T, trash, includeUpload bool) {
 	if trash {
 		status = "trashed"
 	}
-	// Unknown legacy references are deliberately not attested as candidate ownership.
+	// Parts that name no valid message are never attested as candidate ownership.
 	// The fixture stands in for an already-populated library; the ordinary 512
 	// append bound is proven by TestB3BulkCatalogLane.
 	seedTx, seedErr := f.pool.Begin(ctx)
@@ -346,7 +346,7 @@ func testRetainedCatalogSweep(t *testing.T, trash, includeUpload bool) {
  SELECT ('00000000-0000-0000-0001-'||lpad(n::text,12,'0'))::uuid,1001,'retained-'||n,'file',1,$1::file_status,
  '2000-01-01','2000-01-01','2000-01-01' FROM generate_series(1,1000)n RETURNING id)
  INSERT INTO file_parts(file_id,part_no,channel_id,message_id,plain_size,stored_size)
- SELECT id,1,9001,10000+row_number() OVER(ORDER BY id),1,1 FROM inserted`, status); seedErr != nil {
+ SELECT id,1,9001,-(10000+row_number() OVER(ORDER BY id)),1,1 FROM inserted`, status); seedErr != nil {
 		t.Fatal(seedErr)
 	}
 	if seedErr = seedTx.Commit(ctx); seedErr != nil {

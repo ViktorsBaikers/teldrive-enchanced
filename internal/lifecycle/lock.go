@@ -96,7 +96,8 @@ func RequireBindableMessagesTx(ctx context.Context, tx pgx.Tx, messages []Physic
 
 // LockHierarchyTx locks the complete origin set before any physical or catalog row.
 // Caller holds the owner fence before discovering replacement/subtree identities.
-func LockHierarchyTx(ctx context.Context, tx pgx.Tx, userID int64, subtreeIDs, uploadIDs []uuid.UUID) error {
+// channelIDs adds channels that no receipt or upload part of the set names.
+func LockHierarchyTx(ctx context.Context, tx pgx.Tx, userID int64, subtreeIDs, uploadIDs []uuid.UUID, channelIDs ...int64) error {
 	if err := LockOwnerTx(ctx, tx, userID); err != nil {
 		return err
 	}
@@ -139,7 +140,7 @@ func LockHierarchyTx(ctx context.Context, tx pgx.Tx, userID int64, subtreeIDs, u
 	if err != nil {
 		return err
 	}
-	channels := make([]int64, 0, len(rows))
+	channels := slices.Clone(channelIDs)
 	receiptIDs := make([]pgtype.UUID, 0, len(rows))
 	for _, r := range rows {
 		receiptIDs = append(receiptIDs, r.ID)

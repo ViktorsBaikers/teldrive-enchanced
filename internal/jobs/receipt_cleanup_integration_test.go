@@ -1502,7 +1502,7 @@ func seedReceiptBatchSubtree(t *testing.T, f *receiptRuntimeFixture) []uuid.UUID
 	}
 	for _, query := range []string{
 		`INSERT INTO file_parts(file_id,part_no,channel_id,message_id,plain_size,stored_size)
- SELECT ('10000000-0000-0000-0000-'||lpad(to_hex(n),12,'0'))::uuid,1,9001,10000+n,1,1
+ SELECT ('10000000-0000-0000-0000-'||lpad(to_hex(n),12,'0'))::uuid,1,9001,CASE WHEN n=1003 THEN -11003 ELSE 10000+n END,1,1
  FROM generate_series(1,1003) n`,
 		`INSERT INTO remote_write_receipts(id,row_kind,user_id,channel_id,message_id,origin_kind,operation_id,result_file_id,part_no,lease_token,lease_expires_at,state)
  SELECT ('20000000-0000-0000-0000-'||lpad(to_hex(n),12,'0'))::uuid,'message_attempt',1001,9001,10000+n,'copy',
@@ -1640,7 +1640,7 @@ func TestB2ReceiptCleanupBatches(t *testing.T) {
   AND (j.metadata->>'user_id')::bigint=1001 AND (j.args->>'user_id')::bigint=1001
   AND j.args->'receipt_ids' ? r.id::text),
  (SELECT count(*) FROM remote_write_receipts WHERE message_id=11002 AND state='bound' AND job_id IS NULL AND wakeup_job_id IS NULL AND attempts=0),
- (SELECT count(*) FROM file_parts p WHERE p.message_id=11003 AND NOT EXISTS
+ (SELECT count(*) FROM file_parts p WHERE p.message_id=-11003 AND NOT EXISTS
   (SELECT 1 FROM remote_write_receipts r WHERE r.channel_id=p.channel_id AND r.message_id=p.message_id))`,
 						f.parent, ids, ReceiptCleanupKind).Scan(&pending, &assigned, &protected, &unknown); err != nil ||
 						pending != 1003 || assigned != 1001 || protected != 1 || unknown != 1 {

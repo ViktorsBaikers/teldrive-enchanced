@@ -28,6 +28,39 @@ func (q *Queries) AddFileBookmarks(ctx context.Context, arg AddFileBookmarksPara
 	return err
 }
 
+const adoptPurgedLegacyParts = `-- name: AdoptPurgedLegacyParts :execrows
+INSERT INTO /* TEMPLATE: schema */remote_write_receipts
+ (id,row_kind,user_id,channel_id,message_id,origin_kind,part_no,lease_token,result_file_id,lease_expires_at,state)
+SELECT gen_random_uuid(),'message_attempt',f.user_id,p.channel_id,p.message_id,'legacy',p.part_no,gen_random_uuid(),f.id,clock_timestamp(),'bound'
+FROM /* TEMPLATE: schema */files f JOIN /* TEMPLATE: schema */file_parts p ON p.file_id=f.id
+WHERE f.user_id=$1::bigint AND f.id=ANY($2::uuid[]) AND f.status='deletion_pending'
+ AND p.channel_id<>0 AND p.message_id>0
+ AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
+  WHERE r.row_kind='message_attempt' AND r.channel_id=p.channel_id AND r.message_id=p.message_id)
+ AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_parts u
+  WHERE u.channel_id=p.channel_id AND u.message_id=p.message_id)
+ AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */file_parts other
+  WHERE other.channel_id=p.channel_id AND other.message_id=p.message_id
+   AND (other.file_id,other.part_no) IS DISTINCT FROM (p.file_id,p.part_no))
+ON CONFLICT DO NOTHING
+`
+
+type AdoptPurgedLegacyPartsParams struct {
+	UserID  int64         `json:"user_id"`
+	FileIds []pgtype.UUID `json:"file_ids"`
+}
+
+// Parts stored without a receipt get one here, under the owner and channel locks of the
+// purge that has just marked their file. A part that any other row names, or whose message
+// is not a valid identity, gets none: it stays in the catalog as unknown ownership.
+func (q *Queries) AdoptPurgedLegacyParts(ctx context.Context, arg AdoptPurgedLegacyPartsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, adoptPurgedLegacyParts, arg.UserID, arg.FileIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const clearUploadSessionParentsByFileIDs = `-- name: ClearUploadSessionParentsByFileIDs :exec
 UPDATE /* TEMPLATE: schema */upload_sessions
 SET parent_id = NULL,
@@ -1526,6 +1559,31 @@ func (q *Queries) ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidat
 			return nil, err
 		}
 		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPurgeChannelIDs = `-- name: ListPurgeChannelIDs :many
+SELECT DISTINCT channel_id FROM /* TEMPLATE: schema */file_parts
+WHERE file_id=ANY($1::uuid[]) AND channel_id<>0 ORDER BY channel_id
+`
+
+func (q *Queries) ListPurgeChannelIDs(ctx context.Context, fileIds []pgtype.UUID) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listPurgeChannelIDs, fileIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var channel_id int64
+		if err := rows.Scan(&channel_id); err != nil {
+			return nil, err
+		}
+		items = append(items, channel_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
