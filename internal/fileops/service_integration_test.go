@@ -458,13 +458,18 @@ func TestPurgeEntriesTooLargeForOneTransaction(t *testing.T) {
 	ctx := context.Background()
 	if _, err := f.pool.Exec(ctx, `
 CREATE FUNCTION slow_mark() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN IF (SELECT count(*) FROM changed) > 21 THEN PERFORM pg_sleep(6); END IF; RETURN NULL; END $$;
+BEGIN IF (SELECT count(*) FROM changed) > 21 THEN
+  PERFORM set_config('transaction_timeout', '0', true);
+  PERFORM set_config('transaction_timeout', '100ms', true);
+  PERFORM pg_sleep(6);
+ END IF; RETURN NULL; END $$;
 CREATE TRIGGER slow_mark AFTER UPDATE ON files REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION slow_mark();
 CREATE FUNCTION slow_delete() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN IF (SELECT count(*) FROM changed) > 15 THEN RAISE EXCEPTION 'too slow' USING ERRCODE='57014'; END IF; RETURN NULL; END $$;
 CREATE TRIGGER slow_delete AFTER DELETE ON files REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION slow_delete();
+CREATE SEQUENCE refused_adoptions;
 CREATE FUNCTION slow_adoption() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN IF current_setting('transaction_timeout') <> '0' AND (SELECT count(*) FROM changed) > 25 THEN RAISE EXCEPTION 'too slow' USING ERRCODE='57014'; END IF; RETURN NULL; END $$;
+BEGIN IF current_setting('transaction_timeout') <> '0' AND (SELECT count(*) FROM changed) > 25 THEN PERFORM nextval('refused_adoptions'); RAISE EXCEPTION 'too slow' USING ERRCODE='57014'; END IF; RETURN NULL; END $$;
 CREATE TRIGGER slow_adoption AFTER INSERT ON remote_write_receipts REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION slow_adoption()`); err != nil {
 		t.Fatal(err)
 	}
@@ -478,6 +483,10 @@ CREATE TRIGGER slow_adoption AFTER INSERT ON remote_write_receipts REFERENCING N
 	parent := f.folder(t, "parent", 1, 30)
 	if count, err := f.service.CleanTrash(ctx, 1001); err != nil || count != 2 {
 		t.Fatalf("CleanTrash() = %d %v, want 2", count, err)
+	}
+	// Once together with its folder and once alone; then its status is committed first.
+	if refused := f.sequence(t, "refused_adoptions"); refused != 2 {
+		t.Fatalf("parts refused beside the status = %d times, want 2", refused)
 	}
 	if err := f.service.Purge(ctx, 1001, parent); err != nil {
 		t.Fatalf("Purge(parent) error = %v", err)
@@ -516,7 +525,16 @@ func newPurgeFixture(t *testing.T) *purgeFixture {
 	return &purgeFixture{pool: db.Pool, storage: storage, service: service}
 }
 
-// folder puts a folder with files that were stored without receipts into the trash.
+func (f *purgeFixture) sequence(t *testing.T, name string) (value int) {
+	t.Helper()
+	if err := f.pool.QueryRow(context.Background(), "SELECT last_value FROM "+name).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+// folder puts a folder with files that were stored without receipts into the trash. A
+// channel never uses a message id twice, so ids of purged parts stay used.
 func (f *purgeFixture) folder(t *testing.T, name string, files, parts int) uuid.UUID {
 	t.Helper()
 	ctx := context.Background()
@@ -529,7 +547,9 @@ WITH children AS (
     RETURNING id
 )
 INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size)
-SELECT id, part_no, 9001, (SELECT COALESCE(max(message_id), 0) FROM file_parts WHERE channel_id=9001) + row_number() OVER (), 1, 1
+SELECT id, part_no, 9001, (SELECT COALESCE(max(message_id), 0) FROM (
+    SELECT message_id FROM file_parts WHERE channel_id=9001
+    UNION ALL SELECT message_id FROM remote_write_receipts WHERE channel_id=9001) used) + row_number() OVER (), 1, 1
 FROM children, generate_series(1, $3::int) AS part_no`, root, files, parts)
 	return root
 }

@@ -1363,7 +1363,11 @@ func TestPurgeWideFolderInBatchesPastARefusedOne(t *testing.T) {
 
 // Upstream 2.0.19 restores without the owner lock, by the same statement as this server.
 func TestPurgeAndUpstreamRestoreOfTheSameFile(t *testing.T) {
-	start := func(t *testing.T, waiting int, f *copyFixture, run func() error) <-chan error {
+	f := newCopyFixture(t)
+	ctx := context.Background()
+	id := f.legacyFile(t, "restored.bin", false)
+	params := sqlcgen.RestoreFileSubtreeParams{UserID: 1001, FileID: dbtypes.UUID(id)}
+	start := func(t *testing.T, waiting int, run func() error) <-chan error {
 		t.Helper()
 		done := make(chan error, 1)
 		go func() { done <- run() }()
@@ -1379,36 +1383,32 @@ func TestPurgeAndUpstreamRestoreOfTheSameFile(t *testing.T) {
 		t.Fatalf("%d statements did not wait for a lock", waiting)
 		return nil
 	}
-	trashedFile := func(t *testing.T, f *copyFixture, preserve bool) (uuid.UUID, sqlcgen.RestoreFileSubtreeParams) {
+	trash := func(t *testing.T) {
 		t.Helper()
-		id := f.legacyFile(t, "restored.bin", preserve)
-		if _, err := f.catalog.Trash(context.Background(), 1001, id); err != nil {
+		if _, err := f.catalog.Trash(ctx, 1001, id); err != nil {
 			t.Fatal(err)
 		}
-		return id, sqlcgen.RestoreFileSubtreeParams{UserID: 1001, FileID: dbtypes.UUID(id)}
 	}
-	status := func(t *testing.T, f *copyFixture, id uuid.UUID) (status string, receipts int) {
+	status := func(t *testing.T) (status string, receipts int) {
 		t.Helper()
 		if err := f.pool.QueryRow(context.Background(), "SELECT status::text,(SELECT count(*) FROM remote_write_receipts WHERE result_file_id=files.id) FROM files WHERE id=$1", id).Scan(&status, &receipts); err != nil {
 			t.Fatal(err)
 		}
 		return status, receipts
 	}
-	for name, purge := range map[string]func(*copyFixture, uuid.UUID) error{
-		"queued": func(f *copyFixture, id uuid.UUID) error {
-			if err := f.service.QueuePurge(context.Background(), 1001, id); !errors.Is(err, ErrNotTrashed) {
+	for name, purge := range map[string]func() error{
+		"queued": func() error {
+			if err := f.service.QueuePurge(ctx, 1001, id); !errors.Is(err, ErrNotTrashed) {
 				return fmt.Errorf("QueuePurge() = %w, want ErrNotTrashed", err)
 			}
 			return nil
 		},
-		"swept": func(f *copyFixture, id uuid.UUID) error {
-			return f.service.PurgeMany(context.Background(), 1001, []uuid.UUID{id})
+		"swept": func() error {
+			return f.service.PurgeMany(ctx, 1001, []uuid.UUID{id})
 		},
 	} {
 		t.Run("restored before the purge locks the file/"+name, func(t *testing.T) {
-			f := newCopyFixture(t)
-			ctx := context.Background()
-			id, params := trashedFile(t, f, true)
+			trash(t)
 			tx, err := f.pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -1417,23 +1417,20 @@ func TestPurgeAndUpstreamRestoreOfTheSameFile(t *testing.T) {
 			if restored, err := sqlcgen.New(tx).RestoreFileSubtree(ctx, params); err != nil || len(restored) != 1 {
 				t.Fatalf("restored %d files: %v", len(restored), err)
 			}
-			done := start(t, 1, f, func() error { return purge(f, id) })
+			done := start(t, 1, purge)
 			if err = tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
 			if err = <-done; err != nil {
 				t.Fatal(err)
 			}
-			if state, receipts := status(t, f, id); state != "active" || receipts != 0 || len(f.storage.Deletes()) != 0 {
+			if state, receipts := status(t); state != "active" || receipts != 0 || len(f.storage.Deletes()) != 0 {
 				t.Fatalf("restored file is %s with %d receipts and %d delete calls", state, receipts, len(f.storage.Deletes()))
 			}
-			f.preserve(t)
 		})
 	}
 	t.Run("restored while the purge holds the file", func(t *testing.T) {
-		f := newCopyFixture(t)
-		ctx := context.Background()
-		id, params := trashedFile(t, f, false)
+		trash(t)
 		gate, err := f.pool.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -1443,8 +1440,8 @@ func TestPurgeAndUpstreamRestoreOfTheSameFile(t *testing.T) {
 		if _, err = gate.Exec(ctx, "LOCK TABLE fileops_receipt_jobs IN SHARE MODE"); err != nil {
 			t.Fatal(err)
 		}
-		purged := start(t, 1, f, func() error { return f.service.QueuePurge(ctx, 1001, id) })
-		restored := start(t, 2, f, func() error {
+		purged := start(t, 1, func() error { return f.service.QueuePurge(ctx, 1001, id) })
+		restored := start(t, 2, func() error {
 			_, err := sqlcgen.New(f.pool).RestoreFileSubtree(ctx, params)
 			return err
 		})
@@ -1457,7 +1454,7 @@ func TestPurgeAndUpstreamRestoreOfTheSameFile(t *testing.T) {
 		if err = <-restored; err == nil || !strings.Contains(err.Error(), "a file that is being deleted keeps its status") {
 			t.Fatalf("restore of a file that is being deleted = %v", err)
 		}
-		if state, receipts := status(t, f, id); state != "deletion_pending" || receipts != 2 {
+		if state, receipts := status(t); state != "deletion_pending" || receipts != 2 {
 			t.Fatalf("file is %s with %d receipts", state, receipts)
 		}
 		if err = f.service.Purge(ctx, 1001, id); err != nil {
