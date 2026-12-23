@@ -365,10 +365,17 @@ func endStreamsWith(streams context.Context, routes api.RouteResolver) func(http
 			}
 			ctx, cancel := context.WithCancelCause(r.Context())
 			defer cancel(nil)
-			defer context.AfterFunc(streams, func() {
+			ended := make(chan struct{})
+			stop := context.AfterFunc(streams, func() {
+				defer close(ended)
 				cancel(context.Cause(streams))
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(api.StreamEndTimeout))
-			})()
+			})
+			defer func() {
+				if !stop() {
+					<-ended // w must not be used after the handler has returned
+				}
+			}()
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
