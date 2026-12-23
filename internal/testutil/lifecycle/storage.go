@@ -14,7 +14,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
-const maxFixtureBytes = 128 << 20
+const maxFixtureBytes = 192 << 20
 
 // ChannelScope is remote access, not proof of ownership or deletion eligibility.
 type ChannelScope struct {
