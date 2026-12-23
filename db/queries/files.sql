@@ -880,7 +880,7 @@ FROM (
   WHERE f.kind = 'folder'
 ) AS desired
 WHERE folder.id = desired.id
-  AND (folder.size IS NULL OR folder.size <> desired.total);
+  AND folder.size IS DISTINCT FROM COALESCE(desired.total, 0);
 
 -- name: ListLifecycleSubtreeIDs :many
 WITH RECURSIVE tree AS (

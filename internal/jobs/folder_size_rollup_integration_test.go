@@ -101,6 +101,18 @@ VALUES
 	if affected != 0 {
 		t.Fatalf("second rollup affected %d rows, want 0", affected)
 	}
+
+	// A folder that lost its last file goes back to zero.
+	if _, err := db.Pool.Exec(ctx, "UPDATE files SET status='trashed',deleted_at=now() WHERE kind='file'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queries.RollupFolderSizes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var stale int
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM files WHERE kind='folder' AND size<>0").Scan(&stale); err != nil || stale != 0 {
+		t.Fatalf("emptied folders with a size = %d: %v", stale, err)
+	}
 }
 
 func TestFolderSizeRollupSuppressesEventsBeyondCap(t *testing.T) {
