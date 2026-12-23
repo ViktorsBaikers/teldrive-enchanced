@@ -571,7 +571,7 @@ func (s *Service) publishCopy(ctx context.Context, in CopyInput, operationID, to
 		}
 	}
 	if len(replaced) > 0 {
-		if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, in.UserID, replaced); err != nil {
+		if err = s.lifecycle.TerminalizeLockedDestinationsTx(ctx, tx, in.UserID, replaced); err != nil {
 			return nil, nil, err, false
 		}
 	}
@@ -1045,7 +1045,7 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 	}
 	rows = purgeEntryIDs(entries)
 	ids := entryUUIDs(entries)
-	if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, ids); err != nil {
+	if err = s.lifecycle.TerminalizeLockedDestinationsTx(ctx, tx, userID, ids); err != nil {
 		return nil, 0, err
 	}
 	count, err = q.MarkFileIDsDeletionPending(ctx, sqlcgen.MarkFileIDsDeletionPendingParams{UserID: userID, FileIds: rows})
@@ -1154,7 +1154,7 @@ func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []pur
 	if err = lifecycle.LockHierarchyTx(ctx, tx, userID, ids, nil); err != nil {
 		return err
 	}
-	if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, ids); err != nil {
+	if err = s.lifecycle.TerminalizeLockedDestinationsTx(ctx, tx, userID, ids); err != nil {
 		return err
 	}
 	if err = q.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: pgUUIDs(ids)}); err != nil {

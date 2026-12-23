@@ -60,6 +60,7 @@ type Querier interface {
 	DeleteExpiredEventStreamTickets(ctx context.Context) (int64, error)
 	DeleteExpiredIdempotencyKeys(ctx context.Context) (int64, error)
 	DeleteExpiredTelegramLoginFlows(ctx context.Context) (int64, error)
+	// The child has its parent's user by the foreign key; naming it lets files_list_idx find it.
 	DeleteFileCatalogRowsByIDs(ctx context.Context, arg DeleteFileCatalogRowsByIDsParams) (int64, error)
 	DeleteFileViewState(ctx context.Context, arg DeleteFileViewStateParams) (int64, error)
 	DeleteUploadPartsForCleanup(ctx context.Context, parts []byte) (int64, error)

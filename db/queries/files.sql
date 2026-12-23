@@ -201,13 +201,14 @@ WHERE id = sqlc.arg(file_id)
   AND status = 'trashed'
 RETURNING *;
 
+-- The child has its parent's user by the foreign key; naming it lets files_list_idx find it.
 -- name: DeleteFileCatalogRowsByIDs :execrows
 DELETE FROM /* TEMPLATE: schema */files AS target
 WHERE target.id = ANY(sqlc.arg(file_ids)::uuid[])
   AND target.user_id = sqlc.arg(user_id)
   AND target.status = 'deletion_pending'
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */file_parts p WHERE p.file_id=target.id)
-  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files child WHERE child.parent_id=target.id)
+  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files child WHERE child.user_id=target.user_id AND child.parent_id=target.id)
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_sessions s WHERE s.parent_id=target.id);
 
 -- Recursive move-cycle validation will be implemented as a hand-reviewed query in the file service.

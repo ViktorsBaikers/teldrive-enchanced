@@ -172,6 +172,12 @@ func (s *Service) TerminalizeDestinationsTx(ctx context.Context, tx pgx.Tx, user
 	if err := LockHierarchyTx(ctx, tx, userID, subtreeIDs, nil); err != nil {
 		return err
 	}
+	return s.TerminalizeLockedDestinationsTx(ctx, tx, userID, subtreeIDs)
+}
+
+// TerminalizeLockedDestinationsTx is TerminalizeDestinationsTx for a caller whose
+// LockHierarchyTx in this transaction covered every one of subtreeIDs.
+func (s *Service) TerminalizeLockedDestinationsTx(ctx context.Context, tx pgx.Tx, userID int64, subtreeIDs []uuid.UUID) error {
 	q := sqlcgen.New(tx)
 	ids := hierarchyIDs(subtreeIDs)
 	if _, err := q.TerminalizeUndispatchedImportBatches(ctx, sqlcgen.TerminalizeUndispatchedImportBatchesParams{UserID: userID, SubtreeIds: ids}); err != nil {

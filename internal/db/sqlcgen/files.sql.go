@@ -196,7 +196,7 @@ WHERE target.id = ANY($1::uuid[])
   AND target.user_id = $2
   AND target.status = 'deletion_pending'
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */file_parts p WHERE p.file_id=target.id)
-  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files child WHERE child.parent_id=target.id)
+  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files child WHERE child.user_id=target.user_id AND child.parent_id=target.id)
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_sessions s WHERE s.parent_id=target.id)
 `
 
@@ -205,6 +205,7 @@ type DeleteFileCatalogRowsByIDsParams struct {
 	UserID  int64         `json:"user_id"`
 }
 
+// The child has its parent's user by the foreign key; naming it lets files_list_idx find it.
 func (q *Queries) DeleteFileCatalogRowsByIDs(ctx context.Context, arg DeleteFileCatalogRowsByIDsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteFileCatalogRowsByIDs, arg.FileIds, arg.UserID)
 	if err != nil {
