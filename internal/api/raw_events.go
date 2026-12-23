@@ -250,6 +250,10 @@ func (h *RawHandler) streamOrderedEvents(ctx context.Context, params gen.StreamE
 		return mapServiceError(err)
 	}
 
+	// The first queries take time; an empty stream with status 200 would hide the expiry.
+	if !time.Now().Before(deadline) {
+		return mapServiceError(ErrUnauthenticated)
+	}
 	stream := &orderedStream{
 		ctx: ctx, w: w, writeTimeout: h.handler.Events.WriteTimeout(), deadline: deadline,
 	}
