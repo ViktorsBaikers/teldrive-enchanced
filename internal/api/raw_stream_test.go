@@ -54,15 +54,24 @@ func TestStreamFileAnswersErrorWhenTelegramFailsBeforeTheFirstByte(t *testing.T)
 	}
 }
 
-func TestStreamFileAnswers410WhenAPartWithoutSizeIsGone(t *testing.T) {
-	file, parts := streamTestFile(64 * 1024)
-	parts[0].PlainSize, parts[0].StoredSize = pgtype.Int8{}, pgtype.Int8{} // an older upload: sizes resolved on open
-	handler := &RawHandler{handler: &Handler{Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{metadataErr: telegramstore.ErrMessageNotFound}, nil)}}
-	fileID, _ := uuid.FromBytes(file.ID.Bytes[:])
-	err := handler.streamFile(context.Background(), httptest.NewRecorder(), file.UserID, fileID, file, gen.NewOptString("bytes=0-"), gen.OptETag{}, gen.OptString{}, false)
-	var p *Problem
-	if !errors.As(err, &p) || p.Status != http.StatusGone || p.Code != "content_unavailable" {
-		t.Fatalf("streamFile() = %v, want 410 content_unavailable", err)
+func TestStreamFileAnswersWhenAPartWithoutSizeCannotBeOpened(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{telegramstore.ErrMessageNotFound, http.StatusGone, "content_unavailable"},
+		{fmt.Errorf("get document: %w", context.Canceled), http.StatusBadGateway, "telegram_read_failed"}, // not by the client
+	} {
+		file, parts := streamTestFile(64 * 1024)
+		parts[0].PlainSize, parts[0].StoredSize = pgtype.Int8{}, pgtype.Int8{} // an older upload: sizes resolved on open
+		handler := &RawHandler{handler: &Handler{Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{metadataErr: tc.err}, nil)}}
+		fileID, _ := uuid.FromBytes(file.ID.Bytes[:])
+		err := handler.streamFile(context.Background(), httptest.NewRecorder(), file.UserID, fileID, file, gen.NewOptString("bytes=0-"), gen.OptETag{}, gen.OptString{}, false)
+		var p *Problem
+		if !errors.As(err, &p) || p.Status != tc.status || p.Code != tc.code {
+			t.Errorf("streamFile() = %v, want %d %s", err, tc.status, tc.code)
+		}
 	}
 }
 

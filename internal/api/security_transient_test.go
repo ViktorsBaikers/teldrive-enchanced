@@ -98,6 +98,7 @@ func TestSecurityTransientAuthErrorIsNotUnauthorized(t *testing.T) {
 		{"user_not_allowed", authn.ErrUserNotAllowed, http.StatusUnauthorized, "unauthorized", ""},
 		{"session_not_found", authn.ErrSessionNotFound, http.StatusUnauthorized, "unauthorized", ""},
 		{"invalid_ticket", events.ErrInvalidTicket, http.StatusUnauthorized, "unauthorized", ""},
+		{"owner_gone", events.ErrUnknownOwner, http.StatusUnauthorized, "unauthorized", ""},
 		{"canceled", context.Canceled, http.StatusServiceUnavailable, "service_unavailable", "1"},
 	}
 	for _, h := range handlers {
