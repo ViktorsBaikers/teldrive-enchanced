@@ -224,6 +224,10 @@ func (w *UploadBatchWorker) Work(ctx context.Context, job *river.Job[UploadBatch
 		return err
 	}
 	defer rollbackJobTransaction(tx, &workErr)
+	// Each new folder emits an event, and an import may need more of them than the row cap allows.
+	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		return fmt.Errorf("select bulk event lane: %w", err)
+	}
 	if err = lifecycle.LockOwnerTx(ctx, tx, args.UserID); err != nil {
 		return err
 	}
