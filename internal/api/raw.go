@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -326,12 +327,15 @@ type streamDeadlines struct {
 	controller  *http.ResponseController
 	read, write time.Duration
 	end         time.Duration
-	extended    time.Time
+	extended    atomic.Pointer[time.Time] // parts of an upload body may be read by other goroutines
+	paused      bool                      // the client took longer than read to accept the last write
 }
 
-// readPassed reports that the read deadline, and not the client, has ended the request.
+// readPassed reports that the read deadline has ended the request, and neither the
+// client nor its pause.
 func (d *streamDeadlines) readPassed() bool {
-	return d.read > 0 && !d.extended.IsZero() && time.Since(d.extended) >= d.read
+	extended := d.extended.Load()
+	return d.read > 0 && !d.paused && extended != nil && time.Since(*extended) >= d.read
 }
 
 func (d *streamDeadlines) extend() error {
@@ -339,7 +343,7 @@ func (d *streamDeadlines) extend() error {
 		return nil
 	}
 	now := time.Now()
-	d.extended = now
+	d.extended.Store(&now)
 	if d.read > 0 {
 		if err := d.controller.SetReadDeadline(now.Add(d.read)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return err
@@ -360,7 +364,7 @@ func (d *streamDeadlines) extend() error {
 // chunks and every chunk gets a fresh deadline.
 type idleResponseWriter struct {
 	http.ResponseWriter
-	deadlines streamDeadlines
+	deadlines *streamDeadlines
 }
 
 func (w *idleResponseWriter) WriteHeader(status int) {
@@ -372,14 +376,17 @@ func (w *idleResponseWriter) Write(p []byte) (int, error) {
 	if err := w.deadlines.extend(); err != nil {
 		return 0, err
 	}
-	return w.ResponseWriter.Write(p)
+	started := time.Now()
+	n, err := w.ResponseWriter.Write(p)
+	w.deadlines.paused = time.Since(started) >= w.deadlines.read
+	return n, err
 }
 
 func (w *idleResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 type idleRequestBody struct {
 	io.ReadCloser
-	deadlines streamDeadlines
+	deadlines *streamDeadlines
 }
 
 func (b *idleRequestBody) Read(p []byte) (int, error) {
@@ -393,12 +400,12 @@ func (b *idleRequestBody) Read(p []byte) (int, error) {
 const StreamEndTimeout = time.Second
 
 func idleWriter(ctx context.Context, w http.ResponseWriter, read, write time.Duration) *idleResponseWriter {
-	return &idleResponseWriter{ResponseWriter: w, deadlines: streamDeadlines{ctx: ctx, controller: http.NewResponseController(w), read: read, write: write, end: StreamEndTimeout}}
+	return &idleResponseWriter{ResponseWriter: w, deadlines: &streamDeadlines{ctx: ctx, controller: http.NewResponseController(w), read: read, write: write, end: StreamEndTimeout}}
 }
 
 // idleUpload makes r.Body and the returned writer extend the connection deadlines.
-func idleUpload(w http.ResponseWriter, r *http.Request, read, write time.Duration) http.ResponseWriter {
-	deadlines := streamDeadlines{ctx: r.Context(), controller: http.NewResponseController(w), read: read, write: write}
+func idleUpload(w http.ResponseWriter, r *http.Request, read, write time.Duration) *idleResponseWriter {
+	deadlines := &streamDeadlines{ctx: r.Context(), controller: http.NewResponseController(w), read: read, write: write}
 	r.Body = &idleRequestBody{ReadCloser: r.Body, deadlines: deadlines}
 	return &idleResponseWriter{ResponseWriter: w, deadlines: deadlines}
 }
@@ -415,7 +422,11 @@ func boundRequestBodies(handler *Handler, routes *gen.Server, next http.Handler)
 			if route, ok := routes.FindPath(r.Method, r.URL); ok {
 				switch route.Name() {
 				case gen.PutUploadPartOperation, gen.PutGuardedUploadPartOperation, gen.PutPublicShareUploadPartOperation:
-					next.ServeHTTP(idleUpload(w, r, handler.StreamReadIdle, handler.StreamWriteIdle), r)
+					upload := idleUpload(w, r, handler.StreamReadIdle, handler.StreamWriteIdle)
+					next.ServeHTTP(upload, r)
+					if r.Context().Err() != nil && upload.deadlines.readPassed() {
+						NoteIdleTimeout(r.Context())
+					}
 					return
 				}
 			}

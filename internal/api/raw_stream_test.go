@@ -353,6 +353,83 @@ func TestStreamFileNamesWhoEndedASilentStream(t *testing.T) {
 	}
 }
 
+// A client that pauses longer than the read limit ends the request too, but the source was not silent.
+func TestStreamFileDoesNotBlameTheSourceForAPause(t *testing.T) {
+	const size = 64 << 20 // larger than the loopback socket buffers, so writes block
+	file, parts := streamTestFile(size)
+	raw := &RawHandler{handler: &Handler{
+		Downloader:     transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{data: make([]byte, size)}, nil),
+		StreamReadIdle: idleTestTimeout, StreamWriteIdle: time.Hour,
+	}}
+	access := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := WithIdleTimeout(r.Context())
+		_ = raw.streamFile(ctx, w, file.UserID, uuid.UUID(file.ID.Bytes), file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false)
+		access <- ClassifyResponse(ctx, http.StatusOK, 1, size, true)
+	}))
+	defer server.Close()
+	response, err := server.Client().Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	time.Sleep(4 * idleTestTimeout)
+	_, _ = io.Copy(io.Discard, response.Body)
+	if got := <-access; got != CompletionClientCancel {
+		t.Fatalf("completion = %q, want %q", got, CompletionClientCancel)
+	}
+}
+
+func TestPartUploadNamesTheIdleTimeout(t *testing.T) {
+	for _, test := range []struct {
+		name, body string
+		leave      bool
+		want       string
+	}{
+		{"client is silent", "half", false, CompletionIdleTimeout},
+		{"Telegram is silent", "complete", false, CompletionIdleTimeout},
+		{"client leaves", "half", true, CompletionClientCancel},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			api := &Handler{StreamReadIdle: idleTestTimeout, StreamWriteIdle: time.Hour}
+			routes, err := gen.NewServer(api, NewRawHandler(api), NewSecurity(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			read := make(chan struct{})
+			handler := boundRequestBodies(api, routes, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.ReadFull(r.Body, make([]byte, len(test.body)))
+				close(read)
+				_, _ = io.Copy(io.Discard, r.Body)
+				<-r.Context().Done()
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			access := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r = r.WithContext(WithIdleTimeout(r.Context()))
+				handler.ServeHTTP(w, r)
+				access <- ClassifyResponse(r.Context(), http.StatusInternalServerError, 0, 0, false)
+			}))
+			defer server.Close()
+			conn, err := net.Dial("tcp", server.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if _, err := fmt.Fprintf(conn, "PUT /v1/uploads/%s/parts/1 HTTP/1.1\r\nHost: test\r\nContent-Length: 8\r\n\r\n%s", uuid.New(), test.body); err != nil {
+				t.Fatal(err)
+			}
+			<-read
+			if test.leave {
+				_ = conn.Close()
+			}
+			if got := <-access; got != test.want {
+				t.Fatalf("completion = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestStreamFileStopsWhenIdle(t *testing.T) {
 	const size = 64 << 20 // larger than the loopback socket buffers, so writes block
 	file, parts := streamTestFile(size)

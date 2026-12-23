@@ -22,8 +22,9 @@ const (
 	CompletionClientCancel = "client_cancel"
 	CompletionBackendError = "backend_error"
 	CompletionShutdown     = "server_shutdown"
-	// CompletionIdleTimeout: nothing was sent for http.read-timeout because the source is
-	// silent, so the server ended the request. net/http cancels it as if the client had left.
+	// CompletionIdleTimeout: no byte moved for http.read-timeout, because Telegram or the
+	// sender of an upload is silent, so the server ended the request. net/http cancels it as
+	// if the client had left.
 	CompletionIdleTimeout = "idle_timeout"
 )
 
