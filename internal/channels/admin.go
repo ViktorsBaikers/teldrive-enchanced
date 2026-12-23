@@ -148,10 +148,20 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
 		return err
 	}
-	if err := lifecycle.RequireWritableChannelsTx(ctx, tx, []int64{channelID}); err != nil {
+	if err := lifecycle.LockChannelWritesTx(ctx, tx, []int64{channelID}); err != nil {
 		return err
 	}
 	q := s.queries.WithTx(tx)
+	// An earlier Delete that failed leaves the channel closed. The same user may request
+	// it again; every check below applies as for the first time.
+	intent, err := q.GetChannelDeletionIntent(ctx, channelID)
+	closed := err == nil
+	if closed && (intent.State != "closing" || intent.RequestedBy != userID) {
+		return lifecycle.ErrChannelWriteUnavailable
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read channel deletion intent: %w", err)
+	}
 	channel, err := q.GetChannelForUser(ctx, sqlcgen.GetChannelForUserParams{UserID: userID, ChannelID: channelID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrInvalidChannel
@@ -170,7 +180,9 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 		return ErrChannelInUse
 	}
 	intentID := dbtypes.UUID(uuid.New())
-	if _, err := q.InsertChannelDeletionIntent(ctx, sqlcgen.InsertChannelDeletionIntentParams{
+	if closed {
+		intentID = intent.IntentID
+	} else if _, err := q.InsertChannelDeletionIntent(ctx, sqlcgen.InsertChannelDeletionIntentParams{
 		ChannelID: channelID, IntentID: intentID, RequestedBy: userID,
 	}); err != nil {
 		return fmt.Errorf("close channel for deletion: %w", err)

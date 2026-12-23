@@ -541,9 +541,10 @@ func TestB2ChannelAdminControls(t *testing.T) {
 					if _, e = f.ch.Resolve(context.Background(), 1001, 9002); !errors.Is(e, lifecycle.ErrChannelWriteUnavailable) {
 						t.Fatalf("failed Delete reopened gate: %v", e)
 					}
-					if e = f.ch.Delete(context.Background(), 1001, 9002); e == nil || f.remote.deletes.Load() != 1 {
+					if f.remote.deletes.Load() != 1 {
 						t.Fatal("failed Delete retried whole-channel RPC")
 					}
+					allocationDeleteAgain(t, f, mode == "accepted_ack_lost")
 				})
 			}
 			if name == "delete_cancelled_or_ambiguous_ack" {
@@ -937,11 +938,64 @@ func allocationDeleteACKLoss(t *testing.T, stage string) {
 	if e := <-done; e == nil {
 		t.Fatal("lost SQL ACK became successful Delete")
 	}
-	if e := f.ch.Delete(ctx, 1001, 9002); e == nil || f.remote.deletes.Load() != calls {
-		t.Fatal("uncertain Delete retried RPC")
+	// Only a new request of the user goes on, and only while the channel is still closing.
+	e := f.ch.Delete(ctx, 1001, 9002)
+	if (e == nil) != (want == "closing") || f.remote.deletes.Load() != 1 {
+		t.Fatalf("Delete after an uncertain one = %v, RPC %d", e, f.remote.deletes.Load())
 	}
 	if e := f.remote.CheckPreserved(); e != nil {
 		t.Fatal(e)
+	}
+}
+
+// allocationDeleteAgain requests the deletion of a channel that an earlier one left closed.
+func allocationDeleteAgain(t *testing.T, f *allocationFixture, gone bool) {
+	t.Helper()
+	ctx := context.Background()
+	f.remote.deleteRelease, f.remote.deleteErr = nil, nil
+	insertChannel(t, f.db.Pool, 2002, 9002, false)
+	if e := f.ch.Delete(ctx, 2002, 9002); !errors.Is(e, lifecycle.ErrChannelWriteUnavailable) || f.remote.deletes.Load() != 1 {
+		t.Fatalf("another user continued the deletion: %v", e)
+	}
+	file := uuid.New()
+	if _, e := f.db.Pool.Exec(ctx, "INSERT INTO files(id,user_id,name,kind,size,mod_time) VALUES($1,2002,'late.bin','file',1,now())", file); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.db.Pool.Exec(ctx, "INSERT INTO file_parts(file_id,part_no,channel_id,message_id,plain_size,stored_size) VALUES($1,1,9002,777,1,1)", file); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.ch.Delete(ctx, 1001, 9002); !errors.Is(e, channels.ErrChannelInUse) || f.remote.deletes.Load() != 1 {
+		t.Fatalf("Delete of a channel in use: %v", e)
+	}
+	if _, e := f.db.Pool.Exec(ctx, "DELETE FROM file_parts WHERE file_id=$1", file); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.db.Pool.Exec(ctx, "UPDATE channels SET selected=true WHERE user_id=1001 AND channel_id=9002"); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.ch.Delete(ctx, 1001, 9002); !errors.Is(e, channels.ErrSelectedChannel) || f.remote.deletes.Load() != 1 {
+		t.Fatalf("Delete of a selected channel: %v", e)
+	}
+	if _, e := f.db.Pool.Exec(ctx, "UPDATE channels SET selected=false WHERE user_id=1001 AND channel_id=9002"); e != nil {
+		t.Fatal(e)
+	}
+	e := f.ch.Delete(ctx, 1001, 9002)
+	var state string
+	var registrations int
+	if q := f.db.Pool.QueryRow(ctx, "SELECT state,(SELECT count(*) FROM channels WHERE channel_id=9002) FROM channel_deletion_intents WHERE channel_id=9002").Scan(&state, &registrations); q != nil {
+		t.Fatal(q)
+	}
+	if f.remote.deletes.Load() != 2 {
+		t.Fatalf("second Delete made %d RPCs", f.remote.deletes.Load()-1)
+	}
+	if gone {
+		if e == nil || state != "closing" || registrations != 2 {
+			t.Fatalf("Delete of a missing channel = %v, %s with %d registrations", e, state, registrations)
+		}
+		return
+	}
+	if e != nil || state != "deleted" || registrations != 0 {
+		t.Fatalf("second Delete = %v, %s with %d registrations", e, state, registrations)
 	}
 }
 
