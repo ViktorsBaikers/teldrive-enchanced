@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1674,4 +1675,38 @@ func fileopsCopyIdentities(t testing.TB, pool *pgxpool.Pool) string {
 		t.Fatal(err)
 	}
 	return snapshot
+}
+
+func TestCopyRecordsThePostedMessageAtASecondTry(t *testing.T) {
+	for _, failures := range []int{1, 2} {
+		t.Run(strconv.Itoa(failures), func(t *testing.T) {
+			f := newCopyFixture(t)
+			ctx := context.Background()
+			// A sequence keeps its value when the failed observation is rolled back.
+			if _, err := f.pool.Exec(ctx, fmt.Sprintf(`CREATE SEQUENCE observe_tries;
+CREATE FUNCTION fail_observe() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF OLD.message_id IS NULL AND NEW.message_id IS NOT NULL THEN IF nextval('observe_tries')<=%d THEN RAISE EXCEPTION 'observe failed'; END IF; END IF; RETURN NEW; END $$;
+CREATE TRIGGER fail_observe BEFORE UPDATE ON remote_write_receipts FOR EACH ROW EXECUTE FUNCTION fail_observe()`, failures)); err != nil {
+				t.Fatal(err)
+			}
+			result, err := f.service.Copy(ctx, f.input())
+			if failures == 2 {
+				if err == nil || !strings.Contains(err.Error(), "observe failed") {
+					t.Fatalf("Copy() = %v, want the failed observation", err)
+				}
+				if _, _, terminal, published := f.operation(t); !terminal || published {
+					t.Fatal("the failed copy is not ended")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts, err := f.catalog.Parts(ctx, 1001, uuid.UUID(result.ID.Bytes))
+			if err != nil || len(parts) != 1 {
+				t.Fatalf("parts: %v %v", parts, err)
+			}
+			f.preserve(t)
+		})
+	}
 }

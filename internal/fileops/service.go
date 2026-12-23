@@ -145,7 +145,8 @@ func (s *Service) GetCopyOperation(ctx context.Context, userID int64, operationI
 }
 
 const (
-	copyLeaseTTL = time.Minute
+	copyLeaseTTL      = time.Minute
+	observeRetryDelay = 3 * time.Second
 	// copyPublishLimit bounds the entries, the file parts and the replaced entries that one
 	// copy publishes. They share a transaction, which has five seconds because of its events.
 	// Measured beside 540,000 other parts, 8,000 took 1.1 to 2.7 seconds and 15,000 up to 4.9.
@@ -312,10 +313,18 @@ func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error)
 		trusted := stored.ChannelID == destinationChannels[index] && stored.MessageID > 0 &&
 			(stored.ChannelID != part.ChannelID || stored.MessageID != part.MessageID)
 		if trusted {
-			observed, observeErr := s.lifecycle.Observe(cleanupContext(), lifecycle.ObserveInput{
+			observation := lifecycle.ObserveInput{
 				ReceiptID: receiptID, UserID: in.UserID, ChannelID: stored.ChannelID, MessageID: stored.MessageID,
 				LeaseToken: token, PartNo: part.PartNo, OperationID: &operationID, ResultFileID: &resultID,
-			})
+			}
+			observed, observeErr := s.lifecycle.Observe(cleanupContext(), observation)
+			if observeErr != nil && !errors.Is(observeErr, lifecycle.ErrReceiptConflict) {
+				// Without this record nothing ever finds the message again.
+				time.Sleep(observeRetryDelay)
+				cancel()
+				cancel, budget = nil, nil
+				observed, observeErr = s.lifecycle.Observe(cleanupContext(), observation)
+			}
 			if observeErr != nil {
 				return fail(errors.Join(remoteErr, observeErr))
 			}
