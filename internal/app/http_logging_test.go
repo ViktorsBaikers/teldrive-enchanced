@@ -269,6 +269,20 @@ func TestHTTPRequestLoggerClientCancelIsNotAServerError(t *testing.T) {
 	}
 }
 
+func TestHTTPRequestLoggerNamesAnIdleTimeout(t *testing.T) {
+	handler := &recordHandler{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	wrapped := httpRequestLogger(slog.New(handler), nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusPartialContent)
+		api.NoteIdleTimeout(r.Context())
+	}))
+	wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/files", nil).WithContext(ctx))
+	if got := recordAttrs(handler.records[0])["completion"]; got != "idle_timeout" {
+		t.Fatalf("completion = %v, want idle_timeout", got)
+	}
+}
+
 func TestHTTPRequestLoggerResolvesClientIPThroughTrustedProxies(t *testing.T) {
 	t.Parallel()
 

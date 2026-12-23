@@ -202,7 +202,8 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	w.Header().Set("ETag", string(etag))
 	w.Header().Set("Last-Modified", file.ModTime.Time.UTC().Format(http.TimeFormat))
 	w.Header().Set("X-Accel-Buffering", "no")
-	w = idleWriter(ctx, w, h.handler.StreamReadIdle, h.handler.StreamWriteIdle)
+	idle := idleWriter(ctx, w, h.handler.StreamReadIdle, h.handler.StreamWriteIdle)
+	w = idle
 	w.WriteHeader(status)
 	n, err := w.Write(first[:firstN])
 	written := int64(n)
@@ -219,6 +220,10 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 		var upstream sourceError
 		if errors.Is(err, io.EOF) || errors.As(err, &upstream) {
 			completion = ClassifyStream(ctx, written, rangeSpec.Length, err)
+			if completion == CompletionClientCancel && idle.deadlines.readPassed() {
+				completion = CompletionIdleTimeout
+				NoteIdleTimeout(ctx)
+			}
 		}
 		metrics.ObserveStreamFailure(completion, ErrorKind(err))
 		level := slog.LevelError
@@ -321,13 +326,20 @@ type streamDeadlines struct {
 	controller  *http.ResponseController
 	read, write time.Duration
 	end         time.Duration
+	extended    time.Time
 }
 
-func (d streamDeadlines) extend() error {
+// readPassed reports that the read deadline, and not the client, has ended the request.
+func (d *streamDeadlines) readPassed() bool {
+	return d.read > 0 && !d.extended.IsZero() && time.Since(d.extended) >= d.read
+}
+
+func (d *streamDeadlines) extend() error {
 	if d.ctx.Err() != nil {
 		return nil
 	}
 	now := time.Now()
+	d.extended = now
 	if d.read > 0 {
 		if err := d.controller.SetReadDeadline(now.Add(d.read)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return err
@@ -351,26 +363,26 @@ type idleResponseWriter struct {
 	deadlines streamDeadlines
 }
 
-func (w idleResponseWriter) WriteHeader(status int) {
+func (w *idleResponseWriter) WriteHeader(status int) {
 	_ = w.deadlines.extend()
 	w.ResponseWriter.WriteHeader(status)
 }
 
-func (w idleResponseWriter) Write(p []byte) (int, error) {
+func (w *idleResponseWriter) Write(p []byte) (int, error) {
 	if err := w.deadlines.extend(); err != nil {
 		return 0, err
 	}
 	return w.ResponseWriter.Write(p)
 }
 
-func (w idleResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *idleResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 type idleRequestBody struct {
 	io.ReadCloser
 	deadlines streamDeadlines
 }
 
-func (b idleRequestBody) Read(p []byte) (int, error) {
+func (b *idleRequestBody) Read(p []byte) (int, error) {
 	if err := b.deadlines.extend(); err != nil {
 		return 0, err
 	}
@@ -380,15 +392,15 @@ func (b idleRequestBody) Read(p []byte) (int, error) {
 // StreamEndTimeout is how long a cancelled content or event stream may still write.
 const StreamEndTimeout = time.Second
 
-func idleWriter(ctx context.Context, w http.ResponseWriter, read, write time.Duration) http.ResponseWriter {
-	return idleResponseWriter{ResponseWriter: w, deadlines: streamDeadlines{ctx, http.NewResponseController(w), read, write, StreamEndTimeout}}
+func idleWriter(ctx context.Context, w http.ResponseWriter, read, write time.Duration) *idleResponseWriter {
+	return &idleResponseWriter{ResponseWriter: w, deadlines: streamDeadlines{ctx: ctx, controller: http.NewResponseController(w), read: read, write: write, end: StreamEndTimeout}}
 }
 
 // idleUpload makes r.Body and the returned writer extend the connection deadlines.
 func idleUpload(w http.ResponseWriter, r *http.Request, read, write time.Duration) http.ResponseWriter {
-	deadlines := streamDeadlines{r.Context(), http.NewResponseController(w), read, write, 0}
-	r.Body = idleRequestBody{ReadCloser: r.Body, deadlines: deadlines}
-	return idleResponseWriter{ResponseWriter: w, deadlines: deadlines}
+	deadlines := streamDeadlines{ctx: r.Context(), controller: http.NewResponseController(w), read: read, write: write}
+	r.Body = &idleRequestBody{ReadCloser: r.Body, deadlines: deadlines}
+	return &idleResponseWriter{ResponseWriter: w, deadlines: deadlines}
 }
 
 // maxRequestBody bounds every body that is decoded in memory. The largest bulk

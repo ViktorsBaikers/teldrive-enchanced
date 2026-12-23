@@ -283,6 +283,76 @@ func TestStreamFileOutlivesWriteTimeoutWhileProgressing(t *testing.T) {
 	}
 }
 
+// silentStorage serves the first read, then nothing until the request ends.
+type silentStorage struct {
+	streamTestStorage
+	silent chan struct{}
+}
+
+func (s *silentStorage) OpenRange(ctx context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+	return io.NopCloser(io.MultiReader(bytes.NewReader(s.data[request.Offset:][:streamFirstRead]), readerFunc(func([]byte) (int, error) {
+		close(s.silent)
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}))), nil
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestStreamFileNamesWhoEndedASilentStream(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		idle       time.Duration
+		completion string
+		level      slog.Level
+	}{
+		{"server", idleTestTimeout, CompletionIdleTimeout, slog.LevelError},
+		{"client", time.Hour, CompletionClientCancel, slog.LevelWarn},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			capture := &captureRecords{}
+			previous := slog.Default()
+			slog.SetDefault(slog.New(capture))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			file, parts := streamTestFile(4 * streamFirstRead)
+			storage := &silentStorage{streamTestStorage{data: make([]byte, 4*streamFirstRead)}, make(chan struct{})}
+			raw := &RawHandler{handler: &Handler{
+				Downloader:     transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil),
+				StreamReadIdle: test.idle, StreamWriteIdle: time.Hour,
+			}}
+			access := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx := WithIdleTimeout(r.Context())
+				_ = raw.streamFile(ctx, w, file.UserID, uuid.UUID(file.ID.Bytes), file, gen.OptString{}, gen.OptETag{}, gen.OptString{}, false)
+				access <- ClassifyResponse(ctx, http.StatusOK, streamFirstRead, 4*streamFirstRead, true)
+			}))
+			defer server.Close()
+			response, err := server.Client().Get(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.name == "client" {
+				<-storage.silent
+				_ = response.Body.Close()
+			}
+			got := <-access
+			_ = response.Body.Close()
+			var stream string
+			capture.records[0].Attrs(func(attr slog.Attr) bool {
+				if attr.Key == "completion" {
+					stream = attr.Value.String()
+				}
+				return true
+			})
+			if got != test.completion || stream != test.completion || capture.records[0].Level != test.level {
+				t.Fatalf("access log %q, stream log %q at %s; want %q at %s", got, stream, capture.records[0].Level, test.completion, test.level)
+			}
+		})
+	}
+}
+
 func TestStreamFileStopsWhenIdle(t *testing.T) {
 	const size = 64 << 20 // larger than the loopback socket buffers, so writes block
 	file, parts := streamTestFile(size)

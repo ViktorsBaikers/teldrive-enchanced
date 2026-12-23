@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -21,12 +22,32 @@ const (
 	CompletionClientCancel = "client_cancel"
 	CompletionBackendError = "backend_error"
 	CompletionShutdown     = "server_shutdown"
+	// CompletionIdleTimeout: nothing was sent for http.read-timeout because the source is
+	// silent, so the server ended the request. net/http cancels it as if the client had left.
+	CompletionIdleTimeout = "idle_timeout"
 )
 
 // ErrServerShutdown is the cancel cause of requests that the server ends because it stops.
 var ErrServerShutdown = fmt.Errorf("server is shutting down: %w", context.Canceled)
 
+type idleTimeoutKey struct{}
+
+// WithIdleTimeout lets NoteIdleTimeout reach the access log.
+func WithIdleTimeout(ctx context.Context) context.Context {
+	return context.WithValue(ctx, idleTimeoutKey{}, new(atomic.Bool))
+}
+
+// NoteIdleTimeout records that the server, not the client, ended the request of ctx.
+func NoteIdleTimeout(ctx context.Context) {
+	if timeout, ok := ctx.Value(idleTimeoutKey{}).(*atomic.Bool); ok {
+		timeout.Store(true)
+	}
+}
+
 func canceledCompletion(ctx context.Context) string {
+	if timeout, ok := ctx.Value(idleTimeoutKey{}).(*atomic.Bool); ok && timeout.Load() {
+		return CompletionIdleTimeout
+	}
 	if errors.Is(context.Cause(ctx), ErrServerShutdown) {
 		return CompletionShutdown
 	}
