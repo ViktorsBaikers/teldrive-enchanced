@@ -24,7 +24,7 @@ usage: restore-check.sh --dump PATH --out DIR [options]
   --dump PATH                       operator pg_dumpall file (0600, parent 0700)
                                     only read; it stays where it is, unchanged
   --out DIR                         private directory (0700) for the receipt, logs and keys
-                                    new, empty, or left by a failed run, whose files are replaced
+                                    new or empty
   --postgres-image REF              digest-pinned PostgreSQL image
   --restored-dump-out PATH          write a second dump, taken from the restored cluster
                                     must not exist yet; its directory is new or 0700

@@ -81,9 +81,8 @@ b7_write_receipt() {
 }
 
 # Take the lock of the private output directory OUT, or refuse it. An existing
-# directory must be 0700 and either empty or left by a failed run: the scripts
-# overwrite files in it. The caller removes OUT/.lock on exit, but only when
-# this function succeeded.
+# directory must be 0700 and empty: the scripts overwrite files in it. The caller
+# removes OUT/.lock on exit, but only when this function succeeded.
 b7_prepare_out() {
   local out="$1"
   b6_ensure_private_dir "$out" || return 3
@@ -91,10 +90,9 @@ b7_prepare_out() {
     printf 'b7: run-exists: another run holds %s/.lock\n' "$out" >&2
     return 3
   fi
-  if [[ "$(jq -r '.outcome // empty' "$out/receipt.json" 2>/dev/null)" != FAIL &&
-    "$(ls -A -- "$out")" != .lock ]]; then
+  if [[ "$(ls -A -- "$out")" != .lock ]]; then
     rmdir -- "$out/.lock"
-    printf 'b7: run-exists: %s is not empty and not left by a failed run; name a new directory\n' "$out" >&2
+    printf 'b7: run-exists: %s is not empty; name a new directory\n' "$out" >&2
     return 3
   fi
 }
@@ -220,12 +218,21 @@ b7_expect_equal() {
 # Self-tests only: refusals and failures that every script with a replay handles
 # alike. The caller sets the runtime stub and passes its command up to --out.
 b7_self_test_runs() {
-  local root="$1" rc=0 out; shift
+  local root="$1" rc=0 out tool; shift
+  mkdir "$root/bin"
+  for tool in docker podman psql curl; do printf '#!/bin/sh\nexit 97\n' > "$root/bin/$tool"; chmod 700 "$root/bin/$tool"; done
+  export PATH="$root/bin:$PATH"
   out="$root/run-replay"
   b7_expect_failure "failed replay" "replay failed" env STUB_REPLAY=fail "$@" --out "$out" || rc=1
   b7_expect_equal "receipt of a failed replay" \
     "$(jq -r '.outcome + " " + .failure_reason' "$out/receipt.json")" "FAIL replay failed; see replay.log in the output directory" || rc=1
   grep -q DUMMY-PRIVATE-ROW "$out/replay.log" || { printf 'self-test: FAIL: replay log is empty\n' >&2; rc=1; }
+
+  # A second run must not write through what lies in the directory of the first.
+  printf 'dump\n' > "$root/linked.sql"
+  ln -sf "$root/linked.sql" "$out/replay.log"
+  b7_expect_failure "rerun after a failure" run-exists "$@" --out "$out" || rc=1
+  b7_expect_equal "file behind a link in the output" "$(cat "$root/linked.sql")" dump || rc=1
 
   out="$root/run-passed"
   mkdir -m 700 "$out"

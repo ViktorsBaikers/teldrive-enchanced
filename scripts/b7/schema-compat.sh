@@ -36,7 +36,7 @@ usage() {
   cat >&2 <<'EOF'
 usage: schema-compat.sh --out DIR [options]
   --out DIR                             private directory (0700) for the receipt, logs and keys
-                                        new, empty, or left by a failed run, whose files are replaced
+                                        new or empty
   --mode compat|anchor|pending-writes   default: compat
   --restored-dump PATH                  restored cluster dump (0600, parent 0700); only read
   --image REF                           previous image ID or repo@digest
