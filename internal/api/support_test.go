@@ -280,6 +280,11 @@ func TestErrorHandlerMapsLostDatabaseTo503(t *testing.T) {
 	}{
 		{"admin_shutdown", fmt.Errorf("list files: %w", &pgconn.PgError{Code: "57P01"}), http.StatusServiceUnavailable, "service_unavailable", "1"},
 		{"connection_exception", fmt.Errorf("list files: %w", &pgconn.PgError{Code: "08006"}), http.StatusServiceUnavailable, "service_unavailable", "1"},
+		{"lock_timeout", fmt.Errorf("trash: %w", &pgconn.PgError{Code: "55P03"}), http.StatusServiceUnavailable, "service_unavailable", "1"},
+		{"statement_timeout", fmt.Errorf("trash: %w", &pgconn.PgError{Code: "57014"}), http.StatusServiceUnavailable, "service_unavailable", "1"},
+		{"transaction_timeout", fmt.Errorf("trash: %w", &pgconn.PgError{Code: "25P04"}), http.StatusServiceUnavailable, "service_unavailable", "1"},
+		{"deadlock", fmt.Errorf("trash: %w", &pgconn.PgError{Code: "40P01"}), http.StatusServiceUnavailable, "service_unavailable", "1"},
+		{"out_of_memory", fmt.Errorf("trash: %w", &pgconn.PgError{Code: "53200"}), http.StatusServiceUnavailable, "service_unavailable", "1"},
 		{"unique_violation", fmt.Errorf("create: %w", &pgconn.PgError{Code: "23505"}), http.StatusInternalServerError, "internal_error", ""},
 		{"generic", errors.New("boom"), http.StatusInternalServerError, "internal_error", ""},
 	} {

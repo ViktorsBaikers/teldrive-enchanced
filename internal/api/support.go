@@ -150,7 +150,8 @@ func mapServiceError(err error) error {
 	}
 }
 
-// databaseErrorKind names a refused or lost PostgreSQL connection, which a retry may outlive, or returns "".
+// databaseErrorKind names a PostgreSQL failure that a retry may outlive, or returns "": a refused or lost
+// connection, or a transaction that ended with a lock or time limit, a deadlock or a lack of memory.
 // A bare io.ErrUnexpectedEOF stays out: pgx returns it untyped, so it looks the same as a cut upload or Telegram read.
 func databaseErrorKind(err error) string {
 	var connectErr *pgconn.ConnectError
@@ -160,6 +161,10 @@ func databaseErrorKind(err error) string {
 	state := sqlState(err)
 	if errors.Is(err, pgconn.ErrConnClosed) || strings.HasPrefix(state, "08") || state == "57P01" || state == "57P02" || state == "57P03" {
 		return ErrorKindDBConnectionLost
+	}
+	switch state {
+	case "55P03", "57014", "25P04", "40P01", "53200":
+		return ErrorKindDBBusy
 	}
 	return ""
 }

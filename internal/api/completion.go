@@ -42,6 +42,7 @@ const (
 	ErrorKindStreamTruncated  = "stream_truncated"
 	ErrorKindDBConnectFailed  = "database_connect_failed"
 	ErrorKindDBConnectionLost = "database_connection_lost"
+	ErrorKindDBBusy           = "database_busy"
 	ErrorKindUpstream         = "upstream"
 )
 
