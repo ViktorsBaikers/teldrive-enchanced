@@ -1330,7 +1330,7 @@ func TestPurgeWideFolderInBatchesPastARefusedOne(t *testing.T) {
 	seedBulkRows(t, ctx, f.pool, `INSERT INTO files(id,user_id,name,kind,status,mod_time,deleted_at)
  VALUES($1,1001,'wide','folder','trashed',now(),now()),($2,1001,'refused','folder','trashed',now(),now())`, wide, refused)
 	seedBulkRows(t, ctx, f.pool, `INSERT INTO files(user_id,parent_id,name,kind,size,status,mod_time,deleted_at)
- SELECT 1001,$1::uuid,'child-'||n,'file',0,'trashed'::file_status,now(),now() FROM generate_series(1,2500) n
+ SELECT 1001,$1::uuid,'child-'||n,'file'::file_kind,0,'trashed'::file_status,now(),now() FROM generate_series(1,2500) n
  UNION ALL SELECT 1001,$2::uuid,'kept','file',0,'trashed'::file_status,now(),now()`, wide, refused)
 	if _, err := f.pool.Exec(ctx, `CREATE FUNCTION refuse_purge() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN IF NEW.name='refused' THEN RAISE EXCEPTION 'refused root'; END IF; RETURN NEW; END $$;
