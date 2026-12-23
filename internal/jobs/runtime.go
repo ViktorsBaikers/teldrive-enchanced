@@ -207,6 +207,8 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 	}
 	client, err := riverpro.NewClient(riverpropgxv5.New(pool), &riverpro.Config{
 		Config: riverConfig,
+		// Ten missed heartbeats: the jobs of a killed process start again after this time.
+		ProducerStaleRetentionPeriod: 5 * time.Minute,
 		DurablePeriodicJobs: riverpro.DurablePeriodicJobsConfig{
 			Enabled: true,
 			// The pgx listener adds a second schema prefix to RiverPro's topic.
@@ -427,11 +429,27 @@ func (r *Runtime) Stop(ctx context.Context) error {
 		r.cancel()
 		r.cancel = nil
 	}
-	if err := r.client.Stop(ctx); err != nil {
+	if err := r.stopClient(ctx); err != nil {
 		return fmt.Errorf("stop RiverPro client: %w", err)
 	}
 	r.started = false
 	return nil
+}
+
+// stopClient lets jobs finish for half of the time that ctx has left and then cancels
+// them. A job that is still running when the process exits keeps its row in the running
+// state until another process rescues it.
+func (r *Runtime) stopClient(ctx context.Context) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return r.client.Stop(ctx)
+	}
+	soft, cancel := context.WithTimeout(ctx, time.Until(deadline)/2)
+	defer cancel()
+	if err := r.client.Stop(soft); err == nil || soft.Err() == nil {
+		return err
+	}
+	return r.client.StopAndCancel(ctx)
 }
 
 func (r *Runtime) InsertUploadCleanup(ctx context.Context) error {
@@ -470,8 +488,18 @@ func (r *Runtime) InsertPurge(ctx context.Context) error {
 	if r == nil || r.client == nil || !r.purgeEnabled {
 		return ErrRuntimeNotConfigured
 	}
-	if _, err := r.client.Insert(ctx, PurgeSweepArgs{}, nil); err != nil {
+	result, err := r.client.Insert(ctx, PurgeSweepArgs{}, nil)
+	if err != nil {
 		return fmt.Errorf("insert purge sweep: %w", err)
+	}
+	if !result.UniqueSkippedAsDuplicate {
+		return nil
+	}
+	// The running sweep took this request over. If it fails or its process died in the
+	// last attempt, nothing would run for the request.
+	jobTable := pgx.Identifier{r.schema, "river_job"}.Sanitize()
+	if _, err := r.pool.Exec(ctx, "UPDATE "+jobTable+" SET max_attempts=attempt+1 WHERE id=$1 AND state='running' AND attempt>=max_attempts", result.Job.ID); err != nil {
+		return fmt.Errorf("extend purge sweep: %w", err)
 	}
 	return nil
 }

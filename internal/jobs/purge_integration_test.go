@@ -798,6 +798,81 @@ FROM river_job WHERE kind = $1`, jobs.PurgeSweepKind).Scan(&available, &running)
 	}
 }
 
+func TestInsertPurgeKeepsARequestOfTheLastAttempt(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	storage := fixture.NewStorage(t, []fixture.ChannelScope{{ChannelID: 9001, Actors: []int64{1001}}})
+	runtime, err := jobs.NewRuntime(db.Pool, storage, lifecycle.NewService(db.Pool, storage), &recordingPurgeService{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.InsertPurge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ attempt, want int }{{2, 3}, {3, 4}, {3, 4}, {4, 5}} {
+		if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state='running',attempted_at=now(),attempt=$2 WHERE kind=$1", jobs.PurgeSweepKind, tc.attempt); err != nil {
+			t.Fatal(err)
+		}
+		if err := runtime.InsertPurge(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var total, limit int
+		if err := db.Pool.QueryRow(ctx, "SELECT count(*),max(max_attempts) FROM river_job WHERE kind=$1", jobs.PurgeSweepKind).Scan(&total, &limit); err != nil {
+			t.Fatal(err)
+		}
+		if total != 1 || limit != tc.want {
+			t.Fatalf("attempt %d: jobs=%d max attempts=%d, want 1/%d", tc.attempt, total, limit, tc.want)
+		}
+	}
+}
+
+func TestStopCancelsJobsWithinTheShutdownTime(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users(user_id) VALUES(1001)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO files(id,user_id,name,kind,size,status,mod_time,deleted_at)
+ VALUES($1,1001,'blocked','file',0,'deletion_pending',now(),now())`, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	storage := fixture.NewStorage(t, []fixture.ChannelScope{{ChannelID: 9001, Actors: []int64{1001}}})
+	policy := lifecycle.NewService(db.Pool, storage)
+	entered := make(chan struct{})
+	var once sync.Once
+	runtime, err := jobs.NewRuntime(db.Pool, storage, policy, &recordingPurgeService{after: func(ctx context.Context, _ int64, _ uuid.UUID) error {
+		once.Do(func() { close(entered) })
+		<-ctx.Done()
+		return ctx.Err()
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.BindReceiptEnqueuer(runtime); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.InsertPurge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("purge sweep did not start")
+	}
+	stop, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	if err := runtime.Stop(stop); err != nil {
+		t.Fatalf("stop within the shutdown time: %v", err)
+	}
+	var running int
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE state='running'").Scan(&running); err != nil || running != 0 {
+		t.Fatalf("jobs left running = %d: %v", running, err)
+	}
+}
+
 func TestStartMovesLegacyPurgePeriodicToSweepQueue(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
