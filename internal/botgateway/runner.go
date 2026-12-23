@@ -118,25 +118,37 @@ func (r *UploadAwareRunner) runAcquired(ctx context.Context, userID int64, opera
 // reports whether fn started.
 func (r *UploadAwareRunner) runOnBotRecorded(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, fn func(context.Context, *tg.Client) error) (bool, error) {
 	started := false
+	var fnErr error
 	err := r.runOnBot(ctx, userID, operation, bot, connections, func(runCtx context.Context, api *tg.Client) error {
 		started = true
-		return fn(runCtx, api)
+		fnErr = fn(runCtx, api)
+		return fnErr
 	})
 	if err != nil {
-		err = fmt.Errorf("%s with bot %d: %w", operation, bot.BotID, r.recordBotFailure(ctx, userID, operation, bot.BotID, started, err))
+		// err may also carry the cancellation of ctx, so the bot's own error decides who failed.
+		canceled := canceledByCaller(ctx, err)
+		if fnErr != nil {
+			canceled = canceledByCaller(ctx, fnErr)
+		}
+		err = fmt.Errorf("%s with bot %d: %w", operation, bot.BotID, r.recordBotFailure(ctx, userID, operation, bot.BotID, started, canceled, err))
 	}
 	return started, err
+}
+
+// canceledByCaller reports that err only says that the caller cancelled ctx.
+func canceledByCaller(ctx context.Context, err error) bool {
+	return errors.Is(ctx.Err(), context.Canceled) && (errors.Is(err, context.Canceled) || errors.Is(err, context.Cause(ctx)))
 }
 
 // recordBotFailure disables a bot whose token Telegram revoked and returns err
 // wrapped with telegramstore.ErrAccountRevoked. Other failures that point at
 // the bot back it off briefly, since they may succeed on a later attempt:
-// every upload failure, and download failures where the bot could not connect
+// every upload failure except a cancellation by the caller, and download failures where the bot could not connect
 // or authenticate. Downloads that fail once fn runs usually fail on any bot
 // (expired file reference, deleted message), and a done ctx means the caller
 // gave up, so neither says anything about the bot unless a connection attempt
 // had already failed.
-func (r *UploadAwareRunner) recordBotFailure(ctx context.Context, userID int64, operation telegramstore.Operation, botID int64, started bool, err error) error {
+func (r *UploadAwareRunner) recordBotFailure(ctx context.Context, userID int64, operation telegramstore.Operation, botID int64, started, canceled bool, err error) error {
 	if tgerr.Is(err, revokedBotTokenErrors...) {
 		if _, disableErr := r.queries.MarkBotTokenRevoked(ctx, sqlcgen.MarkBotTokenRevokedParams{
 			UserID: userID, BotID: botID, LastError: err.Error(),
@@ -145,7 +157,7 @@ func (r *UploadAwareRunner) recordBotFailure(ctx context.Context, userID int64, 
 		}
 		return fmt.Errorf("%w: %w", telegramstore.ErrAccountRevoked, err)
 	}
-	if operation == telegramstore.OperationUpload ||
+	if operation == telegramstore.OperationUpload && !canceled ||
 		operation == telegramstore.OperationDownload && !started && (ctx.Err() == nil || errors.Is(err, errBotUnreachable)) {
 		_, _ = r.queries.MarkBotFailure(context.WithoutCancel(ctx), sqlcgen.MarkBotFailureParams{
 			UserID: userID, BotID: botID, LastError: err.Error(),
