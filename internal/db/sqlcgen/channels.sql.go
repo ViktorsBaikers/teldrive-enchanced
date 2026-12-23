@@ -318,14 +318,24 @@ SELECT (
             WHERE channel_id = $1::bigint AND selected)
     OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */file_parts
                WHERE channel_id = $1::bigint)
-    OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_parts
-               WHERE channel_id = $1::bigint)
-    OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts
-               WHERE channel_id = $1::bigint
-                 AND row_kind = 'message_attempt' AND state <> 'deleted')
+    OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_parts p
+               JOIN /* TEMPLATE: schema */upload_sessions s ON s.id = p.upload_id
+               WHERE p.channel_id = $1::bigint
+                 AND (p.message_id IS NOT NULL OR s.state NOT IN ('aborted','expired')
+                   OR p.lease_expires_at > clock_timestamp()))
+    OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
+               WHERE r.channel_id = $1::bigint
+                 AND r.row_kind = 'message_attempt' AND r.state <> 'deleted'
+                 AND (r.state <> 'unresolved' OR r.message_id IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */upload_sessions s
+                              WHERE s.id = r.upload_id AND s.state IN ('open','completing'))
+                   OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts op
+                              WHERE op.id = r.operation_id AND op.terminal_at IS NULL AND op.published_at IS NULL)))
 )::boolean AS protected
 `
 
+// Nothing ever settles an unresolved receipt without a message ID. Once its upload or copy
+// has ended, a message it may have left cannot become part of a file, so it protects nothing.
 func (q *Queries) HasChannelDeletionProtection(ctx context.Context, channelID int64) (bool, error) {
 	row := q.db.QueryRow(ctx, hasChannelDeletionProtection, channelID)
 	var protected bool

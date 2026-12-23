@@ -136,6 +136,8 @@ type Querier interface {
 	GetUserEventCursorState(ctx context.Context, arg GetUserEventCursorStateParams) (*GetUserEventCursorStateRow, error)
 	GetUserPreferences(ctx context.Context, userID int64) (*UserPreference, error)
 	GetUserPreferencesForUpdate(ctx context.Context, userID int64) (*UserPreference, error)
+	// Nothing ever settles an unresolved receipt without a message ID. Once its upload or copy
+	// has ended, a message it may have left cannot become part of a file, so it protects nothing.
 	HasChannelDeletionProtection(ctx context.Context, channelID int64) (bool, error)
 	HasPhysicalDeletionFence(ctx context.Context, arg HasPhysicalDeletionFenceParams) (bool, error)
 	HasShareDownloadSession(ctx context.Context, arg HasShareDownloadSessionParams) (bool, error)

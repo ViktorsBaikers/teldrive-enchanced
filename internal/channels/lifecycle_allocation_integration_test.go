@@ -630,6 +630,45 @@ func TestB2ChannelAdminControls(t *testing.T) {
 			}
 		})
 	}
+	t.Run("broken_attempt_protects_only_while_its_upload_is_open", func(t *testing.T) {
+		for _, end := range []string{"completed", "aborted"} {
+			t.Run(end, func(t *testing.T) {
+				f := newAllocation(t)
+				ctx := context.Background()
+				insertChannel(t, f.db.Pool, 1001, 9001, false)
+				insertChannel(t, f.db.Pool, 1001, 9002, false)
+				id := f.session(t, "broken.bin", 1001)
+				f.remote.beforeUpload = func(context.Context) error { return errors.New("connection lost") }
+				if _, e := f.put(ctx, id, 1001, 9002); e == nil {
+					t.Fatal("broken upload succeeded")
+				}
+				f.remote.beforeUpload = nil
+				var state string
+				if e := f.db.Pool.QueryRow(ctx, "SELECT state FROM remote_write_receipts WHERE channel_id=9002").Scan(&state); e != nil || state != "unresolved" {
+					t.Fatalf("receipt of the broken attempt = %q, %v", state, e)
+				}
+				protected := func(when string) {
+					t.Helper()
+					if e := f.ch.Delete(ctx, 1001, 9002); !errors.Is(e, channels.ErrChannelInUse) || f.remote.deletes.Load() != 0 {
+						t.Fatalf("Delete %s: %v", when, e)
+					}
+				}
+				protected("with an open upload")
+				if end == "completed" {
+					if _, e := f.put(ctx, id, 1001, 9001); e != nil {
+						t.Fatal(e)
+					}
+					protected("with an open upload whose part is in another channel")
+					f.complete(t, id, 1001)
+				} else if _, e := f.up.Abort(ctx, 1001, id); e != nil {
+					t.Fatal(e)
+				}
+				if e := f.ch.Delete(ctx, 1001, 9002); e != nil || f.remote.deletes.Load() != 1 {
+					t.Fatalf("Delete after the upload ended: %v", e)
+				}
+			})
+		}
+	})
 	t.Run("delete_first_explicit_upload", func(t *testing.T) {
 		t.Run("original_empty_check_gap", func(t *testing.T) { allocationEmptyCheckGap(t, false) })
 		t.Run("cancel_before_intent", func(t *testing.T) { allocationEmptyCheckGap(t, true) })
