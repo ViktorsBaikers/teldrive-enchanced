@@ -43,13 +43,13 @@ var (
 	telegramRPCs = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "teldrive",
 		Name:      "telegram_rpc_total",
-		Help:      "Completed Telegram requests by method and outcome. Retries and redirects belong to one request; migrate is a request redirected to another DC. With one connection per download client (download-read-parallel=1, or download-pool-connections=1 for warm clients) gotd follows redirects internally and they are not visible.",
+		Help:      "Completed Telegram requests by method and outcome. Retries and redirects belong to one request; migrate is a request redirected to another DC. A client with one connection follows redirects inside gotd, where they are not visible: every client except downloads with download-read-parallel or, for warm clients, download-pool-connections above 1.",
 	}, []string{"method", "outcome"})
 
 	telegramRPCAttempts = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "teldrive",
 		Name:      "telegram_rpc_attempts_total",
-		Help:      "Telegram request attempts by method and the outcome of that attempt. Each retry, flood wait, and redirected resend is its own attempt; migrate is an attempt answered with a redirect. With one connection per download client (download-read-parallel=1, or download-pool-connections=1 for warm clients) gotd follows redirects internally and they are not visible.",
+		Help:      "Telegram request attempts by method and the outcome of that attempt. Each retry, flood wait, and redirected resend is its own attempt; migrate is an attempt answered with a redirect. A client with one connection follows redirects inside gotd, where they are not visible: every client except downloads with download-read-parallel or, for warm clients, download-pool-connections above 1.",
 	}, []string{"method", "outcome"})
 
 	telegramRPCDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
