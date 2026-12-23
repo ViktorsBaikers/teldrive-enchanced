@@ -11,6 +11,15 @@ import (
 	"testing"
 )
 
+func TestServerVersionMinimum(t *testing.T) {
+	t.Parallel()
+	for version, supported := range map[int]bool{160009: false, 170000: true, 180007: true} {
+		if err := checkServerVersion(version); (err == nil) != supported {
+			t.Errorf("version %d: %v, supported = %v", version, err, supported)
+		}
+	}
+}
+
 func TestRenderedFilesQualifyConfiguredSchema(t *testing.T) {
 	t.Parallel()
 

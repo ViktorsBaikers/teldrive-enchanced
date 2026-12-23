@@ -45,11 +45,27 @@ func Up(ctx context.Context, db *sql.DB, schema string) error {
 	if err != nil {
 		return err
 	}
+	var version int
+	if err := db.QueryRowContext(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
+		return fmt.Errorf("read PostgreSQL version: %w", err)
+	}
+	if err := checkServerVersion(version); err != nil {
+		return err
+	}
 	if err := refusePreMergeForkNumbering(ctx, db, strings.TrimSpace(schema)); err != nil {
 		return err
 	}
 	if _, err := provider.Up(ctx); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
+	}
+	return nil
+}
+
+// checkServerVersion refuses servers without transaction_timeout. The migrations would
+// succeed there, cannot be undone, and every later write would fail.
+func checkServerVersion(version int) error {
+	if version < 170000 {
+		return fmt.Errorf("PostgreSQL 17 or later is required, the server has version %d.%d", version/10000, version%10000)
 	}
 	return nil
 }
