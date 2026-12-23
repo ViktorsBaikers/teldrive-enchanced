@@ -2,6 +2,7 @@ package telegramstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -102,7 +103,7 @@ func (g *floodGate) Wait(ctx context.Context, key uint32) error {
 			return nil
 		}
 		if g.maxWait > 0 && d > g.maxWait {
-			return fmt.Errorf("telegram account flood wait %s left: %w", d.Round(time.Second), cause)
+			return fmt.Errorf("telegram account flood wait %s left: %w", d.Round(time.Second), &notedFlood{cause})
 		}
 		if deadline, ok := ctx.Deadline(); ok && deadline.Before(g.clock.now().Add(d)) {
 			return context.DeadlineExceeded
@@ -127,14 +128,8 @@ func (g *floodGate) note(key uint32, d time.Duration, cause error) bool {
 			delete(g.deadlines, k)
 		}
 	}
-	until, known := now.Add(d), g.deadlines[key]
-	if !until.After(known.until) {
-		return false
-	}
-	// One answer can pass more than once: the media route notes it early, and Wait
-	// returns it. Its wait goes on from the first time.
-	answer, ok := tgerr.As(cause)
-	if noted, _ := tgerr.As(known.cause); ok && noted == answer {
+	until := now.Add(d)
+	if !until.After(g.deadlines[key].until) {
 		return false
 	}
 	g.deadlines[key] = floodDeadline{until: until, cause: cause}
@@ -166,7 +161,7 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 				if !ok {
 					return err
 				}
-				g.noteAnswer(ctx, input, err, log)
+				_ = g.noteAnswer(ctx, input, err, log)
 				if failFast {
 					return &floodedError{cause: err}
 				}
@@ -179,15 +174,26 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 	})
 }
 
-// noteAnswer records and logs err if it is a FLOOD_WAIT.
-func (g *floodGate) noteAnswer(ctx context.Context, input bin.Encoder, err error, log *slog.Logger) {
-	if d, ok := tgerr.AsFloodWait(err); ok && g.note(rpcKey(input), d, err) {
+// notedFlood marks an answer that the gate knows already. It can come back to the
+// gate, even after its wait has passed, and must not start another one.
+type notedFlood struct{ error }
+
+func (e *notedFlood) Unwrap() error { return e.error }
+
+// noteAnswer records and logs err if it is a new FLOOD_WAIT, and returns it marked.
+func (g *floodGate) noteAnswer(ctx context.Context, input bin.Encoder, err error, log *slog.Logger) error {
+	d, ok := tgerr.AsFloodWait(err)
+	if _, noted := errors.AsType[*notedFlood](err); !ok || noted {
+		return err
+	}
+	if g.note(rpcKey(input), d, err) {
 		log.WarnContext(ctx, "telegram.flood_wait",
 			"account_id", g.accountID,
 			"wait_seconds", int64(d/time.Second),
 			"rpc_type", rpcType(input),
 		)
 	}
+	return &notedFlood{err}
 }
 
 func failsFast(ctx context.Context, key uint32) bool {
@@ -199,7 +205,7 @@ func failsFast(ctx context.Context, key uint32) bool {
 func (g *floodGate) admit(ctx context.Context, key uint32) error {
 	if failsFast(ctx, key) {
 		if left, cause := g.remaining(key); left > 0 {
-			return &floodedError{cause: cause}
+			return &floodedError{cause: &notedFlood{cause}}
 		}
 	}
 	return g.Wait(ctx, key)

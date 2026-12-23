@@ -309,8 +309,8 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 			},
 			routes:  make(map[int]*mediaRoute),
 			flooded: func() bool { return f.DownloadFlooded(accountID) },
-			noteFlood: func(ctx context.Context, input bin.Encoder, err error) {
-				f.floodGate(accountID).noteAnswer(ctx, input, err, slog.Default())
+			noteFlood: func(ctx context.Context, input bin.Encoder, err error) error {
+				return f.floodGate(accountID).noteAnswer(ctx, input, err, slog.Default())
 			},
 		}
 		router.media.ctx, router.media.cancel = context.WithCancel(context.Background())

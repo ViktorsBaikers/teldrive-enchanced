@@ -276,7 +276,7 @@ type mediaRoutes struct {
 	wrap     func(tg.Invoker) tg.Invoker
 	flooded  func() bool // the account must wait before upload.getFile
 	// noteFlood makes the account wait after a flood of the media-only addresses.
-	noteFlood func(ctx context.Context, input bin.Encoder, err error)
+	noteFlood func(ctx context.Context, input bin.Encoder, err error) error
 
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -407,8 +407,7 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 	defer context.AfterFunc(r.ctx, cancel)()
 	media := r.send(raceCtx, func(box *tg.UploadFileBox) error {
 		err := r.invokeMedia(raceCtx, attempt, encodedRequest(request.Buf), box)
-		r.noteFlood(ctx, input, err) // the caller does not see it when the second request wins
-		return err
+		return r.noteFlood(ctx, input, err) // the caller does not see it when the second request wins
 	})
 	chunk := input.(*tg.UploadGetFileRequest).Limit == telegramReadChunk
 	started, latest := time.Now(), mediaOpenLimit

@@ -876,6 +876,38 @@ func TestMediaRouteFloodInARace(t *testing.T) {
 	}
 }
 
+// An answer that comes back to the gate after its wait has passed starts no second one.
+func TestMediaRouteFloodIsWaitedOutOnce(t *testing.T) {
+	log := captureLog(t)
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(4)
+		defer closePool()
+		sim.warm(api, 2)
+		flood := func(context.Context, *fakeConn, bin.Decoder) error {
+			time.Sleep(3 * time.Second)
+			return tgerr.New(420, "FLOOD_WAIT_2")
+		}
+		sim.answer = flood
+		sim.before = func(context.Context) error { time.Sleep(5 * time.Second); return tgerr.New(500, "INTERNAL") }
+		if _, err := readFrom(t.Context(), api, 2); !tgerr.Is(err, "FLOOD_WAIT") {
+			t.Errorf("read = %v", err)
+		}
+		sim.answer, sim.before = nil, nil
+		sim.expect(api, 2, 20, 0)
+		if n := strings.Count(log.String(), "telegram.flood_wait"); n != 1 {
+			t.Errorf("%d log records of one flood", n)
+		}
+		sim.answer, sim.before = flood, hangingRegular
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		_, _ = readFrom(ctx, api, 2)
+		if n := strings.Count(log.String(), "telegram.flood_wait"); n != 2 || !sim.factory.DownloadFlooded(42) {
+			t.Errorf("a new flood of the same length does not count, %d log records", n)
+		}
+	})
+}
+
 // A request whose connection ended is not sent again while the account must wait.
 func TestMediaRouteResendsAskTheFloodGate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
