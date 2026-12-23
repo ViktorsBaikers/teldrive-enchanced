@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -303,6 +304,10 @@ func TestUploadPartCancelsWhenLeaseCannotBeRenewedInTime(t *testing.T) {
 		catalog := newLeaseCatalog()
 		renewErr := errors.New("db")
 		catalog.renewResult = func(int) error { return renewErr }
+		var log bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+		defer slog.SetDefault(previous)
 		storage := &leaseStorage{waitForRenewal: catalog.renewed}
 		pipeline := NewPipeline(catalog, fixedChannelResolver(9), storage, nil, Config{Receipts: &unitUploadReceipts{}})
 		start := time.Now()
@@ -315,6 +320,10 @@ func TestUploadPartCancelsWhenLeaseCannotBeRenewedInTime(t *testing.T) {
 		}
 		if elapsed := time.Since(start); elapsed != uploads.LeaseTTL-10*time.Second || catalog.renewCount() < 2 {
 			t.Fatalf("cancelled after %v and %d renewals, want %v", elapsed, catalog.renewCount(), uploads.LeaseTTL-10*time.Second)
+		}
+		synctest.Wait()
+		if got := strings.Count(log.String(), "\n"); got != 1 {
+			t.Errorf("%d log lines for one outage: %s", got, &log)
 		}
 	})
 }

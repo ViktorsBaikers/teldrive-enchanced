@@ -139,6 +139,17 @@ type UploadPartResult struct {
 	Existing bool
 }
 
+// PartError is a part that was not stored. Reason is the error code of its database row.
+type PartError struct {
+	UploadID uuid.UUID
+	PartNo   int32
+	Reason   string
+	Err      error
+}
+
+func (e *PartError) Error() string { return e.Err.Error() }
+func (e *PartError) Unwrap() error { return e.Err }
+
 func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*UploadPartResult, error) {
 	if p.catalog == nil || p.channels == nil || p.storage == nil {
 		return nil, ErrUploadNotConfigured
@@ -482,9 +493,9 @@ func (p *Pipeline) failPart(ctx context.Context, request UploadPartRequest, leas
 		RecoveryIncarnation: request.RecoveryIncarnation,
 	})
 	if failErr != nil && !errors.Is(failErr, uploads.ErrLeaseLost) {
-		return errors.Join(cause, failErr)
+		cause = errors.Join(cause, failErr)
 	}
-	return cause
+	return &PartError{UploadID: request.UploadID, PartNo: request.PartNo, Reason: code, Err: cause}
 }
 
 func (p *Pipeline) failReceipt(ctx context.Context, request UploadPartRequest, token, receiptID uuid.UUID, code string, cause error) error {
@@ -492,9 +503,11 @@ func (p *Pipeline) failReceipt(ctx context.Context, request UploadPartRequest, t
 	defer cancel()
 	_, failErr := p.catalog.FailPart(ctx, uploads.FailPartInput{UploadID: request.UploadID, PartNo: request.PartNo, LeaseToken: token, ReceiptID: receiptID, ErrorCode: code, Guarded: request.Guarded, RecoveryIncarnation: request.RecoveryIncarnation})
 	if failErr != nil && !errors.Is(failErr, uploads.ErrLeaseLost) {
-		return errors.Join(cause, failErr)
+		cause = errors.Join(cause, failErr)
+	} else {
+		cause = errors.Join(cause, p.config.Receipts.RecoverWithinBudget(ctx, request.UserID, []uuid.UUID{receiptID}))
 	}
-	return errors.Join(cause, p.config.Receipts.RecoverWithinBudget(ctx, request.UserID, []uuid.UUID{receiptID}))
+	return &PartError{UploadID: request.UploadID, PartNo: request.PartNo, Reason: code, Err: cause}
 }
 
 func samePartProof(left, right *sqlcgen.UploadPart) bool {
@@ -529,6 +542,7 @@ func (p *Pipeline) renewPartLease(ctx context.Context, cancel context.CancelCaus
 	})
 	go func() {
 		defer deadline.Stop()
+		level := slog.LevelWarn // of the first failure in a row
 		timer := time.NewTimer(p.config.LeaseRenewInterval)
 		defer timer.Stop()
 		for {
@@ -548,6 +562,7 @@ func (p *Pipeline) renewPartLease(ctx context.Context, cancel context.CancelCaus
 			stop()
 			if err == nil {
 				lastSuccess = attempt
+				level = slog.LevelWarn
 				deadline.Reset(time.Until(lastSuccess.Add(leaseRenewDeadline)))
 				timer.Reset(p.config.LeaseRenewInterval)
 				continue
@@ -564,7 +579,8 @@ func (p *Pipeline) renewPartLease(ctx context.Context, cancel context.CancelCaus
 			mu.Lock()
 			lastErr = err
 			mu.Unlock()
-			slog.WarnContext(ctx, "upload.lease_renew_failed", "upload_id", request.UploadID, "part", request.PartNo, "error", err)
+			slog.Log(ctx, level, "upload.lease_renew_failed", "upload_id", request.UploadID, "part", request.PartNo, "consequence", "this part fails if the database does not answer in time", "error", err)
+			level = slog.LevelDebug
 			timer.Reset(min(leaseRenewRetryDelay, remaining))
 		}
 	}()
