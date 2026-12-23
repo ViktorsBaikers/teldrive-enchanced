@@ -97,10 +97,9 @@ func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUI
 	}); err != nil {
 		return nil, fmt.Errorf("revoke bulk trashed shares: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := s.CommitFiles(ctx, tx, userID, StableIDs(items)...); err != nil {
 		return nil, fmt.Errorf("commit bulk trash: %w", err)
 	}
-	s.InvalidateFiles(ctx, userID, StableIDs(items)...)
 	return items, nil
 }
 
@@ -248,10 +247,9 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 			}
 			result = append(result, moved)
 		}
-		if err := tx.Commit(ctx); err != nil {
+		if err := s.CommitFiles(ctx, tx, userID, invalidated...); err != nil {
 			return nil, classifyWriteError("commit merged move", err)
 		}
-		s.InvalidateFiles(ctx, userID, invalidated...)
 		return result, nil
 	}
 
@@ -338,15 +336,14 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 		}
 		result = append(result, file)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, classifyWriteError("commit bulk move", err)
-	}
 	for _, file := range result {
 		if id, ok := fileUUID(file); ok {
 			invalidated = append(invalidated, id)
 		}
 	}
-	s.InvalidateFiles(ctx, userID, invalidated...)
+	if err := s.CommitFiles(ctx, tx, userID, invalidated...); err != nil {
+		return nil, classifyWriteError("commit bulk move", err)
+	}
 	return result, nil
 }
 

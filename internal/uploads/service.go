@@ -1243,13 +1243,13 @@ func (s *Service) Complete(ctx context.Context, in CompleteInput) (*sqlcgen.File
 	}); err != nil {
 		return nil, fmt.Errorf("remove completed upload session: %w", err)
 	}
-	if err := s.commit(ctx, tx); err != nil {
-		return nil, fmt.Errorf("commit upload completion: %w", err)
+	err = s.commit(ctx, tx)
+	// Also after an error: the change may be made and only the answer lost.
+	if replacedID != nil && s.catalogInvalidator != nil {
+		s.catalogInvalidator.InvalidateFiles(ctx, userID, *replacedID)
 	}
-	if replacedID != nil {
-		if s.catalogInvalidator != nil {
-			s.catalogInvalidator.InvalidateFiles(ctx, userID, *replacedID)
-		}
+	if err != nil {
+		return nil, fmt.Errorf("commit upload completion: %w", err)
 	}
 	return file, nil
 }

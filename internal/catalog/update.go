@@ -73,9 +73,8 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (*sqlcgen.File, er
 	if err != nil {
 		return nil, classifyWriteError("update file", err)
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = s.CommitFiles(ctx, tx, in.UserID, in.FileID); err != nil {
 		return nil, err
 	}
-	s.invalidateFile(ctx, in.UserID, in.FileID)
 	return file, nil
 }

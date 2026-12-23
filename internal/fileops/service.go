@@ -1093,10 +1093,9 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 			return nil, 0, err
 		}
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = s.catalog.CommitFiles(ctx, tx, userID, ids...); err != nil {
 		return nil, 0, fmt.Errorf("commit purge mark: %w", err)
 	}
-	s.catalog.InvalidateFiles(ctx, userID, ids...)
 	return receipts, count, nil
 }
 
@@ -1221,10 +1220,9 @@ func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []pur
 		}
 		incomplete = fmt.Errorf("%w: retained_catalog_rows=%d legacy_ownership_unknown=%d protected=%d pending=%d exhausted=%d", ErrPurgeIncomplete, int64(len(ids))-deleted, report.LegacyUnknown, report.Protected, report.Pending, report.Exhausted)
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = s.catalog.CommitFiles(ctx, tx, userID, ids...); err != nil {
 		return fmt.Errorf("commit purge finalization: %w", err)
 	}
-	s.catalog.InvalidateFiles(ctx, userID, ids...)
 	return incomplete
 }
 
