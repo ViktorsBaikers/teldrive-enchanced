@@ -500,7 +500,10 @@ export function FileManagerPage({
         setPasteConflictPane(pane);
         return;
       }
-      toast.error(t("manager.pasteFailed"), { description: userMessage(error) });
+      toast.error(t("manager.pasteFailed"), {
+        description: userMessage(error),
+        duration: 15_000, // it may explain how to start over
+      });
     } finally {
       operationLock.current = false;
       setOperationPending(false);

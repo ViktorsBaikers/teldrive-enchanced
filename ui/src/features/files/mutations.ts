@@ -91,14 +91,11 @@ export function useFileActions() {
     try {
       return await copyMutation.mutateAsync(variables);
     } catch (error) {
-      const text =
-        error instanceof ApiError &&
-        { copy_too_large: "files.copyTooLarge", copy_failed: "files.copyFailed" }[error.code];
-      if (!text) throw error;
+      if (!(error instanceof ApiError) || error.code !== "copy_too_large") throw error;
       throw new ApiError({
         status: error.status,
         code: error.code,
-        message: t(text),
+        message: t("files.copyTooLarge"),
         requestId: error.requestId,
       });
     }
@@ -140,11 +137,21 @@ export function useFileActions() {
         retry.keys.delete(file.id);
       } catch (cause) {
         const error = normalizeApiError(cause);
-        if (error.status === 0 || error.retryable) retry.keys.set(file.id, key);
         // A stored result or a copy that is gone: this key cannot succeed any more. Only a plain
         // conflict may mean that the first copy still runs.
-        else if ([404, 409, 422].includes(error.status) && error.code !== "conflict")
+        if (
+          error.code === "copy_failed" ||
+          ([404, 409, 422].includes(error.status) && error.code !== "conflict")
+        )
           retry.keys.delete(file.id);
+        else if (error.status === 0 || error.retryable) retry.keys.set(file.id, key);
+        else if (error.code === "conflict" && retry.keys.has(file.id))
+          throw new ApiError({
+            status: error.status,
+            code: error.code,
+            message: t("files.copyUnfinished"),
+            requestId: error.requestId,
+          });
         throw error;
       }
     };

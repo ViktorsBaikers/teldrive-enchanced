@@ -107,6 +107,8 @@ function currentLocale(): AppLocale {
 export function userMessage(error: unknown): string {
   const normalized = normalizeApiError(error);
   switch (normalized.code) {
+    case "copy_failed":
+      return translate(currentLocale(), "files.copyFailed");
     case "content_unavailable":
       return "The content of this file is no longer available in Telegram.";
     case "upload_expired":
