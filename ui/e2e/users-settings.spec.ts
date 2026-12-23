@@ -535,10 +535,11 @@ test("users search is debounced and stays usable while results load", async ({ p
   });
 
   await installPreferencesApi(page);
+  // Before the page loads: a paused clock cannot clear the debounce timer that the page starts with.
+  await page.clock.install();
   await page.goto("/settings/users");
   await expect(page.getByText("Instance Owner", { exact: true })).toBeVisible();
   expect(searches).toEqual([null]);
-  await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 1_000));
 
   const input = page.getByRole("textbox", { name: "Search users" });
