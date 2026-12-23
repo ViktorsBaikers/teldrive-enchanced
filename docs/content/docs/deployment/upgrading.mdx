@@ -28,11 +28,11 @@ Follow this order. The backup comes last, so that nothing is missing from it if 
 2. Record the current version, and keep its image/binary available.
 3. Verify you still have `security.data-key` and content-encryption keys.
 4. Remove unknown keys from the configuration file. Versions up to 2.0.19 ignored a misspelled or obsolete key; now `run` and `check` refuse to start with `unknown configuration key "..."`. The [configuration reference](/configuration/reference) lists the valid keys. Environment variables are not checked.
-5. Turn off everything that updates or starts Teldrive by itself, such as Watchtower, until the upgrade is verified. It could start one version while the other still runs.
+5. Turn off everything that updates or starts Teldrive by itself, such as Watchtower, until the upgrade is verified. It could start one version while the other still runs. Also turn off the backup timer and every other job that removes snapshots: `sudo systemctl disable --now teldrive-backup.timer`. `systemctl is-active teldrive-backup.service` must then print `inactive` or `failed`; if it prints `activating`, wait until the running backup is done.
 6. Open **Tasks** and let running and queued imports finish, or cancel them, whatever version you come from. The new version cannot continue imports of 2.0.19 or earlier; they fail with `upload not found`, also after **Retry**. The source files are not touched. Start cancelled and failed imports again after the upgrade.
 7. Stop all uploads and let rclone send its files, as described in [Before a backup that you want to restore](/deployment/backup-and-restore#before-a-backup-that-you-want-to-restore). Write nothing to the mounts until the upgrade is verified.
 8. Stop every instance of the old version completely. PostgreSQL keeps running.
-9. Back up PostgreSQL. With the [backup service](/deployment/backup-and-restore#systemd-service) run `sudo systemctl start teldrive-backup.service`, then write down the ID of the new snapshot. The service keeps only the last snapshot of a day, and daily ones for a week: do not run it again on the same day.
+9. Back up PostgreSQL and keep the dump as a file as well, as described [below](#the-backup-before-the-upgrade).
 
 **Two versions must never run on the same database, not even with workers off.** Stop the old version before you start anything of the new one, including `check`. The purge of 2.0.19 and earlier can delete the Telegram messages of a file that the new version has just restored, and no setting of the new version prevents that. For a rollback it is the other way round: stop the new version completely before the old one starts.
 
@@ -41,6 +41,41 @@ Use a pinned release tag:
 ```yaml
 image: ghcr.io/tgdrive/teldrive:X.Y.Z
 ```
+
+### The backup before the upgrade
+
+A rollback needs exactly the backup that you make now. The [backup service](/deployment/backup-and-restore#systemd-service) keeps only the last snapshot of a day, and after a week it removes most of the daily ones. If it ran again later on this day, it would replace this snapshot with one of the migrated database. This is why the timer stays off, and why you also keep a file outside the backup repository.
+
+Make the snapshot:
+
+```bash
+sudo systemctl start teldrive-backup.service
+systemctl show -p Result teldrive-backup.service
+```
+
+The second command must print `Result=success`. Then open a root shell with the backup environment loaded, as shown in [Verify backups](/deployment/backup-and-restore#verify-backups), and find the ID of the new snapshot:
+
+```bash
+restic snapshots --tag teldrive-postgres
+```
+
+Write the ID down and put it in place of `SNAPSHOT-ID`:
+
+```bash
+umask 077
+restic dump SNAPSHOT-ID teldrive-postgres.sql > /root/teldrive-before-upgrade.sql
+grep 'database cluster dump complete' /root/teldrive-before-upgrade.sql
+```
+
+The last command must print a line; otherwise the file is incomplete. The file is unencrypted and may contain credentials, so keep it private. If you do not use the backup service, make this file with `pg_dumpall --clean --if-exists`.
+
+Turn the timer on again after the [smoke test](#smoke-test), when you no longer expect a rollback:
+
+```bash
+sudo systemctl enable --now teldrive-backup.timer
+```
+
+There is no daily backup until then, so do not wait longer than needed. From then on the snapshot can disappear; a later rollback needs the file. Remove the file when you are sure that you will not go back.
 
 ## Compose
 
@@ -79,6 +114,8 @@ Verify:
 - tasks;
 - shares, rclone, and bots if used.
 
+When everything works, turn the [backup timer](#the-backup-before-the-upgrade) and your automatic updates on again.
+
 ## Rollback
 
 An older binary may not work against a newer migrated schema, and passing `teldrive check` or listing the root folder does not prove that uploads, trash and bulk operations work. Never migrate the schema down by hand.
@@ -87,7 +124,7 @@ An older binary may not work against a newer migrated schema, and passing `teldr
 
 For a full rollback follow the steps of [Restore](/deployment/backup-and-restore#restore), with these differences:
 
-1. Steps 1 to 4: do them while the new version still runs. Do not wait for rclone to send its files. In step 2 choose the snapshot made just before the upgrade. Step 3 saves every file uploaded since then, and step 4 stops the mounts and the new version. Stop every instance.
+1. Steps 1 to 4: do them while the new version still runs. Do not wait for rclone to send its files. In step 2 choose the snapshot whose ID you wrote down before the upgrade. If it no longer exists, use the file `/root/teldrive-before-upgrade.sql`: in step 5 copy it to `/root/teldrive-restore/teldrive-postgres.sql` in place of the `restic dump` command. Do not use another snapshot. Step 3 saves every file uploaded since then, and step 4 stops the mounts and the new version. Stop every instance.
 2. Before step 5, put the previous image or binary and its configuration back, with `jobs.run-workers: false`. From here on nothing may start the new version.
 3. Steps 5 to 9: restore the database and start the previous version. Versions up to 2.0.19 have no `diagnose-content` command; leave it out. Also verify an upload.
 4. Step 10: turn the workers on only when all files saved in step 3 are complete on the other disk, then upload them again.

@@ -227,7 +227,7 @@ sudo systemctl disable --now teldrive-backup.timer
 systemctl is-active teldrive-backup.service
 ```
 
-The second command must print `inactive`. If it does not, wait until the running backup is done.
+The second command must print `inactive`, or `failed` if the last backup did not succeed. If it prints `activating`, a backup is running: wait until it is done.
 
 Also turn off everything that updates or starts containers by itself, such as Watchtower or a timer of your own. It could start Teldrive before the restore is finished.
 
@@ -269,11 +269,19 @@ SQL
 Add the files that rclone has not sent yet:
 
 ```bash
-cd /path/to/cache/vfsMeta/teldrive
-grep -rlE '"Dirty": ?true' . >> /mnt/other-disk/teldrive-files.txt
+cd /path/to/cache/vfsMeta/teldrive &&
+  grep -rlE '"Dirty": ?true' . >> /mnt/other-disk/teldrive-files.txt
 ```
 
-The paths in the list start at the top folder of the drive. If you mount only a folder of it, such as `teldrive:Media`, remove `Media/` from the start of the lines. With several mounts or caches, repeat the step for each one.
+Look into `/path/to/cache/vfsMeta` as well: when a backend option is set with a flag, an environment variable or in the remote itself, rclone adds a suffix in braces to the name of the directory, such as `teldrive{AbCdE}`. Put such a name in quotation marks, and run the command for every directory there that belongs to this remote. If it prints `No such file or directory`, the unsent files are not in the list.
+
+The paths in the list start at the top folder of the drive; those from rclone have `./` before it. If you mount only a folder of it, such as `teldrive:Media`, remove `Media/` and `./Media/` from the start of the lines:
+
+```bash
+sed -i -E 's#^(\./)?Media/##' /mnt/other-disk/teldrive-files.txt
+```
+
+With several mounts or caches, repeat the step for each one.
 
 Copy the files and compare every copy with the original:
 
@@ -287,7 +295,7 @@ while IFS= read -r file; do
 done < /mnt/other-disk/teldrive-files.txt
 ```
 
-Look at every line that says `NOT SAVED` before you go on. It can be a file of another Teldrive user, which only their own mount shows. If the mount no longer works, take the unsent files from `/path/to/cache/vfs/teldrive`, where they have the same paths. A file that was only changed there, not written anew, can be incomplete.
+Look at every line that says `NOT SAVED` before you go on. It can be a file of another Teldrive user, which only their own mount shows. If the mount no longer works, take the unsent files from the directory of the same name in `/path/to/cache/vfs`, where they have the same paths. A file that was only changed there, not written anew, can be incomplete.
 
 If the list of received files fails because the database is damaged, search the mount for these files yourself.
 
@@ -340,10 +348,26 @@ It must print `(0 rows)`. Otherwise stop the programs it lists.
 ```bash
 docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
   psql -X -U teldrive -d postgres < teldrive-postgres.sql > restore.log 2>&1
-grep -E 'ERROR|FATAL' restore.log
+echo "psql: $?"
+grep -E 'ERROR|FATAL|PANIC|connection' restore.log
 ```
 
-`psql` goes on after an error, so read the output of the last command. Two errors are expected, because the restore runs as the role `teldrive` itself: `current user cannot be dropped` and `role "teldrive" already exists`. **If there is any other error, do not go on.** After `database "teldrive" is being accessed by other users`, for example, the old data is still there, and the next steps would seem to work. Solve the cause and repeat this command.
+It must print `psql: 0`. Any other number means that the restore stopped half-way, for example because PostgreSQL ran out of memory and the connection was lost.
+
+`psql` goes on after an error in a statement and still ends with 0, so read the messages as well. Two errors are expected, because the restore runs as the role `teldrive` itself: `current user cannot be dropped` and `role "teldrive" already exists`. **If there is any other error, do not go on.** After `database "teldrive" is being accessed by other users`, for example, the old data is still there, and the next steps would seem to work. Solve the cause and repeat these commands.
+
+At last compare the number of indexes and keys in the dump with those in the database. PostgreSQL creates them after all data, so they are missing if the restore did not get to its end:
+
+```bash
+grep -cE '^CREATE (UNIQUE )?INDEX |^    ADD CONSTRAINT .* (PRIMARY KEY|UNIQUE|EXCLUDE|FOREIGN KEY) ' teldrive-postgres.sql
+docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
+  psql -X -At -U teldrive -d teldrive <<'SQL'
+SELECT (SELECT count(*) FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema'))
+     + (SELECT count(*) FROM pg_constraint WHERE contype = 'f');
+SQL
+```
+
+Both numbers must be the same. If your PostgreSQL holds other databases than `teldrive`, the first number also counts theirs. **If a number, the exit status or a message is wrong, do not go on to step 6.**
 
 ### 6. Mark the database as restored
 
