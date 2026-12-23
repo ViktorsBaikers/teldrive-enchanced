@@ -305,7 +305,9 @@ func readSim(t *testing.T, sim *simTelegram, pool *DownloadClientPool, offset in
 }
 
 func TestStreamBotsThroughput(t *testing.T) {
-	const size = 64*telegramReadChunk + 12345
+	// Requests of the same moment take their tokens in any order, so the number of flood waits
+	// differs between runs. In a stream of half this length, one wait more could break the limits below.
+	const size = 128*telegramReadChunk + 12345
 	speed := map[int]float64{}
 	for _, bots := range []int{1, 2, 4} {
 		inSim(t, size, 8, DownloadClientPoolConfig{StreamBots: bots}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
