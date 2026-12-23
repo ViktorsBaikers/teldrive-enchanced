@@ -46,6 +46,14 @@ VALUES
 		t.Fatal(err)
 	}
 
+	trashed, pending := uuid.New(), uuid.New()
+	if _, err := db.Pool.Exec(ctx, `
+INSERT INTO files (id, user_id, name, kind, size, status, mod_time, deleted_at)
+VALUES ($1, 1001, 'trashed', 'folder', 500, 'trashed', now(), now()), ($2, 1001, 'pending', 'folder', 500, 'deletion_pending', now(), now())
+`, trashed, pending); err != nil {
+		t.Fatal(err)
+	}
+
 	var eventsBefore int64
 	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM user_events`).Scan(&eventsBefore); err != nil {
 		t.Fatal(err)
@@ -81,6 +89,11 @@ VALUES
 	if sizes[folderB] != 200 {
 		t.Fatalf("folder B size = %d, want 200", sizes[folderB])
 	}
+	for id, status := range map[uuid.UUID]string{trashed: "trashed", pending: "deletion_pending"} {
+		if sizes[id] != 500 {
+			t.Fatalf("%s folder size = %d, want its last size 500", status, sizes[id])
+		}
+	}
 	if sizes[folderC] != 0 {
 		t.Fatalf("empty folder C size = %d, want 0", sizes[folderC])
 	}
@@ -110,7 +123,7 @@ VALUES
 		t.Fatal(err)
 	}
 	var stale int
-	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM files WHERE kind='folder' AND size<>0").Scan(&stale); err != nil || stale != 0 {
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM files WHERE kind='folder' AND status='active' AND size<>0").Scan(&stale); err != nil || stale != 0 {
 		t.Fatalf("emptied folders with a size = %d: %v", stale, err)
 	}
 }

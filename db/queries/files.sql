@@ -882,6 +882,7 @@ FROM (
   WHERE f.kind = 'folder'
 ) AS desired
 WHERE folder.id = desired.id
+  AND folder.status = 'active'
   AND folder.size IS DISTINCT FROM COALESCE(desired.total, 0);
 
 -- name: ListLifecycleSubtreeIDs :many

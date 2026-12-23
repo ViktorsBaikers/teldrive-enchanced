@@ -495,8 +495,8 @@ func (r *Runtime) InsertPurge(ctx context.Context) error {
 	if !result.UniqueSkippedAsDuplicate {
 		return nil
 	}
-	// The running sweep took this request over. If it fails or its process died in the
-	// last attempt, nothing would run for the request.
+	// The running sweep took this request over and looks for new work before it ends, also
+	// when it fails. If its process dies in the last attempt, only this lets River run it again.
 	jobTable := pgx.Identifier{r.schema, "river_job"}.Sanitize()
 	if _, err := r.pool.Exec(ctx, "UPDATE "+jobTable+" SET max_attempts=attempt+1 WHERE id=$1 AND state='running' AND attempt>=max_attempts", result.Job.ID); err != nil {
 		return fmt.Errorf("extend purge sweep: %w", err)
