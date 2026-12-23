@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/divyam234/gimg/process"
@@ -153,11 +155,43 @@ func TestResizeImageMapsUpstreamCancel(t *testing.T) {
 	}
 }
 
+func TestResizeImageMapsAReadErrorForEveryWaitingRequest(t *testing.T) {
+	file, parts := streamTestFile(1)
+	synctest.Test(t, func(t *testing.T) {
+		service, err := images.New(t.TempDir(), 1<<20, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer service.Close()
+		opened := 0
+		storage := &failingReadStorage{err: errors.New("engine was closed"), before: func() { opened++; time.Sleep(time.Second) }}
+		handler := &RawHandler{handler: &Handler{Images: service, Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil)}}
+		statuses := make([]int, 3)
+		for i := range statuses {
+			go func() {
+				response := httptest.NewRecorder()
+				err := handler.resizeImage(t.Context(), response, uuid.UUID(file.ID.Bytes), file, gen.DownloadFileParams{W: gen.NewOptInt32(40)})
+				ErrorHandler(t.Context(), response, httptest.NewRequest(http.MethodGet, "/", nil), err)
+				statuses[i] = response.Code
+			}()
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if want := []int{502, 502, 502}; !slices.Equal(statuses, want) || opened != 1 {
+			t.Fatalf("statuses = %v after %d reads, want %v after one", statuses, opened, want)
+		}
+	})
+}
+
 type failingReadStorage struct {
 	streamTestStorage
-	err error
+	err    error
+	before func()
 }
 
 func (s *failingReadStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
+	if s.before != nil {
+		s.before()
+	}
 	return io.NopCloser(failingReader{s.err}), nil
 }

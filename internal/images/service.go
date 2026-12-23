@@ -69,9 +69,8 @@ func (s *Service) Transform(ctx context.Context, dst io.Writer, source process.S
 	if err != nil {
 		return err
 	}
-	defer reader.Close()
 	_, err = s.processor.Transform(ctx, dst, reader, opts)
-	return err
+	return errors.Join(err, reader.Close())
 }
 
 func (s *Service) Close() error {
