@@ -387,6 +387,9 @@ func TestCleanupSweepRetainsReferencesWhenTelegramFails(t *testing.T) {
 		t.Fatalf("retained parts=%d attempts=%d", count, attempts)
 	}
 	delete(f.storage.fail, 9001)
+	if _, err := f.pool.Exec(context.Background(), "UPDATE remote_write_receipts SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE id=$1", receipt); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.run(t); err != nil {
 		t.Fatal(err)
 	}
@@ -539,6 +542,9 @@ func TestB2UploadSweepContinuation(t *testing.T) {
 			}
 			if got := cleanupSnapshot(t, f.pool, retained); got != before {
 				t.Fatal("retained evidence or consumed budget changed")
+			}
+			if _, err := f.pool.Exec(ctx, "UPDATE remote_write_receipts SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE id=$1", failedReceipt); err != nil {
+				t.Fatal(err)
 			}
 		}
 		var attempts int

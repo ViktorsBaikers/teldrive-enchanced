@@ -216,16 +216,18 @@ WHERE r.id = ANY(sqlc.arg(receipt_ids)::uuid[]) AND r.user_id = sqlc.arg(user_id
        FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
 RETURNING r.*;
 
+-- A refused or released delete keeps its own wait: ClaimReceiptDeletion respects it, so a new one here would hold the new job back.
 -- name: AssignReceiptCleanupJob :execrows
 UPDATE /* TEMPLATE: schema */remote_write_receipts
 SET job_id = COALESCE(job_id,sqlc.arg(job_id)::bigint),wakeup_job_id = sqlc.arg(job_id)::bigint,
-    next_attempt_at = clock_timestamp() + interval '5 seconds',updated_at = clock_timestamp()
+    next_attempt_at = CASE WHEN cleanup_code IN ('remote_delete_failed','remote_delete_undecided')
+        THEN next_attempt_at ELSE clock_timestamp() + interval '5 seconds' END,updated_at = clock_timestamp()
 WHERE user_id = sqlc.arg(user_id)::bigint AND id = ANY(sqlc.arg(receipt_ids)::uuid[])
   AND sqlc.arg(job_id)::bigint > 0 AND published_at IS NULL
   AND state IN ('cleanup_pending','deleting','unresolved','exhausted');
 
--- River owns job retry backoff. next_attempt_at fences an in-flight claim and
--- duplicate discovery, not delivery of an already admitted cleanup wakeup.
+-- next_attempt_at fences an in-flight claim, duplicate discovery and, for every claimer, the wait after a
+-- refused or released delete. It does not hold back the first delete of an already admitted cleanup wakeup.
 -- name: ClaimReceiptDeletion :many
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = 'deleting',attempts = r.attempts + 1,
@@ -233,7 +235,8 @@ SET state = 'deleting',attempts = r.attempts + 1,
 WHERE r.id = ANY(sqlc.arg(receipt_ids)::uuid[]) AND r.user_id = sqlc.arg(user_id)::bigint
   AND r.row_kind = 'message_attempt' AND r.message_id > 0 AND r.attempts BETWEEN 0 AND 3
   AND r.state IN ('cleanup_pending','deleting')
-  AND (r.state <> 'deleting' OR r.next_attempt_at <= clock_timestamp())
+  AND (r.next_attempt_at <= clock_timestamp()
+    OR (r.state = 'cleanup_pending' AND COALESCE(r.cleanup_code,'') NOT IN ('remote_delete_failed','remote_delete_undecided')))
   AND (SELECT status.origin_eligible AND NOT status.has_references
        FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
 RETURNING r.*;
@@ -246,10 +249,11 @@ WHERE r.id = claim.id AND r.user_id = sqlc.arg(user_id)::bigint
   AND r.channel_id = claim.channel_id AND r.message_id = claim.message_id
   AND r.state = 'deleting' AND r.attempts = claim.attempts;
 
+-- The waits are 5 s, 30 s and 3 min, so that a short fault at Telegram does not use up the four attempts.
 -- name: RecordReceiptDeletionFailure :execrows
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = CASE WHEN r.attempts >= 4 THEN 'exhausted' ELSE 'cleanup_pending' END,
-    cleanup_code = sqlc.arg(failure_code)::text,next_attempt_at = clock_timestamp() + interval '5 seconds',updated_at = clock_timestamp()
+    cleanup_code = sqlc.arg(failure_code)::text,next_attempt_at = clock_timestamp() + interval '5 seconds' * 6 ^ (r.attempts - 1),updated_at = clock_timestamp()
 FROM jsonb_to_recordset(sqlc.arg(claims)::jsonb) AS claim(id uuid,attempts integer)
 WHERE r.id = claim.id AND r.user_id = sqlc.arg(user_id)::bigint
   AND r.state = 'deleting' AND r.attempts = claim.attempts;

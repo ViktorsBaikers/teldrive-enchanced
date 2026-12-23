@@ -297,6 +297,9 @@ VALUES ($1,1,9001,30,4,4,repeat('c',64),decode(repeat('cd',32),'hex'))`, childID
 	storage.mu.Lock()
 	storage.deleteErr = nil
 	storage.mu.Unlock()
+	if _, err := db.Pool.Exec(ctx, "UPDATE remote_write_receipts SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE cleanup_code='remote_delete_failed'"); err != nil {
+		t.Fatal(err)
+	}
 	if err := service.Purge(ctx, 1001, failedID); err != nil {
 		t.Fatalf("retry Purge() error = %v", err)
 	}

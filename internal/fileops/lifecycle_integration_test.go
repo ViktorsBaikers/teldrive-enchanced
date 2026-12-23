@@ -1157,6 +1157,9 @@ func TestB2ConservativePurge(t *testing.T) {
 			}
 			if kind == "failed" {
 				f.storage.deleteError = nil
+				if _, e := f.pool.Exec(ctx, "UPDATE remote_write_receipts SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE cleanup_code='remote_delete_failed'"); e != nil {
+					t.Fatal(e)
+				}
 				if e := restarted.PurgeMany(ctx, 1001, []uuid.UUID{bad}); e != nil {
 					t.Fatalf("retained failed subset could not recover: %v", e)
 				}

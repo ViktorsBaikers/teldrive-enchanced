@@ -755,6 +755,60 @@ func TestReceiptBudgetCountsOnlyDecidedDeletions(t *testing.T) {
 	check("partial result", []string{"deleted", "cleanup_pending", "cleanup_pending"}, []int32{1, 1, 0})
 }
 
+func TestEveryClaimerWaitsAfterARefusedDelete(t *testing.T) {
+	f := newLedger(t)
+	ctx := context.Background()
+	other := lifecycle.NewService(f.pool, f.storage)
+	if err := other.BindReceiptEnqueuer(f.queue); err != nil {
+		t.Fatal(err)
+	}
+	id := receipt(t, f, 9001, 74)
+	abandon(t, f, id)
+	stage(t, f, id)
+	due := func() {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, "UPDATE remote_write_receipts SET next_attempt_at=clock_timestamp() WHERE id=$1", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	for i, step := range []struct {
+		fault error
+		wait  time.Duration
+	}{
+		{&lifecycle.DeleteError{Err: errors.New("flood wait")}, 5 * time.Second},
+		{errors.New("refused"), 5 * time.Second},
+		{errors.New("refused"), 30 * time.Second},
+		{errors.New("refused"), 3 * time.Minute},
+	} {
+		f.storage.SetDeleteFaults(fixture.DeleteFaults{Error: step.fault})
+		// The first delete runs at once, although its job has just been assigned.
+		if err := f.svc.Recover(ctx, 1001, []uuid.UUID{id}); !errors.Is(err, step.fault) {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		calls++
+		for _, svc := range []*lifecycle.Service{other, f.svc} {
+			if err := svc.Recover(ctx, 1001, []uuid.UUID{id}); err != nil || len(f.storage.Deletes()) != calls {
+				t.Fatalf("step %d: %d deletes sent, want %d: %v", i, len(f.storage.Deletes()), calls, err)
+			}
+		}
+		row, err := sqlcgen.New(f.pool).GetRemoteWriteReceipt(ctx, dbtypes.UUID(id))
+		if err != nil || row.State != "cleanup_pending" || row.Attempts != int32(i) {
+			t.Fatalf("step %d: %#v %v", i, row, err)
+		}
+		if wait := row.NextAttemptAt.Time.Sub(row.UpdatedAt.Time).Round(time.Second); wait != step.wait {
+			t.Fatalf("step %d: wait %s, want %s", i, wait, step.wait)
+		}
+		due()
+	}
+	// The wait is over: a newly assigned job does not begin another one.
+	stage(t, f, id)
+	f.storage.SetDeleteFaults(fixture.DeleteFaults{Error: errors.New("refused")})
+	if err := other.Recover(ctx, 1001, []uuid.UUID{id}); !errors.Is(err, lifecycle.ErrAttemptsExhausted) || len(f.storage.Deletes()) != calls+1 {
+		t.Fatalf("last attempt: %d deletes, %v", len(f.storage.Deletes()), err)
+	}
+}
+
 func TestB2ReceiptBudget(t *testing.T) {
 	f := newLedger(t)
 	ctx := context.Background()

@@ -114,7 +114,10 @@ the exact committed claim. Publication ambiguity never authorizes compensating d
 Each receipt has at most **four lifetime logical destructive invocations**, including immediate
 cleanup and later workers. An ambiguous ACK, duplicate delivery, a killed process, removed River
 jobs and the owner's retry do not reset that budget. A flood wait, a timeout or a shutdown ends a
-request without a decision; the receipt gets that attempt back. Results are recorded for each
+request without a decision; the receipt gets that attempt back. Every worker then waits by the
+database clock: 5 seconds after such a request, and 5 seconds, 30 seconds and 3 minutes after the
+first, second and third refusal. A purge or cleanup in this time reports the receipt as pending.
+Results are recorded for each
 block of 100 messages. An administrator can retry a job whose receipts were exhausted by recorded
 refusals, which gives them a new budget. Destructive message/channel requests
 bypass both application retry and flood-wait middleware. This bounds forwarded logical

@@ -22,12 +22,13 @@ type Querier interface {
 	// purge that has just marked their file. A part that any other row names, or whose message
 	// is not a valid identity, gets none: it stays in the catalog as unknown ownership.
 	AdoptPurgedLegacyParts(ctx context.Context, arg AdoptPurgedLegacyPartsParams) (int64, error)
+	// A refused or released delete keeps its own wait: ClaimReceiptDeletion respects it, so a new one here would hold the new job back.
 	AssignReceiptCleanupJob(ctx context.Context, arg AssignReceiptCleanupJobParams) (int64, error)
 	// The caller must not commit unless every receipt was bound. The status is looked up per receipt as in StageReceiptCleanups.
 	BindMessageReceipts(ctx context.Context, arg BindMessageReceiptsParams) (int64, error)
 	CaptureCompletedUploadPartOrigins(ctx context.Context, arg CaptureCompletedUploadPartOriginsParams) (int64, error)
-	// River owns job retry backoff. next_attempt_at fences an in-flight claim and
-	// duplicate discovery, not delivery of an already admitted cleanup wakeup.
+	// next_attempt_at fences an in-flight claim, duplicate discovery and, for every claimer, the wait after a
+	// refused or released delete. It does not hold back the first delete of an already admitted cleanup wakeup.
 	ClaimReceiptDeletion(ctx context.Context, arg ClaimReceiptDeletionParams) ([]*RemoteWriteReceipt, error)
 	ClaimUploadPart(ctx context.Context, arg ClaimUploadPartParams) (*UploadPart, error)
 	ClearSelectedChannel(ctx context.Context, userID int64) error
@@ -296,6 +297,7 @@ type Querier interface {
 	ObserveMessageReceipt(ctx context.Context, arg ObserveMessageReceiptParams) (*RemoteWriteReceipt, error)
 	PublishCopyOperation(ctx context.Context, arg PublishCopyOperationParams) (int64, error)
 	RecordChannelDeletionFailure(ctx context.Context, arg RecordChannelDeletionFailureParams) (int64, error)
+	// The waits are 5 s, 30 s and 3 min, so that a short fault at Telegram does not use up the four attempts.
 	RecordReceiptDeletionFailure(ctx context.Context, arg RecordReceiptDeletionFailureParams) (int64, error)
 	ReleaseAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	ReleaseReceiptDeletion(ctx context.Context, arg ReleaseReceiptDeletionParams) (int64, error)

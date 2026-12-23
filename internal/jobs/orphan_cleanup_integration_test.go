@@ -226,6 +226,9 @@ func TestB2MixedChannelOwnership(t *testing.T) {
 				if got := cleanupSnapshot(t, f.pool, retained); got != before {
 					t.Fatal("scan changed protected/recent evidence")
 				}
+				if _, err := f.pool.Exec(ctx, "UPDATE remote_write_receipts SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE cleanup_code='remote_delete_failed'"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if shape == "empty" {
 				cleanupDeleted(t, f.storage)
