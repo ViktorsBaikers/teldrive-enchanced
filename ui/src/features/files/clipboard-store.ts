@@ -19,7 +19,7 @@ type FileClipboardState = {
     sourcePath?: string,
     sourcePane?: FileClipboardPane,
   ) => void;
-  keep: (items: FileEntry[]) => void;
+  keep: (copyRetry: CopyRetry, items: FileEntry[]) => void;
   clear: () => void;
 };
 
@@ -35,7 +35,8 @@ export const useFileClipboardStore = create<FileClipboardState>((set) => ({
       sourcePane,
       copyRetry: { keys: new Map() },
     }),
-  keep: (items) => set({ items }),
+  // The clipboard may have changed while the paste was running.
+  keep: (copyRetry, items) => set((state) => (state.copyRetry === copyRetry ? { items } : state)),
   clear: () =>
     set({
       mode: undefined,

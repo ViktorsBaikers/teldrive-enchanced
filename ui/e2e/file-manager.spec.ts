@@ -79,6 +79,8 @@ function file(
 
 // Copies of these files are made, but the first answer is an error.
 const lostCopyAnswers = new Set<string>();
+// The first copies of these files fail for good, and the server remembers that for their keys.
+const failingCopies = new Set<string>();
 
 async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<PreferencesApi> {
   let uploadSequence = 0;
@@ -95,7 +97,7 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
     ],
   ]);
   const bookmarks = new Set<string>();
-  const copies = new Map<string, FixtureFile>();
+  const copies = new Map<string, FixtureFile | undefined>();
   const findNameConflict = (parentId: string | undefined, name: string, excludeId?: string) =>
     [...files.values()].find(
       (candidate) =>
@@ -359,6 +361,18 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
         const key = request.headers()["idempotency-key"];
         const known = copies.get(key);
         if (known) return route.fulfill({ status: 201, json: known });
+        if (copies.has(key))
+          return route.fulfill({
+            status: 409,
+            json: { error: { code: "copy_failed", message: "The copy failed" } },
+          });
+        if (failingCopies.delete(id)) {
+          copies.set(key, undefined);
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: "service_unavailable", message: "Unavailable" } },
+          });
+        }
         let name = body.name ?? entry.name;
         const conflict = findNameConflict(body.parentId, name);
         if (conflict) {
@@ -1316,6 +1330,70 @@ test("a repeated paste makes no second copy and sends only what failed", async (
   // A finished copy is forgotten: the same paste makes another one.
   await paste();
   await expect(secondary.getByText("alpha (1).txt", { exact: true })).toBeVisible();
+});
+
+test("a copy that failed for good can be made again", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop split view");
+  lostCopyAnswers.clear();
+  failingCopies.clear();
+  failingCopies.add(alphaId);
+  const keys: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/copy")) keys.push(request.headers()["idempotency-key"]);
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Open split view" }).click();
+  const primary = page.getByTestId("file-pane-primary");
+  const secondary = page.getByTestId("file-pane-secondary");
+  await secondary.getByRole("row", { name: /Destination/ }).dblclick();
+  await primary.getByRole("row", { name: /alpha\.txt/ }).click();
+  await primary.getByRole("button", { name: "Copy", exact: true }).click();
+  // By keyboard: the toasts overlap the action bar.
+  const paste = secondary.getByRole("button", { name: "Paste 1 clipboard item" });
+  const copies = secondary.getByRole("row", { name: /\.txt/ });
+
+  await paste.press("Enter");
+  await expect(page.getByText(/check the result before you try again/)).toBeVisible();
+  await paste.press("Enter");
+  await expect(page.getByText("The copy failed and nothing was created. Try again.")).toBeVisible();
+  expect(keys[1]).toBe(keys[0]);
+  await expect(copies).toHaveCount(0);
+
+  await paste.press("Enter");
+  await expect(page.getByText("1 item copied", { exact: true })).toBeVisible();
+  expect(keys).toHaveLength(3);
+  expect(keys[2]).not.toBe(keys[0]);
+  await expect(copies).toHaveCount(1);
+});
+
+test("a paste that fails late leaves a newer clipboard alone", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop split view");
+  let release!: () => void;
+  const answer = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/files/*/copy", async (route) => {
+    await answer;
+    return route.fulfill({ status: 503, json: { error: { code: "test", message: "Failed" } } });
+  });
+  await page.goto("/files");
+  const row = (name: RegExp) => page.getByRole("row", { name });
+  await row(/alpha\.txt/).click();
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await page.getByRole("button", { name: "Paste 1 clipboard item" }).click();
+  await page.getByRole("link", { name: "Trash", exact: true }).click();
+  await expect(page).toHaveURL(/\/trash/);
+  await page.getByRole("link", { name: "Files", exact: true }).click();
+  await page.getByRole("button", { name: "Clear copied items" }).click();
+  await row(/beta\.txt/).click();
+  await page.getByRole("button", { name: "Cut", exact: true }).click();
+  release();
+  await expect(page.getByText("Clipboard items could not be pasted")).toBeVisible();
+
+  const moved = page.waitForRequest(/\/move$/);
+  await row(/Destination/).dblclick();
+  await page.getByRole("button", { name: "Paste 1 clipboard item" }).press("Enter");
+  expect((await moved).url()).toContain(betaId);
 });
 
 test("an unanswered copy is repeated only while its dialog and target stay", async ({ page }) => {

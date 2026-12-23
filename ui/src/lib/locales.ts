@@ -324,6 +324,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Folder created",
     "errors.serverResultUnknown":
       "Teldrive encountered a server error. If you were changing something, check the result before you try again.",
+    "files.copyFailed": "The copy failed and nothing was created. Try again.",
     "files.copyTooLarge":
       "This folder has too many files for one copy. Copy its subfolders one at a time.",
     "files.folderCreateFailed": "Folder could not be created",
@@ -1389,6 +1390,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Carpeta creada",
     "errors.serverResultUnknown":
       "Teldrive encontró un error del servidor. Si estabas cambiando algo, comprueba el resultado antes de volver a intentarlo.",
+    "files.copyFailed": "La copia falló y no se creó nada. Vuelve a intentarlo.",
     "files.copyTooLarge":
       "Esta carpeta tiene demasiados archivos para una sola copia. Copia sus subcarpetas una por una.",
     "files.folderCreateFailed": "No se pudo crear la carpeta",
@@ -2457,6 +2459,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Pasta criada",
     "errors.serverResultUnknown":
       "O Teldrive encontrou um erro no servidor. Se você estava alterando algo, confira o resultado antes de tentar novamente.",
+    "files.copyFailed": "A cópia falhou e nada foi criado. Tente novamente.",
     "files.copyTooLarge":
       "Esta pasta tem arquivos demais para uma única cópia. Copie as subpastas uma de cada vez.",
     "files.folderCreateFailed": "Não foi possível criar a pasta",
@@ -3520,6 +3523,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Папка создана",
     "errors.serverResultUnknown":
       "На сервере Teldrive произошла ошибка. Если вы что-то меняли, проверьте результат, прежде чем повторить попытку.",
+    "files.copyFailed": "Копирование не удалось, ничего не создано. Повторите попытку.",
     "files.copyTooLarge":
       "В этой папке слишком много файлов для одного копирования. Копируйте вложенные папки по одной.",
     "files.folderCreateFailed": "Не удалось создать папку",
@@ -4587,6 +4591,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Dossier créé",
     "errors.serverResultUnknown":
       "Teldrive a rencontré une erreur du serveur. Si vous modifiiez quelque chose, vérifiez le résultat avant de réessayer.",
+    "files.copyFailed": "La copie a échoué et rien n'a été créé. Réessayez.",
     "files.copyTooLarge":
       "Ce dossier contient trop de fichiers pour une seule copie. Copiez ses sous-dossiers un par un.",
     "files.folderCreateFailed": "Impossible de créer le dossier",
@@ -5664,6 +5669,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Ordner erstellt",
     "errors.serverResultUnknown":
       "Auf dem Teldrive-Server ist ein Fehler aufgetreten. Falls du etwas ändern wolltest, prüfe das Ergebnis, bevor du es erneut versuchst.",
+    "files.copyFailed":
+      "Das Kopieren ist fehlgeschlagen, es wurde nichts angelegt. Versuche es erneut.",
     "files.copyTooLarge":
       "Dieser Ordner enthält zu viele Dateien für einen Kopiervorgang. Kopiere die Unterordner einzeln.",
     "files.folderCreateFailed": "Ordner konnte nicht erstellt werden",
@@ -6726,6 +6733,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.nameLabel": "名称",
     "files.folderCreated": "文件夹已创建",
     "errors.serverResultUnknown": "Teldrive 服务器出错。如果您正在进行更改，请先检查结果再重试。",
+    "files.copyFailed": "复制失败，未创建任何内容。请重试。",
     "files.copyTooLarge": "此文件夹中的文件过多，无法一次复制。请逐个复制其子文件夹。",
     "files.folderCreateFailed": "无法创建文件夹",
     "files.renamed": "项目已重命名",

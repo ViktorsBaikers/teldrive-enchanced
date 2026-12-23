@@ -472,7 +472,9 @@ export function FileManagerPage({
     setOperationPending(true);
     try {
       if (clipboardMode === "copy") {
-        await copyFiles(clipboardItems, location.parentId, clipboardCopyRetry, keepInClipboard);
+        await copyFiles(clipboardItems, location.parentId, clipboardCopyRetry, (failed) =>
+          keepInClipboard(clipboardCopyRetry, failed),
+        );
       } else if (clipboardItems.length === 1) {
         await fileActions.move(clipboardItems[0], location.parentId, cutConflictPolicy);
       } else {
