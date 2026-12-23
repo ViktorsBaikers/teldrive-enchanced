@@ -282,6 +282,7 @@ type Querier interface {
 	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (*IdempotencyKey, error)
 	ReserveMessageReceipt(ctx context.Context, arg ReserveMessageReceiptParams) (*RemoteWriteReceipt, error)
 	ResolveActiveChild(ctx context.Context, arg ResolveActiveChildParams) (*File, error)
+	// The two arms use the two unique name indexes; IS NOT DISTINCT FROM uses neither.
 	ResolveActiveChildFolder(ctx context.Context, arg ResolveActiveChildFolderParams) (pgtype.UUID, error)
 	ResolveFileAccessMany(ctx context.Context, arg ResolveFileAccessManyParams) ([]*ResolveFileAccessManyRow, error)
 	RestoreFileSubtree(ctx context.Context, arg RestoreFileSubtreeParams) ([]*File, error)

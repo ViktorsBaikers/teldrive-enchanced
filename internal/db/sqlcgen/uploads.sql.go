@@ -1284,7 +1284,7 @@ WHERE upload_parts.upload_id = $2
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents g
       WHERE g.channel_id=/* TEMPLATE: schema */upload_parts.channel_id)
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
-      WHERE r.channel_id=/* TEMPLATE: schema */upload_parts.channel_id
+      WHERE r.row_kind='message_attempt' AND r.channel_id=/* TEMPLATE: schema */upload_parts.channel_id
         AND r.message_id=/* TEMPLATE: schema */upload_parts.message_id
         AND r.state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved'))
 ORDER BY part_no
@@ -2440,7 +2440,7 @@ const lockUploadDestinationConflict = `-- name: LockUploadDestinationConflict :o
 SELECT id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash_value, encryption, encryption_key_version, status, mod_time, generation, created_at, updated_at, deleted_at
 FROM /* TEMPLATE: schema */files
 WHERE user_id = $1
-  AND parent_id IS NOT DISTINCT FROM $2::uuid
+  AND (parent_id = $2::uuid OR (parent_id IS NULL AND $2::uuid IS NULL))
   AND name = $3
   AND status = 'active'
 FOR UPDATE

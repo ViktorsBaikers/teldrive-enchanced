@@ -1343,16 +1343,18 @@ func (q *Queries) ListHierarchyImportBatches(ctx context.Context, arg ListHierar
 }
 
 const listHierarchyReceiptHints = `-- name: ListHierarchyReceiptHints :many
+WITH named AS (
+ SELECT r.id,r.operation_id FROM /* TEMPLATE: schema */remote_write_receipts r
+ WHERE r.user_id=$1::bigint AND r.result_file_id=ANY($3::uuid[])
+ UNION SELECT op.id,op.operation_id FROM /* TEMPLATE: schema */remote_write_receipts op
+ WHERE op.row_kind='copy_operation' AND op.destination_parent_id=ANY($3::uuid[])
+)
 SELECT r.id, r.row_kind, r.user_id, r.channel_id, r.message_id, r.origin_kind, r.upload_id, r.part_no, r.lease_token, r.operation_id, r.result_file_id, r.destination_parent_id, r.destination_is_root, r.terminal_failure_code, r.terminal_at, r.published_at, r.origin_part_created_at, r.origin_part_updated_at, r.state, r.lease_expires_at, r.next_attempt_at, r.attempts, r.primary_code, r.cleanup_code, r.job_id, r.wakeup_job_id, r.created_at, r.updated_at FROM /* TEMPLATE: schema */remote_write_receipts r
-WHERE r.user_id=$1::bigint AND (
- r.upload_id=ANY($2::uuid[]) OR r.result_file_id=ANY($3::uuid[])
- OR (r.row_kind='copy_operation' AND r.destination_parent_id=ANY($3::uuid[]))
- OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts op
- WHERE op.id=r.operation_id AND op.user_id=r.user_id AND op.row_kind='copy_operation'
- AND (op.destination_parent_id=ANY($3::uuid[])
- OR op.result_file_id=ANY($3::uuid[])
- OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts sibling
- WHERE sibling.operation_id=op.id AND sibling.user_id=op.user_id AND sibling.result_file_id=ANY($3::uuid[])))))
+WHERE r.user_id=$1::bigint AND r.id IN (
+ SELECT id FROM named
+ UNION SELECT u.id FROM /* TEMPLATE: schema */remote_write_receipts u
+ WHERE u.origin_kind='upload' AND u.upload_id=ANY($2::uuid[])
+ UNION SELECT a.id FROM /* TEMPLATE: schema */remote_write_receipts a WHERE a.operation_id IN (SELECT operation_id FROM named))
 ORDER BY r.channel_id,r.message_id,r.id
 `
 
@@ -1413,22 +1415,23 @@ func (q *Queries) ListHierarchyReceiptHints(ctx context.Context, arg ListHierarc
 
 const listHierarchyUploadIDs = `-- name: ListHierarchyUploadIDs :many
 SELECT s.id FROM /* TEMPLATE: schema */upload_sessions s
-WHERE s.user_id=$1::bigint AND
- (s.parent_id=ANY($2::uuid[]) OR s.id=ANY($3::uuid[])
- OR s.file_id=ANY($2::uuid[])
- OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
- WHERE r.user_id=s.user_id AND r.upload_id=s.id AND r.result_file_id=ANY($2::uuid[])))
+WHERE s.user_id=$1::bigint AND s.id IN (
+ SELECT unnest($2::uuid[])
+ UNION SELECT p.id FROM /* TEMPLATE: schema */upload_sessions p WHERE p.parent_id=ANY($3::uuid[])
+ UNION SELECT f.id FROM /* TEMPLATE: schema */upload_sessions f WHERE f.file_id=ANY($3::uuid[])
+ UNION SELECT r.upload_id FROM /* TEMPLATE: schema */remote_write_receipts r
+ WHERE r.user_id=$1::bigint AND r.result_file_id=ANY($3::uuid[]))
 ORDER BY s.id
 `
 
 type ListHierarchyUploadIDsParams struct {
 	UserID     int64         `json:"user_id"`
-	SubtreeIds []pgtype.UUID `json:"subtree_ids"`
 	UploadIds  []pgtype.UUID `json:"upload_ids"`
+	SubtreeIds []pgtype.UUID `json:"subtree_ids"`
 }
 
 func (q *Queries) ListHierarchyUploadIDs(ctx context.Context, arg ListHierarchyUploadIDsParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listHierarchyUploadIDs, arg.UserID, arg.SubtreeIds, arg.UploadIds)
+	rows, err := q.db.Query(ctx, listHierarchyUploadIDs, arg.UserID, arg.UploadIds, arg.SubtreeIds)
 	if err != nil {
 		return nil, err
 	}
@@ -2015,15 +2018,15 @@ func (q *Queries) LockCatalogRowsForLifecycle(ctx context.Context, arg LockCatal
 }
 
 const lockHierarchyAdmissions = `-- name: LockHierarchyAdmissions :exec
-SELECT id FROM /* TEMPLATE: schema */request_admissions
-WHERE user_id=$1::bigint AND (upload_id=ANY($2::uuid[])
- OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts op
- WHERE op.id=/* TEMPLATE: schema */request_admissions.copy_operation_id AND op.user_id=$1::bigint
- AND op.row_kind='copy_operation' AND (op.destination_parent_id=ANY($3::uuid[])
- OR op.result_file_id=ANY($3::uuid[])
- OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
- WHERE r.operation_id=op.id AND r.user_id=op.user_id AND r.result_file_id=ANY($3::uuid[])))))
-ORDER BY user_id,actor_user_id,public_share_id,request_kind,request_key FOR UPDATE
+SELECT a.id FROM /* TEMPLATE: schema */request_admissions a
+WHERE a.user_id=$1::bigint AND a.id IN (
+ SELECT u.id FROM /* TEMPLATE: schema */request_admissions u WHERE u.upload_id=ANY($2::uuid[])
+ UNION SELECT c.id FROM /* TEMPLATE: schema */request_admissions c WHERE c.copy_operation_id IN (
+ SELECT d.id FROM /* TEMPLATE: schema */remote_write_receipts d
+ WHERE d.row_kind='copy_operation' AND d.destination_parent_id=ANY($3::uuid[])
+ UNION SELECT r.operation_id FROM /* TEMPLATE: schema */remote_write_receipts r
+ WHERE r.user_id=$1::bigint AND r.result_file_id=ANY($3::uuid[])))
+ORDER BY a.user_id,a.actor_user_id,a.public_share_id,a.request_kind,a.request_key FOR UPDATE
 `
 
 type LockHierarchyAdmissionsParams struct {
@@ -2039,12 +2042,11 @@ func (q *Queries) LockHierarchyAdmissions(ctx context.Context, arg LockHierarchy
 
 const lockHierarchyCopyOperations = `-- name: LockHierarchyCopyOperations :exec
 SELECT op.id FROM /* TEMPLATE: schema */remote_write_receipts op
-WHERE op.user_id=$1::bigint AND op.row_kind='copy_operation'
- AND (op.destination_parent_id=ANY($2::uuid[])
- OR op.result_file_id=ANY($2::uuid[])
- OR EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
- WHERE r.operation_id=op.id AND r.row_kind='message_attempt'
- AND r.user_id=op.user_id AND r.result_file_id=ANY($2::uuid[])))
+WHERE op.user_id=$1::bigint AND op.row_kind='copy_operation' AND op.id IN (
+ SELECT d.id FROM /* TEMPLATE: schema */remote_write_receipts d
+ WHERE d.row_kind='copy_operation' AND d.destination_parent_id=ANY($2::uuid[])
+ UNION SELECT r.operation_id FROM /* TEMPLATE: schema */remote_write_receipts r
+ WHERE r.user_id=$1::bigint AND r.result_file_id=ANY($2::uuid[]))
 ORDER BY op.id FOR UPDATE
 `
 
@@ -2391,7 +2393,7 @@ const resolveActiveChild = `-- name: ResolveActiveChild :one
 SELECT id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash_value, encryption, encryption_key_version, status, mod_time, generation, created_at, updated_at, deleted_at
 FROM /* TEMPLATE: schema */files
 WHERE user_id = $1
-  AND parent_id IS NOT DISTINCT FROM $2::uuid
+  AND (parent_id = $2::uuid OR (parent_id IS NULL AND $2::uuid IS NULL))
   AND name = $3
   AND status = 'active'
 `
@@ -2431,7 +2433,7 @@ const resolveActiveChildFolder = `-- name: ResolveActiveChildFolder :one
 SELECT id
 FROM /* TEMPLATE: schema */files
 WHERE user_id = $1
-  AND parent_id IS NOT DISTINCT FROM $2::uuid
+  AND (parent_id = $2::uuid OR (parent_id IS NULL AND $2::uuid IS NULL))
   AND name = $3
   AND kind = 'folder'
   AND status = 'active'
@@ -2443,6 +2445,7 @@ type ResolveActiveChildFolderParams struct {
 	Name     string      `json:"name"`
 }
 
+// The two arms use the two unique name indexes; IS NOT DISTINCT FROM uses neither.
 func (q *Queries) ResolveActiveChildFolder(ctx context.Context, arg ResolveActiveChildFolderParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, resolveActiveChildFolder, arg.UserID, arg.ParentID, arg.Name)
 	var id pgtype.UUID

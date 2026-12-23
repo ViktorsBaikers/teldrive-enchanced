@@ -9,10 +9,12 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -409,6 +411,78 @@ func TestGuardedFaultsLeaveTheUploadOpen(t *testing.T) {
 	}
 	if _, err := svc.Complete(ctx, manifest); err != nil {
 		t.Fatalf("completion after faults: %v", err)
+	}
+}
+
+type statementTracer struct {
+	mu         sync.Mutex
+	statements map[string]string
+}
+
+func (tr *statementTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if name, _, ok := strings.Cut(strings.TrimPrefix(data.SQL, "-- name: "), " :"); ok {
+		tr.mu.Lock()
+		tr.statements[name] = data.SQL
+		tr.mu.Unlock()
+	}
+	return ctx
+}
+
+func (*statementTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// The owner lock is held while a completion runs, so none of its lookups may read a
+// whole table that keeps growing.
+func TestCompletionLooksRowsUpByIndex(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUploadOwner(t, db.Pool, 1001, 9001)
+	config, err := pgxpool.ParseConfig(db.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer := &statementTracer{statements: make(map[string]string)}
+	config.ConnConfig.Tracer = tracer
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	svc, policy := newUploadFixtureService(t, pool)
+	incarnation := recoveryIncarnation(t, pool)
+	source := guardedSource("index lookups")
+	session := guardedCreate(t, svc, nil, nil, uuid.NewString()+".bin", int64(len(source)), incarnation)
+	uploadID := mustUploadUUID(t, session.ID)
+	guardedClaimAndStore(t, ctx, svc, policy, uploadID, source, 951, incarnation)
+	if _, err := svc.Complete(ctx, guardedManifest(uploadID, source, completeAdmissionKey(), incarnation)); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	for _, name := range []string{
+		"ResolveActiveChild", "LockUploadDestinationConflict", "InsertFilePartsFromUpload", "ListHierarchyUploadIDs",
+		"ListHierarchyReceiptHints", "LockHierarchyCopyOperations", "LockHierarchyAdmissions", "ListUploadPublicationReceipts",
+		"CaptureCompletedUploadPartOrigins", "RetireCompletedUploadPartAliases",
+	} {
+		statement, ok := tracer.statements[name]
+		if !ok {
+			t.Errorf("completion did not run %s", name)
+			continue
+		}
+		results, err := conn.Conn().PgConn().Exec(ctx, "SET enable_seqscan=off; EXPLAIN (GENERIC_PLAN) "+statement).ReadAll()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var plan strings.Builder
+		for _, row := range results[1].Rows {
+			plan.Write(row[0])
+			plan.WriteByte('\n')
+		}
+		if strings.Contains(plan.String(), "Seq Scan on") {
+			t.Errorf("%s has no index for a lookup:\n%s", name, plan.String())
+		}
 	}
 }
 

@@ -381,7 +381,7 @@ WHERE upload_parts.upload_id = sqlc.arg(upload_id)
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents g
       WHERE g.channel_id=/* TEMPLATE: schema */upload_parts.channel_id)
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
-      WHERE r.channel_id=/* TEMPLATE: schema */upload_parts.channel_id
+      WHERE r.row_kind='message_attempt' AND r.channel_id=/* TEMPLATE: schema */upload_parts.channel_id
         AND r.message_id=/* TEMPLATE: schema */upload_parts.message_id
         AND r.state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved'))
 ORDER BY part_no;
@@ -507,7 +507,7 @@ WHERE part.upload_id = cleanup_part.upload_id
 SELECT *
 FROM /* TEMPLATE: schema */files
 WHERE user_id = sqlc.arg(user_id)
-  AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
+  AND (parent_id = sqlc.narg(parent_id)::uuid OR (parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL))
   AND name = sqlc.arg(name)
   AND status = 'active'
 FOR UPDATE;
