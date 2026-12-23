@@ -35,8 +35,10 @@ SELF_TEST=false
 usage() {
   cat >&2 <<'EOF'
 usage: schema-compat.sh --out DIR [options]
+  --out DIR                             private directory (0700) for the receipt, logs and keys
+                                        new, empty, or left by a failed run, whose files are replaced
   --mode compat|anchor|pending-writes   default: compat
-  --restored-dump PATH                  restored cluster dump (0600, parent 0700)
+  --restored-dump PATH                  restored cluster dump (0600, parent 0700); only read
   --image REF                           previous image ID or repo@digest
   --keep                                keep the disposable containers
   --self-test                           run refusal checks without Docker
@@ -123,6 +125,10 @@ self_test() {
     { printf 'self-test: FAIL: receipt write\n' >&2; return 1; }
   [[ "$(stat -c '%a' "$root/receipt.json")" == "600" ]] ||
     { printf 'self-test: FAIL: receipt mode is not 0600\n' >&2; return 1; }
+
+  b7_write_stub_runtime "$root/runtime"
+  export B6_CONTAINER_RUNTIME="$root/runtime" STUB_IMAGE_ID="$PREVIOUS_IMAGE"
+  b7_self_test_runs "$root" "$SCRIPT_DIR/schema-compat.sh" --restored-dump "$good" || rc=1
 
   [[ "$rc" -eq 0 ]] || { printf 'self-test: FAIL\n' >&2; return 1; }
   printf 'self-test: PASS\n'
@@ -286,15 +292,15 @@ write_anchor_receipt() {
 
 on_exit() {
   local status=$?
-  if [[ "$LOCKED" == true && -n "$OUT" ]]; then
+  if [[ "$LOCKED" == true ]]; then
+    if [[ "$RECEIPT_WRITTEN" != true ]]; then
+      [[ -n "$FAIL_REASON" ]] || FAIL_REASON="unexpected exit $status"
+      case "$MODE" in
+        anchor) write_anchor_receipt FAIL || true ;;
+        *) write_compat_receipt FAIL || true ;;
+      esac
+    fi
     rmdir -- "$OUT/.lock" 2>/dev/null || true
-  fi
-  if [[ "$RECEIPT_WRITTEN" != true && -n "$RECEIPT" ]]; then
-    [[ -n "$FAIL_REASON" ]] || FAIL_REASON="unexpected exit $status"
-    case "$MODE" in
-      anchor) write_anchor_receipt FAIL || true ;;
-      *) write_compat_receipt FAIL || true ;;
-    esac
   fi
   if [[ -n "$RUNTIME" ]]; then
     b7_cleanup "$RUNTIME" "$KEEP" "" || true
@@ -303,12 +309,8 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 130' INT TERM
 
-install -d -m 0700 "$OUT"
 RECEIPT="$OUT/receipt.json"
-if ! mkdir "$OUT/.lock" 2>/dev/null; then
-  printf 'b7: run-exists: another run holds %s/.lock\n' "$OUT" >&2
-  exit 3
-fi
+b7_prepare_out "$OUT" || exit 3
 LOCKED=true
 
 # --- anchor mode ------------------------------------------------------------
@@ -410,7 +412,7 @@ PHASE="replay"
 if ! "$RUNTIME" exec -i "$PG_NAME" psql -X -v ON_ERROR_STOP=1 \
   -U "$BOOTSTRAP_USER" -d postgres -f /dev/stdin < "$DUMP" > "$OUT/replay.log" 2>&1; then
   chmod 600 "$OUT/replay.log" 2>/dev/null || true
-  fail "replay failed: $(tail -n 3 "$OUT/replay.log" 2>/dev/null | tr '\n' ' ')"
+  fail "replay failed; see replay.log in the output directory"
 fi
 chmod 600 "$OUT/replay.log" 2>/dev/null || true
 

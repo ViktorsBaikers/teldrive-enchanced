@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Manifest-bound cleanup for B7. The manifest is the sole deletion authority:
-# only exact, validated paths and names listed in it are removed. Release
-# inputs and the media root are never deletion targets.
+# only exact, validated paths and names listed in it are removed. A path is
+# refused when it equals, contains or lies in a release input, the media root or
+# the VFS cache, or when a mount is on or below it.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
+
+# shellcheck source=../b6/lib.sh
+source "$SCRIPT_DIR/../b6/lib.sh"
 
 PRIVATE_ROOT="${B7_PRIVATE_DIR:-$HOME/.local/state/teldrive-b7}"
 B6_ROOT="${B6_PRIVATE_DIR:-$HOME/.local/state/teldrive-b6}"
@@ -22,7 +26,12 @@ usage() {
 usage: cleanup-check.sh --manifest PATH (--dry-run|--execute) [--out DIR]
        cleanup-check.sh --collect [--manifest PATH] [--out DIR] [--release-input PATH ...]
        cleanup-check.sh --self-test
-B7_MEDIA_ROOT and B7_VFS_CACHE name the media root and VFS cache that must stay unchanged.
+  --collect   list every b7-* and __teldrive_audit_* directory of the private root in a new manifest
+  --dry-run   check the manifest, delete nothing
+  --execute   delete the listed directories with everything in them, also dumps: move out what you
+              want to keep, or remove the directory from the manifest
+  --out DIR   directory (new or 0700) for a new receipt or manifest; an existing one is not replaced
+B7_MEDIA_ROOT and B7_VFS_CACHE name the existing media root and VFS cache that must stay unchanged.
 EOF
   exit 2
 }
@@ -45,18 +54,44 @@ fail() { printf 'cleanup: %s\n' "$*" >&2; exit 1; }
 
 private_root_abs() { (cd -- "$PRIVATE_ROOT" 2>/dev/null && pwd) || printf '%s\n' "$PRIVATE_ROOT"; }
 
-# Refuse wildcard, outside-root, media, and release-input paths.
+# Refuse PATH when it is, lies in or contains the directory PROTECTED. Compared
+# by identity, so that a bind mount of the same directory counts as well.
+refuse_overlap() {
+  local path="$1" protected="$2" token="$3" dir="$1" found
+  while [[ ! "$dir" -ef "$protected" ]]; do
+    [[ "$dir" != / ]] || break
+    dir="$(dirname -- "$dir")"
+  done
+  [[ ! "$dir" -ef "$protected" ]] || fail "$token"
+  [[ -e "$path" ]] || return 0
+  found="$(find "$path" -samefile "$protected" -print -quit)" || fail "path-not-readable"
+  [[ -z "$found" ]] || fail "$token"
+}
+
+# Refuse PATH when a mount is on or below it, or between it and ROOT. Reads the
+# format of /proc/self/mountinfo, which escapes blanks as octal numbers.
+refuse_mounts() {
+  local path="$1" root="$2" mount
+  while read -r _ _ _ _ mount _; do
+    printf -v mount '%b' "$mount"
+    [[ "$mount/" != "$path"/* ]] || fail "mount-refused"
+    [[ "$mount" != "$root"/* || "$path" != "$mount"/* ]] || fail "mount-refused"
+  done
+}
+
+# Refuse wildcard, outside-root, mounted, media, cache, and release-input paths.
 validate_path() {
   local p="$1" root="$2"
-  local rp media
+  local rp
   [[ -n "$p" ]] || fail "empty-path"
   [[ "$p" != *'*'* && "$p" != *'?'* && "$p" != *'['* ]] || fail "wildcard-owned-path"
   [[ "$p" == /* ]] || fail "path-not-absolute"
   rp="$(realpath -m -- "$p")"
   root="$(realpath -m -- "$root")"
   [[ "$rp" == "$root"/* ]] || fail "path-outside-private-root"
-  media="$(realpath -m -- "$MEDIA_ROOT")"
-  [[ "$rp" != "$media" && "$rp" != "$media"/* ]] || fail "media-path-refused"
+  refuse_mounts "$rp" "$root" </proc/self/mountinfo || fail "mounts-unknown"
+  refuse_overlap "$rp" "$MEDIA_ROOT" "media-path-refused"
+  refuse_overlap "$rp" "$VFS_CACHE" "cache-path-refused"
   local rel
   for rel in "${RELEASE_INPUTS[@]}"; do
     rel="$(realpath -m -- "$rel")"
@@ -121,10 +156,11 @@ load_manifest() {
 }
 
 validate_manifest() {
-  local root; root="$(private_root_abs)"
-  local p
-  for p in $(jq -r '.containers[], .networks[]' "$MANIFEST"); do validate_name "$p"; done
-  for p in $(jq -r '.mountpoints[], .work_dirs[], .audit_dirs[]' "$MANIFEST"); do validate_path "$p" "$root"; done
+  local root names paths p; root="$(private_root_abs)"
+  names="$(jq -r '.containers[], .networks[]' "$MANIFEST")" || fail "manifest-incomplete"
+  paths="$(jq -r '.mountpoints[], .work_dirs[], .audit_dirs[]' "$MANIFEST")" || fail "manifest-incomplete"
+  while IFS= read -r p; do [[ -z "$p" ]] || validate_name "$p"; done <<<"$names"
+  while IFS= read -r p; do [[ -z "$p" ]] || validate_path "$p" "$root"; done <<<"$paths"
   local rel
   for rel in "${RELEASE_INPUTS[@]}"; do
     [[ "$rel" == /* ]] || fail "release-input-not-absolute"
@@ -133,7 +169,7 @@ validate_manifest() {
 
 receipt() {
   local outcome="$1" out="$2"
-  local remaining; remaining="$(jq -r '.mountpoints[], .work_dirs[], .audit_dirs[]' "$MANIFEST" | while read -r p; do [[ -e "$p" ]] && printf '%s\n' "$p"; done | jq -R . | jq -s .)"
+  local remaining; remaining="$(jq -r '.mountpoints[], .work_dirs[], .audit_dirs[]' "$MANIFEST" | while IFS= read -r p; do if [[ -e "$p" ]]; then printf '%s\n' "$p"; fi; done | jq -R . | jq -s .)"
   local present=true p
   for p in "${RELEASE_INPUTS[@]}"; do [[ -e "$p" ]] || present=false; done
   umask 077
@@ -151,7 +187,8 @@ run_cleanup() {
   local execute="$1" out="$2"
   load_manifest
   validate_manifest
-  mkdir -p "$out"; chmod 700 "$out"
+  b6_ensure_private_dir "$out"
+  [[ ! -e "$out/receipt.json" && ! -L "$out/receipt.json" ]] || fail "receipt-exists"
   local before_cache before_media
   before_cache="$(inventory "$VFS_CACHE" 2)"
   before_media="$(inventory "$MEDIA_ROOT" 1)"
@@ -172,7 +209,7 @@ run_cleanup() {
     while IFS= read -r p; do
       [[ -n "$p" ]] || continue
       validate_path "$p" "$(private_root_abs)"
-      rm -rf -- "$p" || fail "path-remove-failed"
+      rm -rf --one-file-system -- "$p" || fail "path-remove-failed"
       DELETED_PATHS=$((DELETED_PATHS + 1))
     done < <(jq -r '.mountpoints[], .work_dirs[], .audit_dirs[]' "$MANIFEST")
     [[ -z "$(docker ps -a --filter 'name=^b7-' --format '{{.Names}}')" ]] || fail "b7-container-remains"
@@ -199,6 +236,7 @@ self_test() {
   trap 'rm -rf -- "$tmp"' RETURN
   local root="$tmp/root"; mkdir -p "$root"; chmod 700 "$root"
   local rel="$tmp/release/receipt.json"; mkdir -p "$tmp/release"; : >"$rel"; chmod 600 "$rel"
+  mkdir "$tmp/cache" "$tmp/media" "$root/media"
   local ok=0
   expect_fail() {
     local label="$1" want="$2" got; shift 2
@@ -231,6 +269,50 @@ self_test() {
   B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" B7_VFS_CACHE="$tmp/cache" \
     "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o6" >/dev/null
   if [[ -e "$owned/keep" ]]; then echo "self-test: PASS dry-run-nondestructive"; else echo "self-test: FAIL dry-run deleted" >&2; ok=1; fi
+
+  # Real deletions, with a docker that knows no container.
+  mkdir "$tmp/bin"; printf '#!/bin/sh\n' >"$tmp/bin/docker"; chmod 700 "$tmp/bin/docker"
+  check() {
+    local manifest="$1" out="$2"; shift 2
+    env PATH="$tmp/bin:$PATH" B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_VFS_CACHE="$tmp/cache" B7_MEDIA_ROOT="$tmp/media" "$@" \
+      "$SCRIPT_DIR/cleanup-check.sh" --manifest "$manifest" --execute --out "$out"
+  }
+  local dir case_ var want data
+  while read -r case_ var data dir want; do
+    mkdir -p "$root/$data"; echo unsent >"$root/$data/file"
+    m="$tmp/m-$case_.json"; mkmanifest "$m" "$root/$dir" "$rel"
+    expect_fail "$case_" "$want" check "$m" "$tmp/o-$case_" "$var=$root/$data"
+    if [[ ! -s "$root/$data/file" ]]; then echo "self-test: FAIL $case_ deleted the file" >&2; ok=1; fi
+  done <<'EOF_CASES'
+cache-inside B7_VFS_CACHE b7-a/vfs/cache b7-a cache-path-refused
+cache-equal B7_VFS_CACHE b7-b b7-b cache-path-refused
+cache-around B7_VFS_CACHE b7-c b7-c/vfs cache-path-refused
+cache-around-missing B7_VFS_CACHE b7-c b7-c/gone cache-path-refused
+media-inside B7_MEDIA_ROOT b7-d/films b7-d media-path-refused
+EOF_CASES
+  # A path with a space must be validated as one path.
+  mkdir -p "$root/b7-e f/cache"; : >"$root/b7-e f/cache/file"
+  m="$tmp/m-space.json"; mkmanifest "$m" "$root/b7-e f" "$rel"
+  expect_fail space cache-path-refused check "$m" "$tmp/o-space" B7_VFS_CACHE="$root/b7-e f/cache"
+  expect_fail missing_cache vfs-cache-missing check "$tmp/m-owned.json" "$tmp/o-typo" B7_VFS_CACHE="$tmp/typo"
+  expect_fail missing_media media-root-missing check "$tmp/m-owned.json" "$tmp/o-typo" B7_MEDIA_ROOT="$tmp/typo"
+  mkdir -m 700 "$tmp/o-used"; echo keep >"$tmp/o-used/receipt.json"
+  expect_fail used_output receipt-exists check "$tmp/m-owned.json" "$tmp/o-used"
+  if [[ "$(cat "$tmp/o-used/receipt.json")" != keep || ! -e "$owned/keep" ]]; then echo "self-test: FAIL used output changed" >&2; ok=1; fi
+  mkdir -m 755 "$tmp/o-open"
+  expect_fail open_output out-dir-permissions check "$tmp/m-owned.json" "$tmp/o-open"
+
+  printf '1 0 8:1 / / rw - ext4 x rw\n2 1 8:1 /films /r/b7\\040a/films rw - ext4 x rw\n3 1 8:2 / /r/disk rw - ext4 y rw\n' >"$tmp/mounts"
+  for dir in "/r/b7 a" "/r/b7 a/films" "/r/b7 a/films/x" /r/disk/b7-x; do
+    expect_fail "mount $dir" mount-refused bash -c "$(declare -f fail refuse_mounts); refuse_mounts \"\$1\" /r" _ "$dir" <"$tmp/mounts"
+  done
+  if (refuse_mounts "/r/b7 b" /r <"$tmp/mounts"); then echo "self-test: PASS no mount"; else echo "self-test: FAIL free path refused" >&2; ok=1; fi
+
+  if check "$tmp/m-owned.json" "$tmp/o-execute" >/dev/null && [[ ! -e "$owned" && "$(jq -r '.outcome, .deleted.paths' "$tmp/o-execute/receipt.json" | tr '\n' ' ')" == "PASS 1 " ]]; then
+    echo "self-test: PASS execute"
+  else
+    echo "self-test: FAIL execute" >&2; ok=1
+  fi
   [[ "$ok" -eq 0 ]] || { echo "self-test: FAIL" >&2; return 1; }
   echo "self-test: PASS"
 }
@@ -242,8 +324,9 @@ case "$MODE" in
     [[ ${#RELEASE_INPUTS[@]} -gt 0 ]] || mapfile -t RELEASE_INPUTS < <(collect_release_inputs)
     [[ ${#RELEASE_INPUTS[@]} -gt 0 ]] || fail "release-inputs-required"
     OUT="${OUT:-$PRIVATE_ROOT/cleanup-manifest-$(date -u +%Y%m%dT%H%M%SZ)}"
-    mkdir -p "$OUT"; chmod 700 "$OUT"
+    b6_ensure_private_dir "$OUT"
     MANIFEST="$OUT/manifest.json"
+    [[ ! -e "$MANIFEST" && ! -L "$MANIFEST" ]] || fail "manifest-exists"
     write_manifest "$MANIFEST" "$(date -u +%Y%m%dT%H%M%SZ)-$$" "__teldrive_audit_b7_$(date -u +%Y%m%d%H%M%S)_"
     printf 'cleanup: manifest %s\n' "$MANIFEST"
     ;;
@@ -251,6 +334,9 @@ case "$MODE" in
     [[ -n "$MANIFEST" ]] || usage
     [[ -n "$MEDIA_ROOT" ]] || fail "media-root-required"
     [[ -n "$VFS_CACHE" ]] || fail "vfs-cache-required"
+    # A misspelled path would protect nothing.
+    [[ -d "$MEDIA_ROOT" ]] || fail "media-root-missing"
+    [[ -d "$VFS_CACHE" ]] || fail "vfs-cache-missing"
     OUT="${OUT:-$PRIVATE_ROOT/cleanup-$(date -u +%Y%m%dT%H%M%SZ)}"
     if [[ "$MODE" == execute ]]; then run_cleanup true "$OUT"; else run_cleanup false "$OUT"; fi
     ;;

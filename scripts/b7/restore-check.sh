@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Replay one operator-captured production pg_dumpall into a fresh disposable
-# PostgreSQL cluster, prove cluster objects and catalog/upload invariants, write
-# a private receipt, and delete the production dump only after a PASS restore
-# plus a verified second-generation dump. Never touches production.
+# PostgreSQL cluster, prove cluster objects and catalog/upload invariants, and
+# write a private receipt. The dump is only read: this script never changes or
+# deletes it. Never touches production.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,9 +22,13 @@ usage() {
   cat >&2 <<'EOF'
 usage: restore-check.sh --dump PATH --out DIR [options]
   --dump PATH                       operator pg_dumpall file (0600, parent 0700)
-  --out DIR                         private receipt directory (0700)
+                                    only read; it stays where it is, unchanged
+  --out DIR                         private directory (0700) for the receipt, logs and keys
+                                    new, empty, or left by a failed run, whose files are replaced
   --postgres-image REF              digest-pinned PostgreSQL image
-  --restored-dump-out PATH          second-generation dump of the restored cluster
+  --restored-dump-out PATH          write a second dump, taken from the restored cluster
+                                    must not exist yet; its directory is new or 0700
+                                    has no role passwords, so it does not replace the backup
   --env-file PATH                   optional 0600 key/config replica
   --production-postgres-container   read-only SELECT version() preflight only
   --keep                            keep the disposable containers
@@ -48,22 +52,6 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Refuse a rerun against a PASS receipt or a lock held by another run. The lock
-# is a directory so creation is atomic; the caller removes it on exit.
-prepare_out() {
-  local out="$1"
-  local receipt="$out/receipt.json"
-  if [[ -f "$receipt" ]] && [[ "$(jq -r '.outcome // empty' "$receipt" 2>/dev/null)" == "PASS" ]]; then
-    printf 'b7: run-exists: %s already holds a PASS receipt\n' "$out" >&2
-    return 3
-  fi
-  if ! mkdir "$out/.lock" 2>/dev/null; then
-    printf 'b7: run-exists: another run holds %s/.lock\n' "$out" >&2
-    return 3
-  fi
-  return 0
-}
-
 # --- self-test: refusal paths, lock, rerun and private modes, no Docker -----
 expect_refusal() {
   local token="$1" path="$2" rc=0 err
@@ -80,7 +68,7 @@ expect_refusal() {
 
 expect_run_exists() {
   local label="$1" dir="$2" rc=0 err
-  err="$(prepare_out "$dir" 2>&1)" || rc=$?
+  err="$(b7_prepare_out "$dir" 2>&1)" || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     printf 'self-test: FAIL: %s was not refused\n' "$label" >&2
     return 1
@@ -131,7 +119,7 @@ self_test() {
   # A fresh output directory takes the lock; the caller releases it.
   fresh="$root/fresh"
   mkdir -m 700 "$fresh"
-  prepare_out "$fresh" || { printf 'self-test: FAIL: fresh output refused\n' >&2; return 1; }
+  b7_prepare_out "$fresh" || { printf 'self-test: FAIL: fresh output refused\n' >&2; return 1; }
   [[ -d "$fresh/.lock" ]] || { printf 'self-test: FAIL: lock not created\n' >&2; return 1; }
   rmdir "$fresh/.lock"
 
@@ -166,6 +154,32 @@ self_test() {
     *) printf 'self-test: FAIL: resource name lacks b7- prefix\n' >&2; return 1 ;;
   esac
 
+  # Whole runs against a stub runtime. No file that existed before may change.
+  local stub="$root/runtime" new="$dir/new.sql" run=("$SCRIPT_DIR/restore-check.sh" --dump "$good")
+  b7_write_stub_runtime "$stub"
+  export B6_CONTAINER_RUNTIME="$stub"
+  b7_self_test_runs "$root" "${run[@]}" || rc=1
+
+  b7_expect_failure "output equal to the dump" restored-dump-exists \
+    "${run[@]}" --out "$root/same" --restored-dump-out "$good" || rc=1
+  printf 'older backup\n' > "$dir/older.sql"
+  b7_expect_failure "existing output" restored-dump-exists \
+    "${run[@]}" --out "$root/older" --restored-dump-out "$dir/older.sql" || rc=1
+  b7_expect_equal "older backup" "$(cat "$dir/older.sql")" "older backup" || rc=1
+  ln -s "$dir/nowhere.sql" "$dir/dangling.sql"
+  b7_expect_failure "output through a link" restored-dump-exists \
+    "${run[@]}" --out "$root/dangling" --restored-dump-out "$dir/dangling.sql" || rc=1
+  b7_expect_failure "output in an open directory" out-dir-permissions \
+    "${run[@]}" --out "$root/parent" --restored-dump-out "$open/new.sql" || rc=1
+  b7_expect_equal "mode of the open directory" "$(stat -c %a "$open")" 755 || rc=1
+  b7_expect_failure "failed second dump" "is incomplete" env STUB_DUMPALL=fail \
+    "${run[@]}" --out "$root/dumpall" --restored-dump-out "$dir/partial.sql" || rc=1
+
+  "${run[@]}" --out "$root/full" --restored-dump-out "$new" >/dev/null || rc=1
+  b7_expect_equal "receipt of a full run" "$(jq -r .outcome "$root/full/receipt.json")" PASS || rc=1
+  b7_expect_equal "second dump" "$(stat -c %a "$new") $(cat "$new")" "600 restored dump" || rc=1
+  b7_expect_equal "dump after all runs" "$(cat "$good")" "SELECT 1;" || rc=1
+
   [[ "$rc" -eq 0 ]] || { printf 'self-test: FAIL\n' >&2; return 1; }
   printf 'self-test: PASS\n'
 }
@@ -186,6 +200,13 @@ if inherited="$(env | cut -d= -f1 | grep -E '^TELDRIVE_' || true)" && [[ -n "$in
 fi
 
 b7_require_dump "$DUMP" || exit 2
+if [[ -n "$RESTORED_DUMP_OUT" ]]; then
+  if [[ -e "$RESTORED_DUMP_OUT" || -L "$RESTORED_DUMP_OUT" ]]; then
+    printf 'b7: restored-dump-exists: --restored-dump-out must name a new file\n' >&2
+    exit 2
+  fi
+  b6_ensure_private_dir "$(dirname -- "$RESTORED_DUMP_OUT")" || exit 2
+fi
 
 RUNTIME=""
 RECEIPT=""
@@ -228,9 +249,6 @@ INV_UPLOAD_PARTS_STORED=0
 INV_ORPHAN_UPLOAD_PARTS=0
 CONFIG_REPLICA="NOT-RUN"
 CONFIG_SOURCE="none"
-DUMP_DELETED=false
-DUMP_ABSENT=false
-DELETED_AT=""
 
 fail() {
   FAIL_REASON="$1"
@@ -281,9 +299,6 @@ write_receipt() {
     --arg config_source "$CONFIG_SOURCE" \
     --arg restored_sha256 "$RESTORED_SHA" \
     --argjson restored_bytes "$RESTORED_BYTES" \
-    --argjson dump_deleted "$DUMP_DELETED" \
-    --argjson dump_absent "$DUMP_ABSENT" \
-    --arg deleted_at "$DELETED_AT" \
     --arg started "$STARTED" \
     --arg finished "$finished" \
     '{
@@ -325,9 +340,6 @@ write_receipt() {
       config_replica_source: $config_source,
       restored_dump_sha256: $restored_sha256,
       restored_dump_bytes: $restored_bytes,
-      dump_deleted: $dump_deleted,
-      dump_absent: $dump_absent,
-      deleted_at: $deleted_at,
       started_at: $started,
       finished_at: $finished
     }' | b7_write_receipt "$RECEIPT"
@@ -336,12 +348,12 @@ write_receipt() {
 
 on_exit() {
   local status=$?
-  if [[ "$LOCKED" == true && -n "$OUT" ]]; then
+  if [[ "$LOCKED" == true ]]; then
+    if [[ "$RECEIPT_WRITTEN" != true ]]; then
+      [[ -n "$FAIL_REASON" ]] || FAIL_REASON="unexpected exit $status"
+      write_receipt FAIL || true
+    fi
     rmdir -- "$OUT/.lock" 2>/dev/null || true
-  fi
-  if [[ "$RECEIPT_WRITTEN" != true && -n "$RECEIPT" ]]; then
-    [[ -n "$FAIL_REASON" ]] || FAIL_REASON="unexpected exit $status"
-    write_receipt FAIL || true
   fi
   if [[ -n "$RUNTIME" ]]; then
     b7_cleanup "$RUNTIME" "$KEEP" "" || true
@@ -350,9 +362,8 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 130' INT TERM
 
-install -d -m 0700 "$OUT"
 RECEIPT="$OUT/receipt.json"
-prepare_out "$OUT" || exit 3
+b7_prepare_out "$OUT" || exit 3
 LOCKED=true
 
 DUMP_SHA="$(sha256sum "$DUMP" | cut -d' ' -f1)"
@@ -409,7 +420,7 @@ PHASE="replay"
 if ! "$RUNTIME" exec -i "$PG_NAME" psql -X -v ON_ERROR_STOP=1 \
   -U postgres -d postgres -f /dev/stdin < "$DUMP" > "$OUT/replay.log" 2>&1; then
   chmod 600 "$OUT/replay.log" 2>/dev/null || true
-  fail "replay failed: $(tail -n 3 "$OUT/replay.log" 2>/dev/null | tr '\n' ' ')"
+  fail "replay failed; see replay.log in the output directory"
 fi
 chmod 600 "$OUT/replay.log" 2>/dev/null || true
 
@@ -533,41 +544,16 @@ INV_ORPHAN_UPLOAD_PARTS="${INV[5]:-0}"
 # --- optional second-generation private dump -------------------------------
 if [[ -n "$RESTORED_DUMP_OUT" ]]; then
   PHASE="restored_dump"
-  install -d -m 0700 "$(dirname -- "$RESTORED_DUMP_OUT")"
-  if ! ( umask 077; "$RUNTIME" exec "$PG_NAME" pg_dumpall -U postgres \
+  # noclobber: the file may have appeared since the check at the start.
+  if ! ( set -C; umask 077; "$RUNTIME" exec "$PG_NAME" pg_dumpall -U postgres \
     --no-role-passwords > "$RESTORED_DUMP_OUT" ); then
-    fail "second-generation dump failed"
+    fail "second-generation dump failed; a file written to --restored-dump-out is incomplete"
   fi
-  chmod 600 "$RESTORED_DUMP_OUT"
   RESTORED_SHA="$(sha256sum "$RESTORED_DUMP_OUT" | cut -d' ' -f1)"
   RESTORED_BYTES="$(stat -c '%s' "$RESTORED_DUMP_OUT")"
   [[ -n "$RESTORED_SHA" ]] || fail "second-generation dump has no digest"
 fi
 
-# --- receipt, then dump deletion only after PASS and a verified dump ------
 PHASE="receipt"
 write_receipt PASS
-
-if [[ -n "$RESTORED_DUMP_OUT" ]]; then
-  # From here a failure must leave FAIL, never the PASS just written.
-  PHASE="delete_dump"
-  RECEIPT_WRITTEN=false
-  FAIL_REASON=""
-  [[ -s "$RESTORED_DUMP_OUT" ]] || fail "restored dump missing; refusing to delete the production dump"
-  ACTUAL_RESTORED_SHA="$(sha256sum "$RESTORED_DUMP_OUT" | cut -d' ' -f1)"
-  [[ "$ACTUAL_RESTORED_SHA" == "$RESTORED_SHA" ]] ||
-    fail "restored dump digest changed; refusing to delete the production dump"
-  DELETED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  # Marker first so a crash between delete and receipt leaves evidence.
-  jq -n --arg sha "$DUMP_SHA" --arg at "$DELETED_AT" --arg restored "$RESTORED_SHA" \
-    '{dump_sha256: $sha, restored_dump_sha256: $restored, deleted_at: $at}' |
-    b7_write_receipt "$OUT/dump-deletion.json"
-  rm -f -- "$DUMP"
-  [[ ! -e "$DUMP" ]] || fail "production dump still present after delete"
-  DUMP_DELETED=true
-  DUMP_ABSENT=true
-  PHASE="receipt"
-  write_receipt PASS
-fi
-
 printf 'b7: restore PASS; receipt %s\n' "$RECEIPT"
