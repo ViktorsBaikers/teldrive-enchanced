@@ -77,6 +77,9 @@ function file(
   };
 }
 
+// Copies of these files are made, but the first answer is an error.
+const lostCopyAnswers = new Set<string>();
+
 async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<PreferencesApi> {
   let uploadSequence = 0;
   const uploadFiles = new Map<string, ReturnType<typeof file>>();
@@ -92,6 +95,7 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
     ],
   ]);
   const bookmarks = new Set<string>();
+  const copies = new Map<string, FixtureFile>();
   const findNameConflict = (parentId: string | undefined, name: string, excludeId?: string) =>
     [...files.values()].find(
       (candidate) =>
@@ -352,6 +356,9 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
           name?: string;
           conflictPolicy?: "fail" | "rename" | "replace";
         };
+        const key = request.headers()["idempotency-key"];
+        const known = copies.get(key);
+        if (known) return route.fulfill({ status: 201, json: known });
         let name = body.name ?? entry.name;
         const conflict = findNameConflict(body.parentId, name);
         if (conflict) {
@@ -371,6 +378,12 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
           name,
         });
         files.set(copied.id, copied);
+        copies.set(key, copied);
+        if (lostCopyAnswers.delete(id))
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: "unavailable", message: "Unavailable" } },
+          });
         return route.fulfill({ status: 201, json: copied });
       }
       if (method === "POST" && operation === "move") {
@@ -1262,6 +1275,90 @@ test("split panes cut and copy items directly between folders", async ({ page, i
   await expect(page.getByRole("button", { name: /^Paste / })).toHaveCount(0);
 });
 
+test("a repeated paste makes no second copy and sends only what failed", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "desktop split view");
+  lostCopyAnswers.clear();
+  lostCopyAnswers.add(alphaId);
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const id = new URL(request.url()).pathname.match(/files\/([^/]+)\/copy$/)?.[1];
+    if (id) sent.push(id === alphaId ? "alpha" : "beta");
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Open split view" }).click();
+  const primary = page.getByTestId("file-pane-primary");
+  const secondary = page.getByTestId("file-pane-secondary");
+  await secondary.getByRole("row", { name: /Destination/ }).dblclick();
+  for (const name of [/alpha\.txt/, /beta\.txt/])
+    await primary.getByRole("row", { name }).locator('[data-slot="checkbox-control"]').click();
+  await primary.getByRole("button", { name: "Copy", exact: true }).click();
+  await secondary.getByRole("button", { name: "Paste 2 clipboard items" }).click();
+
+  // The list shows what the server did although one answer was an error.
+  await expect(secondary.getByText("alpha.txt", { exact: true })).toBeVisible();
+  await expect(secondary.getByText("beta.txt", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 item copied", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/^alpha\.txt: .*check the result before you try again/),
+  ).toBeVisible();
+
+  // By keyboard: the toasts overlap the action bar.
+  const paste = () =>
+    secondary.getByRole("button", { name: "Paste 1 clipboard item" }).press("Enter");
+  await paste();
+  await expect.poll(() => sent.sort()).toEqual(["alpha", "alpha", "beta"]);
+  await expect(page.getByText("1 item copied", { exact: true })).toHaveCount(2);
+  await expect(secondary.getByRole("row", { name: /\.txt/ })).toHaveCount(2);
+
+  // A finished copy is forgotten: the same paste makes another one.
+  await paste();
+  await expect(secondary.getByText("alpha (1).txt", { exact: true })).toBeVisible();
+});
+
+test("an unanswered copy is repeated only while its dialog and target stay", async ({ page }) => {
+  const keys: string[] = [];
+  await page.route("**/api/v1/files/*/copy", (route) => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    const status = keys.length === 5 ? 409 : 503;
+    return route.fulfill({ status, json: { error: { code: "test", message: "Refused" } } });
+  });
+  await page.goto("/search?q=alpha");
+  await page
+    .getByRole("row", { name: /alpha\.txt/ })
+    .locator('[data-slot="checkbox-control"]')
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Copy 1 item" });
+  const confirm = dialog.getByRole("button", { name: "Copy here" });
+  const send = async () => {
+    const before = keys.length;
+    await confirm.click();
+    await expect.poll(() => keys.length).toBe(before + 1);
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(confirm).toBeEnabled();
+  };
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await send();
+  await send();
+  expect(keys[1]).toBe(keys[0]);
+  await dialog.getByText("Destination", { exact: true }).click();
+  await send();
+  expect(keys[2]).not.toBe(keys[0]);
+
+  await dialog.press("Escape");
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await send();
+  expect(new Set(keys).size).toBe(3);
+  await dialog.press("Escape");
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  // A refusal is an answer: nothing was made, so the next try is a new copy.
+  await send();
+  await send();
+  expect(new Set(keys).size).toBe(5);
+});
+
 test("cut paste asks before resolving a name conflict", async ({ page, isMobile }) => {
   test.skip(isMobile, "desktop split view");
   await page.goto("/files");
@@ -1330,9 +1427,7 @@ for (const policy of ["replace", "skip"] as const) {
     await page.getByRole("button", { name: /^Paste 1 clipboard item$/ }).click();
     const dialog = page.getByRole("dialog", { name: "Item already exists" });
     await expect(dialog).toContainText("Applies to all conflicts");
-    await expect(dialog).toContainText(
-      "Skipped files stay at the source",
-    );
+    await expect(dialog).toContainText("Skipped files stay at the source");
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page.getByRole("button", { name: /^Paste 1 clipboard item$/ })).toBeVisible();
     await page.getByRole("button", { name: /^Paste 1 clipboard item$/ }).click();

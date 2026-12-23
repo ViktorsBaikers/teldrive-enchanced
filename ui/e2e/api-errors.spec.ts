@@ -9,6 +9,12 @@ test("an expired share or sign-in is not reported as an expired upload", () => {
   expect(text("login_expired")).toContain("sign-in attempt has expired");
 });
 
+test("a server error does not promise that nothing changed", () => {
+  const text = userMessage(new ApiError({ status: 503, code: "", message: "" }));
+  expect(text).toContain("check the result before you try again");
+  expect(text).not.toContain("not changed");
+});
+
 test("a long wait of Telegram is shown and not waited out", () => {
   const retry = queryClient.getDefaultOptions().queries?.retry as (n: number, e: Error) => boolean;
   const wait = (retryAfterSeconds: number) =>
