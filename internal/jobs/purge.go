@@ -73,6 +73,7 @@ func validPurgeCursor(created pgtype.Timestamptz, id pgtype.UUID, cutoff pgtype.
 type PurgeService interface {
 	Purge(context.Context, int64, uuid.UUID) error
 	PurgeMany(context.Context, int64, []uuid.UUID) error
+	PurgeExpired(ctx context.Context, userID int64, fileIDs []uuid.UUID, deletedBefore time.Time) error
 }
 
 type PurgeSweepArgs struct{}

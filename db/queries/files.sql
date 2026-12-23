@@ -764,7 +764,7 @@ SELECT f.id,f.parent_id,(SELECT count(*) FROM /* TEMPLATE: schema */file_parts p
 FROM tree JOIN /* TEMPLATE: schema */files f ON f.id=tree.id ORDER BY f.id;
 
 -- name: ListPurgeCandidates :many
-SELECT f.id,f.parent_id,f.status,EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files parent
+SELECT f.id,f.parent_id,f.status,f.deleted_at,EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files parent
  WHERE parent.id=f.parent_id AND parent.user_id=f.user_id AND parent.status='deletion_pending') AS parent_pending
 FROM /* TEMPLATE: schema */files f
 WHERE f.user_id=sqlc.arg(user_id)::bigint AND f.id=ANY(sqlc.arg(file_ids)::uuid[]);

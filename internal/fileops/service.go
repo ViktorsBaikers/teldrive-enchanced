@@ -775,7 +775,7 @@ func (s *Service) queuePurge(ctx context.Context, userID int64, roots []uuid.UUI
 		if err := ctx.Err(); i > 0 && err != nil {
 			return count, errors.Join(append(failures, err)...)
 		}
-		_, marked, err := s.markEntries(ctx, userID, batch, strict)
+		_, marked, err := s.markEntries(ctx, userID, batch, strict, time.Time{})
 		count += marked
 		failures = append(failures, err)
 	}
@@ -787,6 +787,19 @@ func (s *Service) Purge(ctx context.Context, userID int64, fileID uuid.UUID) err
 }
 
 func (s *Service) PurgeMany(ctx context.Context, userID int64, rootIDs []uuid.UUID) error {
+	return s.purge(ctx, userID, rootIDs, time.Time{})
+}
+
+// PurgeExpired purges like PurgeMany but keeps every root that is in the trash since a
+// later time than deletedBefore: its user restored it and trashed it again in the meantime.
+func (s *Service) PurgeExpired(ctx context.Context, userID int64, rootIDs []uuid.UUID, deletedBefore time.Time) error {
+	if deletedBefore.IsZero() {
+		return ErrInvalidInput
+	}
+	return s.purge(ctx, userID, rootIDs, deletedBefore)
+}
+
+func (s *Service) purge(ctx context.Context, userID int64, rootIDs []uuid.UUID, deletedBefore time.Time) error {
 	if userID <= 0 || len(rootIDs) == 0 {
 		return ErrInvalidInput
 	}
@@ -804,7 +817,7 @@ func (s *Service) PurgeMany(ctx context.Context, userID int64, rootIDs []uuid.UU
 		if err := ctx.Err(); i > 0 && err != nil {
 			return errors.Join(append(failures, err)...)
 		}
-		receipts, _, err := s.markEntries(ctx, userID, batch, false)
+		receipts, _, err := s.markEntries(ctx, userID, batch, false, deletedBefore)
 		failures = append(failures, err)
 		for start := 0; start < len(receipts); start += purgeRecoveryLimit {
 			if err := ctx.Err(); start > 0 && err != nil {
@@ -985,14 +998,14 @@ func noSmallerAfter(waited time.Duration, err *error) {
 }
 
 // markEntries runs markPurge for a batch in as many transactions as it needs.
-func (s *Service) markEntries(ctx context.Context, userID int64, batch []purgeEntry, strict bool) (receipts []uuid.UUID, count int64, err error) {
+func (s *Service) markEntries(ctx context.Context, userID int64, batch []purgeEntry, strict bool, deletedBefore time.Time) (receipts []uuid.UUID, count int64, err error) {
 	err = isolateRoots(ctx, batch, false, func(entries []purgeEntry) error {
-		staged, marked, err := s.markPurge(ctx, userID, entries, strict, false)
+		staged, marked, err := s.markPurge(ctx, userID, entries, strict, false, deletedBefore)
 		if len(entries) == 1 && transactionTooLong(err) {
 			// One file has more parts than fit beside its event. Once its status is
 			// committed, staging the parts raises no event and has no such limit.
-			if _, marked, err = s.markPurge(ctx, userID, entries, strict, true); err == nil {
-				staged, _, err = s.markPurge(ctx, userID, entries, strict, false)
+			if _, marked, err = s.markPurge(ctx, userID, entries, strict, true, deletedBefore); err == nil {
+				staged, _, err = s.markPurge(ctx, userID, entries, strict, false, deletedBefore)
 			}
 		}
 		receipts = append(receipts, staged...)
@@ -1005,7 +1018,7 @@ func (s *Service) markEntries(ctx context.Context, userID int64, batch []purgeEn
 // markPurge moves the entries that are still due for deletion to deletion_pending and
 // stages the messages of their parts, unless statusOnly. It returns the receipts to
 // recover and the number of rows whose status changed.
-func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEntry, strict, statusOnly bool) (receipts []uuid.UUID, count int64, err error) {
+func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEntry, strict, statusOnly bool, deletedBefore time.Time) (receipts []uuid.UUID, count int64, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -1024,7 +1037,7 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 	waited := time.Since(started)
 	defer noSmallerAfter(waited, &err)
 	q := s.queries.WithTx(tx)
-	if entries, err = duePurge(ctx, q, userID, entries, strict); err != nil || len(entries) == 0 {
+	if entries, err = duePurge(ctx, q, userID, entries, strict, deletedBefore); err != nil || len(entries) == 0 {
 		return nil, 0, err
 	}
 	rows := purgeEntryIDs(entries)
@@ -1040,7 +1053,7 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 	}
 	// Upstream 2.0.19 restores and moves without the owner lock. Only what is still due
 	// under the row locks may lose its uploads and its messages.
-	if entries, err = duePurge(ctx, q, userID, entries, strict); err != nil || len(entries) == 0 {
+	if entries, err = duePurge(ctx, q, userID, entries, strict, deletedBefore); err != nil || len(entries) == 0 {
 		return nil, 0, err
 	}
 	rows = purgeEntryIDs(entries)
@@ -1086,8 +1099,9 @@ func (s *Service) stagePurge(ctx context.Context, tx pgx.Tx, userID int64, files
 }
 
 // duePurge returns the entries that are to be deleted now, parents before children: a
-// root that is in the trash, and everything below an entry that is deleted.
-func duePurge(ctx context.Context, q *sqlcgen.Queries, userID int64, entries []purgeEntry, strict bool) ([]purgeEntry, error) {
+// root that is in the trash, since deletedBefore at the latest unless that is zero, and
+// everything below an entry that is deleted.
+func duePurge(ctx context.Context, q *sqlcgen.Queries, userID int64, entries []purgeEntry, strict bool, deletedBefore time.Time) ([]purgeEntry, error) {
 	candidates, err := q.ListPurgeCandidates(ctx, sqlcgen.ListPurgeCandidatesParams{UserID: userID, FileIds: purgeEntryIDs(entries)})
 	if err != nil {
 		return nil, err
@@ -1103,7 +1117,8 @@ func duePurge(ctx context.Context, q *sqlcgen.Queries, userID int64, entries []p
 		if row == nil {
 			continue
 		}
-		trashed := row.Status == sqlcgen.FileStatusTrashed || row.Status == sqlcgen.FileStatusDeletionPending
+		expired := deletedBefore.IsZero() || !row.DeletedAt.Time.After(deletedBefore)
+		trashed := row.Status == sqlcgen.FileStatusTrashed && expired || row.Status == sqlcgen.FileStatusDeletionPending
 		if (entry.id == entry.root && trashed) || row.ParentPending || (row.ParentID.Valid && due[uuid.UUID(row.ParentID.Bytes)]) {
 			due[entry.id] = true
 			kept = append(kept, entry)

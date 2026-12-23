@@ -1397,6 +1397,51 @@ func TestPurgeWideFolderInBatchesPastARefusedOne(t *testing.T) {
 	f.preserve(t)
 }
 
+// The trash sweep purges what it listed as expired some time ago.
+func TestPurgeExpiredKeepsWhatWasTrashedAgain(t *testing.T) {
+	f := newCopyFixture(t)
+	ctx := context.Background()
+	id := f.legacyFile(t, "again.bin", false)
+	trash := func() {
+		t.Helper()
+		if _, err := f.catalog.Trash(ctx, 1001, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trash()
+	var expired time.Time
+	if err := f.pool.QueryRow(ctx, "SELECT deleted_at FROM files WHERE id=$1", id).Scan(&expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.catalog.Restore(ctx, 1001, id); err != nil {
+		t.Fatal(err)
+	}
+	trash()
+	if err := f.service.PurgeExpired(ctx, 1001, []uuid.UUID{id}, expired); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := f.pool.QueryRow(ctx, "SELECT status::text FROM files WHERE id=$1", id).Scan(&status); err != nil || status != "trashed" || len(f.storage.Deletes()) != 0 {
+		t.Fatalf("file trashed again is %s with %d delete calls: %v", status, len(f.storage.Deletes()), err)
+	}
+	if err := f.pool.QueryRow(ctx, "SELECT deleted_at FROM files WHERE id=$1", id).Scan(&expired); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.PurgeExpired(ctx, 1001, []uuid.UUID{id}, expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.catalog.Get(ctx, 1001, id); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("expired file was not purged: %v", err)
+	}
+	if _, err := f.catalog.Trash(ctx, 1001, f.parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.Purge(ctx, 1001, f.parent); err != nil {
+		t.Fatalf("explicit purge waited for the retention: %v", err)
+	}
+	f.preserve(t)
+}
+
 // Upstream 2.0.19 restores without the owner lock, by the same statement as this server.
 func TestPurgeAndUpstreamRestoreOfTheSameFile(t *testing.T) {
 	f := newCopyFixture(t)

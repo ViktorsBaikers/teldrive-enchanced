@@ -176,6 +176,10 @@ type recordingPurgeService struct {
 	after   func(context.Context, int64, uuid.UUID) error
 }
 
+func (s *recordingPurgeService) PurgeExpired(ctx context.Context, userID int64, fileIDs []uuid.UUID, _ time.Time) error {
+	return s.PurgeMany(ctx, userID, fileIDs)
+}
+
 func (s *recordingPurgeService) PurgeMany(ctx context.Context, userID int64, fileIDs []uuid.UUID) error {
 	s.mu.Lock()
 	s.batches = append(s.batches, len(fileIDs))

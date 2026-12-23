@@ -102,7 +102,7 @@ func (w *TrashCleanupWorker) Work(ctx context.Context, job *river.Job[TrashClean
 				return errors.Join(failures.err(), err)
 			}
 			output.OwnerBatches++
-			if err := w.service.PurgeMany(ctx, userID, byUser[userID]); err != nil {
+			if err := w.service.PurgeExpired(ctx, userID, byUser[userID], params.DeletedBefore.Time); err != nil {
 				output.FailedBatches++
 				failures.add(err)
 			}

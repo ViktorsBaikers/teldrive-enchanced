@@ -1530,7 +1530,7 @@ func (q *Queries) ListLifecycleSubtreeIDs(ctx context.Context, arg ListLifecycle
 }
 
 const listPurgeCandidates = `-- name: ListPurgeCandidates :many
-SELECT f.id,f.parent_id,f.status,EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files parent
+SELECT f.id,f.parent_id,f.status,f.deleted_at,EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files parent
  WHERE parent.id=f.parent_id AND parent.user_id=f.user_id AND parent.status='deletion_pending') AS parent_pending
 FROM /* TEMPLATE: schema */files f
 WHERE f.user_id=$1::bigint AND f.id=ANY($2::uuid[])
@@ -1542,10 +1542,11 @@ type ListPurgeCandidatesParams struct {
 }
 
 type ListPurgeCandidatesRow struct {
-	ID            pgtype.UUID `json:"id"`
-	ParentID      pgtype.UUID `json:"parent_id"`
-	Status        FileStatus  `json:"status"`
-	ParentPending bool        `json:"parent_pending"`
+	ID            pgtype.UUID        `json:"id"`
+	ParentID      pgtype.UUID        `json:"parent_id"`
+	Status        FileStatus         `json:"status"`
+	DeletedAt     pgtype.Timestamptz `json:"deleted_at"`
+	ParentPending bool               `json:"parent_pending"`
 }
 
 func (q *Queries) ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidatesParams) ([]*ListPurgeCandidatesRow, error) {
@@ -1561,6 +1562,7 @@ func (q *Queries) ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidat
 			&i.ID,
 			&i.ParentID,
 			&i.Status,
+			&i.DeletedAt,
 			&i.ParentPending,
 		); err != nil {
 			return nil, err
