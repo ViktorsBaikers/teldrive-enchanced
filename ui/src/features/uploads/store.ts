@@ -295,6 +295,7 @@ async function resolveTaskParent(task: UploadTask, signal: AbortSignal) {
   return parentId;
 }
 
+// Resolves to whether the server stored a checksum of the part.
 function uploadPart(
   uploadId: string,
   partNo: number,
@@ -302,7 +303,7 @@ function uploadPart(
   signal: AbortSignal,
   onProgress: (uploadedBytes: number) => void,
 ) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<boolean>((resolve, reject) => {
     const request = new XMLHttpRequest();
     const abort = () => request.abort();
     request.open("PUT", `/api/v1/uploads/${encodeURIComponent(uploadId)}/parts/${partNo}`);
@@ -312,16 +313,18 @@ function uploadPart(
     });
     request.addEventListener("load", () => {
       signal.removeEventListener("abort", abort);
-      if (request.status >= 200 && request.status < 300) {
-        onProgress(body.size);
-        resolve();
-        return;
-      }
       let responseBody: unknown;
       try {
         responseBody = JSON.parse(request.responseText);
       } catch {
         responseBody = undefined;
+      }
+      if (request.status >= 200 && request.status < 300) {
+        onProgress(body.size);
+        resolve(
+          Boolean((responseBody as components["schemas"]["UploadPart"] | undefined)?.checksum),
+        );
+        return;
       }
       reject(
         normalizeApiError(
@@ -386,6 +389,7 @@ async function runTask(taskId: string) {
     const skipped = task.uploadId
       ? await storedPartsWithoutChecksum(session.id, controller.signal)
       : new Set<number>();
+    let hashed: boolean | undefined;
     let uploaded = 0;
     store.patchTask(taskId, {
       uploadedBytes: uploaded,
@@ -398,14 +402,27 @@ async function runTask(taskId: string) {
       const end = Math.min(file.size, start + session.partSize);
       const blob = file.slice(start, end);
       const uploadedBeforePart = uploaded;
+      let partHashed = false;
       if (!skipped.has(partNo))
-        await uploadPart(session.id, partNo, blob, controller.signal, (partUploadedBytes) => {
-          const currentUploaded = uploadedBeforePart + partUploadedBytes;
-          store.patchTask(taskId, {
-            uploadedBytes: currentUploaded,
-            progress: task.size ? Math.round((currentUploaded / task.size) * 100) : 100,
-          });
-        });
+        partHashed = await uploadPart(
+          session.id,
+          partNo,
+          blob,
+          controller.signal,
+          (partUploadedBytes) => {
+            const currentUploaded = uploadedBeforePart + partUploadedBytes;
+            store.patchTask(taskId, {
+              uploadedBytes: currentUploaded,
+              progress: task.size ? Math.round((currentUploaded / task.size) * 100) : 100,
+            });
+          },
+        );
+      // The server never completes a mix, so do not send the rest of the file first.
+      hashed ??= partHashed;
+      if (hashed !== partHashed)
+        throw invalidResponse(
+          "The server's hashing setting changed during this upload. Cancel it and upload the file again.",
+        );
       uploaded = uploadedBeforePart + blob.size;
       store.patchTask(taskId, {
         uploadedBytes: uploaded,

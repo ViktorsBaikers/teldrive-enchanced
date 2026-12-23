@@ -37,6 +37,7 @@ type FixtureOptions = {
   session?: Record<string, unknown>;
   conflict?: boolean;
   stored?: boolean;
+  checksum?: (partNo: number) => string | undefined;
   partPages?: { partNo: number; state: string; checksum?: string }[][];
   refreshFailure?: boolean;
 };
@@ -93,6 +94,7 @@ async function fixture(page: Page, options: FixtureOptions = {}) {
             partNo: Number(path.split("/").at(-1)),
             state: "stored",
             plainSize: puts.at(-1)?.length,
+            checksum: options.checksum?.(Number(path.split("/").at(-1))),
             createdAt: now,
             updatedAt: now,
           },
@@ -173,7 +175,12 @@ async function ownerStatus(page: Page) {
     // Static imports run in Node; load this module inside the browser's Vite runtime.
     const { useUploadStore } = (await import(modulePath)) as typeof UploadStoreModule;
     const task = useUploadStore.getState().tasks.at(-1);
-    return { status: task?.status, progress: task?.progress, uploadedBytes: task?.uploadedBytes };
+    return {
+      status: task?.status,
+      progress: task?.progress,
+      uploadedBytes: task?.uploadedBytes,
+      error: task?.error,
+    };
   });
 }
 
@@ -201,13 +208,13 @@ for (const state of ["open", "completed"] as const) {
   });
 }
 
-test("upload owner resume skips only stored parts without a checksum", async ({ page }) => {
+test("upload owner resume skips stored parts without a checksum", async ({ page }) => {
   const proof = await fixture(page, {
     session: { expectedSize: 3 * block + 3 },
     partPages: [
       [
         { partNo: 1, state: "stored" },
-        { partNo: 2, state: "stored", checksum: "a".repeat(64) },
+        { partNo: 2, state: "failed" },
       ],
       [
         { partNo: 3, state: "stored" },
@@ -228,6 +235,24 @@ test("upload owner resume skips only stored parts without a checksum", async ({ 
     uploadedBytes: 3 * block + 3,
   });
 });
+
+for (const [name, first, checksum] of [
+  ["on", { partNo: 1, state: "stored" }, "a".repeat(64)],
+  ["off", { partNo: 1, state: "stored", checksum: "a".repeat(64) }, undefined],
+] as const) {
+  test(`upload owner resume stops early when hashing was switched ${name}`, async ({ page }) => {
+    const proof = await fixture(page, {
+      session: { expectedSize: 3 * block + 3 },
+      partPages: [[first]],
+      checksum: (partNo) => partNo === 1 ? "a".repeat(64) : checksum,
+    });
+    await enqueue(page, 3 * block + 3, true);
+    await expect.poll(async () => (await ownerStatus(page)).status).toBe("failed");
+    expect((await ownerStatus(page)).error).toContain("hashing setting changed");
+    expect(proof.puts.length).toBe(name === "on" ? 1 : 2);
+    expect(proof.manifests).toEqual([]);
+  });
+}
 
 test("B1 upload owner replay conflict never completes or deletes shared attempt", async ({
   page,
