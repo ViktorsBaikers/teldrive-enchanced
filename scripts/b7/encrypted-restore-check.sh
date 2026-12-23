@@ -39,7 +39,8 @@ usage: encrypted-restore-check.sh --mode create|restore|negative --out DIR [opti
   --restored-dump PATH          plan 08-01 second-generation dump (create only)
   --image REF                   TelDrive image digest or locally inspectable tag
   --from-receipt PATH           create-phase receipt (restore and negative)
-  --out DIR                     private receipt directory (0700)
+  --out DIR                     private directory (0700) for the receipt, logs and keys
+                                must be new or empty
   --postgres-image REF          digest-pinned PostgreSQL image
   --keep                        keep the disposable containers
   --self-test                   argument, digest and env-shape checks without Docker
@@ -122,6 +123,30 @@ self_test() {
     *) printf 'self-test: FAIL resource name lacks b7- prefix\n' >&2; return 1 ;;
   esac
 
+  local dump="$root/dump.sql"
+  printf 'SELECT 1;\n' > "$dump"
+  chmod 600 "$dump"
+  b7_write_stub_runtime "$root/runtime"
+  export B6_CONTAINER_RUNTIME="$root/runtime"
+  B7_RESTORED_DUMP_SHA256="$(sha256sum "$dump" | cut -d' ' -f1)"
+  export B7_RESTORED_DUMP_SHA256
+  b7_self_test_runs "$root" "$SCRIPT_DIR/encrypted-restore-check.sh" --mode create \
+    --restored-dump "$dump" --image "$digest" || rc=1
+
+  # The restore mode replays the snapshot that a create receipt names.
+  local create="$root/create"
+  mkdir -m 700 "$create" "$create/payload" "$root/restore"
+  printf 'x\n' > "$create/file"
+  chmod 600 "$create/file"
+  cp -p "$create/file" "$create/api-key"
+  jq -n --arg file "$create/file" --arg payload "$create/payload" --arg digest "$digest" \
+    '{mode:"create", outcome:"PASS", image_ref:$digest, image_digest:$digest, schema:"teldrive",
+      app_role:"td", app_role_rolsuper:true, database:"app", file_id:"x", download_sha256:"x",
+      plain_size:1, snapshot_db_path:$file, snapshot_payload_path:$payload, snapshot_sha256:"x",
+      payload_root_sha256:"x", env_file:$file}' > "$create/receipt.json"
+  b7_self_test_runs "$root/restore" "$SCRIPT_DIR/encrypted-restore-check.sh" --mode restore \
+    --from-receipt "$create/receipt.json" || rc=1
+
   [[ "$rc" -eq 0 ]] || { printf 'self-test: FAIL\n' >&2; return 1; }
   printf 'self-test: PASS\n'
 }
@@ -171,28 +196,14 @@ fail() {
   exit 1
 }
 
-prepare_out() {
-  local out="$1"
-  local receipt="$out/receipt.json"
-  if [[ -f "$receipt" ]] && [[ "$(jq -r '.outcome // empty' "$receipt" 2>/dev/null)" == "PASS" ]]; then
-    printf 'b7: run-exists: %s already holds a PASS receipt\n' "$out" >&2
-    return 3
-  fi
-  if ! mkdir "$out/.lock" 2>/dev/null; then
-    printf 'b7: run-exists: another run holds %s/.lock\n' "$out" >&2
-    return 3
-  fi
-  return 0
-}
-
 on_exit() {
   local status=$?
-  if [[ "$LOCKED" == true && -n "$OUT" ]]; then
+  if [[ "$LOCKED" == true ]]; then
+    if [[ "$RECEIPT_WRITTEN" != true ]]; then
+      [[ -n "$FAIL_REASON" ]] || FAIL_REASON="unexpected exit $status"
+      write_failure_receipt || true
+    fi
     rmdir -- "$OUT/.lock" 2>/dev/null || true
-  fi
-  if [[ "$RECEIPT_WRITTEN" != true && -n "$RECEIPT" ]]; then
-    [[ -n "$FAIL_REASON" ]] || FAIL_REASON="unexpected exit $status"
-    write_failure_receipt || true
   fi
   if [[ -n "$RUNTIME" ]]; then
     b7_cleanup "$RUNTIME" "$KEEP" "" || true
@@ -330,7 +341,8 @@ stop_app() {
 start_app() {
   local envfile="$1"
   TD_NAME="$(b7_name teldrive)"
-  b7_start_canary_teldrive "$RUNTIME" "$TD_NAME" "$IMAGE_DIGEST" "$NETWORK" "$envfile" "$LOCAL_ROOT"
+  b7_start_canary_teldrive "$RUNTIME" "$TD_NAME" "$IMAGE_DIGEST" "$NETWORK" "$envfile" "$LOCAL_ROOT" ||
+    return 1
   PORT="$B7_CANARY_PORT"
 }
 
@@ -365,9 +377,8 @@ create_run() {
   IMAGE_DIGEST="$(resolve_image_ref "$RUNTIME" "$IMAGE")" || fail "image is not a digest or inspectable tag"
   POSTGRES_IMAGE_ID="$("$RUNTIME" image inspect --format '{{.Id}}' "$POSTGRES_IMAGE" 2>/dev/null || true)"
 
-  b6_ensure_private_dir "$OUT"
   RECEIPT="$OUT/receipt.json"
-  prepare_out "$OUT" || exit 3
+  b7_prepare_out "$OUT" || exit 3
   LOCKED=true
   mkdir -m 700 "$OUT/snapshot"
 
@@ -380,7 +391,7 @@ create_run() {
     -U "$BOOTSTRAP_USER" -d "$BOOTSTRAP_USER" -f /dev/stdin < "$RESTORED_DUMP" \
     > "$OUT/replay.log" 2>&1; then
     chmod 600 "$OUT/replay.log" 2>/dev/null || true
-    fail "replay failed: $(tail -n 3 "$OUT/replay.log" 2>/dev/null | tr '\n' ' ')"
+    fail "replay failed; see replay.log in the output directory"
   fi
   chmod 600 "$OUT/replay.log" 2>/dev/null || true
 
@@ -587,9 +598,8 @@ restore_prepare() {
   [[ -f "$CREATE_OUT/api-key" ]] || fail "create API key file is missing"
   [[ "$(stat -c '%a' "$CREATE_OUT/api-key")" == "600" ]] || fail "create API key file is not 0600"
 
-  b6_ensure_private_dir "$OUT"
   RECEIPT="$OUT/receipt.json"
-  prepare_out "$OUT" || exit 3
+  b7_prepare_out "$OUT" || exit 3
   LOCKED=true
 
   PHASE="cluster"
@@ -609,7 +619,7 @@ restore_prepare() {
     -v ON_ERROR_STOP=1 -U "$BOOTSTRAP_USER" -d "$APP_DB" -f /dev/stdin < "$SNAP_DB" \
     > "$OUT/replay.log" 2>&1; then
     chmod 600 "$OUT/replay.log" 2>/dev/null || true
-    fail "database replay failed: $(tail -n 3 "$OUT/replay.log" 2>/dev/null | tr '\n' ' ')"
+    fail "replay failed; see replay.log in the output directory"
   fi
   chmod 600 "$OUT/replay.log" 2>/dev/null || true
 

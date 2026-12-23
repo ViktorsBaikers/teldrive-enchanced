@@ -309,7 +309,7 @@ SELECT COALESCE(r.job_id,0)::bigint AS job_id,r.user_id,
     COALESCE(min(COALESCE(r.primary_code,r.terminal_failure_code)),'')::text AS primary_code,COALESCE(min(r.cleanup_code),'')::text AS cleanup_code,
     COALESCE(bool_or(r.state IN ('unresolved','exhausted')),FALSE)::boolean AS retry_unavailable
 FROM /* TEMPLATE: schema */remote_write_receipts r
-WHERE r.user_id = sqlc.arg(user_id)::bigint AND r.job_id IS NOT NULL
+WHERE (sqlc.narg(user_id)::bigint IS NULL OR r.user_id = sqlc.narg(user_id)::bigint) AND r.job_id IS NOT NULL
   AND (sqlc.narg(before_job_id)::bigint IS NULL OR r.job_id < sqlc.narg(before_job_id)::bigint)
 GROUP BY r.job_id,r.user_id
 HAVING sqlc.narg(state)::text IS NULL OR

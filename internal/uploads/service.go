@@ -2349,7 +2349,6 @@ type ReserveImportAttemptInput struct {
 	SourceIndex int32
 	JobID       int64
 	UploadID    uuid.UUID
-	Candidate   bool
 	Create      CreateInput
 }
 type RecordImportResultInput struct {
@@ -2833,48 +2832,14 @@ func (s *Service) ReserveImportAttemptTx(ctx context.Context, tx pgx.Tx, in Rese
 		}
 		return a, nil
 	}
-	candidate, err := q.LockUploadSessionForUser(ctx, sqlcgen.LockUploadSessionForUserParams{UserID: in.UserID, UploadID: dbtypes.UUID(in.UploadID)})
+	existing, err := q.LockUploadSessionForUser(ctx, sqlcgen.LockUploadSessionForUserParams{UserID: in.UserID, UploadID: dbtypes.UUID(in.UploadID)})
 	if err == nil {
-		if candidate.TerminalFailureCode.Valid {
+		if existing.TerminalFailureCode.Valid {
 			return nil, ErrParentUnavailable
 		}
-		if !in.Candidate {
-			return nil, ErrInvalidState
-		}
-		if _, err = s.retainedSession(ctx, q, candidate); err != nil {
-			return nil, err
-		}
-		policy := in.Create.ConflictPolicy
-		if policy == "" {
-			policy = sqlcgen.NameConflictPolicyFail
-		}
-		if candidate.ConflictPolicy != policy || (in.Create.ExpectedHashAlgorithm != nil && (!optionalTextEqual(candidate.ExpectedHashAlgorithm, in.Create.ExpectedHashAlgorithm) || !optionalTextEqual(candidate.ExpectedHashValue, in.Create.ExpectedHashValue))) {
-			return nil, ErrInvalidState
-		}
-		if candidate.State != sqlcgen.UploadStateOpen || candidate.ParentID != a.ParentID || candidate.Name != in.Create.Name || candidate.ExpectedSize != in.Create.ExpectedSize || candidate.Encryption != in.Create.Encryption || candidate.MimeType != dbtypes.OptionalText(in.Create.MIMEType) || (!in.Create.ModTime.IsZero() && math.Abs(candidate.ModTime.Time.Sub(in.Create.ModTime).Seconds()) > 1) {
-			return nil, ErrInvalidState
-		}
-		in.Create = CreateInput{Name: candidate.Name, ExpectedSize: candidate.ExpectedSize, ModTime: candidate.ModTime.Time.UTC(), Encryption: candidate.Encryption, ConflictPolicy: candidate.ConflictPolicy, PartSize: candidate.PartSize}
-		if candidate.ExpectedHashAlgorithm.Valid {
-			v := candidate.ExpectedHashAlgorithm.String
-			in.Create.ExpectedHashAlgorithm = &v
-		}
-		if candidate.ExpectedHashValue.Valid {
-			v := candidate.ExpectedHashValue.String
-			in.Create.ExpectedHashValue = &v
-		}
-		if candidate.MimeType.Valid {
-			v := candidate.MimeType.String
-			in.Create.MIMEType = &v
-		}
-		if candidate.EncryptionKeyVersion.Valid {
-			v := candidate.EncryptionKeyVersion.Int32
-			in.Create.EncryptionKeyVersion = &v
-		}
+		return nil, ErrInvalidState
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
-	} else if in.Candidate {
-		return nil, ErrNotFound
 	} else if err = normalizeCreateInput(&in.Create); err != nil {
 		return nil, err
 	}
@@ -2895,13 +2860,6 @@ func (s *Service) ReserveImportAttemptTx(ctx context.Context, tx pgx.Tx, in Rese
 	selected, err := q.SelectImportUpload(ctx, sqlcgen.SelectImportUploadParams{UserID: in.UserID, AttemptID: a.AttemptID, UploadID: dbtypes.UUID(in.UploadID), SelectedCreate: descriptor})
 	if err != nil {
 		return nil, err
-	}
-	if in.Candidate {
-		n, e := q.MarkUploadImportMaterialized(ctx, sqlcgen.MarkUploadImportMaterializedParams{UserID: in.UserID, AttemptID: a.AttemptID, UploadID: dbtypes.UUID(in.UploadID)})
-		if e != nil || n != 1 {
-			return nil, errors.Join(ErrInvalidState, e)
-		}
-		selected.SessionMaterialized = true
 	}
 	return selected, nil
 }

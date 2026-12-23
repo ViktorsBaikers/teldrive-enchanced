@@ -758,7 +758,7 @@ SELECT COALESCE(r.job_id,0)::bigint AS job_id,r.user_id,
     COALESCE(min(COALESCE(r.primary_code,r.terminal_failure_code)),'')::text AS primary_code,COALESCE(min(r.cleanup_code),'')::text AS cleanup_code,
     COALESCE(bool_or(r.state IN ('unresolved','exhausted')),FALSE)::boolean AS retry_unavailable
 FROM /* TEMPLATE: schema */remote_write_receipts r
-WHERE r.user_id = $1::bigint AND r.job_id IS NOT NULL
+WHERE ($1::bigint IS NULL OR r.user_id = $1::bigint) AND r.job_id IS NOT NULL
   AND ($2::bigint IS NULL OR r.job_id < $2::bigint)
 GROUP BY r.job_id,r.user_id
 HAVING $3::text IS NULL OR
@@ -769,7 +769,7 @@ ORDER BY r.job_id DESC LIMIT $4::integer
 `
 
 type ListReceiptJobReportsParams struct {
-	UserID      int64       `json:"user_id"`
+	UserID      pgtype.Int8 `json:"user_id"`
 	BeforeJobID pgtype.Int8 `json:"before_job_id"`
 	State       pgtype.Text `json:"state"`
 	PageSize    int32       `json:"page_size"`

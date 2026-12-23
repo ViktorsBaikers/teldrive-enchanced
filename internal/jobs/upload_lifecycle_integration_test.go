@@ -657,7 +657,7 @@ func TestB2ImporterAttemptDurability(t *testing.T) {
 			})
 		}
 	})
-	for _, name := range []string{"source_failure_restart", "completed_replay", "materialized_missing", "removed_river", "s_committed_lost_ack", "s_known_rollback", "s_readback_unavailable", "s_process_loss", "s_parent_loss_before_b", "b_committed_lost_ack", "b_process_loss", "b_parent_loss", "b_known_rollback", "zero_byte", "multipart", "compatible_adoption", "matching_result", "concurrent_selection"} {
+	for _, name := range []string{"source_failure_restart", "completed_replay", "materialized_missing", "removed_river", "s_committed_lost_ack", "s_known_rollback", "s_readback_unavailable", "s_process_loss", "s_parent_loss_before_b", "b_committed_lost_ack", "b_process_loss", "b_parent_loss", "b_known_rollback", "zero_byte", "multipart", "foreign_session", "matching_result", "concurrent_selection"} {
 		t.Run(name, func(t *testing.T) {
 			f := newImporterFixture(t)
 			if name == "zero_byte" || name == "multipart" {
@@ -670,26 +670,26 @@ func TestB2ImporterAttemptDurability(t *testing.T) {
 				}
 			}
 			batch := f.admit(t, f.parent.String())
-			if name == "multipart" || name == "compatible_adoption" {
+			if name == "multipart" || name == "foreign_session" {
 				args := batch.Args
 				args.BatchID = uuid.NewString()
 				args.ChunkSize = 64 * 1024 * 1024
-				args.Encryption = name == "compatible_adoption"
+				args.Encryption = name == "foreign_session"
 				batch = f.admitArgs(t, args)
 			}
 			if err := f.batch(t, batch); err != nil {
 				t.Fatal(err)
 			}
 			child := f.child(t, batch)
-			var adopted uuid.UUID
-			if name == "compatible_adoption" {
+			var foreign uuid.UUID
+			if name == "foreign_session" {
 				key := int32(2)
 				mime := "text/plain"
 				session, err := f.uploads.Create(context.Background(), uploads.CreateInput{UserID: 1001, ParentID: &f.parent, Name: "source.txt", ExpectedSize: int64(len(f.payload)), MIMEType: &mime, ModTime: child.Args.Source.ModTime, ConflictPolicy: "replace", Encryption: true, EncryptionKeyVersion: &key, PartSize: 128 * 1024 * 1024})
 				if err != nil {
 					t.Fatal(err)
 				}
-				adopted = uuid.UUID(session.ID.Bytes)
+				foreign = uuid.UUID(session.ID.Bytes)
 			}
 			if name == "concurrent_selection" {
 				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -917,12 +917,15 @@ func TestB2ImporterAttemptDurability(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.download(t, published, f.payload)
-			if name == "compatible_adoption" {
+			if name == "foreign_session" {
 				var selected uuid.UUID
 				var size int64
 				var key int32
-				if err := f.db.Pool.QueryRow(context.Background(), "SELECT a.upload_id,c.part_size,f.encryption_key_version FROM import_job_attempts a JOIN upload_completion_receipts c ON c.upload_id=a.upload_id JOIN files f ON f.id=c.file_id WHERE a.job_id=$1", child.ID).Scan(&selected, &size, &key); err != nil || selected != adopted || size != 128*1024*1024 || key != 2 {
-					t.Fatalf("negotiated adoption changed: %s/%d/%d %v", selected, size, key, err)
+				if err := f.db.Pool.QueryRow(context.Background(), "SELECT a.upload_id,c.part_size,f.encryption_key_version FROM import_job_attempts a JOIN upload_completion_receipts c ON c.upload_id=a.upload_id JOIN files f ON f.id=c.file_id WHERE a.job_id=$1", child.ID).Scan(&selected, &size, &key); err != nil || selected == foreign || size != 64*1024*1024 || key != 1 {
+					t.Fatalf("import used upload %s/%d/%d %v, foreign upload %s", selected, size, key, err, foreign)
+				}
+				if session, err := f.uploads.Get(context.Background(), 1001, foreign); err != nil || session.State != sqlcgen.UploadStateOpen {
+					t.Fatalf("foreign upload = %+v, %v; want it open", session, err)
 				}
 			}
 			if name == "matching_result" {

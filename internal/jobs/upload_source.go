@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,7 +46,10 @@ const (
 	skipAboveMaxSize = "above_max_size"
 )
 
-var errInvalidUploadSource = errors.New("invalid upload source")
+var (
+	errInvalidUploadSource = errors.New("invalid upload source")
+	errSourceSizeChanged   = fmt.Errorf("%w: source size changed since the import was queued; start a new import", errInvalidUploadSource)
+)
 
 const (
 	UploadBatchKind    = "teldrive_upload_batch"
@@ -456,7 +460,7 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 		if parsed, _, e := mime.ParseMediaType(probe.MIMEType); e == nil {
 			probe.MIMEType = parsed
 		}
-		if _, _, err = w.findResumableUpload(ctx, job.Args.UserID, parentID, name, probe, job.Args.Encryption); err != nil {
+		if err = w.refuseUnknownDestination(ctx, job.Args.UserID, parentID, name, probe, job.Args.Encryption); err != nil {
 			return err
 		}
 	}
@@ -495,9 +499,8 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	if attempt.UploadID.Valid {
 		session = selected
 	} else {
-		candidate, _, findErr := w.findResumableUpload(ctx, job.Args.UserID, parentID, name, job.Args.Source, job.Args.Encryption)
-		if findErr != nil {
-			return findErr
+		if err = w.refuseUnknownDestination(ctx, job.Args.UserID, parentID, name, job.Args.Source, job.Args.Encryption); err != nil {
+			return err
 		}
 		existing, resolveErr := w.queries.ResolveActiveChild(ctx, sqlcgen.ResolveActiveChildParams{UserID: job.Args.UserID, ParentID: attempt.ParentID, Name: name})
 		if resolveErr != nil && !errors.Is(resolveErr, pgx.ErrNoRows) {
@@ -513,14 +516,7 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 			}
 		}
 		input := uploads.CreateInput{UserID: job.Args.UserID, ParentID: parentID, Name: name, ExpectedSize: job.Args.Source.Size, MIMEType: optionalString(job.Args.Source.MIMEType), ModTime: job.Args.Source.ModTime, ConflictPolicy: sqlcgen.NameConflictPolicyReplace, Encryption: job.Args.Encryption, PartSize: chunkSize}
-		if candidate != nil {
-			input.ID = uuid.UUID(candidate.ID.Bytes)
-			input.PartSize = candidate.PartSize
-			if candidate.EncryptionKeyVersion.Valid {
-				value := candidate.EncryptionKeyVersion.Int32
-				input.EncryptionKeyVersion = &value
-			}
-		} else if matching == nil {
+		if matching == nil {
 			input.ID = uuid.New()
 			if input.Encryption {
 				if w.activeKeyVersion <= 0 {
@@ -529,7 +525,7 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 				input.EncryptionKeyVersion = &w.activeKeyVersion
 			}
 		}
-		attempt, err = w.selectImportAttempt(ctx, job, batchID, input, candidate != nil, matching)
+		attempt, err = w.selectImportAttempt(ctx, job, batchID, input, matching)
 		if err != nil {
 			return err
 		}
@@ -740,7 +736,7 @@ func sendSourceParts(ctx context.Context, size, partSize int64, concurrency int,
 }
 
 // Selection commits before materialization; uncertain acknowledgements never select another UUID.
-func (w *UploadSourceWorker) selectImportAttempt(ctx context.Context, job *river.Job[UploadSourceArgs], batchID uuid.UUID, input uploads.CreateInput, candidate bool, matching *sqlcgen.File) (attempt *sqlcgen.ImportJobAttempt, workErr error) {
+func (w *UploadSourceWorker) selectImportAttempt(ctx context.Context, job *river.Job[UploadSourceArgs], batchID uuid.UUID, input uploads.CreateInput, matching *sqlcgen.File) (attempt *sqlcgen.ImportJobAttempt, workErr error) {
 	tx, err := w.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -760,7 +756,7 @@ func (w *UploadSourceWorker) selectImportAttempt(ctx context.Context, job *river
 		}
 		attempt, err = w.uploads.RecordImportResultTx(ctx, tx, uploads.RecordImportResultInput{UserID: job.Args.UserID, BatchID: batchID, SourceIndex: int32(job.Args.SourceIndex), JobID: job.ID, ResultFileID: uuid.UUID(matching.ID.Bytes), Encryption: matching.Encryption, EncryptionKeyVersion: key})
 	} else {
-		attempt, err = w.uploads.ReserveImportAttemptTx(ctx, tx, uploads.ReserveImportAttemptInput{UserID: job.Args.UserID, BatchID: batchID, SourceIndex: int32(job.Args.SourceIndex), JobID: job.ID, UploadID: input.ID, Candidate: candidate, Create: input})
+		attempt, err = w.uploads.ReserveImportAttemptTx(ctx, tx, uploads.ReserveImportAttemptInput{UserID: job.Args.UserID, BatchID: batchID, SourceIndex: int32(job.Args.SourceIndex), JobID: job.ID, UploadID: input.ID, Create: input})
 	}
 	if err != nil {
 		return nil, err
@@ -881,7 +877,9 @@ func normalizeUploadChunkSize(value int64) (int64, error) {
 	return min(aligned, maxUploadChunk), nil
 }
 
-func (w *UploadSourceWorker) findResumableUpload(ctx context.Context, userID int64, parentID *uuid.UUID, name string, source UploadFileSource, encryption bool) (*sqlcgen.UploadSession, map[int32]int64, error) {
+// refuseUnknownDestination stops an import when an upload of the same file lost its destination.
+// Other open uploads are left to the clients that made them.
+func (w *UploadSourceWorker) refuseUnknownDestination(ctx context.Context, userID int64, parentID *uuid.UUID, name string, source UploadFileSource, encryption bool) error {
 	modTime := pgtype.Timestamptz{}
 	if source.HasModTime {
 		modTime = dbtypes.Time(source.ModTime)
@@ -892,74 +890,14 @@ func (w *UploadSourceWorker) findResumableUpload(ctx context.Context, userID int
 		HasModTime: source.HasModTime, ModTime: modTime,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("find resumable uploads: %w", err)
+		return fmt.Errorf("find uploads without a destination: %w", err)
 	}
-	if len(sessions) == 0 {
-		return nil, map[int32]int64{}, nil
+	if slices.ContainsFunc(sessions, func(session *sqlcgen.UploadSession) bool {
+		return session.TerminalFailureCode.String == "upload_destination_unknown"
+	}) {
+		return uploads.ErrParentUnavailable
 	}
-	uploadIDs := make([]pgtype.UUID, 0, len(sessions))
-	for i, session := range sessions {
-		id, ok := dbtypes.GoogleUUID(session.ID)
-		if !ok {
-			return nil, nil, errInvalidUploadSource
-		}
-		// The exact candidate veto precedes part compatibility and any new selection.
-		current, getErr := w.uploads.Get(ctx, userID, id)
-		if getErr != nil {
-			return nil, nil, getErr
-		}
-		sessions[i] = current
-		uploadIDs = append(uploadIDs, current.ID)
-	}
-	parts, err := w.queries.ListUploadPartsByUploadIDs(ctx, uploadIDs)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list resumable upload parts: %w", err)
-	}
-	partsByUpload := make(map[uuid.UUID][]*sqlcgen.UploadPart, len(sessions))
-	for _, part := range parts {
-		uploadID, ok := dbtypes.GoogleUUID(part.UploadID)
-		if ok {
-			partsByUpload[uploadID] = append(partsByUpload[uploadID], part)
-		}
-	}
-	for _, session := range sessions {
-		uploadID, ok := dbtypes.GoogleUUID(session.ID)
-		if !ok {
-			continue
-		}
-		stored, compatible := resumableStoredParts(partsByUpload[uploadID], session.ExpectedSize, session.PartSize)
-		// Without hashing the missing parts would get no checksum, and a mix cannot be completed.
-		// An empty session may belong to a running client, whose parts could not be compared later.
-		if compatible && (int64(len(stored))*session.PartSize >= session.ExpectedSize || w.pipeline.Hashes(session)) {
-			return session, stored, nil
-		}
-	}
-	return nil, map[int32]int64{}, nil
-}
-
-func resumableStoredParts(parts []*sqlcgen.UploadPart, totalSize, partSize int64) (map[int32]int64, bool) {
-	if totalSize < 0 || partSize <= 0 || partSize%uploadChunkBlock != 0 || totalSize/partSize > math.MaxInt32 || (totalSize/partSize == math.MaxInt32 && totalSize%partSize != 0) {
-		return nil, false
-	}
-	stored := make(map[int32]int64)
-	for _, part := range parts {
-		if part.State != sqlcgen.UploadPartStateStored {
-			continue
-		}
-		if part.PartNo <= 0 || int64(part.PartNo-1) > totalSize/partSize {
-			return nil, false
-		}
-		offset := int64(part.PartNo-1) * partSize
-		digestCount := part.PlainSize / treehash.BlockSize
-		if part.PlainSize%treehash.BlockSize != 0 {
-			digestCount++
-		}
-		if part.PlainSize <= 0 || digestCount > math.MaxInt32 || int64(len(part.BlockHashes)) != digestCount*treehash.DigestSize || !part.Checksum.Valid || part.Checksum.String != treehash.SumToHex(treehash.ComputeTreeHash(part.BlockHashes)) || part.ChannelID == 0 || !part.MessageID.Valid || part.MessageID.Int64 == 0 || !part.StoredSize.Valid || part.StoredSize.Int64 <= 0 || offset < 0 || offset >= totalSize || part.PlainSize != min(partSize, totalSize-offset) {
-			return nil, false
-		}
-		stored[part.PartNo] = part.PlainSize
-	}
-	return stored, true
+	return nil
 }
 
 func (t *uploadProgressTracker) finish(ctx context.Context, stage string, fileID *uuid.UUID) error {
@@ -985,7 +923,11 @@ func (w *UploadSourceWorker) openSource(ctx context.Context, source *UploadFileS
 			_ = file.Close()
 			return nil, errInvalidUploadSource
 		}
-		source.Size, source.ModTime, source.HasModTime = info.Size(), info.ModTime(), true
+		if info.Size() != source.Size {
+			_ = file.Close()
+			return nil, errSourceSizeChanged
+		}
+		source.ModTime, source.HasModTime = info.ModTime(), true
 		return file, nil
 	}
 	if source.Type != "http" {
@@ -1008,7 +950,10 @@ func (w *UploadSourceWorker) openSource(ctx context.Context, source *UploadFileS
 		_ = response.Body.Close()
 		return nil, errors.New("HTTP upload source requires a full identity response with content length")
 	}
-	source.Size = response.ContentLength
+	if response.ContentLength != source.Size {
+		_ = response.Body.Close()
+		return nil, errSourceSizeChanged
+	}
 	source.MIMEType = strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0])
 	source.ModTime, err = http.ParseTime(response.Header.Get("Last-Modified"))
 	source.HasModTime = err == nil
@@ -1053,7 +998,7 @@ func (w *UploadSourceWorker) localSourceMatches(ctx context.Context, source Uplo
 }
 
 func (w *UploadSourceWorker) openLocalSource(location string) (*os.File, error) {
-	location = filepath.Clean(strings.TrimSpace(location))
+	location = filepath.Clean(location)
 	if !filepath.IsAbs(location) || len(w.localImportRoots) == 0 {
 		return nil, errInvalidUploadSource
 	}

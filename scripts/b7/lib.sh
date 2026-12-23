@@ -80,6 +80,23 @@ b7_write_receipt() {
   mv -f -- "$tmp" "$path"
 }
 
+# Take the lock of the private output directory OUT, or refuse it. An existing
+# directory must be 0700 and empty: the scripts overwrite files in it. The caller
+# removes OUT/.lock on exit, but only when this function succeeded.
+b7_prepare_out() {
+  local out="$1"
+  b6_ensure_private_dir "$out" || return 3
+  if ! mkdir -- "$out/.lock" 2>/dev/null; then
+    printf 'b7: run-exists: another run holds %s/.lock\n' "$out" >&2
+    return 3
+  fi
+  if [[ "$(ls -A -- "$out")" != .lock ]]; then
+    rmdir -- "$out/.lock"
+    printf 'b7: run-exists: %s is not empty; name a new directory\n' "$out" >&2
+    return 3
+  fi
+}
+
 b7_write_env_file() {
   b6_write_env_file "$@"
 }
@@ -147,4 +164,96 @@ b7_start_canary_teldrive() {
 b7_bootstrap_canary_user() {
   local runtime="$1" name="$2" user="$3" db="$4" schema="$5" secret="$6" key_name="$7"
   b6_bootstrap_api_key "$runtime" "$name" "$user" "$db" "$schema" "$secret" "$key_name"
+}
+
+# Self-tests only: a container runtime that answers like a fresh cluster into
+# which one TelDrive database was restored. It starts nothing.
+b7_write_stub_runtime() {
+  cat > "$1" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *'image inspect'*) printf '%s\n' "${STUB_IMAGE_ID:-stub}" ;;
+  *'-f /dev/stdin'*)
+    cat >/dev/null
+    if [[ "${STUB_REPLAY:-}" == fail ]]; then
+      printf 'ERROR:  bad value\nDETAIL:  Failing row contains (1, DUMMY-PRIVATE-ROW).\n'
+      exit 3
+    fi ;;
+  *pg_dumpall*)
+    printf 'restored dump\n'
+    [[ "${STUB_DUMPALL:-}" != fail ]] ;;
+  *'FROM pg_database'*'count(*) FROM pg_roles'*) printf '0\n' ;;
+  *'SELECT datname'*) printf 'app\n' ;;
+  *"relname = 'files'"*) printf 'teldrive\n' ;;
+  *'SELECT extname'*) printf 'pg_trgm\npgcrypto\n' ;;
+  *'SELECT r.rolname'*) printf 'td|f|t\n' ;;
+  *has_schema_privilege*) printf 't|t\n' ;;
+  *river_migration*) printf '[]\n' ;;
+  *upload_sessions*) printf '1|1|0|0|0|0\n' ;;
+  *'SELECT 1'*|*'count(*)'*|*'.migrations'*) printf '1\n' ;;
+  *'SHOW server_version'*) printf '18\n' ;;
+esac
+STUB
+  chmod 700 "$1"
+}
+
+# Self-tests only: SCRIPT with ARGS must fail with a message that contains WANT
+# and must not print the row that the stub puts into the replay log.
+b7_expect_failure() {
+  local label="$1" want="$2" got; shift 2
+  if got="$("$@" 2>&1)"; then
+    printf 'self-test: FAIL: %s was accepted\n' "$label" >&2
+    return 1
+  fi
+  if [[ "$got" != *"$want"* || "$got" == *DUMMY-PRIVATE-ROW* ]]; then
+    printf 'self-test: FAIL: %s: %s\n' "$label" "$got" >&2
+    return 1
+  fi
+}
+
+b7_expect_equal() {
+  [[ "$2" == "$3" ]] || { printf 'self-test: FAIL: %s: %s, want %s\n' "$1" "$2" "$3" >&2; return 1; }
+}
+
+# Self-tests only: refusals and failures that every script with a replay handles
+# alike. The caller sets the runtime stub and passes its command up to --out.
+b7_self_test_runs() {
+  local root="$1" rc=0 out tool; shift
+  mkdir "$root/bin"
+  for tool in docker podman psql curl; do printf '#!/bin/sh\nexit 97\n' > "$root/bin/$tool"; chmod 700 "$root/bin/$tool"; done
+  export PATH="$root/bin:$PATH"
+  out="$root/run-replay"
+  b7_expect_failure "failed replay" "replay failed" env STUB_REPLAY=fail "$@" --out "$out" || rc=1
+  b7_expect_equal "receipt of a failed replay" \
+    "$(jq -r '.outcome + " " + .failure_reason' "$out/receipt.json")" "FAIL replay failed; see replay.log in the output directory" || rc=1
+  grep -q DUMMY-PRIVATE-ROW "$out/replay.log" || { printf 'self-test: FAIL: replay log is empty\n' >&2; rc=1; }
+
+  # A second run must not write through what lies in the directory of the first.
+  printf 'dump\n' > "$root/linked.sql"
+  ln -sf "$root/linked.sql" "$out/replay.log"
+  b7_expect_failure "rerun after a failure" run-exists "$@" --out "$out" || rc=1
+  b7_expect_equal "file behind a link in the output" "$(cat "$root/linked.sql")" dump || rc=1
+
+  out="$root/run-passed"
+  mkdir -m 700 "$out"
+  printf '{"outcome":"PASS"}\n' > "$out/receipt.json"
+  b7_expect_failure "rerun against PASS" run-exists "$@" --out "$out" || rc=1
+  b7_expect_equal "PASS receipt after a rerun" "$(cat "$out/receipt.json")" '{"outcome":"PASS"}' || rc=1
+
+  out="$root/run-locked"
+  mkdir -m 700 "$out" "$out/.lock"
+  b7_expect_failure "held lock" run-exists "$@" --out "$out" || rc=1
+  b7_expect_equal "files of a locked directory" "$(ls -A "$out")" .lock || rc=1
+
+  out="$root/run-foreign"
+  mkdir -m 700 "$out"
+  printf 'keep\n' > "$out/env"
+  b7_expect_failure "directory with other files" run-exists "$@" --out "$out" || rc=1
+  b7_expect_equal "other files" "$(ls -A "$out") $(cat "$out/env")" "env keep" || rc=1
+
+  out="$root/run-open"
+  mkdir -m 755 "$out"
+  b7_expect_failure "open directory" out-dir-permissions "$@" --out "$out" || rc=1
+  b7_expect_equal "mode of an open directory" "$(stat -c %a "$out")" 755 || rc=1
+  return "$rc"
 }

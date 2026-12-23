@@ -497,242 +497,216 @@ type selectionJob struct{ BatchID uuid.UUID }
 func (selectionJob) Kind() string { return "b2_selection_snapshot" }
 
 func TestB2ImportSelectionSnapshot(t *testing.T) {
-	for _, candidate := range []bool{false, true} {
-		name := "fresh"
-		if candidate {
-			name = "candidate_old_key_geometry"
+	f := newPublication(t, true)
+	ctx := context.Background()
+	batch, attemptID := uuid.New(), uuid.New()
+	client, err := river.NewClient(riverpgxv5.New(f.pool), &river.Config{Schema: "teldrive", SkipUnknownJobCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	pins, err := f.uploads.PinImportDestinationsTx(ctx, tx, uploads.PinImportDestinationsInput{UserID: 1001, BatchID: batch, Destination: f.parent.String(), SourceDestinations: []string{""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := client.InsertTx(ctx, tx, selectionJob{batch}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("snapshot request"))
+	if err = f.uploads.InsertImportBatchAdmissionTx(ctx, tx, uploads.InsertImportBatchAdmissionInput{UserID: 1001, BatchID: batch, OriginJobID: origin.Job.ID, RequestFingerprint: digest, Pins: pins}); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	resolved, err := f.uploads.ReserveImportBatchTx(ctx, tx, uploads.ReserveImportBatchInput{UserID: 1001, BatchID: batch, OriginJobID: origin.Job.ID, RequestFingerprint: digest, Destination: f.parent.String(), SourceDestinations: []string{""}, Sources: []uploads.ImportSourceDestination{{AttemptID: attemptID, SourceIndex: 0, DestinationOrdinal: 0}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	children, err := client.InsertManyTx(ctx, tx, []river.InsertManyParams{{Args: selectionJob{batch}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID := children[0].Job.ID
+	if err = f.uploads.RecordImportChildrenTx(ctx, tx, uploads.RecordImportChildrenInput{UserID: 1001, BatchID: batch, OriginJobID: origin.Job.ID, Destinations: resolved, Children: []uploads.ImportChild{{AttemptID: attemptID, SourceIndex: 0, JobID: jobID}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []any{nil, []byte(`{}`), []byte(`{"version":1}`)} {
+		if _, e := f.pool.Exec(ctx, "UPDATE import_job_attempts SET upload_id=$2,selected_create=$3::jsonb WHERE attempt_id=$1", attemptID, uuid.New(), invalid); e == nil {
+			t.Fatal("invalid selected shape accepted")
 		}
-		t.Run(name, func(t *testing.T) {
-			f := newPublication(t, true)
-			ctx := context.Background()
-			batch, attemptID := uuid.New(), uuid.New()
-			client, err := river.NewClient(riverpgxv5.New(f.pool), &river.Config{Schema: "teldrive", SkipUnknownJobCheck: true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			tx, err := f.pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(ctx)
-			pins, err := f.uploads.PinImportDestinationsTx(ctx, tx, uploads.PinImportDestinationsInput{UserID: 1001, BatchID: batch, Destination: f.parent.String(), SourceDestinations: []string{""}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			origin, err := client.InsertTx(ctx, tx, selectionJob{batch}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			digest := sha256.Sum256([]byte("snapshot request"))
-			if err = f.uploads.InsertImportBatchAdmissionTx(ctx, tx, uploads.InsertImportBatchAdmissionInput{UserID: 1001, BatchID: batch, OriginJobID: origin.Job.ID, RequestFingerprint: digest, Pins: pins}); err != nil {
-				t.Fatal(err)
-			}
-			if err = tx.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
-			tx, err = f.pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(ctx)
-			resolved, err := f.uploads.ReserveImportBatchTx(ctx, tx, uploads.ReserveImportBatchInput{UserID: 1001, BatchID: batch, OriginJobID: origin.Job.ID, RequestFingerprint: digest, Destination: f.parent.String(), SourceDestinations: []string{""}, Sources: []uploads.ImportSourceDestination{{AttemptID: attemptID, SourceIndex: 0, DestinationOrdinal: 0}}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			children, err := client.InsertManyTx(ctx, tx, []river.InsertManyParams{{Args: selectionJob{batch}}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			jobID := children[0].Job.ID
-			if err = f.uploads.RecordImportChildrenTx(ctx, tx, uploads.RecordImportChildrenInput{UserID: 1001, BatchID: batch, OriginJobID: origin.Job.ID, Destinations: resolved, Children: []uploads.ImportChild{{AttemptID: attemptID, SourceIndex: 0, JobID: jobID}}}); err != nil {
-				t.Fatal(err)
-			}
-			if err = tx.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
-			for _, invalid := range []any{nil, []byte(`{}`), []byte(`{"version":1}`)} {
-				if _, e := f.pool.Exec(ctx, "UPDATE import_job_attempts SET upload_id=$2,selected_create=$3::jsonb WHERE attempt_id=$1", attemptID, uuid.New(), invalid); e == nil {
-					t.Fatal("invalid selected shape accepted")
-				}
-			}
-			mime, algorithm, value := "application/snapshot", "blake3", fmt.Sprintf("%x", sha256.Sum256(nil))
-			key := int32(2)
-			create := uploads.CreateInput{UserID: 1001, ParentID: &f.parent, Name: "snapshot.bin", ExpectedSize: 0, MIMEType: &mime, ExpectedHashAlgorithm: &algorithm, ExpectedHashValue: &value, Encryption: true, EncryptionKeyVersion: &key, ConflictPolicy: sqlcgen.NameConflictPolicyReplace, PartSize: 16 * 1024 * 1024}
-			id := uuid.New()
-			var original *sqlcgen.UploadSession
-			if candidate {
-				original, err = f.uploads.Create(ctx, create)
-				if err != nil {
-					t.Fatal(err)
-				}
-				id = uuid.UUID(original.ID.Bytes)
-				create.PartSize = 512 * 1024 * 1024
-				newKey := int32(3)
-				create.EncryptionKeyVersion = &newKey
-			}
-			if candidate {
-				create.ExpectedHashAlgorithm = nil
-				create.ExpectedHashValue = nil
-			}
-			tx, err = f.pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(ctx)
-			before := time.Now().UTC().Truncate(time.Microsecond)
-			selected, err := f.uploads.ReserveImportAttemptTx(ctx, tx, uploads.ReserveImportAttemptInput{UserID: 1001, BatchID: batch, JobID: jobID, UploadID: id, Candidate: candidate, Create: create})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = tx.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
-			frozen, err := uploads.SelectedImportCreateInput(selected)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if frozen.ModTime.IsZero() || frozen.ModTime.Nanosecond()%1000 != 0 || (!candidate && frozen.ModTime.Before(before)) {
-				t.Fatal("S did not fix microsecond modtime")
-			}
-			if frozen.ID != id || frozen.UserID != 1001 || frozen.ParentID == nil || *frozen.ParentID != f.parent || frozen.ImportAttemptID == nil || *frozen.ImportAttemptID != attemptID || frozen.Admission != nil {
-				t.Fatal("identity not rebuilt from row")
-			}
-			var descriptor map[string]any
-			if err = json.Unmarshal(selected.SelectedCreate, &descriptor); err != nil || len(descriptor) != 11 {
-				t.Fatalf("descriptor whitelist: %v", err)
-			}
-			for _, bad := range [][]byte{nil, []byte(`{}`), []byte(`{"version":2}`), []byte(`{"version":1,"id":"foreign"}`)} {
-				broken := *selected
-				broken.SelectedCreate = bad
-				if _, e := uploads.SelectedImportCreateInput(&broken); e == nil {
-					t.Fatal("malformed descriptor accepted")
-				}
-			}
-			for _, mutation := range []string{"unknown_version", "unknown_key", "missing_key", "invalid_geometry", "null_required"} {
-				fields := make(map[string]json.RawMessage)
-				if e := json.Unmarshal(selected.SelectedCreate, &fields); e != nil {
-					t.Fatal(e)
-				}
-				switch mutation {
-				case "unknown_version":
-					fields["version"] = json.RawMessage(`2`)
-				case "unknown_key":
-					fields["id"] = json.RawMessage(`"foreign"`)
-				case "missing_key":
-					delete(fields, "mimeType")
-				case "invalid_geometry":
-					fields["partSize"] = json.RawMessage(`1`)
-				case "null_required":
-					fields["encryption"] = json.RawMessage(`null`)
-				}
-				broken := *selected
-				broken.SelectedCreate, err = json.Marshal(fields)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, e := uploads.SelectedImportCreateInput(&broken); e == nil {
-					t.Fatalf("%s accepted", mutation)
-				}
-			}
-			tx, err = f.pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(ctx)
-			changedPreference := create
-			changedPreference.Name = "ignored replay preference"
-			changedPreference.PartSize = 1024 * 1024 * 1024
-			replay, e := f.uploads.ReserveImportAttemptTx(ctx, tx, uploads.ReserveImportAttemptInput{UserID: 1001, BatchID: batch, JobID: jobID, UploadID: uuid.New(), Create: changedPreference})
-			if e != nil || replay.UploadID != selected.UploadID || !bytes.Equal(replay.SelectedCreate, selected.SelectedCreate) {
-				t.Fatalf("S replay changed descriptor: %v", e)
-			}
-			if err = tx.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
-			broken := *selected
-			broken.AttemptID = dbtypes.UUID(uuid.Nil)
-			if _, e := uploads.SelectedImportCreateInput(&broken); e == nil {
-				t.Fatal("invalid row identity accepted")
-			}
-			restartedGuard := uploads.NewService(f.pool)
-			var countBefore int
-			if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM upload_sessions").Scan(&countBefore); err != nil {
-				t.Fatal(err)
-			}
-			for _, identity := range []string{"owner", "parent", "upload"} {
-				bad := frozen
-				switch identity {
-				case "owner":
-					bad.UserID = 1002
-				case "parent":
-					wrong := uuid.New()
-					bad.ParentID = &wrong
-				case "upload":
-					bad.ID = uuid.New()
-				}
-				if _, e := restartedGuard.Create(ctx, bad); e == nil {
-					t.Fatalf("foreign %s accepted", identity)
-				}
-			}
-			var countAfter int
-			if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM upload_sessions").Scan(&countAfter); err != nil || countAfter != countBefore {
-				t.Fatal("identity refusal allocated a session")
-			}
-			for _, query := range []string{`UPDATE import_job_attempts SET selected_create=jsonb_set(selected_create,'{name}','"mutated"') WHERE attempt_id=$1`, `UPDATE import_job_attempts SET selected_create=NULL WHERE attempt_id=$1`} {
-				if _, e := f.pool.Exec(ctx, query, attemptID); e == nil {
-					t.Fatal("immutable snapshot update accepted")
-				}
-			}
-			if _, e := sqlcgen.New(f.pool).SelectImportUpload(ctx, sqlcgen.SelectImportUploadParams{UserID: 1001, AttemptID: selected.AttemptID, UploadID: dbtypes.UUID(uuid.New()), SelectedCreate: selected.SelectedCreate}); !errors.Is(e, pgx.ErrNoRows) {
-				t.Fatalf("selection CAS: %v", e)
-			}
-			restarted := uploads.NewService(f.pool, time.Hour)
-			changed := create
-			changed.ID = id
-			changed.ImportAttemptID = &attemptID
-			changed.Name = "changed"
-			changed.MIMEType = nil
-			changed.ExpectedHashAlgorithm = nil
-			changed.ExpectedHashValue = nil
-			changed.Encryption = false
-			changed.EncryptionKeyVersion = nil
-			changed.PartSize = 512 * 1024 * 1024
-			changed.ModTime = time.Now().Add(time.Hour)
-			session, err := restarted.Create(ctx, changed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if session.ID != selected.UploadID || session.Name != frozen.Name || session.ExpectedSize != frozen.ExpectedSize || session.MimeType != dbtypes.OptionalText(frozen.MIMEType) || !session.ModTime.Valid || !session.ModTime.Time.Equal(frozen.ModTime) || session.ExpectedHashAlgorithm != dbtypes.OptionalText(frozen.ExpectedHashAlgorithm) || session.ExpectedHashValue != dbtypes.OptionalText(frozen.ExpectedHashValue) || session.Encryption != frozen.Encryption || session.EncryptionKeyVersion != dbtypes.OptionalInt4(frozen.EncryptionKeyVersion) || session.PartSize != frozen.PartSize || session.ConflictPolicy != frozen.ConflictPolicy {
-				t.Fatal("B changed frozen selection")
-			}
-			if candidate && (session.ID != original.ID || session.PartSize != original.PartSize || session.EncryptionKeyVersion != original.EncryptionKeyVersion) {
-				t.Fatal("candidate policy changed")
-			}
-			sqlDB := stdlib.OpenDBFromPool(f.pool)
-			defer sqlDB.Close()
-			// Migrations above the last forward-only one can be undone; the evidence is older.
-			var refusal error
-			for range 100 {
-				if refusal = migrations.Down(ctx, sqlDB, "teldrive"); refusal != nil {
-					break
-				}
-			}
-			if refusal == nil || !strings.Contains(refusal.Error(), "forward-only") {
-				t.Fatalf("Down erased selected evidence: %v", refusal)
-			}
-			retained, e := restarted.GetImportAttempt(ctx, 1001, batch, 0, jobID)
-			if e != nil || !bytes.Equal(retained.SelectedCreate, selected.SelectedCreate) {
-				t.Fatalf("Down changed snapshot: %v", e)
-			}
-			if e = migrations.Up(ctx, sqlDB, "teldrive"); e != nil {
-				t.Fatal(e)
-			}
-			if _, e = f.catalog.Trash(ctx, 1001, f.parent); e != nil {
-				t.Fatal(e)
-			}
-			if _, e = f.pool.Exec(ctx, `UPDATE import_job_attempts SET selected_create=jsonb_set(selected_create,'{name}','"terminal mutation"') WHERE attempt_id=$1`, attemptID); e == nil {
-				t.Fatal("terminal snapshot mutated")
-			}
-		})
+	}
+	mime, algorithm, value := "application/snapshot", "blake3", fmt.Sprintf("%x", sha256.Sum256(nil))
+	key := int32(2)
+	create := uploads.CreateInput{UserID: 1001, ParentID: &f.parent, Name: "snapshot.bin", ExpectedSize: 0, MIMEType: &mime, ExpectedHashAlgorithm: &algorithm, ExpectedHashValue: &value, Encryption: true, EncryptionKeyVersion: &key, ConflictPolicy: sqlcgen.NameConflictPolicyReplace, PartSize: 16 * 1024 * 1024}
+	id := uuid.New()
+	tx, err = f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	before := time.Now().UTC().Truncate(time.Microsecond)
+	selected, err := f.uploads.ReserveImportAttemptTx(ctx, tx, uploads.ReserveImportAttemptInput{UserID: 1001, BatchID: batch, JobID: jobID, UploadID: id, Create: create})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	frozen, err := uploads.SelectedImportCreateInput(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frozen.ModTime.IsZero() || frozen.ModTime.Nanosecond()%1000 != 0 || frozen.ModTime.Before(before) {
+		t.Fatal("S did not fix microsecond modtime")
+	}
+	if frozen.ID != id || frozen.UserID != 1001 || frozen.ParentID == nil || *frozen.ParentID != f.parent || frozen.ImportAttemptID == nil || *frozen.ImportAttemptID != attemptID || frozen.Admission != nil {
+		t.Fatal("identity not rebuilt from row")
+	}
+	var descriptor map[string]any
+	if err = json.Unmarshal(selected.SelectedCreate, &descriptor); err != nil || len(descriptor) != 11 {
+		t.Fatalf("descriptor whitelist: %v", err)
+	}
+	for _, bad := range [][]byte{nil, []byte(`{}`), []byte(`{"version":2}`), []byte(`{"version":1,"id":"foreign"}`)} {
+		broken := *selected
+		broken.SelectedCreate = bad
+		if _, e := uploads.SelectedImportCreateInput(&broken); e == nil {
+			t.Fatal("malformed descriptor accepted")
+		}
+	}
+	for _, mutation := range []string{"unknown_version", "unknown_key", "missing_key", "invalid_geometry", "null_required"} {
+		fields := make(map[string]json.RawMessage)
+		if e := json.Unmarshal(selected.SelectedCreate, &fields); e != nil {
+			t.Fatal(e)
+		}
+		switch mutation {
+		case "unknown_version":
+			fields["version"] = json.RawMessage(`2`)
+		case "unknown_key":
+			fields["id"] = json.RawMessage(`"foreign"`)
+		case "missing_key":
+			delete(fields, "mimeType")
+		case "invalid_geometry":
+			fields["partSize"] = json.RawMessage(`1`)
+		case "null_required":
+			fields["encryption"] = json.RawMessage(`null`)
+		}
+		broken := *selected
+		broken.SelectedCreate, err = json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, e := uploads.SelectedImportCreateInput(&broken); e == nil {
+			t.Fatalf("%s accepted", mutation)
+		}
+	}
+	tx, err = f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	changedPreference := create
+	changedPreference.Name = "ignored replay preference"
+	changedPreference.PartSize = 1024 * 1024 * 1024
+	replay, e := f.uploads.ReserveImportAttemptTx(ctx, tx, uploads.ReserveImportAttemptInput{UserID: 1001, BatchID: batch, JobID: jobID, UploadID: uuid.New(), Create: changedPreference})
+	if e != nil || replay.UploadID != selected.UploadID || !bytes.Equal(replay.SelectedCreate, selected.SelectedCreate) {
+		t.Fatalf("S replay changed descriptor: %v", e)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	broken := *selected
+	broken.AttemptID = dbtypes.UUID(uuid.Nil)
+	if _, e := uploads.SelectedImportCreateInput(&broken); e == nil {
+		t.Fatal("invalid row identity accepted")
+	}
+	restartedGuard := uploads.NewService(f.pool)
+	var countBefore int
+	if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM upload_sessions").Scan(&countBefore); err != nil {
+		t.Fatal(err)
+	}
+	for _, identity := range []string{"owner", "parent", "upload"} {
+		bad := frozen
+		switch identity {
+		case "owner":
+			bad.UserID = 1002
+		case "parent":
+			wrong := uuid.New()
+			bad.ParentID = &wrong
+		case "upload":
+			bad.ID = uuid.New()
+		}
+		if _, e := restartedGuard.Create(ctx, bad); e == nil {
+			t.Fatalf("foreign %s accepted", identity)
+		}
+	}
+	var countAfter int
+	if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM upload_sessions").Scan(&countAfter); err != nil || countAfter != countBefore {
+		t.Fatal("identity refusal allocated a session")
+	}
+	for _, query := range []string{`UPDATE import_job_attempts SET selected_create=jsonb_set(selected_create,'{name}','"mutated"') WHERE attempt_id=$1`, `UPDATE import_job_attempts SET selected_create=NULL WHERE attempt_id=$1`} {
+		if _, e := f.pool.Exec(ctx, query, attemptID); e == nil {
+			t.Fatal("immutable snapshot update accepted")
+		}
+	}
+	if _, e := sqlcgen.New(f.pool).SelectImportUpload(ctx, sqlcgen.SelectImportUploadParams{UserID: 1001, AttemptID: selected.AttemptID, UploadID: dbtypes.UUID(uuid.New()), SelectedCreate: selected.SelectedCreate}); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatalf("selection CAS: %v", e)
+	}
+	restarted := uploads.NewService(f.pool, time.Hour)
+	changed := create
+	changed.ID = id
+	changed.ImportAttemptID = &attemptID
+	changed.Name = "changed"
+	changed.MIMEType = nil
+	changed.ExpectedHashAlgorithm = nil
+	changed.ExpectedHashValue = nil
+	changed.Encryption = false
+	changed.EncryptionKeyVersion = nil
+	changed.PartSize = 512 * 1024 * 1024
+	changed.ModTime = time.Now().Add(time.Hour)
+	session, err := restarted.Create(ctx, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.ID != selected.UploadID || session.Name != frozen.Name || session.ExpectedSize != frozen.ExpectedSize || session.MimeType != dbtypes.OptionalText(frozen.MIMEType) || !session.ModTime.Valid || !session.ModTime.Time.Equal(frozen.ModTime) || session.ExpectedHashAlgorithm != dbtypes.OptionalText(frozen.ExpectedHashAlgorithm) || session.ExpectedHashValue != dbtypes.OptionalText(frozen.ExpectedHashValue) || session.Encryption != frozen.Encryption || session.EncryptionKeyVersion != dbtypes.OptionalInt4(frozen.EncryptionKeyVersion) || session.PartSize != frozen.PartSize || session.ConflictPolicy != frozen.ConflictPolicy {
+		t.Fatal("B changed frozen selection")
+	}
+	sqlDB := stdlib.OpenDBFromPool(f.pool)
+	defer sqlDB.Close()
+	// Migrations above the last forward-only one can be undone; the evidence is older.
+	var refusal error
+	for range 100 {
+		if refusal = migrations.Down(ctx, sqlDB, "teldrive"); refusal != nil {
+			break
+		}
+	}
+	if refusal == nil || !strings.Contains(refusal.Error(), "forward-only") {
+		t.Fatalf("Down erased selected evidence: %v", refusal)
+	}
+	retained, e := restarted.GetImportAttempt(ctx, 1001, batch, 0, jobID)
+	if e != nil || !bytes.Equal(retained.SelectedCreate, selected.SelectedCreate) {
+		t.Fatalf("Down changed snapshot: %v", e)
+	}
+	if e = migrations.Up(ctx, sqlDB, "teldrive"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.catalog.Trash(ctx, 1001, f.parent); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.pool.Exec(ctx, `UPDATE import_job_attempts SET selected_create=jsonb_set(selected_create,'{name}','"terminal mutation"') WHERE attempt_id=$1`, attemptID); e == nil {
+		t.Fatal("terminal snapshot mutated")
 	}
 }

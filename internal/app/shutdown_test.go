@@ -5,8 +5,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,5 +75,32 @@ func TestShutdownWithAStalledClient(t *testing.T) {
 				t.Fatalf("Shutdown() = %v after %v, context %v; want nil within %v and a live context", err, elapsed, ctx.Err(), test.limit)
 			}
 		})
+	}
+}
+
+type slowDeadlineWriter struct {
+	http.ResponseWriter
+	returned atomic.Bool
+	late     chan bool
+}
+
+func (w *slowDeadlineWriter) SetWriteDeadline(time.Time) error {
+	time.Sleep(20 * time.Millisecond)
+	w.late <- w.returned.Load()
+	return nil
+}
+
+// net/http forbids the use of a response writer after its handler has returned.
+func TestStreamEndLeavesTheWriterAfterTheHandler(t *testing.T) {
+	streams, end := context.WithCancel(context.Background())
+	handler := endStreamsWith(streams, streamRoutes{})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		end()
+		<-r.Context().Done()
+	}))
+	w := &slowDeadlineWriter{ResponseWriter: httptest.NewRecorder(), late: make(chan bool, 1)}
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/stream", nil))
+	w.returned.Store(true)
+	if <-w.late {
+		t.Fatal("the deadline was set after the handler had returned")
 	}
 }

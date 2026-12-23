@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -110,6 +111,28 @@ func findBrokenFiles(seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferen
 	return files
 }
 
+type referencedPart struct {
+	file    pgtype.UUID
+	message int64
+}
+
+func referencedParts(rows []*sqlcgen.ListChannelReferencedPartsRow) map[referencedPart]struct{} {
+	parts := make(map[referencedPart]struct{}, len(rows))
+	for _, row := range rows {
+		parts[referencedPart{row.FileID, row.MessageID}] = struct{}{}
+	}
+	return parts
+}
+
+// referencedThroughout returns the rows of after that were there before the listing as well. A file
+// completed in between has messages that the listing had already passed.
+func referencedThroughout(before map[referencedPart]struct{}, after []*sqlcgen.ListChannelReferencedPartsRow) []*sqlcgen.ListChannelReferencedPartsRow {
+	return slices.DeleteFunc(after, func(row *sqlcgen.ListChannelReferencedPartsRow) bool {
+		_, ok := before[referencedPart{row.FileID, row.MessageID}]
+		return !ok
+	})
+}
+
 // limitBrokenFilesSize drops the broken-file list, keeping counters, when
 // the marshaled output would exceed maxBytes. The sweep still completes
 // with full totals instead of failing on oversized job output.
@@ -144,6 +167,13 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 		if err := ctx.Err(); err != nil {
 			return brokenFiles, errors.Join(append(failures, err)...)
 		}
+		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
+		rows, queryErr := queries.ListChannelReferencedParts(ctx, parts)
+		if queryErr != nil {
+			failures = append(failures, fmt.Errorf("list channel %d referenced parts: %w", channel.ChannelID, queryErr))
+			continue
+		}
+		before := referencedParts(rows) // the names are not kept during a long listing
 		seen := make(map[int64]struct{})
 		beforeID := int64(0)
 		complete := false
@@ -177,14 +207,12 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 		if !complete {
 			continue
 		}
-		referenced, queryErr := queries.ListChannelReferencedParts(ctx, sqlcgen.ListChannelReferencedPartsParams{
-			TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID,
-		})
+		after, queryErr := queries.ListChannelReferencedParts(ctx, parts)
 		if queryErr != nil {
 			failures = append(failures, fmt.Errorf("list channel %d referenced parts: %w", channel.ChannelID, queryErr))
 			continue
 		}
-		brokenFiles = append(brokenFiles, findBrokenFiles(seen, referenced, channel.ChannelID)...)
+		brokenFiles = append(brokenFiles, findBrokenFiles(seen, referencedThroughout(before, after), channel.ChannelID)...)
 	}
 	slices.SortFunc(brokenFiles, func(a, b BrokenFile) int {
 		if result := strings.Compare(a.Name, b.Name); result != 0 {
@@ -236,6 +264,13 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 		if err := ctx.Err(); err != nil {
 			return errors.Join(errors.Join(failures...), err)
 		}
+		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
+		rows, e := w.queries.ListChannelReferencedParts(ctx, parts)
+		if e != nil {
+			output.FailedChannels++
+			return errors.Join(errors.Join(failures...), fmt.Errorf("list cleanup referenced parts: %w", e))
+		}
+		before := referencedParts(rows)
 		seen := make(map[int64]struct{})
 		beforeID := int64(0)
 		complete := false
@@ -304,12 +339,12 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 		if !complete {
 			continue
 		}
-		referenced, e := w.queries.ListChannelReferencedParts(ctx, sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID})
+		after, e := w.queries.ListChannelReferencedParts(ctx, parts)
 		if e != nil {
 			output.FailedChannels++
 			return errors.Join(errors.Join(failures...), fmt.Errorf("list cleanup referenced parts: %w", e))
 		}
-		broken := findBrokenFiles(seen, referenced, channel.ChannelID)
+		broken := findBrokenFiles(seen, referencedThroughout(before, after), channel.ChannelID)
 		output.BrokenTotal += len(broken)
 		// Preserve exact owner-scoped diagnostics until the output size limit.
 		if !output.BrokenTruncated {

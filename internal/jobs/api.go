@@ -24,6 +24,10 @@ import (
 var ErrInvalidCursor = errors.New("invalid job cursor")
 var ErrReceiptRetryUnavailable = errors.New("receipt cleanup retry is unavailable")
 
+// ErrJobReportOnly refuses an action on a receipt cleanup job that River has removed: Get and
+// List still show the report of its receipts.
+var ErrJobReportOnly = errors.New("only the report of the job is left")
+
 type JobError struct {
 	Attempt int
 	At      time.Time
@@ -129,8 +133,11 @@ func (r *Runtime) List(ctx context.Context, input ListInput) ([]Job, string, err
 	for _, row := range result.Jobs {
 		items = append(items, jobFromRiver(row))
 	}
-	if input.UserID > 0 && (input.Kind == "" || input.Kind == ReceiptCleanupKind) && (input.Queue == "" || input.Queue == CleanupQueue) {
-		before := pgtype.Int8{}
+	if (input.Kind == "" || input.Kind == ReceiptCleanupKind) && (input.Queue == "" || input.Queue == CleanupQueue) {
+		user, before := pgtype.Int8{}, pgtype.Int8{}
+		if input.UserID > 0 {
+			user = dbtypes.Int8(input.UserID)
+		}
 		if beforeID > 0 {
 			before = dbtypes.Int8(beforeID)
 		}
@@ -139,7 +146,7 @@ func (r *Runtime) List(ctx context.Context, input ListInput) ([]Job, string, err
 			state = dbtypes.Text(input.State)
 		}
 		reports, err := r.policy.ListReceiptJobReports(ctx, sqlcgen.ListReceiptJobReportsParams{
-			UserID: input.UserID, BeforeJobID: before, State: state, PageSize: input.Limit + 1,
+			UserID: user, BeforeJobID: before, State: state, PageSize: input.Limit + 1,
 		})
 		if err != nil {
 			return nil, "", fmt.Errorf("list durable receipt reports: %w", err)
@@ -277,7 +284,7 @@ func (r *Runtime) Cancel(ctx context.Context, id int64) (Job, error) {
 	}
 	row, err := r.client.JobCancel(ctx, id)
 	if err != nil {
-		return Job{}, err
+		return Job{}, r.removedJobError(ctx, id, err)
 	}
 	return jobFromRiver(row), nil
 }
@@ -325,7 +332,7 @@ func (r *Runtime) retry(ctx context.Context, id int64, reopen bool) (Job, error)
 		).Scan(&row.Metadata)
 	})
 	if err != nil {
-		return Job{}, err
+		return Job{}, r.removedJobError(ctx, id, err)
 	}
 	if reopened > 0 {
 		return r.GetForUser(ctx, reportID, ownerID)
@@ -338,7 +345,17 @@ func (r *Runtime) Delete(ctx context.Context, id int64) error {
 		return ErrRuntimeNotConfigured
 	}
 	_, err := r.client.JobDelete(ctx, id)
-	return err
+	return r.removedJobError(ctx, id, err)
+}
+
+func (r *Runtime) removedJobError(ctx context.Context, id int64, err error) error {
+	if !errors.Is(err, river.ErrNotFound) {
+		return err
+	}
+	if _, getErr := r.Get(ctx, id); getErr != nil {
+		return err
+	}
+	return ErrJobReportOnly
 }
 
 func jobFromRiver(row *rivertype.JobRow) Job {

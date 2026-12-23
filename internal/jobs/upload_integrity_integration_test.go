@@ -13,8 +13,10 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
@@ -30,7 +32,7 @@ func TestB1HTTPRepresentation(t *testing.T) {
 			payload := bytes.Repeat([]byte("x"), size)
 			gets := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if answerSourceProbe(w, r, "video/mp4", 999) {
+				if answerSourceProbe(w, r, "video/mp4", len(payload)) {
 					return
 				}
 				gets++
@@ -57,7 +59,7 @@ func TestB1HTTPRepresentation(t *testing.T) {
 			admission := newSourceAdmission(t, db.Pool, storage, catalogService, service, pipeline, policy, server.Client(), nil)
 			worker := jobs.NewUploadSourceWorker(db.Pool, catalogService, service, pipeline, server.Client(), 0, false, nil)
 			name := uuid.NewString() + ".txt"
-			args := jobs.UploadSourceArgs{UserID: 1001, ChunkSize: 64 * 1024 * 1024, Source: jobs.UploadFileSource{Type: "http", Location: server.URL, DestinationPath: name, Size: 999, MIMEType: "video/mp4", Headers: map[string]string{"If-Range": "stale", "Accept-Encoding": "gzip"}}}
+			args := jobs.UploadSourceArgs{UserID: 1001, ChunkSize: 64 * 1024 * 1024, Source: jobs.UploadFileSource{Type: "http", Location: server.URL, DestinationPath: name, Size: int64(len(payload)), MIMEType: "video/mp4", Headers: map[string]string{"If-Range": "stale", "Accept-Encoding": "gzip"}}}
 			if err := worker.Work(context.Background(), admission.job(t, args)); err != nil {
 				t.Fatal(err)
 			}
@@ -137,27 +139,8 @@ func TestB1HTTPResumeBytes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			session, err := service.Create(ctx, uploads.CreateInput{UserID: 1001, Name: name, ExpectedSize: int64(len(original)), MIMEType: &mimeType, ConflictPolicy: "replace"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			id := uuid.UUID(session.ID.Bytes)
-			if _, err := pipeline.UploadPart(ctx, transfer.UploadPartRequest{UserID: 1001, UploadID: id, PartNo: 1, PlainSize: int64(len(original)), Body: bytes.NewReader(original)}); err != nil {
-				t.Fatal(err)
-			}
-			beforeUploads := storage.uploads
 			if scenario == "changed" || scenario == "changed-url" || scenario == "changed-auth" {
 				current[0] = 'X'
-			}
-			if scenario == "missing-proof" {
-				if _, err := db.Pool.Exec(ctx, `UPDATE upload_parts SET checksum=NULL,block_hashes=NULL WHERE upload_id=$1`, id); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if scenario == "corrupt-proof" {
-				if _, err := db.Pool.Exec(ctx, `UPDATE upload_parts SET checksum=repeat('0',64) WHERE upload_id=$1`, id); err != nil {
-					t.Fatal(err)
-				}
 			}
 			gets := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -180,29 +163,61 @@ func TestB1HTTPResumeBytes(t *testing.T) {
 			if scenario == "changed-url" {
 				location += "/different"
 			}
-			err = worker.Work(ctx, admission.job(t, jobs.UploadSourceArgs{UserID: 1001, Source: jobs.UploadFileSource{Type: "http", Location: location, DestinationPath: name, Size: int64(len(original)), MIMEType: mimeType, Validator: `"old"`, Headers: map[string]string{"Authorization": "Bearer changed"}}}))
-			conflict := scenario == "changed" || scenario == "changed-url" || scenario == "changed-auth"
+			job := admission.job(t, jobs.UploadSourceArgs{UserID: 1001, Source: jobs.UploadFileSource{Type: "http", Location: location, DestinationPath: name, Size: int64(len(original)), MIMEType: mimeType, Validator: `"old"`, Headers: map[string]string{"Authorization": "Bearer changed"}}})
+			// The first attempt of this import stored its part and was interrupted.
+			id := uuid.New()
+			var attempt *sqlcgen.ImportJobAttempt
+			if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) (err error) {
+				attempt, err = service.ReserveImportAttemptTx(ctx, tx, uploads.ReserveImportAttemptInput{UserID: 1001, BatchID: uuid.MustParse(job.Args.BatchID), JobID: job.ID, UploadID: id, Create: uploads.CreateInput{UserID: 1001, Name: name, ExpectedSize: int64(len(original)), MIMEType: &mimeType, ConflictPolicy: "replace"}})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			selected, err := uploads.SelectedImportCreateInput(attempt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.Create(ctx, selected); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pipeline.UploadPart(ctx, transfer.UploadPartRequest{UserID: 1001, UploadID: id, PartNo: 1, PlainSize: int64(len(original)), Body: bytes.NewReader(original)}); err != nil {
+				t.Fatal(err)
+			}
+			beforeUploads := storage.uploads
+			if scenario == "missing-proof" {
+				if _, err := db.Pool.Exec(ctx, `UPDATE upload_parts SET checksum=NULL,block_hashes=NULL WHERE upload_id=$1`, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "corrupt-proof" {
+				if _, err := db.Pool.Exec(ctx, `UPDATE upload_parts SET checksum=repeat('0',64) WHERE upload_id=$1`, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = worker.Work(ctx, job)
+			// Without a checksum nothing can be compared. The stored parts are complete, so they are one
+			// version of the source, and the file gets no hash. With parts missing the retry is refused:
+			// TestImporterRetryOfPartsStoredWithoutChecksum.
+			conflict := scenario != "equal" && scenario != "missing-proof"
 			if (err != nil) != conflict {
 				t.Fatalf("Work error=%v, conflict=%t", err, conflict)
 			}
 			if gets != 1 {
 				t.Fatalf("GETs=%d", gets)
 			}
-			wantUploads := beforeUploads
-			if scenario == "missing-proof" || scenario == "corrupt-proof" {
-				wantUploads++
+			if storage.uploads != beforeUploads {
+				t.Fatalf("uploads=%d, want=%d", storage.uploads, beforeUploads)
 			}
-			if storage.uploads != wantUploads {
-				t.Fatalf("uploads=%d, want=%d", storage.uploads, wantUploads)
+			var active uuid.UUID
+			var hashed bool
+			if err := db.Pool.QueryRow(ctx, `SELECT id,hash_value IS NOT NULL FROM files WHERE name=$1 AND status='active'`, name).Scan(&active, &hashed); err != nil {
+				t.Fatal(err)
 			}
-			if conflict {
-				var active uuid.UUID
-				if err := db.Pool.QueryRow(ctx, `SELECT id FROM files WHERE name=$1 AND status='active'`, name).Scan(&active); err != nil {
-					t.Fatal(err)
-				}
-				if active != uuid.UUID(file.ID.Bytes) {
-					t.Fatal("failed replay replaced old file")
-				}
+			if kept := active == uuid.UUID(file.ID.Bytes); kept != conflict {
+				t.Fatalf("old file kept=%t, conflict=%t", kept, conflict)
+			}
+			if hashed == (scenario == "missing-proof") {
+				t.Fatalf("file has a hash: %t", hashed)
 			}
 		})
 	}

@@ -30,7 +30,7 @@ usage: gates.sh --profile check|race|rclone|targeted [--out DIR] [--snapshot DIR
   --profile race      integration suite with -race
   --profile rclone    rclone quicktest and racequicktest
   --profile targeted  rclone backend, chunkedreader, and vfs suites
-  --out DIR           private receipt directory (default: $B7_PRIVATE_DIR/gates-<profile>-<UTC>)
+  --out DIR           new or empty private directory (default: $B7_PRIVATE_DIR/gates-<profile>-<UTC>)
   --snapshot DIR      sealed candidate; HEAD and status must match before running
   --keep              keep the temporary status snapshot directory
   --self-test         prove the profile parser, drift detector, manual command
@@ -238,6 +238,16 @@ self_test() {
     failures=$((failures + 1))
   fi
 
+  mkdir -m 700 "$tmp/used"
+  printf 'keep\n' >"$tmp/used/commands.jsonl"
+  if ! "$SCRIPT_DIR/gates.sh" --profile targeted --out "$tmp/used" >/dev/null 2>&1 &&
+     [[ "$(ls -A "$tmp/used") $(cat "$tmp/used/commands.jsonl")" == "commands.jsonl keep" ]]; then
+    printf 'self-test: PASS used output directory refused unchanged\n'
+  else
+    printf 'self-test: FAIL used output directory was changed\n' >&2
+    failures=$((failures + 1))
+  fi
+
   rm -rf -- "$tmp"
   if ((failures == 0)); then
     printf 'self-test: PASS\n'
@@ -256,6 +266,7 @@ fi
 [[ -n "$OUT" ]] || OUT="$(private_root)/gates-$PROFILE-$(date -u +%Y%m%dT%H%M%SZ)"
 umask 077
 b6_ensure_private_dir "$OUT"
+[[ -z "$(ls -A -- "$OUT")" ]] || fail "output-not-empty: name a new directory with --out"
 OUT="$(cd -- "$OUT" && pwd)"
 LOGS="$OUT/logs"
 b6_ensure_private_dir "$LOGS"

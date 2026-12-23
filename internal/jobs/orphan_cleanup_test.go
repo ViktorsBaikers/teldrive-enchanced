@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -62,6 +63,20 @@ func TestFindBrokenFiles(t *testing.T) {
 	}
 	if got := findBrokenFiles(map[int64]struct{}{10: {}, 11: {}, 12: {}, 13: {}}, rows, 9001); len(got) != 0 {
 		t.Fatalf("len = %d, want 0", len(got))
+	}
+}
+
+func TestReferencedBeforeAndAfterTheListing(t *testing.T) {
+	t.Parallel()
+	row := func(file string, message int64) *sqlcgen.ListChannelReferencedPartsRow {
+		return &sqlcgen.ListChannelReferencedPartsRow{MessageID: message, FileID: mustTestFileUUID(file), FileName: file}
+	}
+	const kept, completed, purged = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
+	before := []*sqlcgen.ListChannelReferencedPartsRow{row(kept, 10), row(purged, 11)}
+	after := []*sqlcgen.ListChannelReferencedPartsRow{row(kept, 10), row(completed, 11), row(completed, 12)}
+	broken := findBrokenFiles(nil, referencedThroughout(referencedParts(before), after), 9001)
+	if len(broken) != 1 || broken[0].FileID != kept || !slices.Equal(broken[0].MissingMessageIDs, []int64{10}) {
+		t.Fatalf("broken = %+v, want only %s", broken, kept)
 	}
 }
 

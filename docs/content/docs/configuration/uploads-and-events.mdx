@@ -64,12 +64,17 @@ interrupted import job therefore keep such parts and send only the missing ones,
 bytes. The import job compares the size, the modification time if there is one, and for HTTP the
 `ETag` (without one, `Last-Modified`) with what it saw when the import was queued, and stops if
 they differ. A change that keeps the size and the modification time of a local file is not noticed.
+Neither is a change of an HTTP source without an `ETag` that keeps the size and `Last-Modified`.
 If an HTTP source sends neither header, or a weak `ETag`, nothing proves that it is unchanged: if
 parts are still missing, the interrupted job stops and asks for a new import, which sends the file
 from the beginning. The same happens when `hashing-enabled` was changed between two attempts, because
 a file cannot be completed from parts with and without checksums. With `hashing-enabled` off, a
 source that sends a new strong `ETag` or a new `Last-Modified` with every response cannot be
 imported, because it always counts as changed. Enable hashing for such a source.
+
+An import continues only its own interrupted upload, never the open upload of a browser, of rclone or
+of another import. It is refused if the size of the source is no longer the one that was seen when the
+import was queued. Start a new import then.
 
 A failed import job is tried again by itself, up to five times. Use **Retry** on it, or cancel it
 before you start a new import of the same file: otherwise both send the file, and the one that

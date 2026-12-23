@@ -587,16 +587,15 @@ func (q *Queries) FinalizeUploadExpectedSize(ctx context.Context, arg FinalizeUp
 
 const findResumableUploadSessions = `-- name: FindResumableUploadSessions :many
 SELECT id, user_id, parent_id, name, expected_size, expected_hash_algorithm, expected_hash_value, mime_type, mod_time, encryption, encryption_key_version, conflict_policy, part_size, state, file_id, expires_at, created_at, updated_at, completed_at, terminal_failure_code, guarded, guard_conflict_code
-FROM /* TEMPLATE: schema */upload_sessions s
-WHERE s.user_id = $1
-  AND s.parent_id IS NOT DISTINCT FROM $2::uuid
+FROM /* TEMPLATE: schema */upload_sessions
+WHERE user_id = $1
+  AND parent_id IS NOT DISTINCT FROM $2::uuid
   AND name = $3
   AND expected_size = $4
   AND encryption = $5
   AND conflict_policy = 'replace'
-  AND ((expires_at > now() AND state = 'open'
-        AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */import_job_attempts a WHERE a.upload_id = s.id))
-       OR s.terminal_failure_code = 'upload_destination_unknown')
+  AND ((expires_at > now() AND state = 'open')
+       OR terminal_failure_code = 'upload_destination_unknown')
   AND mime_type IS NOT DISTINCT FROM $6::text
   AND (
     NOT $7::boolean

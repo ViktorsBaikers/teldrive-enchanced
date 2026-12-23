@@ -365,6 +365,9 @@ func mapJobError(err error) error {
 	if errors.Is(err, river.ErrNotFound) {
 		return problem(http.StatusNotFound, "not_found", "job was not found", err)
 	}
+	if errors.Is(err, jobs.ErrJobReportOnly) {
+		return problem(http.StatusConflict, "job_report_only", "the job itself is already removed; only its report is left", err)
+	}
 	if errors.Is(err, rivertype.ErrJobRunning) {
 		return problem(http.StatusConflict, "job_running", "running jobs cannot be deleted", err)
 	}

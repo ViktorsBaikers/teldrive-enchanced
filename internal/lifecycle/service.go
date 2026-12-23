@@ -1016,8 +1016,9 @@ func (s *Service) TerminalizeCopyDestinationsTx(ctx context.Context, tx pgx.Tx, 
 	return operations, receipts, nil
 }
 
+// ListReceiptJobReports lists the reports of one user, or of all users without a user ID.
 func (s *Service) ListReceiptJobReports(ctx context.Context, in sqlcgen.ListReceiptJobReportsParams) ([]*sqlcgen.ListReceiptJobReportsRow, error) {
-	if in.UserID <= 0 || in.PageSize < 1 || in.PageSize > 1000 {
+	if in.UserID.Valid && in.UserID.Int64 <= 0 || in.PageSize < 1 || in.PageSize > 1000 {
 		return nil, ErrInvalidInput
 	}
 	return s.queries.ListReceiptJobReports(ctx, in)

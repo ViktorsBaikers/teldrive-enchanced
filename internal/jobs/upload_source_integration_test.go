@@ -159,13 +159,14 @@ func TestUploadSourceWorkerSendsLocalPartsInParallel(t *testing.T) {
 	}
 }
 
-func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.T) {
+// Another client may still complete its upload, with other bytes, so an import never takes it over.
+func TestUploadSourceWorkerLeavesTheStoredUploadOfAnotherClient(t *testing.T) {
 	for _, hasModTime := range []bool{true, false} {
 		t.Run(fmt.Sprintf("hasModTime=%t", hasModTime), func(t *testing.T) {
 			db := testpostgres.New(t)
 			ctx := context.Background()
 			seedCleanupOwner(t, db.Pool)
-			payload := []byte("already stored upload")
+			payload, foreign := []byte("content of the import"), []byte("content of the client")
 			modTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 			mimeType := "text/plain"
 			storage := &uploadWorkerStorage{}
@@ -175,7 +176,7 @@ func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.
 			policy := bindUploadPolicy(t, db.Pool, storage, catalogService, uploadService)
 			pipeline := transfer.NewPipeline(uploadService, channelService, storage, nil, transfer.Config{Receipts: policy})
 			session, err := uploadService.Create(ctx, uploads.CreateInput{
-				UserID: 1001, Name: "resume.txt", ExpectedSize: int64(len(payload)),
+				UserID: 1001, Name: "source.txt", ExpectedSize: int64(len(payload)),
 				MIMEType: &mimeType, ModTime: modTime, ConflictPolicy: sqlcgen.NameConflictPolicyReplace,
 			})
 			if err != nil {
@@ -184,7 +185,7 @@ func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.
 			uploadID := uuid.UUID(session.ID.Bytes)
 			if _, err := pipeline.UploadPart(ctx, transfer.UploadPartRequest{
 				UserID: 1001, UploadID: uploadID, PartNo: 1,
-				PlainSize: int64(len(payload)), Body: bytes.NewReader(payload),
+				PlainSize: int64(len(foreign)), Body: bytes.NewReader(foreign),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -196,7 +197,6 @@ func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.
 				if answerSourceProbe(w, r, mimeType, len(payload)) {
 					return
 				}
-				// The fork proves stored parts against one identity read (B1) instead of trusting metadata.
 				gets++
 				w.Header().Set("Content-Type", mimeType)
 				w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
@@ -205,9 +205,8 @@ func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.
 			defer server.Close()
 			admission := newSourceAdmission(t, db.Pool, storage, catalogService, uploadService, pipeline, policy, server.Client(), nil)
 			worker := jobs.NewUploadSourceWorker(db.Pool, catalogService, uploadService, pipeline, server.Client(), 0, false, nil)
-			// No upload ID is supplied: discover the existing session by probed metadata.
 			if err := worker.Work(ctx, admission.job(t, jobs.UploadSourceArgs{UserID: 1001, Source: jobs.UploadFileSource{
-				Type: "http", Location: server.URL + "/resume.txt", DestinationPath: "resume.txt",
+				Type: "http", Location: server.URL + "/source.txt", DestinationPath: "source.txt",
 			}})); err != nil {
 				t.Fatal(err)
 			}
@@ -217,8 +216,8 @@ func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.
  (SELECT count(*) FROM upload_completion_receipts WHERE upload_id=$1)`, uploadID).Scan(&sessions, &receipts); err != nil {
 				t.Fatal(err)
 			}
-			if sessions != 0 || receipts != 1 || storage.uploads != 1 || gets != 1 {
-				t.Fatalf("sessions=%d receipts=%d Telegram uploads=%d GETs=%d; want 0, 1, 1, 1", sessions, receipts, storage.uploads, gets)
+			if sessions != 1 || receipts != 0 || storage.uploads != 2 || gets != 1 || !bytes.Equal(storage.lastPayload, payload) {
+				t.Fatalf("sessions=%d receipts=%d Telegram uploads=%d GETs=%d content=%q; want 1, 0, 2, 1 and the content of the import", sessions, receipts, storage.uploads, gets, storage.lastPayload)
 			}
 		})
 	}

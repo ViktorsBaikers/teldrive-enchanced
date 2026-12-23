@@ -51,6 +51,49 @@ func TestDiagnoseBrokenContentIsReadOnly(t *testing.T) {
 	}
 }
 
+// The listing starts at the newest message, so it lacks the messages of a file that was completed meanwhile.
+func TestBrokenFilesLeaveOutAFileCompletedDuringTheListing(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	add := func(name string, message int64) string {
+		id := uuid.New()
+		if _, err := f.pool.Exec(ctx, `WITH f AS (INSERT INTO files(id,user_id,name,kind,size,status,mod_time) VALUES($1,1001,$2,'file',5,'active',now()) RETURNING id)
+INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,$3 FROM f`, id, name, message); err != nil {
+			t.Fatal(err)
+		}
+		return id.String()
+	}
+	broken := add("broken.bin", 77)
+	f.storage.pages[9001] = []telegramstore.DocumentMessagePage{{Exhausted: true}}
+	next := int64(100)
+	f.storage.onList = func() {
+		next++
+		add(fmt.Sprintf("completed-%d.bin", next), next)
+	}
+	files, err := jobs.DiagnoseBrokenContent(ctx, f.pool, f.storage)
+	if err != nil || len(files) != 1 || files[0].FileID != broken {
+		t.Fatalf("DiagnoseBrokenContent() = %+v, %v; want only %s", files, err, broken)
+	}
+
+	// The cleanup worker: the files added so far are in its listing, the ones added during it are not.
+	var listed []telegramstore.DocumentMessage
+	for id := next; id > 100; id-- {
+		listed = append(listed, telegramstore.DocumentMessage{ID: id, CreatedAt: time.Now()})
+	}
+	f.storage.pages[9001] = []telegramstore.DocumentMessagePage{{Messages: listed, Exhausted: true}}
+	raw, err := recordedCleanup(t, f.pool, jobs.NewOrphanedTelegramPartsCleanupWorker(f.pool, f.policy, f.storage, 7*24*time.Hour), jobs.OrphanCleanupArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output jobs.OrphanCleanupOutput
+	if err := json.Unmarshal(raw, &output); err != nil {
+		t.Fatal(err)
+	}
+	if output.BrokenTotal != 1 {
+		t.Fatalf("cleanup worker counts %d broken files, want 1", output.BrokenTotal)
+	}
+}
+
 func TestOrphanCleanupDeletesOnlyExpiredUnreferencedDocuments(t *testing.T) {
 	// Age and absence alone never authorize the historical orphan expectation.
 	f := newCleanupFixture(t)
