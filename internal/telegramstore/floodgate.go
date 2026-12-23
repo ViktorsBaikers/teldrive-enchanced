@@ -127,8 +127,14 @@ func (g *floodGate) note(key uint32, d time.Duration, cause error) bool {
 			delete(g.deadlines, k)
 		}
 	}
-	until := now.Add(d)
-	if !until.After(g.deadlines[key].until) {
+	until, known := now.Add(d), g.deadlines[key]
+	if !until.After(known.until) {
+		return false
+	}
+	// One answer can pass more than once: the media route notes it early, and Wait
+	// returns it. Its wait goes on from the first time.
+	answer, ok := tgerr.As(cause)
+	if noted, _ := tgerr.As(known.cause); ok && noted == answer {
 		return false
 	}
 	g.deadlines[key] = floodDeadline{until: until, cause: cause}
@@ -146,19 +152,13 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 				slot.gate.Store(g)
 			}
 			key := rpcKey(input)
-			failFast := false
 			if ok {
 				slot.maxRetries.Store(int64(maxRetries))
-				failFast = slot.failFast && key == tg.UploadGetFileRequestTypeID
 			}
+			failFast := failsFast(ctx, key)
 			var last error // the FLOOD_WAIT being waited out
 			for retries := 0; ; retries++ {
-				if failFast {
-					if left, cause := g.remaining(key); left > 0 {
-						return &floodedError{cause: cause}
-					}
-				}
-				if err := g.Wait(ctx, key); err != nil {
+				if err := g.admit(ctx, key); err != nil {
 					return deadlineWithCause(err, last)
 				}
 				err := next.Invoke(ctx, input, output)
@@ -166,13 +166,7 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 				if !ok {
 					return err
 				}
-				if g.note(key, d, err) {
-					log.WarnContext(ctx, "telegram.flood_wait",
-						"account_id", g.accountID,
-						"wait_seconds", int64(d/time.Second),
-						"rpc_type", rpcType(input),
-					)
-				}
+				g.noteAnswer(ctx, input, err, log)
 				if failFast {
 					return &floodedError{cause: err}
 				}
@@ -183,6 +177,43 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 			}
 		}
 	})
+}
+
+// noteAnswer records and logs err if it is a FLOOD_WAIT.
+func (g *floodGate) noteAnswer(ctx context.Context, input bin.Encoder, err error, log *slog.Logger) {
+	if d, ok := tgerr.AsFloodWait(err); ok && g.note(rpcKey(input), d, err) {
+		log.WarnContext(ctx, "telegram.flood_wait",
+			"account_id", g.accountID,
+			"wait_seconds", int64(d/time.Second),
+			"rpc_type", rpcType(input),
+		)
+	}
+}
+
+func failsFast(ctx context.Context, key uint32) bool {
+	slot, ok := ctx.Value(floodGateSlotKey{}).(*floodGateSlot)
+	return ok && slot.failFast && key == tg.UploadGetFileRequestTypeID
+}
+
+// admit waits until the request may be sent, or refuses it.
+func (g *floodGate) admit(ctx context.Context, key uint32) error {
+	if failsFast(ctx, key) {
+		if left, cause := g.remaining(key); left > 0 {
+			return &floodedError{cause: cause}
+		}
+	}
+	return g.Wait(ctx, key)
+}
+
+// again asks the gate before each send of the retry middleware around it: another
+// request may have met a flood during the pause before a retry.
+func (g *floodGate) again(next tg.Invoker) telegram.InvokeFunc {
+	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		if err := g.admit(ctx, rpcKey(input)); err != nil {
+			return err
+		}
+		return next.Invoke(ctx, input, output)
+	}
 }
 
 func rpcType(input bin.Encoder) string {

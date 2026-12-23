@@ -309,6 +309,9 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 			},
 			routes:  make(map[int]*mediaRoute),
 			flooded: func() bool { return f.DownloadFlooded(accountID) },
+			noteFlood: func(ctx context.Context, input bin.Encoder, err error) {
+				f.floodGate(accountID).noteAnswer(ctx, input, err, slog.Default())
+			},
 		}
 		router.media.ctx, router.media.cancel = context.WithCancel(context.Background())
 	}
@@ -320,9 +323,11 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 // other client of that account; zero gets its own. observeAttempts and
 // limitSaves stay innermost, so they see only what passes the gate, retries, and limiter.
 func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
+	gate := f.floodGate(accountID)
 	middleware := append([]telegram.Middleware{
-		f.floodGate(accountID).Middleware(f.config.FloodWaitMaxWait, f.config.FloodWaitMaxRetries, slog.Default()),
+		gate.Middleware(f.config.FloodWaitMaxWait, f.config.FloodWaitMaxRetries, slog.Default()),
 	}, f.middleware...)
+	middleware = append(middleware, telegram.MiddlewareFunc(gate.again))
 	if !f.config.RateLimit {
 		return append(middleware, observeAttempts, limitSaves)
 	}

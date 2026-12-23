@@ -132,7 +132,7 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 				return deadlineWithCause(ctx.Err(), last)
 			}
 			if !errors.Is(err, errSaveUnanswered) && !isLostFileTransfer(input, err) && !isTransientTelegramError(err) {
-				return err
+				return deadlineWithCause(err, last)
 			}
 			// A transient failure can arrive after Telegram already applied
 			// the request. Retrying an RPC without an idempotency token would

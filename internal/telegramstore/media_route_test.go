@@ -797,8 +797,6 @@ func TestMediaRouteSecondRequest(t *testing.T) {
 		{"error", 2, answerAfter(3 * time.Second), failing(tgerr.New(500, "INTERNAL")), nil, 20, 3 * time.Second, 2},
 		{"flood wait", 2, answerAfter(3 * time.Second), failing(flood), nil, 20, 3 * time.Second, 1},
 		{"no pool", 4, answerAfter(3 * time.Second), nil, errors.New("transfer failed"), 20, 3 * time.Second, 0},
-		{"media flood", 2, func(context.Context, *fakeConn, bin.Decoder) error { time.Sleep(3 * time.Second); return flood },
-			func(context.Context) error { time.Sleep(2500 * time.Millisecond); return nil }, nil, 2, mediaAnswerLimit + 2*time.Second + 500*time.Millisecond, 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -826,6 +824,75 @@ func TestMediaRouteSecondRequest(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The account must wait after a flood of the media-only addresses, also when the
+// second request gets the chunk or both fail.
+func TestMediaRouteFloodInARace(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		media   time.Duration // until the flood
+		regular error         // after 2.5 s
+	}{
+		{"flood first", 3 * time.Second, nil},
+		{"flood last", 4 * time.Second, nil},
+		{"both fail", 3 * time.Second, tgerr.New(500, "INTERNAL")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			log := captureLog(t)
+			synctest.Test(t, func(t *testing.T) {
+				sim := newMediaSim(t, true)
+				api, closePool := sim.client(4)
+				defer closePool()
+				sim.warm(api, 2)
+				var flooded time.Time
+				sim.answer = func(context.Context, *fakeConn, bin.Decoder) error {
+					time.Sleep(test.media)
+					flooded = time.Now()
+					return tgerr.New(420, "FLOOD_WAIT_30")
+				}
+				sim.before = func(context.Context) error { time.Sleep(2500 * time.Millisecond); return test.regular }
+				got, err := readFrom(t.Context(), api, 2)
+				if test.regular == nil && (err != nil || got != 2) || test.regular != nil && !tgerr.Is(err, "FLOOD_WAIT") {
+					t.Errorf("read = %d, %v", got, err)
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				sim.answer, sim.before = nil, nil
+				media, regular := sim.media.sent.Load(), sim.regular.Load()
+				if _, err := readFrom(t.Context(), api, 2); !tgerr.Is(err, "FLOOD_WAIT") {
+					t.Errorf("read during the flood wait = %v", err)
+				}
+				if sim.media.sent.Load() != media || sim.regular.Load() != regular {
+					t.Error("a request was sent during the flood wait")
+				}
+				time.Sleep(time.Until(flooded.Add(30 * time.Second)))
+				sim.expect(api, 2, 20, 0)
+				if n := strings.Count(log.String(), "telegram.flood_wait"); n != 1 {
+					t.Errorf("%d log records of one flood", n)
+				}
+			})
+		})
+	}
+}
+
+// A request whose connection ended is not sent again while the account must wait.
+func TestMediaRouteResendsAskTheFloodGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(4)
+		defer closePool()
+		sim.warm(api, 2)
+		sent := sim.media.sent.Load()
+		sim.answer = func(context.Context, *fakeConn, bin.Decoder) error {
+			sim.factory.floodGate(42).Note(tg.UploadGetFileRequestTypeID, 30*time.Second)
+			return rpc.ErrResultLost
+		}
+		_, _ = readFrom(t.Context(), api, 2)
+		if n := sim.media.sent.Load() - sent; n != 1 {
+			t.Errorf("sent %d times", n)
+		}
+	})
 }
 
 func TestMediaRouteCountsTimeoutsNotCancels(t *testing.T) {

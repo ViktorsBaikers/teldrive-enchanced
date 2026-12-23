@@ -2,9 +2,11 @@ package telegramstore
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gotd/td/bin"
@@ -262,5 +264,74 @@ func TestUploadFloodedByEachRequestOfAnUpload(t *testing.T) {
 		if got := factory.UploadFlooded(int64(account)); got != (account > 0) {
 			t.Errorf("UploadFlooded() = %t during a wait for method %#x", got, method)
 		}
+	}
+}
+
+// A request in the pause before its retry asks the gate again, which another request has closed meanwhile.
+func TestRetryAsksTheFloodGateAgain(t *testing.T) {
+	const wait = 30 * time.Second
+	for _, test := range []struct {
+		name             string
+		maxWait, timeout time.Duration
+		failFast         bool
+		took             time.Duration
+		check            func(error) bool
+	}{
+		{"waits", time.Minute, time.Minute, false, wait + 100*time.Millisecond, func(err error) bool { return err == nil }},
+		{"above the longest wait", 10 * time.Second, time.Minute, false, 500 * time.Millisecond, func(err error) bool { return tgerr.Is(err, "FLOOD_WAIT") }},
+		{"beyond the deadline", time.Minute, 20 * time.Second, false, 500 * time.Millisecond, func(err error) bool {
+			return errors.Is(err, context.DeadlineExceeded) && tgerr.Is(err, "RPC_CALL_FAIL")
+		}},
+		{"other account", time.Minute, time.Minute, true, 500 * time.Millisecond, func(err error) bool {
+			_, ok := errors.AsType[*floodedError](err)
+			return ok
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			records := &floodRecords{}
+			previous := slog.Default()
+			slog.SetDefault(slog.New(records))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			synctest.Test(t, func(t *testing.T) {
+				factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", MaxRetries: 3, FloodWaitMaxWait: test.maxWait})
+				if err != nil {
+					t.Fatal(err)
+				}
+				factory.floodClock.jitter = func(time.Duration) time.Duration { return 0 }
+				started := time.Now()
+				closed := func() bool { left, _ := factory.floodGate(1).remaining(tg.UploadGetFileRequestTypeID); return left > 0 }
+				sends := 0
+				invoker := factory.wrapInvoker(1, telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+					if sends++; closed() {
+						t.Errorf("sent after %s, during the flood wait", time.Since(started))
+					}
+					if sends == 1 {
+						return tgerr.New(500, "RPC_CALL_FAIL")
+					}
+					return nil
+				}))
+				go func() {
+					time.Sleep(100 * time.Millisecond)
+					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					_ = factory.wrapInvoker(1, telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+						return tgerr.New(420, "FLOOD_WAIT_30")
+					})).Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{})
+				}()
+				ctx, cancel := context.WithTimeout(t.Context(), test.timeout)
+				defer cancel()
+				if test.failFast {
+					ctx = context.WithValue(ctx, floodGateSlotKey{}, &floodGateSlot{failFast: true})
+				}
+				err = invoker.Invoke(ctx, &tg.UploadGetFileRequest{}, &tg.UploadFileBox{})
+				if took := time.Since(started); !test.check(err) || took != test.took {
+					t.Errorf("request = %v after %s", err, took)
+				}
+				time.Sleep(started.Add(wait + 100*time.Millisecond).Sub(time.Now()))
+				if closed() || len(records.records) != 1 {
+					t.Errorf("wait longer than that of Telegram, or %d log records", len(records.records))
+				}
+			})
+		})
 	}
 }
