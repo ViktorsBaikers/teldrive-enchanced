@@ -339,7 +339,7 @@ func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*
 
 // Hashes reports whether the parts of session get a checksum.
 func (p *Pipeline) Hashes(session *sqlcgen.UploadSession) bool {
-	return !p.config.DisableHashing || session.ExpectedHashAlgorithm.Valid
+	return !p.config.DisableHashing || session.ExpectedHashAlgorithm.Valid || session.Guarded
 }
 
 func (p *Pipeline) replayPart(ctx context.Context, request UploadPartRequest, part *sqlcgen.UploadPart) (*UploadPartResult, error) {

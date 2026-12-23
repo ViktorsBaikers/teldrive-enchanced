@@ -649,6 +649,15 @@ func TestB1ReplayBodyIdentityPaths(t *testing.T) {
 	}
 }
 
+func TestGuardedPartsAreHashedWithHashingDisabled(t *testing.T) {
+	pipeline := NewPipeline(nil, nil, nil, nil, Config{DisableHashing: true})
+	for _, guarded := range []bool{false, true} {
+		if got := pipeline.Hashes(&sqlcgen.UploadSession{Guarded: guarded}); got != guarded {
+			t.Errorf("Hashes(guarded=%t) = %t", guarded, got)
+		}
+	}
+}
+
 func TestB1ReplayBodyIdentitySessionState(t *testing.T) {
 	hasher := treehash.NewBlockHasher()
 	_, _ = hasher.Write([]byte("data"))
