@@ -1394,12 +1394,14 @@ test("a copy that a restart interrupted can be started over", async ({ page, isM
   await paste.press("Enter");
   await expect(page.getByText(/could not reach the server/)).toBeVisible();
   await paste.press("Enter");
-  await expect(
-    page.getByText(
-      /clear the clipboard or close this dialog, then select the item and choose Copy/,
-    ),
-  ).toBeVisible();
+  const wayOut = page.getByText(
+    /clear the clipboard or close this dialog, then select the item and choose Copy/,
+  );
+  await expect(wayOut).toBeVisible();
   expect(keys[1]).toBe(keys[0]);
+  // An ordinary message closes after 4 seconds, too early to read this one.
+  await page.waitForTimeout(5000);
+  await expect(wayOut).toBeVisible();
 
   await secondary.getByRole("button", { name: "Clear copied items" }).press("Enter");
   await copy();
