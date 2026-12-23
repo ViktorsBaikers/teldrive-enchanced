@@ -36,6 +36,7 @@ usage: cleanup-check.sh --manifest PATH (--dry-run|--execute) [--out DIR]
               with its size and the database dumps found in it
   --out DIR   directory (new or 0700) for a new receipt or manifest; an existing one is not replaced
 B7_MEDIA_ROOT and B7_VFS_CACHE name the existing media root and VFS cache that must stay unchanged.
+B7_VFS_CACHE is the --cache-dir of rclone (default ~/.cache/rclone), not the vfs directory in it.
 EOF
   exit 2
 }
@@ -56,19 +57,39 @@ done
 
 fail() { printf 'cleanup: %s\n' "$*" >&2; exit 1; }
 
-# Note where the media root and the cache really are. In the cache, vfs, vfsMeta
-# and the links next to and in them may lead elsewhere. Called again before each
-# deletion; places found earlier stay protected.
+# Print the mounts below the directories given, each ended by a zero byte. Reads
+# the format of /proc/self/mountinfo.
+mounts_below() {
+  local mount dir
+  while read -r _ _ _ _ mount _; do
+    printf -v mount '%b' "$mount"
+    for dir; do [[ "$mount" != "$dir"/* ]] || printf '%s\0' "$mount"; done
+  done
+}
+
+# Note where the media root and the cache really are. Links and mounts at any
+# depth of the cache may lead elsewhere, also one behind the other. Called again
+# before each deletion; places found earlier stay protected.
 resolve_protected() {
-  local dir links
+  local dir found dirs
+  local -A seen=()
   dir="$(realpath -e -- "$MEDIA_ROOT" 2>/dev/null)" || fail "media-root-missing"
   MEDIA_DIRS["$dir"]=1
-  for dir in "$VFS_CACHE" "$VFS_CACHE/vfs" "$VFS_CACHE/vfsMeta"; do
-    [[ "$dir" == "$VFS_CACHE" || -e "$dir" || -L "$dir" ]] || continue
-    dir="$(realpath -e -- "$dir" 2>/dev/null)" || fail "vfs-cache-unresolved"
-    CACHE_DIRS["$dir"]=1
-    links="$(find "$dir" -maxdepth 1 -type l -exec realpath -e -- {} + 2>/dev/null)" || fail "vfs-cache-unresolved"
-    while IFS= read -r dir; do [[ -z "$dir" ]] || CACHE_DIRS["$dir"]=1; done <<<"$links"
+  dir="$(realpath -e -- "$VFS_CACHE" 2>/dev/null)" || fail "vfs-cache-unresolved"
+  found=("$dir")
+  while [[ ${#found[@]} -gt 0 ]]; do
+    dirs=()
+    for dir in "${found[@]}"; do
+      [[ -z "${seen["$dir"]+x}" ]] || continue
+      seen["$dir"]=1; CACHE_DIRS["$dir"]=1
+      # Everything of the private root is in there. Do not search a whole disk first.
+      [[ "$ROOT/" != "${dir%/}"/* ]] || fail "cache-path-refused"
+      [[ ! -d "$dir" ]] || dirs+=("$dir")
+    done
+    [[ ${#dirs[@]} -gt 0 ]] || break
+    mapfile -d '' -t found < <(find "${dirs[@]}" -ignore_readdir_race -type l -exec realpath -ez -- {} + 2>/dev/null &&
+      mounts_below "${dirs[@]}" </proc/self/mountinfo)
+    wait "$!" || fail "vfs-cache-unresolved"
   done
 }
 
@@ -363,7 +384,22 @@ link-media B7_MEDIA_ROOT l2 l2 b7-link-media media-path-refused
 link-vfs B7_VFS_CACHE link-vfs/vfs link-vfs b7-link-vfs cache-path-refused
 link-meta B7_VFS_CACHE link-meta/vfsMeta link-meta b7-link-meta cache-path-refused
 link-remote B7_VFS_CACHE link-remote/vfs/remote link-remote b7-link-remote cache-path-refused
+link-deep B7_VFS_CACHE link-deep/vfs/remote/a/b link-deep b7-link-deep cache-path-refused
 EOF_CASES
+  # A link behind a link, a link to one file, and links that stay in the cache or loop.
+  dry_run() {
+    env B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" B7_VFS_CACHE="$2" \
+      "$SCRIPT_DIR/cleanup-check.sh" --manifest "$1" --dry-run --out "$tmp/o-$3"
+  }
+  mkdir -p "$root/b7-chain/data" "$tmp/disk/sub" "$tmp/chain/vfs/r" "$tmp/one/vfs/r/s" "$tmp/loop/vfs/r/s"
+  echo unsent >"$root/b7-chain/data/file"
+  ln -s "$tmp/disk" "$tmp/chain/vfs/r/disk"; ln -s "$root/b7-chain/data" "$tmp/disk/sub/data"
+  ln -s "$root/b7-chain/data/file" "$tmp/one/vfs/r/s/file"
+  ln -s "$tmp/loop" "$tmp/loop/vfs/r/s/loop"
+  m="$tmp/m-chain.json"; mkmanifest "$m" "$root/b7-chain" "$rel"
+  expect_fail link_behind_link cache-path-refused dry_run "$m" "$tmp/chain" chain
+  expect_fail link_to_file cache-path-refused dry_run "$m" "$tmp/one" one
+  if dry_run "$m" "$tmp/loop" loop >/dev/null; then echo "self-test: PASS link inside the cache"; else echo "self-test: FAIL link inside the cache refused" >&2; ok=1; fi
   # The other direction: the manifest names a link to the cache.
   echo unsent >"$tmp/cache/file"
   ln -s "$tmp/cache" "$root/b7-to-cache"; mkdir "$root/backups"; echo dump >"$root/backups/a.sql"; ln -s "$root/backups" "$root/b7-to-backups"
@@ -422,6 +458,8 @@ EOF_CASES
     expect_fail "mount $dir" mount-refused bash -c "$(declare -f fail refuse_mounts); refuse_mounts \"\$1\" /r" _ "$dir" <"$tmp/mounts"
   done
   if (refuse_mounts "/r/b7 b" /r <"$tmp/mounts"); then echo "self-test: PASS no mount"; else echo "self-test: FAIL free path refused" >&2; ok=1; fi
+
+  if [[ "$(mounts_below "/r/b7 a" /none <"$tmp/mounts" | tr '\0' '|')" == "/r/b7 a/films|" ]]; then echo "self-test: PASS mounts below"; else echo "self-test: FAIL mounts below" >&2; ok=1; fi
 
   if check "$tmp/m-owned.json" "$tmp/o-execute" >/dev/null && [[ ! -e "$owned" && "$(jq -r '.outcome, .deleted.paths' "$tmp/o-execute/receipt.json" | tr '\n' ' ')" == "PASS 1 " ]]; then
     echo "self-test: PASS execute"
