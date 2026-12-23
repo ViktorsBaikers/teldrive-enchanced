@@ -49,6 +49,28 @@ type mediaSim struct {
 	asked, opened, closed, dials atomic.Int32 // of media-only pools
 	regular                      atomic.Int32 // getFile on a regular pool
 	other                        atomic.Int32 // other requests on the home pool
+	published                    atomic.Int32 // sendMedia on the home pool
+
+	mu    sync.Mutex
+	parts map[int][]byte         // of a file, as they arrived
+	saves map[string]map[int]int // how often each part arrived, by route
+}
+
+// save stores the file part of an encoded upload.saveBigFilePart request.
+func (s *mediaSim) save(route string, request *bin.Buffer, output bin.Decoder) error {
+	var part tg.UploadSaveBigFilePartRequest
+	if err := part.Decode(request); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.parts == nil {
+		s.parts, s.saves = make(map[int][]byte), map[string]map[int]int{"media_only": {}, "regular": {}}
+	}
+	s.parts[part.FilePart] = part.Bytes
+	s.saves[route][part.FilePart]++
+	output.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+	return nil
 }
 
 func newMediaSim(t *testing.T, option bool) *mediaSim {
@@ -59,14 +81,34 @@ func newMediaSim(t *testing.T, option bool) *mediaSim {
 	return &mediaSim{t: t, factory: factory, media: &fakeDC{open: fakeOpenTime}}
 }
 
+func (s *mediaSim) content() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var content []byte
+	for part := range len(s.parts) {
+		content = append(content, s.parts[part]...)
+	}
+	return content
+}
+
 type regularPool struct{ telegram.InvokeFunc }
 
 func (regularPool) Close() error { return nil }
 
 func (s *mediaSim) serve(dc int) regularPool {
 	return regularPool{func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
-		if err := input.Encode(&bin.Buffer{}); err != nil {
+		var request bin.Buffer
+		if err := input.Encode(&request); err != nil {
 			return err
+		}
+		switch input.(*pooledCall).input.(type) {
+		case *tg.UploadSaveBigFilePartRequest:
+			return s.save("regular", &request, output)
+		case *tg.ChannelsGetChannelsRequest:
+			return b2Reply(output, &tg.MessagesChats{Chats: []tg.ChatClass{b2Channel(202)}})
+		case *tg.MessagesSendMediaRequest:
+			s.published.Add(1)
+			return b2Reply(output, b2Updates(202, 8, int64(len(s.content()))))
 		}
 		if _, ok := output.(*tg.UploadFileBox); !ok {
 			s.other.Add(1)
@@ -113,10 +155,19 @@ func (c mediaConn) Invoke(ctx context.Context, input bin.Encoder, output bin.Dec
 	if c.lost.Err() != nil {
 		return rpc.ErrEngineClosed
 	}
-	if err := input.Encode(&bin.Buffer{}); err != nil {
+	var request bin.Buffer
+	if err := input.Encode(&request); err != nil {
 		return err
 	}
 	c.dc.sent.Add(1)
+	if _, ok := output.(*tg.BoolBox); ok {
+		if c.sim.answer != nil {
+			if err := c.sim.answer(ctx, c.fakeConn, output); err != nil {
+				return err
+			}
+		}
+		return c.sim.save("media_only", &request, output)
+	}
 	if box, ok := output.(*tg.UploadFileBox); ok && c.sim.answer == nil {
 		box.File = &tg.UploadFile{Bytes: []byte{byte(10 * c.at)}}
 		return nil

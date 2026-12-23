@@ -54,6 +54,10 @@ const (
 	mediaTurnLimit = 1200 * time.Millisecond
 	// mediaSilentRequests in a row without an answer in time end the route.
 	mediaSilentRequests = 3
+	// mediaSaveLimit without an answer to any file part ends the route for uploads.
+	// It is long because an upload can fill a slow link: a part that is given up
+	// has used it for nothing.
+	mediaSaveLimit = 30 * time.Second
 )
 
 type documentDCKey struct{}
@@ -66,10 +70,13 @@ func withDocumentDC(ctx context.Context, dc int) context.Context {
 	return context.WithValue(ctx, documentDCKey{}, dc)
 }
 
-func countDownloadRoute(next tg.Invoker, route string) tg.Invoker {
+func countRegularRoute(next tg.Invoker) tg.Invoker {
 	return telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
-		if _, ok := input.(*tg.UploadGetFileRequest); ok {
-			metrics.AddTelegramDownloadRequest(route)
+		switch input.(type) {
+		case *tg.UploadGetFileRequest:
+			metrics.AddTelegramDownloadRequest("regular")
+		case *tg.UploadSaveBigFilePartRequest:
+			metrics.AddTelegramUploadRequest("regular")
 		}
 		return next.Invoke(ctx, input, output)
 	})
@@ -265,9 +272,12 @@ func (c *watchedConn) Close() error {
 	return c.Conn.Close()
 }
 
-// mediaRoutes sends upload.getFile over the media-only addresses of a DC, where
-// Telegram does not limit the speed as over the regular ones.
+// mediaRoutes sends one method, upload.getFile or upload.saveBigFilePart, over the
+// media-only addresses of a DC, where Telegram does not limit the speed as over the
+// regular ones. A client either reads or uploads: watchMedia has room for one of them.
 type mediaRoutes struct {
+	method   string // for the log
+	count    func(route string)
 	home     int // DC of the account, zero if unknown
 	limit    time.Duration
 	pacer    *redialPacer
@@ -275,7 +285,7 @@ type mediaRoutes struct {
 	open     func(ctx context.Context, dc int) (*cancelSafePool, error)
 	regular  func(ctx context.Context, dc int) (tg.Invoker, error)
 	wrap     func(tg.Invoker) tg.Invoker
-	flooded  func() bool // the account must wait before upload.getFile
+	flooded  func() bool // the account must wait before the method
 	// noteFlood makes the account wait after a flood of the media-only addresses.
 	noteFlood func(ctx context.Context, input bin.Encoder, err error) error
 
@@ -382,11 +392,69 @@ func (r *mediaRoute) Invoke(ctx context.Context, input bin.Encoder, output bin.D
 	if attempt == nil {
 		return r.invokeRegular(ctx, input, output)
 	}
-	err := r.race(ctx, attempt, seen, input, output)
+	var err error
+	if _, part := input.(*tg.UploadSaveBigFilePartRequest); part {
+		err = r.save(ctx, attempt, input, output)
+	} else {
+		err = r.race(ctx, attempt, seen, input, output)
+	}
 	if err != nil && r.ctx.Err() != nil && ctx.Err() == nil {
 		return errMigratingPoolClosed
 	}
 	return err
+}
+
+// save sends a file part over the media-only addresses, and over the regular ones
+// when it gets no answer there. Unlike race it never has two copies on the way: on
+// a slow link they would delay the other parts. The part may still arrive twice,
+// which is harmless, as Telegram stores it under its number.
+func (r *mediaRoute) save(ctx context.Context, attempt *mediaAttempt, input bin.Encoder, output bin.Decoder) error {
+	mediaCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(attempt.ctx, cancel)() // also ends a write that blocks
+	started, seen := time.Now(), r.answers(attempt)
+	go r.watchSave(mediaCtx, attempt, seen)
+	err := r.invokeMedia(mediaCtx, attempt, input, output)
+	if _, failed := tgerr.As(err); err == nil || failed {
+		r.answered(attempt, started)
+		return err
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+	if r.answers(attempt) == seen {
+		r.fail(attempt, err, true)
+	}
+	if r.flooded() {
+		return fmt.Errorf("%w: %w", rpc.ErrResultLost, err) // to be sent again after the wait
+	}
+	return r.invokeRegular(ctx, input, output)
+}
+
+// watchSave ends the route when no part got an answer for mediaSaveLimit. As long
+// as others get one, a late part waits in the queue of a slow link.
+func (r *mediaRoute) watchSave(ctx context.Context, attempt *mediaAttempt, seen int) {
+	ticker := time.NewTicker(mediaSaveLimit)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		answers := r.answers(attempt)
+		if answers == seen {
+			r.fail(attempt, fmt.Errorf("no answer within %s", mediaSaveLimit), true)
+			return
+		}
+		seen = answers
+	}
+}
+
+func (r *mediaRoute) answers(attempt *mediaAttempt) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return attempt.answers
 }
 
 type mediaAnswer struct {
@@ -576,7 +644,7 @@ func (r *mediaRoute) invokeMedia(ctx context.Context, attempt *mediaAttempt, inp
 		return errMediaRouteEnded
 	}
 	for resends := 0; ; resends++ {
-		metrics.AddTelegramDownloadRequest("media_only")
+		r.count("media_only")
 		err := attempt.pool.Invoke(ctx, input, output)
 		if _, answered := tgerr.As(err); err == nil || answered || ctx.Err() != nil {
 			return err
@@ -598,7 +666,7 @@ func (r *mediaRoute) invokeRegular(ctx context.Context, input bin.Encoder, outpu
 	if err != nil {
 		return hideOpenAnswer(err)
 	}
-	metrics.AddTelegramDownloadRequest("regular")
+	r.count("regular")
 	return regular.Invoke(ctx, input, output)
 }
 
@@ -763,7 +831,7 @@ func (r *mediaRoute) restored(attempt *mediaAttempt) {
 	}
 	r.retry = time.Time{}
 	r.failures.clear(r.dc)
-	slog.Info("telegram.media_only_restored", "dc", r.dc)
+	slog.Info("telegram.media_only_restored", "method", r.method, "dc", r.dc)
 }
 
 // fail ends the attempt, and its requests change to the regular addresses. A
@@ -785,7 +853,7 @@ func (r *mediaRoute) fail(attempt *mediaAttempt, err error, shared bool) {
 	switch {
 	case errors.Is(err, telegram.ErrNoMediaOnly):
 		if r.failures.addMissing(r.dc) {
-			slog.Info("telegram.media_only_unavailable", "dc", r.dc, "error", err)
+			slog.Info("telegram.media_only_unavailable", "method", r.method, "dc", r.dc, "error", err)
 		}
 		return
 	case shared:
@@ -793,8 +861,8 @@ func (r *mediaRoute) fail(attempt *mediaAttempt, err error, shared bool) {
 	}
 	if !known {
 		slog.LogAttrs(r.ctx, slog.LevelWarn, "telegram.media_only_failed", append([]slog.Attr{
-			slog.Int("dc", r.dc), slog.Duration("retry_in", mediaRetry),
-			slog.String("consequence", "downloads use the regular connections until then"),
+			slog.String("method", r.method), slog.Int("dc", r.dc), slog.Duration("retry_in", mediaRetry),
+			slog.String("consequence", "these requests use the regular connections until then"),
 		}, logging.ErrorAttrs(err)...)...)
 	}
 }

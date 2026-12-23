@@ -36,6 +36,7 @@ type migratingPool struct {
 	pools  map[int]*dcPoolEntry
 	closed bool
 	media  *mediaRoutes // nil: file reads use the regular pools
+	saves  *mediaRoutes // the same for the parts of uploads, which go to the home DC
 }
 
 func newMigratingPool(home telegram.CloseInvoker, open func(context.Context, int) (telegram.CloseInvoker, error), wrap func(tg.Invoker) tg.Invoker) *migratingPool {
@@ -53,6 +54,10 @@ func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bi
 	}
 	if _, file := output.(*tg.UploadFileBox); file && p.media != nil {
 		return p.invokeMedia(ctx, input, output, &migrated)
+	}
+	// The parts of files up to 10 MiB are not worth another connection.
+	if _, part := input.(*tg.UploadSaveBigFilePartRequest); part && p.saves != nil && p.saves.home > 0 {
+		return p.saves.invoke(ctx, p.saves.home, input, output)
 	}
 	err = p.api.Invoke(ctx, input, output)
 	rpcErr, ok := tgerr.As(err)
@@ -165,7 +170,7 @@ func (p *migratingPool) Close() error {
 	p.mu.Unlock()
 	var mediaErr error
 	if p.media != nil {
-		mediaErr = p.media.close()
+		mediaErr = errors.Join(p.media.close(), p.saves.close())
 	}
 	err := errors.Join(mediaErr, p.home.Close())
 	for _, pool := range pools {
