@@ -422,6 +422,7 @@ func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan te
 		})
 	}
 
+	end := plan.skip + plan.length
 	var response tg.UploadFileClass
 	var err error
 	for range r.attempts {
@@ -455,7 +456,17 @@ func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan te
 		}
 		attemptCancel()
 		if err == nil {
-			break
+			file, ok := response.(*tg.UploadFile)
+			if !ok {
+				return nil, fmt.Errorf("unexpected Telegram download response %T", response)
+			}
+			metrics.AddTelegramDownloadBytes(len(file.Bytes))
+			if len(file.Bytes) >= end {
+				return file.Bytes[plan.skip:end], nil
+			}
+			slog.WarnContext(ctx, "telegram.short_answer", "dc", s.dc, "offset", plan.offset, "limit", plan.limit, "bytes", len(file.Bytes))
+			err = io.ErrUnexpectedEOF
+			continue
 		}
 		if ctx.Err() != nil {
 			err = ctx.Err()
@@ -469,17 +480,5 @@ func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan te
 		}
 	}
 
-	if err != nil {
-		return nil, chunkError(plan, err)
-	}
-	file, ok := response.(*tg.UploadFile)
-	if !ok {
-		return nil, fmt.Errorf("unexpected Telegram download response %T", response)
-	}
-	metrics.AddTelegramDownloadBytes(len(file.Bytes))
-	end := plan.skip + plan.length
-	if len(file.Bytes) < end {
-		return nil, io.ErrUnexpectedEOF
-	}
-	return file.Bytes[plan.skip:end], nil
+	return nil, chunkError(plan, err)
 }

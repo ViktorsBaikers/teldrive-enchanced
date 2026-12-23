@@ -3,6 +3,7 @@ package telegramstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gotd/td/bin"
+	"github.com/gotd/td/rpc"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
@@ -214,4 +216,82 @@ func TestRetryDeadlineErrorReadsAsTheTelegramError(t *testing.T) {
 	if got := deadlineWithCause(context.Canceled, tgerr.New(-503, "Timeout")); got != context.Canceled {
 		t.Fatalf("cancel = %v, want the plain cancel", got)
 	}
+}
+
+// lostResult is what gotd returns when a connection ends after Telegram acknowledged the request.
+var lostResult = fmt.Errorf("engine forcibly closed: %w: %w", rpc.ErrResultLost, context.Canceled)
+
+func TestRetryMiddlewareLostResult(t *testing.T) {
+	for _, tc := range []struct {
+		input  bin.Encoder
+		repeat bool
+	}{
+		{&tg.UploadGetFileRequest{}, true},
+		{&tg.UploadSaveFilePartRequest{}, true},
+		{&tg.UploadSaveBigFilePartRequest{}, true},
+		{&tg.MessagesSendMediaRequest{}, false},
+		{&tg.ChannelsDeleteMessagesRequest{}, false},
+		{&tg.ChannelsCreateChannelRequest{}, false},
+	} {
+		t.Run(rpcType(tc.input), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				err := retryMiddleware{max: 2}.Handle(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+					calls++
+					return lostResult
+				}))(t.Context(), tc.input, nil)
+				want := 1
+				if tc.repeat {
+					want = 3
+				}
+				if !errors.Is(err, rpc.ErrResultLost) || calls != want {
+					t.Fatalf("%d calls, error %v; want %d calls", calls, err, want)
+				}
+			})
+		})
+	}
+}
+
+func TestRetryMiddlewareSaveWithoutAnswer(t *testing.T) {
+	silent := func(ctx context.Context) error { <-ctx.Done(); return fmt.Errorf("invoke pool: %w", ctx.Err()) }
+	t.Run("repeated", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			started, calls := time.Now(), 0
+			err := retryMiddleware{max: 1}.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+				if calls++; calls == 1 {
+					return silent(ctx)
+				}
+				return nil
+			}))(t.Context(), &tg.UploadSaveBigFilePartRequest{}, nil)
+			if took := time.Since(started); err != nil || calls != 2 || took != saveAnswerLimit+500*time.Millisecond {
+				t.Fatalf("%d calls in %s, error %v", calls, took, err)
+			}
+		})
+	})
+	t.Run("bounded", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			err := retryMiddleware{max: 1}.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+				calls++
+				return silent(ctx)
+			}))(t.Context(), &tg.UploadSaveFilePartRequest{}, nil)
+			if !errors.Is(err, context.DeadlineExceeded) || calls != 2 {
+				t.Fatalf("%d calls, error %v", calls, err)
+			}
+		})
+	})
+	t.Run("other requests wait", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+			defer cancel()
+			started, calls := time.Now(), 0
+			err := retryMiddleware{max: 1}.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+				calls++
+				return silent(ctx)
+			}))(ctx, &tg.MessagesSendMediaRequest{}, nil)
+			if took := time.Since(started); !errors.Is(err, context.DeadlineExceeded) || calls != 1 || took != time.Hour {
+				t.Fatalf("%d calls in %s, error %v", calls, took, err)
+			}
+		})
+	})
 }

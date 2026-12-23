@@ -267,6 +267,8 @@ func TestTelegramRPCMetricsCountOutcomes(t *testing.T) {
 		{name: "migrate then flood wait", home: []error{redirect}, target: flood, client: "migrate", pool: "flood_wait", clientAttempts: map[string]float64{"migrate": 1}, poolAttempts: map[string]float64{"migrate": 1, "flood_wait": 2}},
 		{name: "migrate then error", home: []error{redirect}, target: errors.New("x"), client: "migrate", pool: "error", clientAttempts: map[string]float64{"migrate": 1}, poolAttempts: map[string]float64{"migrate": 1, "error": 1}},
 		{name: "canceled", home: []error{context.Canceled}, client: "canceled", pool: "canceled", clientAttempts: map[string]float64{"canceled": 1}},
+		{name: "lost result", home: []error{lostResult}, client: "error", pool: "error", clientAttempts: map[string]float64{"error": 2}},
+		{name: "lost result then ok", home: []error{lostResult, nil}, client: "ok", pool: "ok", clientAttempts: map[string]float64{"error": 1, "ok": 1}},
 		{name: "error", home: []error{errors.New("x")}, client: "error", pool: "error", clientAttempts: map[string]float64{"error": 1}},
 	} {
 		for _, path := range []string{"client", "pool"} {

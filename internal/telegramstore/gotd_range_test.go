@@ -491,6 +491,50 @@ func TestTelegramRangeReaderRetriesRPCTimeout(t *testing.T) {
 	}
 }
 
+// A chunk that is shorter than the plan must not let the next one move up.
+func TestTelegramRangeReaderShortAnswer(t *testing.T) {
+	const size = 3*telegramReadChunk + 5
+	source := make([]byte, size)
+	rand.NewChaCha8([32]byte{7}).Read(source)
+	for _, test := range []struct {
+		name  string
+		short int32 // answers for the second block that lack their last bytes
+		want  int
+		err   error
+	}{
+		{name: "once", short: 1, want: size},
+		{name: "always", short: 100, want: telegramReadChunk, err: io.ErrUnexpectedEOF},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var asked atomic.Int32
+			api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+				request := input.(*tg.UploadGetFileRequest)
+				answer := source[request.Offset:min(request.Offset+int64(request.Limit), size)]
+				if request.Offset == telegramReadChunk && asked.Add(1) <= test.short {
+					answer = answer[:len(answer)-1000]
+				}
+				output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: bytes.Clone(answer)}
+				return nil
+			}))
+			ctx, cancel := context.WithCancel(t.Context())
+			reader := newTelegramRangeReader(ctx, cancel, 8, 4)
+			defer reader.Close()
+			go func() { reader.finish(reader.fill(ctx, api, &tg.InputDocumentFileLocation{}, 0, size, nil)) }()
+			got, err := io.ReadAll(reader)
+			if !errors.Is(err, test.err) || (err != nil) != (test.err != nil) {
+				t.Errorf("read = %v, want %v", err, test.err)
+			}
+			// Chunks before the failed one may still be on their way when it fails.
+			if len(got) > test.want || test.err == nil && len(got) < test.want || !bytes.Equal(got, source[:len(got)]) {
+				t.Errorf("%d bytes that differ from the file, or not the first %d", len(got), test.want)
+			}
+			if asked.Load() != 2 {
+				t.Errorf("short chunk asked %d times, want 2", asked.Load())
+			}
+		})
+	}
+}
+
 func TestTelegramRangeReaderRefreshesExpiredFileReference(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

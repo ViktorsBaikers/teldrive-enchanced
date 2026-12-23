@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gotd/td/bin"
+	"github.com/gotd/td/rpc"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
@@ -31,6 +32,43 @@ func isRetryableRPC(input bin.Encoder) bool {
 	default:
 		return true
 	}
+}
+
+// saveAnswerLimit is how long one saved file part may wait for its answer. gotd
+// waits without end while the server answers pings. A pong passes the part on the
+// same connection, and without any gotd closes it after 109 s at the latest, so a
+// slow link does not reach the limit.
+const saveAnswerLimit = 2 * time.Minute
+
+func isFilePartSave(input bin.Encoder) bool {
+	switch input.(type) {
+	case *tg.UploadSaveFilePartRequest, *tg.UploadSaveBigFilePartRequest:
+		return true
+	}
+	return false
+}
+
+// isLostFileTransfer reports that the connection ended after Telegram had
+// acknowledged a request which may be applied twice: it reads bytes, or stores a
+// file part under its own number.
+func isLostFileTransfer(input bin.Encoder, err error) bool {
+	_, read := input.(*tg.UploadGetFileRequest)
+	return (read || isFilePartSave(input)) && errors.Is(err, rpc.ErrResultLost)
+}
+
+// invokeBounded limits a file part save to saveAnswerLimit; unanswered reports
+// that it passed.
+func invokeBounded(ctx context.Context, next tg.Invoker, input bin.Encoder, output bin.Decoder) (unanswered bool, err error) {
+	if !isFilePartSave(input) {
+		return false, next.Invoke(ctx, input, output)
+	}
+	limited, cancel := context.WithTimeout(ctx, saveAnswerLimit)
+	defer cancel()
+	err = next.Invoke(limited, input, output)
+	if err != nil && ctx.Err() == nil && limited.Err() != nil {
+		return true, fmt.Errorf("no answer of Telegram within %s: %w", saveAnswerLimit, err)
+	}
+	return false, err
 }
 
 var transientTelegramMessages = []string{
@@ -77,14 +115,14 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 			if err := ctx.Err(); err != nil {
 				return deadlineWithCause(err, last)
 			}
-			err := next.Invoke(ctx, input, output)
+			unanswered, err := invokeBounded(ctx, next, input, output)
 			if err == nil {
 				return nil
 			}
 			if ctx.Err() != nil {
 				return deadlineWithCause(ctx.Err(), last)
 			}
-			if !isTransientTelegramError(err) {
+			if !unanswered && !isLostFileTransfer(input, err) && !isTransientTelegramError(err) {
 				return err
 			}
 			// A transient failure can arrive after Telegram already applied

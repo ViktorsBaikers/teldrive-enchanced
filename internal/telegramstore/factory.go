@@ -21,6 +21,7 @@ import (
 	"github.com/gotd/log"
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/clock"
+	"github.com/gotd/td/rpc"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/tg"
@@ -372,7 +373,8 @@ func rpcOutcome(err error) string {
 	if _, flood := tgerr.AsFloodWait(err); flood {
 		return "flood_wait"
 	}
-	if errors.Is(err, context.Canceled) {
+	// A lost result also matches context.Canceled, but nobody cancelled it.
+	if errors.Is(err, context.Canceled) && !errors.Is(err, rpc.ErrResultLost) {
 		return "canceled"
 	}
 	if tgerr.Is(err, "FILE_MIGRATE", "STATS_MIGRATE") {
