@@ -176,7 +176,7 @@ func resolverFromConfig(config FactoryConfig) (dcs.Resolver, error) {
 	if proxyURL != "" {
 		parsed, err := url.Parse(proxyURL)
 		if err != nil {
-			return nil, fmt.Errorf("%w: parse proxy URL: %v", ErrTelegramConfiguration, err)
+			return nil, fmt.Errorf("%w: proxy URL is invalid", ErrTelegramConfiguration) // the cause quotes the URL with its password
 		}
 		if parsed.Scheme == "http" || parsed.Scheme == "https" {
 			dialer, err = connectproxy.NewWithConfig(parsed, proxy.Direct, &connectproxy.Config{

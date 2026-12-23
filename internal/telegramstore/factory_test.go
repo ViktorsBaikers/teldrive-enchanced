@@ -436,3 +436,11 @@ func TestTelegramRPCMetricsHaveNoIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestFactoryProxyErrorHidesPassword(t *testing.T) {
+	for _, address := range []string{"socks5://user:pl%nted@proxy.example:1080", "socks5://user:planted@proxy.example:port"} {
+		if _, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", Proxy: address}); !errors.Is(err, ErrTelegramConfiguration) || strings.Contains(err.Error(), "nted") {
+			t.Errorf("NewFactory() = %v, want an error without the password", err)
+		}
+	}
+}

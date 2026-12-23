@@ -31,8 +31,8 @@ var ErrInvalid = errors.New("invalid configuration")
 type HTTP struct {
 	Address           string        `koanf:"address" default:"127.0.0.1:8080" validate:"required" description:"HTTP listen address"`
 	ReadHeaderTimeout time.Duration `koanf:"read-header-timeout" default:"10s" validate:"gte=0" description:"Maximum time to read request headers"`
-	ReadTimeout       time.Duration `koanf:"read-timeout" default:"1h" validate:"gte=0" description:"Maximum time to read an entire request; on upload-part and content routes, the maximum idle time between two reads; bounds one blocking read/write on streaming routes; keep at or above telegram.flood-wait-max-wait; zero disables it"`
-	WriteTimeout      time.Duration `koanf:"write-timeout" default:"1h" validate:"gte=0" description:"Maximum response write duration; on content and upload-part routes, the maximum idle time between two writes; bounds one blocking read/write on streaming routes; keep at or above telegram.flood-wait-max-wait; zero disables it"`
+	ReadTimeout       time.Duration `koanf:"read-timeout" default:"1h" validate:"gte=0" description:"Maximum time to read an entire request; on upload-part and content routes, the maximum idle time between two reads; keep at or above telegram.flood-wait-max-wait; zero disables it"`
+	WriteTimeout      time.Duration `koanf:"write-timeout" default:"1h" validate:"gte=0" description:"Maximum response write duration; on content and upload-part routes, the maximum idle time between two writes; keep at or above telegram.flood-wait-max-wait; zero disables it"`
 	IdleTimeout       time.Duration `koanf:"idle-timeout" default:"2m" validate:"gte=0" description:"HTTP keep-alive idle timeout"`
 	ShutdownTimeout   time.Duration `koanf:"shutdown-timeout" default:"10s" validate:"gte=0" description:"Graceful shutdown timeout"`
 	TrustedProxies    []string      `koanf:"trusted-proxies" default:"" description:"Proxy IP addresses or CIDRs trusted to set forwarding headers"`

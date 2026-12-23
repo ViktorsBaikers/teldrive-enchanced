@@ -521,6 +521,10 @@ func (p *flagProvider) Read() (map[string]any, error) {
 		if !ok {
 			return
 		}
+		if list, ok := flag.Value.(pflag.SliceValue); ok {
+			flat[key] = list.GetSlice() // String adds brackets
+			return
+		}
 		flat[key] = flag.Value.String()
 	})
 	return maps.Unflatten(flat, "."), nil
