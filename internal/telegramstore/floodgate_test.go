@@ -328,6 +328,7 @@ func TestRetryAsksTheFloodGateAgain(t *testing.T) {
 					t.Errorf("request = %v after %s", err, took)
 				}
 				time.Sleep(started.Add(wait + 100*time.Millisecond).Sub(time.Now()))
+				synctest.Wait()
 				if closed() || len(records.records) != 1 {
 					t.Errorf("wait longer than that of Telegram, or %d log records", len(records.records))
 				}
