@@ -183,7 +183,8 @@ RETURNING r.*;
 
 -- name: HasPhysicalDeletionFence :one
 SELECT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts
-    WHERE channel_id = sqlc.arg(channel_id)::bigint AND message_id = sqlc.arg(message_id)::bigint
+    WHERE row_kind = 'message_attempt'
+      AND channel_id = sqlc.arg(channel_id)::bigint AND message_id = sqlc.arg(message_id)::bigint
       AND state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved')) AS fenced;
 
 -- name: GetReceiptEligibility :one
@@ -216,36 +217,38 @@ WHERE user_id = sqlc.arg(user_id)::bigint AND id = ANY(sqlc.arg(receipt_ids)::uu
 
 -- River owns job retry backoff. next_attempt_at fences an in-flight claim and
 -- duplicate discovery, not delivery of an already admitted cleanup wakeup.
--- name: ClaimReceiptDeletion :one
+-- name: ClaimReceiptDeletion :many
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = 'deleting',attempts = r.attempts + 1,
     next_attempt_at = clock_timestamp() + interval '5 seconds',updated_at = clock_timestamp()
-FROM /* TEMPLATE: schema */lifecycle_receipt_status status
-WHERE r.id = sqlc.arg(receipt_id)::uuid AND r.user_id = sqlc.arg(user_id)::bigint AND status.id = r.id
+WHERE r.id = ANY(sqlc.arg(receipt_ids)::uuid[]) AND r.user_id = sqlc.arg(user_id)::bigint
   AND r.row_kind = 'message_attempt' AND r.message_id > 0 AND r.attempts BETWEEN 0 AND 3
   AND r.state IN ('cleanup_pending','deleting')
   AND (r.state <> 'deleting' OR r.next_attempt_at <= clock_timestamp())
-  AND status.origin_eligible AND NOT status.has_references
+  AND (SELECT status.origin_eligible AND NOT status.has_references
+       FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
 RETURNING r.*;
 
 -- name: AcknowledgeReceiptDeletion :execrows
-UPDATE /* TEMPLATE: schema */remote_write_receipts
+UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = 'deleted',cleanup_code = NULL,next_attempt_at = NULL,updated_at = clock_timestamp()
-WHERE id = sqlc.arg(receipt_id)::uuid AND user_id = sqlc.arg(user_id)::bigint
-  AND channel_id = sqlc.arg(channel_id)::bigint AND message_id = sqlc.arg(message_id)::bigint
-  AND state = 'deleting' AND attempts = sqlc.arg(attempts)::integer;
+FROM jsonb_to_recordset(sqlc.arg(claims)::jsonb) AS claim(id uuid,channel_id bigint,message_id bigint,attempts integer)
+WHERE r.id = claim.id AND r.user_id = sqlc.arg(user_id)::bigint
+  AND r.channel_id = claim.channel_id AND r.message_id = claim.message_id
+  AND r.state = 'deleting' AND r.attempts = claim.attempts;
 
 -- name: RecordReceiptDeletionFailure :execrows
-UPDATE /* TEMPLATE: schema */remote_write_receipts
-SET state = CASE WHEN attempts >= 4 THEN 'exhausted' ELSE 'cleanup_pending' END,
+UPDATE /* TEMPLATE: schema */remote_write_receipts r
+SET state = CASE WHEN r.attempts >= 4 THEN 'exhausted' ELSE 'cleanup_pending' END,
     cleanup_code = sqlc.arg(failure_code)::text,next_attempt_at = clock_timestamp() + interval '5 seconds',updated_at = clock_timestamp()
-WHERE id = sqlc.arg(receipt_id)::uuid AND user_id = sqlc.arg(user_id)::bigint
-  AND state = 'deleting' AND attempts = sqlc.arg(attempts)::integer;
+FROM jsonb_to_recordset(sqlc.arg(claims)::jsonb) AS claim(id uuid,attempts integer)
+WHERE r.id = claim.id AND r.user_id = sqlc.arg(user_id)::bigint
+  AND r.state = 'deleting' AND r.attempts = claim.attempts;
 
 -- name: ExhaustReceiptBudget :execrows
 UPDATE /* TEMPLATE: schema */remote_write_receipts
 SET state = 'exhausted',cleanup_code = COALESCE(cleanup_code,'cleanup_attempts_exhausted'),updated_at = clock_timestamp()
-WHERE id = sqlc.arg(receipt_id)::uuid AND user_id = sqlc.arg(user_id)::bigint
+WHERE id = ANY(sqlc.arg(receipt_ids)::uuid[]) AND user_id = sqlc.arg(user_id)::bigint
   AND row_kind = 'message_attempt' AND attempts = 4 AND state IN ('cleanup_pending','deleting')
   AND next_attempt_at <= clock_timestamp();
 

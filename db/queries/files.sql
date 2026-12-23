@@ -665,17 +665,22 @@ SELECT id, user_id, parent_id, name, kind, mime_type, size,
 FROM tree
 ORDER BY depth, id;
 
+-- Depths of the given deletion_pending rows; rows outside the set are not followed.
 -- name: LoadFileSubtrees :many
 WITH RECURSIVE tree AS (
     SELECT f.*, 0::integer AS depth
     FROM /* TEMPLATE: schema */files f
-    WHERE f.id = ANY(sqlc.arg(root_ids)::uuid[])
+    WHERE f.id = ANY(sqlc.arg(file_ids)::uuid[])
       AND f.user_id = sqlc.arg(user_id)
+      AND f.status = 'deletion_pending'
+      AND (f.parent_id IS NULL OR f.parent_id <> ALL(sqlc.arg(file_ids)::uuid[]))
     UNION ALL
     SELECT child.*, tree.depth + 1
     FROM /* TEMPLATE: schema */files child
     JOIN tree ON child.parent_id = tree.id
     WHERE child.user_id = sqlc.arg(user_id)
+      AND child.status = 'deletion_pending'
+      AND child.id = ANY(sqlc.arg(file_ids)::uuid[])
 )
 SELECT id, user_id, parent_id, name, kind, mime_type, size,
        hash_algorithm, hash_value, encryption, encryption_key_version, status,
@@ -726,10 +731,10 @@ JOIN /* TEMPLATE: schema */remote_write_receipts operation
  AND operation.lease_expires_at>clock_timestamp()
 WHERE NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents gate WHERE gate.channel_id=input.channel_id)
  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts fence
- WHERE fence.channel_id=input.channel_id AND fence.message_id=input.message_id
+ WHERE fence.row_kind='message_attempt' AND fence.channel_id=input.channel_id AND fence.message_id=input.message_id
  AND fence.state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved'));
 
--- name: MarkFileIDsDeletionPending :exec
+-- name: MarkFileIDsDeletionPending :execrows
 UPDATE /* TEMPLATE: schema */files
 SET status = 'deletion_pending',
     deleted_at = COALESCE(deleted_at, now()),
@@ -740,22 +745,26 @@ WHERE user_id = sqlc.arg(user_id)
 
 
 
--- name: MarkAllTrashedDeletionPending :execrows
-UPDATE /* TEMPLATE: schema */files
-SET status = 'deletion_pending',
-    deleted_at = COALESCE(deleted_at, now()),
-    updated_at = now()
-WHERE user_id = sqlc.arg(user_id)
-  AND status = 'trashed';
-
 -- name: ListTrashedFileIDs :many
 SELECT id FROM /* TEMPLATE: schema */files
 WHERE user_id=sqlc.arg(user_id)::bigint AND status='trashed' ORDER BY id;
 
--- name: ListFilePurgeRoots :many
-SELECT * FROM /* TEMPLATE: schema */files
-WHERE user_id=sqlc.arg(user_id)::bigint AND id=ANY(sqlc.arg(file_ids)::uuid[])
-ORDER BY id;
+-- name: ListPurgeEntries :many
+WITH RECURSIVE tree AS (
+ SELECT id FROM /* TEMPLATE: schema */files
+ WHERE user_id=sqlc.arg(user_id)::bigint AND id=ANY(sqlc.arg(root_ids)::uuid[])
+ UNION
+ SELECT f.id FROM /* TEMPLATE: schema */files f JOIN tree t ON f.parent_id=t.id
+ WHERE f.user_id=sqlc.arg(user_id)::bigint
+)
+SELECT f.id,f.parent_id,(SELECT count(*) FROM /* TEMPLATE: schema */file_parts p WHERE p.file_id=f.id)::bigint AS parts
+FROM tree JOIN /* TEMPLATE: schema */files f ON f.id=tree.id ORDER BY f.id;
+
+-- name: ListPurgeCandidates :many
+SELECT f.id,f.parent_id,f.status,EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files parent
+ WHERE parent.id=f.parent_id AND parent.user_id=f.user_id AND parent.status='deletion_pending') AS parent_pending
+FROM /* TEMPLATE: schema */files f
+WHERE f.user_id=sqlc.arg(user_id)::bigint AND f.id=ANY(sqlc.arg(file_ids)::uuid[]);
 
 -- name: ListPurgeReceiptIDs :many
 SELECT DISTINCT r.id FROM /* TEMPLATE: schema */remote_write_receipts r

@@ -33,7 +33,7 @@ func lockKey(domain byte, first, second int64) int64 {
 // OwnerLockKey is shared by every hierarchy publisher and deleter.
 func OwnerLockKey(userID int64) int64 { return lockKey(1, userID, 0) }
 
-// LockOwnerTx precedes admission/import/operation/session, channel and message locks.
+// LockOwnerTx precedes admission/import/operation/session and channel locks.
 func LockOwnerTx(ctx context.Context, tx pgx.Tx, userID int64) error {
 	if userID <= 0 || tx == nil {
 		return ErrInvalidInput
@@ -45,6 +45,8 @@ func LockOwnerTx(ctx context.Context, tx pgx.Tx, userID int64) error {
 }
 
 // LockChannelWritesTx locks signed physical channels, not owner registration rows.
+// It covers every message of the channel: a lock per message would only fill the
+// lock table that all connections share.
 // Caller owns the transaction and must acquire all owner/origin locks first.
 func LockChannelWritesTx(ctx context.Context, tx pgx.Tx, channelIDs []int64) error {
 	if tx == nil {
@@ -66,52 +68,17 @@ func LockChannelWritesTx(ctx context.Context, tx pgx.Tx, channelIDs []int64) err
 	return nil
 }
 
-// LockMessagesTx takes stable channel/message locks before any receipt/catalog row.
-func LockMessagesTx(ctx context.Context, tx pgx.Tx, messages []PhysicalMessage) error {
-	if tx == nil {
-		return ErrInvalidInput
-	}
-	pairs := slices.Clone(messages)
-	for _, p := range pairs {
-		if p.ChannelID == 0 || p.MessageID <= 0 {
-			return ErrInvalidInput
-		}
-	}
-	slices.SortFunc(pairs, func(a, b PhysicalMessage) int {
-		if a.ChannelID < b.ChannelID {
-			return -1
-		}
-		if a.ChannelID > b.ChannelID {
-			return 1
-		}
-		if a.MessageID < b.MessageID {
-			return -1
-		}
-		if a.MessageID > b.MessageID {
-			return 1
-		}
-		return 0
-	})
-	q := sqlcgen.New(tx)
-	for _, p := range slices.Compact(pairs) {
-		if err := q.AcquireAdvisoryTransactionLock(ctx, lockKey(3, p.ChannelID, p.MessageID)); err != nil {
-			return fmt.Errorf("lock lifecycle message: %w", err)
-		}
-	}
-	return nil
-}
-
 // RequireBindableMessagesTx also protects legacy binds that have no receipt.
 // It grants no ownership; new writes additionally require BindTx's matching row.
 func RequireBindableMessagesTx(ctx context.Context, tx pgx.Tx, messages []PhysicalMessage) error {
 	channels := make([]int64, 0, len(messages))
 	for _, p := range messages {
+		if p.MessageID <= 0 {
+			return ErrInvalidInput
+		}
 		channels = append(channels, p.ChannelID)
 	}
 	if err := RequireWritableChannelsTx(ctx, tx, channels); err != nil {
-		return err
-	}
-	if err := LockMessagesTx(ctx, tx, messages); err != nil {
 		return err
 	}
 	q := sqlcgen.New(tx)
@@ -173,15 +140,11 @@ func LockHierarchyTx(ctx context.Context, tx pgx.Tx, userID int64, subtreeIDs, u
 		return err
 	}
 	channels := make([]int64, 0, len(rows))
-	messages := make([]PhysicalMessage, 0, len(rows))
 	receiptIDs := make([]pgtype.UUID, 0, len(rows))
 	for _, r := range rows {
 		receiptIDs = append(receiptIDs, r.ID)
 		if r.ChannelID.Valid {
 			channels = append(channels, r.ChannelID.Int64)
-			if r.MessageID.Valid {
-				messages = append(messages, PhysicalMessage{r.ChannelID.Int64, r.MessageID.Int64})
-			}
 		}
 	}
 	parts, err := q.ListUploadPartsByUploadIDs(ctx, uploads)
@@ -190,14 +153,8 @@ func LockHierarchyTx(ctx context.Context, tx pgx.Tx, userID int64, subtreeIDs, u
 	}
 	for _, p := range parts {
 		channels = append(channels, p.ChannelID)
-		if p.MessageID.Valid {
-			messages = append(messages, PhysicalMessage{p.ChannelID, p.MessageID.Int64})
-		}
 	}
 	if err = LockChannelWritesTx(ctx, tx, channels); err != nil {
-		return err
-	}
-	if err = LockMessagesTx(ctx, tx, messages); err != nil {
 		return err
 	}
 	if len(receiptIDs) > 0 {

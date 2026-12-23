@@ -23,7 +23,7 @@ type Querier interface {
 	CaptureCompletedUploadPartOrigins(ctx context.Context, arg CaptureCompletedUploadPartOriginsParams) (int64, error)
 	// River owns job retry backoff. next_attempt_at fences an in-flight claim and
 	// duplicate discovery, not delivery of an already admitted cleanup wakeup.
-	ClaimReceiptDeletion(ctx context.Context, arg ClaimReceiptDeletionParams) (*RemoteWriteReceipt, error)
+	ClaimReceiptDeletion(ctx context.Context, arg ClaimReceiptDeletionParams) ([]*RemoteWriteReceipt, error)
 	ClaimUploadPart(ctx context.Context, arg ClaimUploadPartParams) (*UploadPart, error)
 	ClearSelectedChannel(ctx context.Context, userID int64) error
 	ClearUploadSessionParentsByFileIDs(ctx context.Context, arg ClearUploadSessionParentsByFileIDsParams) error
@@ -176,7 +176,6 @@ type Querier interface {
 	// Recursive move-cycle validation will be implemented as a hand-reviewed query in the file service.
 	ListFileParts(ctx context.Context, fileID pgtype.UUID) ([]*FilePart, error)
 	ListFilePartsByFileIDs(ctx context.Context, fileIds []pgtype.UUID) ([]*FilePart, error)
-	ListFilePurgeRoots(ctx context.Context, arg ListFilePurgeRootsParams) ([]*File, error)
 	ListFileShares(ctx context.Context, arg ListFileSharesParams) ([]*FileShare, error)
 	ListFileSubtreeIDs(ctx context.Context, arg ListFileSubtreeIDsParams) ([]pgtype.UUID, error)
 	ListFiles(ctx context.Context, arg ListFilesParams) ([]*File, error)
@@ -190,6 +189,8 @@ type Querier interface {
 	ListLifecycleRecoveryCandidates(ctx context.Context, arg ListLifecycleRecoveryCandidatesParams) ([]*RemoteWriteReceipt, error)
 	ListLifecycleSubtreeIDs(ctx context.Context, arg ListLifecycleSubtreeIDsParams) ([]pgtype.UUID, error)
 	ListOrderedUserEvents(ctx context.Context, arg ListOrderedUserEventsParams) ([]*ListOrderedUserEventsRow, error)
+	ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidatesParams) ([]*ListPurgeCandidatesRow, error)
+	ListPurgeEntries(ctx context.Context, arg ListPurgeEntriesParams) ([]*ListPurgeEntriesRow, error)
 	ListPurgeReceiptIDs(ctx context.Context, arg ListPurgeReceiptIDsParams) ([]pgtype.UUID, error)
 	ListReceiptJobReports(ctx context.Context, arg ListReceiptJobReportsParams) ([]*ListReceiptJobReportsRow, error)
 	ListRecentStorageActivity(ctx context.Context, arg ListRecentStorageActivityParams) ([]*ListRecentStorageActivityRow, error)
@@ -213,6 +214,7 @@ type Querier interface {
 	ListUserEventsAfter(ctx context.Context, arg ListUserEventsAfterParams) ([]*ListUserEventsAfterRow, error)
 	ListUsers(ctx context.Context, arg ListUsersParams) ([]*User, error)
 	LoadFileSubtree(ctx context.Context, arg LoadFileSubtreeParams) ([]*LoadFileSubtreeRow, error)
+	// Depths of the given deletion_pending rows; rows outside the set are not followed.
 	LoadFileSubtrees(ctx context.Context, arg LoadFileSubtreesParams) ([]*LoadFileSubtreesRow, error)
 	LockActiveDestinationEntries(ctx context.Context, arg LockActiveDestinationEntriesParams) ([]*LockActiveDestinationEntriesRow, error)
 	LockActiveFiles(ctx context.Context, arg LockActiveFilesParams) ([]*File, error)
@@ -244,13 +246,12 @@ type Querier interface {
 	LockUploadSession(ctx context.Context, uploadID pgtype.UUID) (*UploadSession, error)
 	LockUploadSessionForUser(ctx context.Context, arg LockUploadSessionForUserParams) (*UploadSession, error)
 	MarkActiveFileDeletionPendingForReplace(ctx context.Context, arg MarkActiveFileDeletionPendingForReplaceParams) (int64, error)
-	MarkAllTrashedDeletionPending(ctx context.Context, userID int64) (int64, error)
 	MarkBotFailure(ctx context.Context, arg MarkBotFailureParams) (int64, error)
 	MarkBotProvisionFailure(ctx context.Context, arg MarkBotProvisionFailureParams) (int64, error)
 	MarkBotTokenRevoked(ctx context.Context, arg MarkBotTokenRevokedParams) (int64, error)
 	MarkBotUploadSuccess(ctx context.Context, arg MarkBotUploadSuccessParams) (int64, error)
 	MarkFileDeletionPending(ctx context.Context, arg MarkFileDeletionPendingParams) (*File, error)
-	MarkFileIDsDeletionPending(ctx context.Context, arg MarkFileIDsDeletionPendingParams) error
+	MarkFileIDsDeletionPending(ctx context.Context, arg MarkFileIDsDeletionPendingParams) (int64, error)
 	MarkFileSubtreeDeletionPending(ctx context.Context, arg MarkFileSubtreeDeletionPendingParams) error
 	MarkFileSubtreesDeletionPending(ctx context.Context, arg MarkFileSubtreesDeletionPendingParams) error
 	MarkUploadCompleting(ctx context.Context, arg MarkUploadCompletingParams) (*UploadSession, error)

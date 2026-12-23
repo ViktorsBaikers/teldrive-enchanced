@@ -4,9 +4,11 @@ package lifecycle
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -78,11 +80,14 @@ func (s *Service) BindReceiptEnqueuer(enqueuer ReceiptEnqueuer) error {
 
 // RequireWritableChannelsTx rechecks intent absence in a fresh statement after locks.
 func RequireWritableChannelsTx(ctx context.Context, tx pgx.Tx, channelIDs []int64) error {
-	if err := LockChannelWritesTx(ctx, tx, channelIDs); err != nil {
+	ids := slices.Clone(channelIDs)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if err := LockChannelWritesTx(ctx, tx, ids); err != nil {
 		return err
 	}
 	q := sqlcgen.New(tx)
-	for _, id := range channelIDs {
+	for _, id := range ids {
 		_, err := q.GetChannelDeletionIntent(ctx, id)
 		if err == nil {
 			return ErrChannelWriteUnavailable
@@ -484,25 +489,20 @@ func (s *Service) ClaimDelete(ctx context.Context, userID int64, ids []uuid.UUID
 		return nil, fmt.Errorf("begin receipt deletion claim: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	rows, err := s.lockRowsTx(ctx, tx, userID, ids, nil)
-	if err != nil {
+	if _, err = s.lockRowsTx(ctx, tx, userID, ids, nil); err != nil {
 		return nil, err
 	}
 	q := sqlcgen.New(tx)
-	claimed := make([]*sqlcgen.RemoteWriteReceipt, 0, len(rows))
-	for _, r := range rows {
-		if _, err = q.ExhaustReceiptBudget(ctx, sqlcgen.ExhaustReceiptBudgetParams{ReceiptID: r.ID, UserID: userID}); err != nil {
-			return nil, err
-		}
-		row, e := q.ClaimReceiptDeletion(ctx, sqlcgen.ClaimReceiptDeletionParams{ReceiptID: r.ID, UserID: userID})
-		if errors.Is(e, pgx.ErrNoRows) {
-			continue
-		}
-		if e != nil {
-			return nil, fmt.Errorf("claim exact receipt deletion: %w", e)
-		}
-		claimed = append(claimed, row)
+	if _, err = q.ExhaustReceiptBudget(ctx, sqlcgen.ExhaustReceiptBudgetParams{ReceiptIds: pgIDs(ids), UserID: userID}); err != nil {
+		return nil, err
 	}
+	claimed, err := q.ClaimReceiptDeletion(ctx, sqlcgen.ClaimReceiptDeletionParams{ReceiptIds: pgIDs(ids), UserID: userID})
+	if err != nil {
+		return nil, fmt.Errorf("claim exact receipt deletion: %w", err)
+	}
+	slices.SortFunc(claimed, func(a, b *sqlcgen.RemoteWriteReceipt) int {
+		return cmp.Or(cmp.Compare(a.ChannelID.Int64, b.ChannelID.Int64), cmp.Compare(a.MessageID.Int64, b.MessageID.Int64))
+	})
 	if err = tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit deletion claim: %w", err)
 	}
@@ -529,20 +529,40 @@ func (s *Service) AcknowledgeDelete(ctx context.Context, userID int64, claims []
 	if _, err = s.lockRowsTx(ctx, tx, userID, ids, nil); err != nil {
 		return err
 	}
-	q := sqlcgen.New(tx)
-	for _, r := range claims {
-		count, e := q.AcknowledgeReceiptDeletion(ctx, sqlcgen.AcknowledgeReceiptDeletionParams{ReceiptID: r.ID, UserID: userID, ChannelID: r.ChannelID.Int64, MessageID: r.MessageID.Int64, Attempts: r.Attempts})
-		if e != nil {
-			return fmt.Errorf("acknowledge exact receipt: %w", e)
-		}
-		if count != 1 {
-			return ErrReceiptConflict
-		}
+	encoded, err := encodeClaims(claims)
+	if err != nil {
+		return err
+	}
+	count, err := sqlcgen.New(tx).AcknowledgeReceiptDeletion(ctx, sqlcgen.AcknowledgeReceiptDeletionParams{UserID: userID, Claims: encoded})
+	if err != nil {
+		return fmt.Errorf("acknowledge exact receipt: %w", err)
+	}
+	if count != int64(len(claims)) {
+		return ErrReceiptConflict
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit receipt ACK: %w", err)
 	}
 	return nil
+}
+
+// encodeClaims carries the exact identity and attempt of each claim into one statement.
+func encodeClaims(claims []*sqlcgen.RemoteWriteReceipt) ([]byte, error) {
+	type claim struct {
+		ID        uuid.UUID `json:"id"`
+		ChannelID int64     `json:"channel_id"`
+		MessageID int64     `json:"message_id"`
+		Attempts  int32     `json:"attempts"`
+	}
+	records := make([]claim, len(claims))
+	for i, r := range claims {
+		records[i] = claim{uuid.UUID(r.ID.Bytes), r.ChannelID.Int64, r.MessageID.Int64, r.Attempts}
+	}
+	encoded, err := json.Marshal(records)
+	if err != nil {
+		return nil, fmt.Errorf("encode deletion claims: %w", err)
+	}
+	return encoded, nil
 }
 func (s *Service) recordFailure(ctx context.Context, userID int64, claims []*sqlcgen.RemoteWriteReceipt) error {
 	ids := make([]uuid.UUID, len(claims))
@@ -557,15 +577,16 @@ func (s *Service) recordFailure(ctx context.Context, userID int64, claims []*sql
 	if _, err = s.lockRowsTx(ctx, tx, userID, ids, nil); err != nil {
 		return err
 	}
-	q := sqlcgen.New(tx)
-	for _, r := range claims {
-		n, e := q.RecordReceiptDeletionFailure(ctx, sqlcgen.RecordReceiptDeletionFailureParams{ReceiptID: r.ID, UserID: userID, Attempts: r.Attempts, FailureCode: "remote_delete_failed"})
-		if e != nil {
-			return fmt.Errorf("persist receipt deletion failure: %w", e)
-		}
-		if n != 1 {
-			return ErrReceiptConflict
-		}
+	encoded, err := encodeClaims(claims)
+	if err != nil {
+		return err
+	}
+	n, err := sqlcgen.New(tx).RecordReceiptDeletionFailure(ctx, sqlcgen.RecordReceiptDeletionFailureParams{UserID: userID, Claims: encoded, FailureCode: "remote_delete_failed"})
+	if err != nil {
+		return fmt.Errorf("persist receipt deletion failure: %w", err)
+	}
+	if n != int64(len(claims)) {
+		return ErrReceiptConflict
 	}
 	return tx.Commit(ctx)
 }
@@ -620,13 +641,11 @@ func (s *Service) RecoverWithinBudget(ctx context.Context, userID int64, ids []u
 	if e != nil {
 		failures = append(failures, e)
 	} else {
-		for _, r := range rows {
-			if r.State == "unresolved" {
-				failures = append(failures, ErrUnresolved)
-			}
-			if r.State == "exhausted" {
-				failures = append(failures, ErrAttemptsExhausted)
-			}
+		if slices.ContainsFunc(rows, func(r *sqlcgen.RemoteWriteReceipt) bool { return r.State == "unresolved" }) {
+			failures = append(failures, ErrUnresolved)
+		}
+		if slices.ContainsFunc(rows, func(r *sqlcgen.RemoteWriteReceipt) bool { return r.State == "exhausted" }) {
+			failures = append(failures, ErrAttemptsExhausted)
 		}
 	}
 	return errors.Join(failures...)
@@ -816,7 +835,7 @@ func (s *Service) DiscoverRecoveryCandidate(ctx context.Context, candidateID uui
 			return err
 		}
 	}
-	if _, err = q.ExhaustReceiptBudget(budget, sqlcgen.ExhaustReceiptBudgetParams{UserID: r.UserID, ReceiptID: r.ID}); err != nil {
+	if _, err = q.ExhaustReceiptBudget(budget, sqlcgen.ExhaustReceiptBudgetParams{UserID: r.UserID, ReceiptIds: []pgtype.UUID{r.ID}}); err != nil {
 		return err
 	}
 	current, err := q.GetRemoteWriteReceipt(budget, r.ID)
@@ -958,23 +977,15 @@ func (s *Service) lockRowsTx(ctx context.Context, tx pgx.Tx, userID int64, ids [
 		return nil, err
 	}
 	channels := make([]int64, 0, len(rows)+len(extra))
-	messages := make([]PhysicalMessage, 0, len(rows)+len(extra))
-	messages = append(messages, extra...)
 	for _, p := range extra {
 		channels = append(channels, p.ChannelID)
 	}
 	for _, r := range rows {
 		if r.ChannelID.Valid {
 			channels = append(channels, r.ChannelID.Int64)
-			if r.MessageID.Valid {
-				messages = append(messages, PhysicalMessage{r.ChannelID.Int64, r.MessageID.Int64})
-			}
 		}
 	}
 	if err = LockChannelWritesTx(ctx, tx, channels); err != nil {
-		return nil, err
-	}
-	if err = LockMessagesTx(ctx, tx, messages); err != nil {
 		return nil, err
 	}
 	return q.LockRemoteWriteReceipts(ctx, sqlcgen.LockRemoteWriteReceiptsParams{UserID: userID, ReceiptIds: pg})

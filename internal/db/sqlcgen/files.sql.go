@@ -466,7 +466,7 @@ JOIN /* TEMPLATE: schema */remote_write_receipts operation
  AND operation.lease_expires_at>clock_timestamp()
 WHERE NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents gate WHERE gate.channel_id=input.channel_id)
  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts fence
- WHERE fence.channel_id=input.channel_id AND fence.message_id=input.message_id
+ WHERE fence.row_kind='message_attempt' AND fence.channel_id=input.channel_id AND fence.message_id=input.message_id
  AND fence.state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved'))
 `
 
@@ -867,55 +867,6 @@ func (q *Queries) ListFilePartsByFileIDs(ctx context.Context, fileIds []pgtype.U
 			&i.Salt,
 			&i.CreatedAt,
 			&i.BlockHashes,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, &i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listFilePurgeRoots = `-- name: ListFilePurgeRoots :many
-SELECT id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash_value, encryption, encryption_key_version, status, mod_time, generation, created_at, updated_at, deleted_at FROM /* TEMPLATE: schema */files
-WHERE user_id=$1::bigint AND id=ANY($2::uuid[])
-ORDER BY id
-`
-
-type ListFilePurgeRootsParams struct {
-	UserID  int64         `json:"user_id"`
-	FileIds []pgtype.UUID `json:"file_ids"`
-}
-
-func (q *Queries) ListFilePurgeRoots(ctx context.Context, arg ListFilePurgeRootsParams) ([]*File, error) {
-	rows, err := q.db.Query(ctx, listFilePurgeRoots, arg.UserID, arg.FileIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []*File{}
-	for rows.Next() {
-		var i File
-		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.ParentID,
-			&i.Name,
-			&i.Kind,
-			&i.MimeType,
-			&i.Size,
-			&i.HashAlgorithm,
-			&i.HashValue,
-			&i.Encryption,
-			&i.EncryptionKeyVersion,
-			&i.Status,
-			&i.ModTime,
-			&i.Generation,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1538,6 +1489,93 @@ func (q *Queries) ListLifecycleSubtreeIDs(ctx context.Context, arg ListLifecycle
 	return items, nil
 }
 
+const listPurgeCandidates = `-- name: ListPurgeCandidates :many
+SELECT f.id,f.parent_id,f.status,EXISTS (SELECT 1 FROM /* TEMPLATE: schema */files parent
+ WHERE parent.id=f.parent_id AND parent.user_id=f.user_id AND parent.status='deletion_pending') AS parent_pending
+FROM /* TEMPLATE: schema */files f
+WHERE f.user_id=$1::bigint AND f.id=ANY($2::uuid[])
+`
+
+type ListPurgeCandidatesParams struct {
+	UserID  int64         `json:"user_id"`
+	FileIds []pgtype.UUID `json:"file_ids"`
+}
+
+type ListPurgeCandidatesRow struct {
+	ID            pgtype.UUID `json:"id"`
+	ParentID      pgtype.UUID `json:"parent_id"`
+	Status        FileStatus  `json:"status"`
+	ParentPending bool        `json:"parent_pending"`
+}
+
+func (q *Queries) ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidatesParams) ([]*ListPurgeCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listPurgeCandidates, arg.UserID, arg.FileIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListPurgeCandidatesRow{}
+	for rows.Next() {
+		var i ListPurgeCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentID,
+			&i.Status,
+			&i.ParentPending,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPurgeEntries = `-- name: ListPurgeEntries :many
+WITH RECURSIVE tree AS (
+ SELECT id FROM /* TEMPLATE: schema */files
+ WHERE user_id=$1::bigint AND id=ANY($2::uuid[])
+ UNION
+ SELECT f.id FROM /* TEMPLATE: schema */files f JOIN tree t ON f.parent_id=t.id
+ WHERE f.user_id=$1::bigint
+)
+SELECT f.id,f.parent_id,(SELECT count(*) FROM /* TEMPLATE: schema */file_parts p WHERE p.file_id=f.id)::bigint AS parts
+FROM tree JOIN /* TEMPLATE: schema */files f ON f.id=tree.id ORDER BY f.id
+`
+
+type ListPurgeEntriesParams struct {
+	UserID  int64         `json:"user_id"`
+	RootIds []pgtype.UUID `json:"root_ids"`
+}
+
+type ListPurgeEntriesRow struct {
+	ID       pgtype.UUID `json:"id"`
+	ParentID pgtype.UUID `json:"parent_id"`
+	Parts    int64       `json:"parts"`
+}
+
+func (q *Queries) ListPurgeEntries(ctx context.Context, arg ListPurgeEntriesParams) ([]*ListPurgeEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listPurgeEntries, arg.UserID, arg.RootIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListPurgeEntriesRow{}
+	for rows.Next() {
+		var i ListPurgeEntriesRow
+		if err := rows.Scan(&i.ID, &i.ParentID, &i.Parts); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPurgeReceiptIDs = `-- name: ListPurgeReceiptIDs :many
 SELECT DISTINCT r.id FROM /* TEMPLATE: schema */remote_write_receipts r
 JOIN /* TEMPLATE: schema */file_parts p
@@ -1688,11 +1726,15 @@ WITH RECURSIVE tree AS (
     FROM /* TEMPLATE: schema */files f
     WHERE f.id = ANY($1::uuid[])
       AND f.user_id = $2
+      AND f.status = 'deletion_pending'
+      AND (f.parent_id IS NULL OR f.parent_id <> ALL($1::uuid[]))
     UNION ALL
     SELECT child.id, child.user_id, child.parent_id, child.name, child.kind, child.mime_type, child.size, child.hash_algorithm, child.hash_value, child.encryption, child.encryption_key_version, child.status, child.mod_time, child.generation, child.created_at, child.updated_at, child.deleted_at, tree.depth + 1
     FROM /* TEMPLATE: schema */files child
     JOIN tree ON child.parent_id = tree.id
     WHERE child.user_id = $2
+      AND child.status = 'deletion_pending'
+      AND child.id = ANY($1::uuid[])
 )
 SELECT id, user_id, parent_id, name, kind, mime_type, size,
        hash_algorithm, hash_value, encryption, encryption_key_version, status,
@@ -1702,7 +1744,7 @@ ORDER BY depth, id
 `
 
 type LoadFileSubtreesParams struct {
-	RootIds []pgtype.UUID `json:"root_ids"`
+	FileIds []pgtype.UUID `json:"file_ids"`
 	UserID  int64         `json:"user_id"`
 }
 
@@ -1727,8 +1769,9 @@ type LoadFileSubtreesRow struct {
 	Depth                int32              `json:"depth"`
 }
 
+// Depths of the given deletion_pending rows; rows outside the set are not followed.
 func (q *Queries) LoadFileSubtrees(ctx context.Context, arg LoadFileSubtreesParams) ([]*LoadFileSubtreesRow, error) {
-	rows, err := q.db.Query(ctx, loadFileSubtrees, arg.RootIds, arg.UserID)
+	rows, err := q.db.Query(ctx, loadFileSubtrees, arg.FileIds, arg.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -2021,23 +2064,6 @@ func (q *Queries) LockImportDestinationPinsForLifecycle(ctx context.Context, arg
 	return err
 }
 
-const markAllTrashedDeletionPending = `-- name: MarkAllTrashedDeletionPending :execrows
-UPDATE /* TEMPLATE: schema */files
-SET status = 'deletion_pending',
-    deleted_at = COALESCE(deleted_at, now()),
-    updated_at = now()
-WHERE user_id = $1
-  AND status = 'trashed'
-`
-
-func (q *Queries) MarkAllTrashedDeletionPending(ctx context.Context, userID int64) (int64, error) {
-	result, err := q.db.Exec(ctx, markAllTrashedDeletionPending, userID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const markFileDeletionPending = `-- name: MarkFileDeletionPending :one
 UPDATE /* TEMPLATE: schema */files
 SET status = 'deletion_pending',
@@ -2080,7 +2106,7 @@ func (q *Queries) MarkFileDeletionPending(ctx context.Context, arg MarkFileDelet
 	return &i, err
 }
 
-const markFileIDsDeletionPending = `-- name: MarkFileIDsDeletionPending :exec
+const markFileIDsDeletionPending = `-- name: MarkFileIDsDeletionPending :execrows
 UPDATE /* TEMPLATE: schema */files
 SET status = 'deletion_pending',
     deleted_at = COALESCE(deleted_at, now()),
@@ -2095,9 +2121,12 @@ type MarkFileIDsDeletionPendingParams struct {
 	FileIds []pgtype.UUID `json:"file_ids"`
 }
 
-func (q *Queries) MarkFileIDsDeletionPending(ctx context.Context, arg MarkFileIDsDeletionPendingParams) error {
-	_, err := q.db.Exec(ctx, markFileIDsDeletionPending, arg.UserID, arg.FileIds)
-	return err
+func (q *Queries) MarkFileIDsDeletionPending(ctx context.Context, arg MarkFileIDsDeletionPendingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markFileIDsDeletionPending, arg.UserID, arg.FileIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markFileSubtreeDeletionPending = `-- name: MarkFileSubtreeDeletionPending :exec

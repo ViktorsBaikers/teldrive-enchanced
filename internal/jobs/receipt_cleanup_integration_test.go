@@ -743,7 +743,7 @@ func TestB2LedgerOnlyDiscovery(t *testing.T) {
 				if counts == nil {
 					t.Fatal("missing real SQL query counters")
 				}
-				if counts.pages.Load() != 2 || counts.claims.Load() != 2 || len(f.storage.Deletes()) != 1 {
+				if counts.pages.Load() != 2 || counts.claims.Load() < 1 || counts.claims.Load() > 2 || len(f.storage.Deletes()) != 1 {
 					t.Fatalf("retained scan query/RPC bounds: pages=%d claims=%d RPC=%d", counts.pages.Load(), counts.claims.Load(), len(f.storage.Deletes()))
 				}
 			}

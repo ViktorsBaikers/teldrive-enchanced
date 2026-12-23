@@ -1091,6 +1091,46 @@ func TestB2ConservativePurge(t *testing.T) {
 	}
 }
 
+// A folder larger than one transaction is purged in several, and a folder that the
+// database refuses does not hold back the ones listed with it.
+func TestPurgeWideFolderInBatchesPastARefusedOne(t *testing.T) {
+	f := newCopyFixture(t)
+	ctx := context.Background()
+	wide, refused := uuid.New(), uuid.New()
+	seedBulkRows(t, ctx, f.pool, `INSERT INTO files(id,user_id,name,kind,status,mod_time,deleted_at)
+ VALUES($1,1001,'wide','folder','trashed',now(),now()),($2,1001,'refused','folder','trashed',now(),now())`, wide, refused)
+	seedBulkRows(t, ctx, f.pool, `INSERT INTO files(user_id,parent_id,name,kind,size,status,mod_time,deleted_at)
+ SELECT 1001,$1::uuid,'child-'||n,'file',0,'trashed'::file_status,now(),now() FROM generate_series(1,2500) n
+ UNION ALL SELECT 1001,$2::uuid,'kept','file',0,'trashed'::file_status,now(),now()`, wide, refused)
+	if _, err := f.pool.Exec(ctx, `CREATE FUNCTION refuse_purge() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN IF NEW.name='refused' THEN RAISE EXCEPTION 'refused root'; END IF; RETURN NEW; END $$;
+ CREATE TRIGGER refuse_purge BEFORE UPDATE ON files FOR EACH ROW EXECUTE FUNCTION refuse_purge()`); err != nil {
+		t.Fatal(err)
+	}
+	count, err := f.service.CleanTrash(ctx, 1001)
+	if err == nil || !strings.Contains(err.Error(), "refused root") || count != 2501 {
+		t.Fatalf("CleanTrash() = %d %v, want 2501 rows and the refused root", count, err)
+	}
+	if err = f.service.PurgeMany(ctx, 1001, []uuid.UUID{refused, wide}); err == nil {
+		t.Fatal("refused root reported success")
+	}
+	var purged, kept int
+	if err = f.pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE parent_id=$1 OR id=$1),
+ count(*) FILTER(WHERE (parent_id=$2 OR id=$2) AND status='trashed') FROM files`, wide, refused).Scan(&purged, &kept); err != nil {
+		t.Fatal(err)
+	}
+	if purged != 0 || kept != 2 {
+		t.Fatalf("remaining rows: wide=%d refused=%d", purged, kept)
+	}
+	if _, err = f.pool.Exec(ctx, "DROP TRIGGER refuse_purge ON files"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.service.Purge(ctx, 1001, refused); err != nil {
+		t.Fatal(err)
+	}
+	f.preserve(t)
+}
+
 func (f *copyFixture) uploadNamed(t *testing.T, name string) (*uploads.Service, *transfer.Pipeline, uuid.UUID, *sqlcgen.File, *sqlcgen.UploadPart) {
 	return f.uploadOn(t, name, 0)
 }

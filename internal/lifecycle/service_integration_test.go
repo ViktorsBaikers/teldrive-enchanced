@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
@@ -538,11 +539,8 @@ func TestB2ReferenceFence(t *testing.T) {
 				if err = lifecycle.LockChannelWritesTx(ctx, blocker, []int64{9001}); err != nil {
 					t.Fatal(err)
 				}
-				if err = lifecycle.LockMessagesTx(ctx, blocker, []lifecycle.PhysicalMessage{{ChannelID: 9001, MessageID: 61}}); err != nil {
-					t.Fatal(err)
-				}
-				if _, err = sqlcgen.New(blocker).ClaimReceiptDeletion(ctx, sqlcgen.ClaimReceiptDeletionParams{UserID: 1001, ReceiptID: dbtypes.UUID(id)}); err != nil {
-					t.Fatal(err)
+				if claims, err := sqlcgen.New(blocker).ClaimReceiptDeletion(ctx, sqlcgen.ClaimReceiptDeletionParams{UserID: 1001, ReceiptIds: []pgtype.UUID{dbtypes.UUID(id)}}); err != nil || len(claims) != 1 {
+					t.Fatalf("claim %d: %v", len(claims), err)
 				}
 			}
 			if err = blocker.Commit(ctx); err != nil {

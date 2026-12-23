@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -713,11 +714,15 @@ func (s *Service) CleanTrash(ctx context.Context, userID int64) (int64, error) {
 	if s.lifecycle == nil {
 		return 0, ErrLifecycleUnavailable
 	}
-	ids, _, count, err := s.markPurge(ctx, userID, nil, true, false)
-	if err == nil {
-		s.catalog.InvalidateFiles(ctx, userID, ids...)
+	rows, err := s.queries.ListTrashedFileIDs(ctx, userID)
+	if err != nil {
+		return 0, err
 	}
-	return count, err
+	roots := make([]uuid.UUID, len(rows))
+	for i, id := range rows {
+		roots[i] = uuid.UUID(id.Bytes)
+	}
+	return s.queuePurge(ctx, userID, roots, false)
 }
 
 func (s *Service) QueuePurge(ctx context.Context, userID int64, fileID uuid.UUID) error {
@@ -727,11 +732,27 @@ func (s *Service) QueuePurge(ctx context.Context, userID int64, fileID uuid.UUID
 	if s.lifecycle == nil {
 		return ErrLifecycleUnavailable
 	}
-	ids, _, _, err := s.markPurge(ctx, userID, []uuid.UUID{fileID}, false, true)
-	if err == nil {
-		s.catalog.InvalidateFiles(ctx, userID, ids...)
-	}
+	_, err := s.queuePurge(ctx, userID, []uuid.UUID{fileID}, true)
 	return err
+}
+
+// queuePurge marks parents before children, so the purge sweep finishes what an
+// interrupted or failed batch leaves: a child of a pending folder is due for deletion.
+func (s *Service) queuePurge(ctx context.Context, userID int64, roots []uuid.UUID, strict bool) (int64, error) {
+	batches, planErr := s.planPurge(ctx, userID, roots, strict)
+	failures := []error{planErr}
+	var count int64
+	for i, batch := range batches {
+		if err := ctx.Err(); i > 0 && err != nil {
+			return count, errors.Join(append(failures, err)...)
+		}
+		failures = append(failures, isolateRoots(ctx, batch, func(entries []purgeEntry) error {
+			_, marked, err := s.markPurge(ctx, userID, entries, strict)
+			count += marked
+			return err
+		}))
+	}
+	return count, errors.Join(failures...)
 }
 
 func (s *Service) Purge(ctx context.Context, userID int64, fileID uuid.UUID) error {
@@ -750,104 +771,224 @@ func (s *Service) PurgeMany(ctx context.Context, userID int64, rootIDs []uuid.UU
 	if s.lifecycle == nil {
 		return ErrLifecycleUnavailable
 	}
-	ids, receipts, _, markErr := s.markPurge(ctx, userID, rootIDs, false, false)
-	if len(ids) == 0 {
-		return markErr
+	batches, planErr := s.planPurge(ctx, userID, rootIDs, false)
+	failures := []error{planErr}
+	for i, batch := range batches {
+		if err := ctx.Err(); i > 0 && err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		var receipts []uuid.UUID
+		failures = append(failures, isolateRoots(ctx, batch, func(entries []purgeEntry) error {
+			staged, _, err := s.markPurge(ctx, userID, entries, false)
+			receipts = append(receipts, staged...)
+			return err
+		}))
+		for start := 0; start < len(receipts); start += purgeRecoveryLimit {
+			if err := ctx.Err(); start > 0 && err != nil {
+				return errors.Join(append(failures, err)...)
+			}
+			failures = append(failures, s.lifecycle.Recover(ctx, userID, receipts[start:min(start+purgeRecoveryLimit, len(receipts))]))
+		}
 	}
-	s.catalog.InvalidateFiles(ctx, userID, ids...)
-	recoveryBudget, cancelRecovery := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	recoveryErr := s.lifecycle.RecoverWithinBudget(recoveryBudget, userID, receipts)
-	cancelRecovery()
-	// Finalization is bounded separately: wide subtrees exceed the recovery
-	// budget even when each depth batch is a single statement.
-	finalizeBudget, cancelFinalize := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancelFinalize()
-	// Eligible siblings finalize even when another target is unknown, protected or failed.
-	finalErr := s.finalizePurge(finalizeBudget, userID, ids)
-	return errors.Join(markErr, recoveryErr, finalErr)
+	// Children are finalized before the folders that hold them. Eligible siblings
+	// finalize even when another target is unknown, protected or failed.
+	for i, batch := range slices.Backward(batches) {
+		if err := ctx.Err(); i < len(batches)-1 && err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		failures = append(failures, isolateRoots(ctx, batch, func(entries []purgeEntry) error {
+			// Finalization is bounded separately: wide subtrees exceed the recovery
+			// budget even when each depth batch is a single statement.
+			budget, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			return s.finalizePurge(budget, userID, entries)
+		}))
+	}
+	return errors.Join(failures...)
 }
 
-func (s *Service) markPurge(ctx context.Context, userID int64, roots []uuid.UUID, all, strict bool) ([]uuid.UUID, []uuid.UUID, int64, error) {
+const (
+	// purgeBatchLimit bounds the catalog rows and the file parts of one purge
+	// transaction. Every row adds an event, and the transaction has five seconds.
+	purgeBatchLimit = 2000
+	// purgeRecoveryLimit is what one five-second recovery budget deletes in ten requests.
+	purgeRecoveryLimit = 1000
+)
+
+type purgeEntry struct {
+	id   uuid.UUID
+	root uuid.UUID // topmost requested folder or file, the entry itself for that one
+}
+
+// planPurge reads the subtrees of roots and splits them into batches, parents before
+// children. It decides nothing: markPurge checks every entry again under the owner lock.
+func (s *Service) planPurge(ctx context.Context, userID int64, roots []uuid.UUID, strict bool) ([][]purgeEntry, error) {
+	candidates, err := s.queries.ListPurgeCandidates(ctx, sqlcgen.ListPurgeCandidatesParams{UserID: userID, FileIds: pgUUIDs(roots)})
+	if err != nil {
+		return nil, err
+	}
+	if strict && len(candidates) == 0 {
+		return nil, ErrNotFound
+	}
+	eligible := make([]pgtype.UUID, 0, len(candidates))
+	var retained error
+	for _, file := range candidates {
+		if file.Status != sqlcgen.FileStatusTrashed && file.Status != sqlcgen.FileStatusDeletionPending {
+			retained = ErrNotTrashed
+			continue
+		}
+		eligible = append(eligible, file.ID)
+	}
+	if len(eligible) == 0 {
+		return nil, retained
+	}
+	rows, err := s.queries.ListPurgeEntries(ctx, sqlcgen.ListPurgeEntriesParams{UserID: userID, RootIds: eligible})
+	if err != nil {
+		return nil, err
+	}
+	return purgeBatches(rows), retained
+}
+
+func purgeBatches(rows []*sqlcgen.ListPurgeEntriesRow) [][]purgeEntry {
+	parts := make(map[uuid.UUID]int64, len(rows))
+	for _, row := range rows {
+		parts[uuid.UUID(row.ID.Bytes)] = row.Parts
+	}
+	children := make(map[uuid.UUID][]uuid.UUID)
+	queue := make([]purgeEntry, 0, len(rows))
+	for _, row := range rows {
+		id, parent := uuid.UUID(row.ID.Bytes), uuid.UUID(row.ParentID.Bytes)
+		if _, inside := parts[parent]; row.ParentID.Valid && inside {
+			children[parent] = append(children[parent], id)
+			continue
+		}
+		queue = append(queue, purgeEntry{id: id, root: id})
+	}
+	var batches [][]purgeEntry
+	start, batchParts := 0, int64(0)
+	for i := 0; i < len(queue); i++ {
+		entry := queue[i]
+		for _, id := range children[entry.id] {
+			queue = append(queue, purgeEntry{id: id, root: entry.root})
+		}
+		if i > start && (i-start == purgeBatchLimit || batchParts+parts[entry.id] > purgeBatchLimit) {
+			batches = append(batches, queue[start:i:i])
+			start, batchParts = i, 0
+		}
+		batchParts += parts[entry.id]
+	}
+	if start < len(queue) {
+		batches = append(batches, queue[start:])
+	}
+	return batches
+}
+
+// isolateRoots runs a batch and, when the database refuses one of its rows, runs the
+// halves of its roots alone, so that one bad root does not hold back the others.
+func isolateRoots(ctx context.Context, batch []purgeEntry, run func([]purgeEntry) error) error {
+	err := run(batch)
+	if err == nil || ctx.Err() != nil || !refusedByRow(err) {
+		return err
+	}
+	roots := make(map[uuid.UUID]int)
+	for _, entry := range batch {
+		if _, seen := roots[entry.root]; !seen {
+			roots[entry.root] = len(roots)
+		}
+	}
+	if len(roots) < 2 {
+		return err
+	}
+	var first, second []purgeEntry
+	for _, entry := range batch {
+		if roots[entry.root] < len(roots)/2 {
+			first = append(first, entry)
+		} else {
+			second = append(second, entry)
+		}
+	}
+	return errors.Join(isolateRoots(ctx, first, run), isolateRoots(ctx, second, run))
+}
+
+// refusedByRow tells a constraint, a trigger or a transaction bound from a database
+// that is not available, where more and smaller transactions would not help.
+func refusedByRow(err error) bool {
+	if errors.Is(err, lifecycle.ErrReceiptConflict) {
+		return true
+	}
+	var refusal *pgconn.PgError
+	if !errors.As(err, &refusal) || len(refusal.Code) != 5 {
+		return false
+	}
+	switch refusal.Code[:2] {
+	case "22", "23", "54", "P0":
+		return true
+	}
+	return refusal.Code == "57014"
+}
+
+// markPurge moves the entries that are still due for deletion to deletion_pending and
+// stages the messages of their parts. It returns the receipts to recover and the number
+// of rows whose status changed.
+func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEntry, strict bool) ([]uuid.UUID, int64, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, 0, err
 	}
 	defer tx.Rollback(ctx)
 	// A subtree update emits one event per affected row. This transaction-local
 	// lane keeps the gate wait and absolute budget but lifts only the row cap.
 	// SET LOCAL ends with the transaction, so the pool never inherits it.
 	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
-		return nil, nil, 0, fmt.Errorf("select bulk event lane: %w", err)
+		return nil, 0, fmt.Errorf("select bulk event lane: %w", err)
 	}
 	if err = lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
-		return nil, nil, 0, err
+		return nil, 0, err
 	}
 	q := s.queries.WithTx(tx)
-	if all {
-		rows, err := q.ListTrashedFileIDs(ctx, userID)
-		if err != nil {
-			return nil, nil, 0, err
-		}
-		roots = make([]uuid.UUID, len(rows))
-		for i, id := range rows {
-			roots[i] = uuid.UUID(id.Bytes)
-		}
-	}
-	eligible := make([]uuid.UUID, 0, len(roots))
-	var retained []error
-	candidates, err := q.ListFilePurgeRoots(ctx, sqlcgen.ListFilePurgeRootsParams{UserID: userID, FileIds: pgUUIDs(roots)})
+	candidates, err := q.ListPurgeCandidates(ctx, sqlcgen.ListPurgeCandidatesParams{UserID: userID, FileIds: purgeEntryIDs(entries)})
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, 0, err
 	}
-	if strict && len(candidates) == 0 {
-		return nil, nil, 0, ErrNotFound
+	current := make(map[uuid.UUID]*sqlcgen.ListPurgeCandidatesRow, len(candidates))
+	for _, row := range candidates {
+		current[uuid.UUID(row.ID.Bytes)] = row
 	}
-	for _, file := range candidates {
-		if file.Status != sqlcgen.FileStatusTrashed && file.Status != sqlcgen.FileStatusDeletionPending {
-			if strict {
-				return nil, nil, 0, ErrNotTrashed
-			}
-			retained = append(retained, ErrNotTrashed)
+	due := make(map[uuid.UUID]bool, len(entries))
+	ids := make([]uuid.UUID, 0, len(entries))
+	for _, entry := range entries {
+		row := current[entry.id]
+		if row == nil {
 			continue
 		}
-		eligible = append(eligible, uuid.UUID(file.ID.Bytes))
+		trashed := row.Status == sqlcgen.FileStatusTrashed || row.Status == sqlcgen.FileStatusDeletionPending
+		if (entry.id == entry.root && trashed) || row.ParentPending || (row.ParentID.Valid && due[uuid.UUID(row.ParentID.Bytes)]) {
+			due[entry.id] = true
+			ids = append(ids, entry.id)
+		} else if strict && entry.id == entry.root {
+			return nil, 0, ErrNotTrashed
+		}
 	}
-	if len(eligible) == 0 {
-		return nil, nil, 0, errors.Join(retained...)
+	if len(ids) == 0 {
+		return nil, 0, nil
 	}
-	rows, err := q.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: userID, RootIds: pgUUIDs(eligible)})
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	ids := make([]uuid.UUID, len(rows))
-	for i, id := range rows {
-		ids[i] = uuid.UUID(id.Bytes)
-	}
+	rows := pgUUIDs(ids)
 	if err = lifecycle.LockHierarchyTx(ctx, tx, userID, ids, nil); err != nil {
-		return nil, nil, 0, err
+		return nil, 0, err
 	}
 	if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, ids); err != nil {
-		return nil, nil, 0, err
+		return nil, 0, err
 	}
 	if err = q.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: rows}); err != nil {
-		return nil, nil, 0, err
+		return nil, 0, err
 	}
-	var count int64
-	if all {
-		count, err = q.MarkAllTrashedDeletionPending(ctx, userID)
-		if err == nil {
-			err = q.MarkFileIDsDeletionPending(ctx, sqlcgen.MarkFileIDsDeletionPendingParams{UserID: userID, FileIds: rows})
-		}
-	} else {
-		err = q.MarkFileIDsDeletionPending(ctx, sqlcgen.MarkFileIDsDeletionPendingParams{UserID: userID, FileIds: rows})
-		count = int64(len(ids))
-	}
+	count, err := q.MarkFileIDsDeletionPending(ctx, sqlcgen.MarkFileIDsDeletionPendingParams{UserID: userID, FileIds: rows})
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, 0, err
 	}
 	receiptRows, err := q.ListPurgeReceiptIDs(ctx, sqlcgen.ListPurgeReceiptIDsParams{UserID: userID, FileIds: rows})
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, 0, err
 	}
 	receipts := make([]uuid.UUID, len(receiptRows))
 	for i, id := range receiptRows {
@@ -855,16 +996,17 @@ func (s *Service) markPurge(ctx context.Context, userID int64, roots []uuid.UUID
 	}
 	if len(receipts) > 0 {
 		if err = s.lifecycle.StageCleanupTx(ctx, tx, lifecycle.StageCleanupInput{UserID: userID, ReceiptIDs: receipts, PrimaryCode: "file_purge"}); err != nil {
-			return nil, nil, 0, err
+			return nil, 0, err
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return nil, nil, 0, fmt.Errorf("commit purge mark: %w", err)
+		return nil, 0, fmt.Errorf("commit purge mark: %w", err)
 	}
-	return ids, receipts, count, errors.Join(retained...)
+	s.catalog.InvalidateFiles(ctx, userID, ids...)
+	return receipts, count, nil
 }
 
-func (s *Service) finalizePurge(ctx context.Context, userID int64, roots []uuid.UUID) error {
+func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []purgeEntry) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -880,20 +1022,23 @@ func (s *Service) finalizePurge(ctx context.Context, userID int64, roots []uuid.
 		return err
 	}
 	q := s.queries.WithTx(tx)
-	rows, err := q.LoadFileSubtrees(ctx, sqlcgen.LoadFileSubtreesParams{UserID: userID, RootIds: pgUUIDs(roots)})
+	rows, err := q.LoadFileSubtrees(ctx, sqlcgen.LoadFileSubtreesParams{UserID: userID, FileIds: purgeEntryIDs(entries)})
 	if err != nil {
 		return err
 	}
-	byID := make(map[uuid.UUID]int32, len(rows))
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(rows))
+	byDepth := make(map[int32][]uuid.UUID)
+	depths := make([]int32, 0)
 	for _, r := range rows {
 		id := uuid.UUID(r.ID.Bytes)
-		if depth, ok := byID[id]; !ok || r.Depth > depth {
-			byID[id] = r.Depth
-		}
-	}
-	ids := make([]uuid.UUID, 0, len(byID))
-	for id := range byID {
 		ids = append(ids, id)
+		if _, ok := byDepth[r.Depth]; !ok {
+			depths = append(depths, r.Depth)
+		}
+		byDepth[r.Depth] = append(byDepth[r.Depth], id)
 	}
 	if err = lifecycle.LockHierarchyTx(ctx, tx, userID, ids, nil); err != nil {
 		return err
@@ -909,14 +1054,6 @@ func (s *Service) finalizePurge(ctx context.Context, userID int64, roots []uuid.
 	}
 	if err = q.ClearUploadSessionParentsByFileIDs(ctx, sqlcgen.ClearUploadSessionParentsByFileIDsParams{UserID: userID, FileIds: pgUUIDs(ids)}); err != nil {
 		return err
-	}
-	byDepth := make(map[int32][]uuid.UUID)
-	depths := make([]int32, 0)
-	for id, depth := range byID {
-		if _, ok := byDepth[depth]; !ok {
-			depths = append(depths, depth)
-		}
-		byDepth[depth] = append(byDepth[depth], id)
 	}
 	slices.SortFunc(depths, func(a, b int32) int { return cmp.Compare(b, a) })
 	var deleted int64
@@ -940,6 +1077,14 @@ func (s *Service) finalizePurge(ctx context.Context, userID int64, roots []uuid.
 	}
 	s.catalog.InvalidateFiles(ctx, userID, ids...)
 	return incomplete
+}
+
+func purgeEntryIDs(entries []purgeEntry) []pgtype.UUID {
+	ids := make([]pgtype.UUID, len(entries))
+	for i, entry := range entries {
+		ids[i] = dbtypes.UUID(entry.id)
+	}
+	return ids
 }
 
 func (s *Service) loadTree(ctx context.Context, userID int64, rootID uuid.UUID) ([]treeNode, error) {

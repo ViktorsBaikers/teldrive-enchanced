@@ -12,29 +12,21 @@ import (
 )
 
 const acknowledgeReceiptDeletion = `-- name: AcknowledgeReceiptDeletion :execrows
-UPDATE /* TEMPLATE: schema */remote_write_receipts
+UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = 'deleted',cleanup_code = NULL,next_attempt_at = NULL,updated_at = clock_timestamp()
-WHERE id = $1::uuid AND user_id = $2::bigint
-  AND channel_id = $3::bigint AND message_id = $4::bigint
-  AND state = 'deleting' AND attempts = $5::integer
+FROM jsonb_to_recordset($2::jsonb) AS claim(id uuid,channel_id bigint,message_id bigint,attempts integer)
+WHERE r.id = claim.id AND r.user_id = $1::bigint
+  AND r.channel_id = claim.channel_id AND r.message_id = claim.message_id
+  AND r.state = 'deleting' AND r.attempts = claim.attempts
 `
 
 type AcknowledgeReceiptDeletionParams struct {
-	ReceiptID pgtype.UUID `json:"receipt_id"`
-	UserID    int64       `json:"user_id"`
-	ChannelID int64       `json:"channel_id"`
-	MessageID int64       `json:"message_id"`
-	Attempts  int32       `json:"attempts"`
+	UserID int64  `json:"user_id"`
+	Claims []byte `json:"claims"`
 }
 
 func (q *Queries) AcknowledgeReceiptDeletion(ctx context.Context, arg AcknowledgeReceiptDeletionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, acknowledgeReceiptDeletion,
-		arg.ReceiptID,
-		arg.UserID,
-		arg.ChannelID,
-		arg.MessageID,
-		arg.Attempts,
-	)
+	result, err := q.db.Exec(ctx, acknowledgeReceiptDeletion, arg.UserID, arg.Claims)
 	if err != nil {
 		return 0, err
 	}
@@ -118,77 +110,90 @@ func (q *Queries) BindMessageReceipt(ctx context.Context, arg BindMessageReceipt
 	return &i, err
 }
 
-const claimReceiptDeletion = `-- name: ClaimReceiptDeletion :one
+const claimReceiptDeletion = `-- name: ClaimReceiptDeletion :many
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = 'deleting',attempts = r.attempts + 1,
     next_attempt_at = clock_timestamp() + interval '5 seconds',updated_at = clock_timestamp()
-FROM /* TEMPLATE: schema */lifecycle_receipt_status status
-WHERE r.id = $1::uuid AND r.user_id = $2::bigint AND status.id = r.id
+WHERE r.id = ANY($1::uuid[]) AND r.user_id = $2::bigint
   AND r.row_kind = 'message_attempt' AND r.message_id > 0 AND r.attempts BETWEEN 0 AND 3
   AND r.state IN ('cleanup_pending','deleting')
   AND (r.state <> 'deleting' OR r.next_attempt_at <= clock_timestamp())
-  AND status.origin_eligible AND NOT status.has_references
+  AND (SELECT status.origin_eligible AND NOT status.has_references
+       FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
 RETURNING r.id, r.row_kind, r.user_id, r.channel_id, r.message_id, r.origin_kind, r.upload_id, r.part_no, r.lease_token, r.operation_id, r.result_file_id, r.destination_parent_id, r.destination_is_root, r.terminal_failure_code, r.terminal_at, r.published_at, r.origin_part_created_at, r.origin_part_updated_at, r.state, r.lease_expires_at, r.next_attempt_at, r.attempts, r.primary_code, r.cleanup_code, r.job_id, r.wakeup_job_id, r.created_at, r.updated_at
 `
 
 type ClaimReceiptDeletionParams struct {
-	ReceiptID pgtype.UUID `json:"receipt_id"`
-	UserID    int64       `json:"user_id"`
+	ReceiptIds []pgtype.UUID `json:"receipt_ids"`
+	UserID     int64         `json:"user_id"`
 }
 
 // River owns job retry backoff. next_attempt_at fences an in-flight claim and
 // duplicate discovery, not delivery of an already admitted cleanup wakeup.
-func (q *Queries) ClaimReceiptDeletion(ctx context.Context, arg ClaimReceiptDeletionParams) (*RemoteWriteReceipt, error) {
-	row := q.db.QueryRow(ctx, claimReceiptDeletion, arg.ReceiptID, arg.UserID)
-	var i RemoteWriteReceipt
-	err := row.Scan(
-		&i.ID,
-		&i.RowKind,
-		&i.UserID,
-		&i.ChannelID,
-		&i.MessageID,
-		&i.OriginKind,
-		&i.UploadID,
-		&i.PartNo,
-		&i.LeaseToken,
-		&i.OperationID,
-		&i.ResultFileID,
-		&i.DestinationParentID,
-		&i.DestinationIsRoot,
-		&i.TerminalFailureCode,
-		&i.TerminalAt,
-		&i.PublishedAt,
-		&i.OriginPartCreatedAt,
-		&i.OriginPartUpdatedAt,
-		&i.State,
-		&i.LeaseExpiresAt,
-		&i.NextAttemptAt,
-		&i.Attempts,
-		&i.PrimaryCode,
-		&i.CleanupCode,
-		&i.JobID,
-		&i.WakeupJobID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return &i, err
+func (q *Queries) ClaimReceiptDeletion(ctx context.Context, arg ClaimReceiptDeletionParams) ([]*RemoteWriteReceipt, error) {
+	rows, err := q.db.Query(ctx, claimReceiptDeletion, arg.ReceiptIds, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*RemoteWriteReceipt{}
+	for rows.Next() {
+		var i RemoteWriteReceipt
+		if err := rows.Scan(
+			&i.ID,
+			&i.RowKind,
+			&i.UserID,
+			&i.ChannelID,
+			&i.MessageID,
+			&i.OriginKind,
+			&i.UploadID,
+			&i.PartNo,
+			&i.LeaseToken,
+			&i.OperationID,
+			&i.ResultFileID,
+			&i.DestinationParentID,
+			&i.DestinationIsRoot,
+			&i.TerminalFailureCode,
+			&i.TerminalAt,
+			&i.PublishedAt,
+			&i.OriginPartCreatedAt,
+			&i.OriginPartUpdatedAt,
+			&i.State,
+			&i.LeaseExpiresAt,
+			&i.NextAttemptAt,
+			&i.Attempts,
+			&i.PrimaryCode,
+			&i.CleanupCode,
+			&i.JobID,
+			&i.WakeupJobID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const exhaustReceiptBudget = `-- name: ExhaustReceiptBudget :execrows
 UPDATE /* TEMPLATE: schema */remote_write_receipts
 SET state = 'exhausted',cleanup_code = COALESCE(cleanup_code,'cleanup_attempts_exhausted'),updated_at = clock_timestamp()
-WHERE id = $1::uuid AND user_id = $2::bigint
+WHERE id = ANY($1::uuid[]) AND user_id = $2::bigint
   AND row_kind = 'message_attempt' AND attempts = 4 AND state IN ('cleanup_pending','deleting')
   AND next_attempt_at <= clock_timestamp()
 `
 
 type ExhaustReceiptBudgetParams struct {
-	ReceiptID pgtype.UUID `json:"receipt_id"`
-	UserID    int64       `json:"user_id"`
+	ReceiptIds []pgtype.UUID `json:"receipt_ids"`
+	UserID     int64         `json:"user_id"`
 }
 
 func (q *Queries) ExhaustReceiptBudget(ctx context.Context, arg ExhaustReceiptBudgetParams) (int64, error) {
-	result, err := q.db.Exec(ctx, exhaustReceiptBudget, arg.ReceiptID, arg.UserID)
+	result, err := q.db.Exec(ctx, exhaustReceiptBudget, arg.ReceiptIds, arg.UserID)
 	if err != nil {
 		return 0, err
 	}
@@ -419,7 +424,8 @@ func (q *Queries) GetRequestAdmissionForShare(ctx context.Context, arg GetReques
 
 const hasPhysicalDeletionFence = `-- name: HasPhysicalDeletionFence :one
 SELECT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts
-    WHERE channel_id = $1::bigint AND message_id = $2::bigint
+    WHERE row_kind = 'message_attempt'
+      AND channel_id = $1::bigint AND message_id = $2::bigint
       AND state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved')) AS fenced
 `
 
@@ -1247,27 +1253,22 @@ func (q *Queries) RecordChannelDeletionFailure(ctx context.Context, arg RecordCh
 }
 
 const recordReceiptDeletionFailure = `-- name: RecordReceiptDeletionFailure :execrows
-UPDATE /* TEMPLATE: schema */remote_write_receipts
-SET state = CASE WHEN attempts >= 4 THEN 'exhausted' ELSE 'cleanup_pending' END,
+UPDATE /* TEMPLATE: schema */remote_write_receipts r
+SET state = CASE WHEN r.attempts >= 4 THEN 'exhausted' ELSE 'cleanup_pending' END,
     cleanup_code = $1::text,next_attempt_at = clock_timestamp() + interval '5 seconds',updated_at = clock_timestamp()
-WHERE id = $2::uuid AND user_id = $3::bigint
-  AND state = 'deleting' AND attempts = $4::integer
+FROM jsonb_to_recordset($3::jsonb) AS claim(id uuid,attempts integer)
+WHERE r.id = claim.id AND r.user_id = $2::bigint
+  AND r.state = 'deleting' AND r.attempts = claim.attempts
 `
 
 type RecordReceiptDeletionFailureParams struct {
-	FailureCode string      `json:"failure_code"`
-	ReceiptID   pgtype.UUID `json:"receipt_id"`
-	UserID      int64       `json:"user_id"`
-	Attempts    int32       `json:"attempts"`
+	FailureCode string `json:"failure_code"`
+	UserID      int64  `json:"user_id"`
+	Claims      []byte `json:"claims"`
 }
 
 func (q *Queries) RecordReceiptDeletionFailure(ctx context.Context, arg RecordReceiptDeletionFailureParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recordReceiptDeletionFailure,
-		arg.FailureCode,
-		arg.ReceiptID,
-		arg.UserID,
-		arg.Attempts,
-	)
+	result, err := q.db.Exec(ctx, recordReceiptDeletionFailure, arg.FailureCode, arg.UserID, arg.Claims)
 	if err != nil {
 		return 0, err
 	}
