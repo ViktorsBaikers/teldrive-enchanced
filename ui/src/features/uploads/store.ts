@@ -207,6 +207,26 @@ async function getOrCreateSession(task: UploadTask, signal: AbortSignal): Promis
   return created;
 }
 
+type UploadPartPage = { items: components["schemas"]["UploadPart"][]; nextCursor?: string };
+
+// Parts stored while the server has uploads.hashing-enabled=false have no checksum. The
+// server refuses them a second time because it cannot compare the bytes, so a resume skips them.
+async function storedPartsWithoutChecksum(uploadId: string, signal: AbortSignal) {
+  const parts = new Set<number>();
+  let cursor: string | undefined;
+  do {
+    const query = cursor ? `?${new URLSearchParams({ cursor })}` : "";
+    const page = await jsonRequest<UploadPartPage>(
+      `/v1/uploads/${encodeURIComponent(uploadId)}/parts${query}`,
+      { signal },
+    );
+    for (const part of page.items)
+      if (part.state === "stored" && !part.checksum) parts.add(part.partNo);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return parts;
+}
+
 function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -363,6 +383,9 @@ async function runTask(taskId: string) {
     if (Math.ceil(file.size / session.partSize) > 2147483647)
       throw invalidResponse("The upload session response is malformed.");
     store.patchTask(taskId, { uploadId: session.id, partSize: session.partSize });
+    const skipped = task.uploadId
+      ? await storedPartsWithoutChecksum(session.id, controller.signal)
+      : new Set<number>();
     let uploaded = 0;
     store.patchTask(taskId, {
       uploadedBytes: uploaded,
@@ -375,13 +398,14 @@ async function runTask(taskId: string) {
       const end = Math.min(file.size, start + session.partSize);
       const blob = file.slice(start, end);
       const uploadedBeforePart = uploaded;
-      await uploadPart(session.id, partNo, blob, controller.signal, (partUploadedBytes) => {
-        const currentUploaded = uploadedBeforePart + partUploadedBytes;
-        store.patchTask(taskId, {
-          uploadedBytes: currentUploaded,
-          progress: task.size ? Math.round((currentUploaded / task.size) * 100) : 100,
+      if (!skipped.has(partNo))
+        await uploadPart(session.id, partNo, blob, controller.signal, (partUploadedBytes) => {
+          const currentUploaded = uploadedBeforePart + partUploadedBytes;
+          store.patchTask(taskId, {
+            uploadedBytes: currentUploaded,
+            progress: task.size ? Math.round((currentUploaded / task.size) * 100) : 100,
+          });
         });
-      });
       uploaded = uploadedBeforePart + blob.size;
       store.patchTask(taskId, {
         uploadedBytes: uploaded,

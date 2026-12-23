@@ -37,6 +37,7 @@ type FixtureOptions = {
   session?: Record<string, unknown>;
   conflict?: boolean;
   stored?: boolean;
+  partPages?: { partNo: number; state: string; checksum?: string }[][];
   refreshFailure?: boolean;
 };
 
@@ -101,6 +102,15 @@ async function fixture(page: Page, options: FixtureOptions = {}) {
         expect(request.headers()["content-type"]).toContain("application/json");
         manifests.push(request.postDataJSON());
         return route.fulfill({ status: 201, json: result });
+      }
+      if (path.endsWith("/parts") && options.partPages) {
+        const page = Number(new URL(request.url()).searchParams.get("cursor") ?? 0);
+        return route.fulfill({
+          json: {
+            items: options.partPages[page],
+            nextCursor: page + 1 < options.partPages.length ? String(page + 1) : undefined,
+          },
+        });
       }
       if (path.endsWith("/parts"))
         return route.fulfill({
@@ -190,6 +200,34 @@ for (const state of ["open", "completed"] as const) {
     );
   });
 }
+
+test("upload owner resume skips only stored parts without a checksum", async ({ page }) => {
+  const proof = await fixture(page, {
+    session: { expectedSize: 3 * block + 3 },
+    partPages: [
+      [
+        { partNo: 1, state: "stored" },
+        { partNo: 2, state: "stored", checksum: "a".repeat(64) },
+      ],
+      [
+        { partNo: 3, state: "stored" },
+        { partNo: 4, state: "failed" },
+      ],
+    ],
+  });
+  await enqueue(page, 3 * block + 3, true);
+  await expect.poll(async () => (await ownerStatus(page)).status).toBe("completed");
+  expect(
+    proof.events.filter((event) => event.startsWith("PUT")).map((event) => event.at(-1)),
+  ).toEqual(["2", "4"]);
+  expect(proof.puts.map((body) => body.length)).toEqual([block, 3]);
+  expect(proof.manifests).toEqual([{ size: 3 * block + 3 }]);
+  expect(await ownerStatus(page)).toEqual({
+    status: "completed",
+    progress: 100,
+    uploadedBytes: 3 * block + 3,
+  });
+});
 
 test("B1 upload owner replay conflict never completes or deletes shared attempt", async ({
   page,
