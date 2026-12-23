@@ -398,6 +398,7 @@ type leaseStorage struct {
 	waitForRenewal    <-chan struct{}
 	cancelAfterUpload context.CancelFunc
 	uploadError       error
+	extraSize         int64
 }
 
 func (s *leaseStorage) Upload(ctx context.Context, request telegramstore.UploadRequest) (telegramstore.StoredPart, error) {
@@ -415,7 +416,7 @@ func (s *leaseStorage) Upload(ctx context.Context, request telegramstore.UploadR
 	if s.cancelAfterUpload != nil {
 		s.cancelAfterUpload()
 	}
-	return telegramstore.StoredPart{ChannelID: request.ChannelID, MessageID: 7, Size: int64(len(data))}, s.uploadError
+	return telegramstore.StoredPart{ChannelID: request.ChannelID, MessageID: 7, Size: int64(len(data)) + s.extraSize}, s.uploadError
 }
 func (*leaseStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
 	return nil, errors.New("not used")
@@ -716,6 +717,29 @@ func TestB1ReplayBodyIdentitySessionState(t *testing.T) {
 			}
 			if catalog.stores != 0 || catalog.fails != 0 || catalog.part.MessageID.Int64 != 7 || catalog.part.LeaseToken != dbtypes.UUID(lease.leaseToken) {
 				t.Fatalf("replay mutated winner: %+v", catalog)
+			}
+		})
+	}
+}
+
+func TestUploadPartRejectsWrongContent(t *testing.T) {
+	other := treehash.SumToHex(treehash.ComputeTreeHash([]byte("other")))
+	for name, tt := range map[string]struct {
+		checksum *string
+		extra    int64
+		want     error
+	}{
+		"stored size":      {nil, 1, ErrStoredSizeMismatch},
+		"asserted content": {&other, 0, ErrChecksumMismatch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			catalog, ledger := newLeaseCatalog(), &unitUploadReceipts{}
+			pipeline := NewPipeline(catalog, fixedChannelResolver(9), &leaseStorage{extraSize: tt.extra}, nil, Config{Receipts: ledger})
+			_, err := pipeline.UploadPart(t.Context(), UploadPartRequest{
+				UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Checksum: tt.checksum, Body: bytes.NewBufferString("data"),
+			})
+			if !errors.Is(err, tt.want) || catalog.storeHadDeadline || ledger.recoveries != 1 {
+				t.Errorf("error = %v, stored = %t, recoveries = %d, want %v", err, catalog.storeHadDeadline, ledger.recoveries, tt.want)
 			}
 		})
 	}

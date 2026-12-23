@@ -94,7 +94,7 @@ func (a *streamAccounts) startsWith(session *gotdDownloadSession) bool {
 
 // drop takes a failed account out of the stream. It reports false for the last
 // one, whose failure is the failure of the stream.
-func (a *streamAccounts) drop(account *streamAccount) bool {
+func (a *streamAccounts) drop(account *streamAccount, cause error) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	index := slices.Index(a.live, account)
@@ -106,6 +106,7 @@ func (a *streamAccounts) drop(account *streamAccount) bool {
 	}
 	a.live = slices.Delete(a.live, index, index+1)
 	a.leave(account)
+	slog.WarnContext(a.ctx, "telegram.download_stream_account_dropped", "accounts_left", len(a.live), "error", cause)
 	return true
 }
 
@@ -186,6 +187,10 @@ func (a *streamAccounts) acquire(ctx context.Context, floods map[*streamAccount]
 		stop()
 		wake()
 		if err == nil || woken {
+			continue
+		}
+		if trustedOnly {
+			late = false // the trusted ones wait longer than allowed: any account will do
 			continue
 		}
 		if opening == nil {
@@ -273,7 +278,7 @@ func (a *streamAccounts) fillRange(ctx context.Context, request RangeRequest, re
 			r.size = located.document.Size
 			return fillRangeWithLocation(ctx, request, reader, located.document, r.fetch)
 		}
-		if ctx.Err() != nil || !a.drop(account) && !(located.limited && r.forget(account, located.err)) {
+		if ctx.Err() != nil || !a.drop(account, located.err) && !(located.limited && r.forget(account, located.err)) {
 			return located.err
 		}
 	}
@@ -374,7 +379,7 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 			last = flood.cause
 		case tgerr.Is(err, "LIMIT_INVALID", "OFFSET_INVALID"):
 			return nil, err // about the plan, not the account
-		case !r.accounts.drop(account) && !((shared || located.limited && located.err != nil) && r.forget(account, err)):
+		case !r.accounts.drop(account, err) && !((shared || located.limited && located.err != nil) && r.forget(account, err)):
 			return nil, err
 		default:
 			late = late || errors.Is(err, context.DeadlineExceeded)

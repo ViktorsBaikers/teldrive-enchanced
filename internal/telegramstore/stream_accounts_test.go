@@ -435,6 +435,13 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			log := captureLog(t)
+			defer func() {
+				cannotJoin := tt.name == "second account cannot connect"
+				if got := strings.Count(log.String(), "telegram.download_stream_account_dropped"); got != 1 && !cannotJoin {
+					t.Errorf("dropped accounts in the log = %d, want 1", got)
+				}
+			}()
 			inSim(t, 40*telegramReadChunk, 3, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 				tt.fail(sim)
 				if _, err := readSim(t, sim, pool, 0); err != nil {
@@ -631,9 +638,10 @@ func TestStreamBotsMoveOnAfterOneTimeout(t *testing.T) {
 func TestStreamAccountsLateChunkPrefersATrustedAccount(t *testing.T) {
 	for _, tt := range []struct {
 		wait    time.Duration
+		maximum time.Duration // flood-wait-max-wait
 		late    bool
 		trusted bool
-	}{{3 * time.Second, true, true}, {3 * time.Second, false, false}, {time.Minute, true, false}} {
+	}{{3 * time.Second, time.Hour, true, true}, {3 * time.Second, time.Hour, false, false}, {time.Minute, time.Hour, true, false}, {3 * time.Second, 2 * time.Second, true, false}} {
 		synctest.Test(t, func(t *testing.T) {
 			first := &gotdDownloadSession{}
 			accounts := newStreamAccounts(t.Context(), first, 3, func(context.Context, []int64) (*gotdDownloadSession, error) {
@@ -643,12 +651,15 @@ func TestStreamAccountsLateChunkPrefersATrustedAccount(t *testing.T) {
 			first.accounts = accounts
 			defer accounts.close()
 			accounts.join(&gotdDownloadSession{closeFn: func() error { return nil }})
-			gate := newFloodGate(1, floodClock{}, time.Hour)
+			gate := newFloodGate(1, floodClock{}, tt.maximum)
 			gate.Note(tg.UploadGetFileRequestTypeID, tt.wait)
 			accounts.live[0].slot.gate.Store(gate)
 			start := time.Now()
 			got, _, err := accounts.acquire(t.Context(), nil, nil, tt.late)
-			if err != nil || got.trusted != tt.trusted || tt.trusted != (time.Since(start) >= tt.wait) {
+			if err != nil {
+				t.Fatalf("wait %s, late %t: %v", tt.wait, tt.late, err)
+			}
+			if got.trusted != tt.trusted || tt.trusted != (time.Since(start) >= tt.wait) {
 				t.Errorf("wait %s, late %t: trusted account = %t after %s, error %v", tt.wait, tt.late, got.trusted, time.Since(start), err)
 			}
 		})
