@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -432,6 +433,64 @@ func TestImporterRetryOfPartsStoredWithoutChecksum(t *testing.T) {
 			if got := storage.uploads.Load(); got != sent {
 				t.Fatalf("uploads = %d, want %d", got, sent)
 			}
+		})
+	}
+}
+
+// The session of a failed import stays with that import: a new import gets its own one,
+// and a retry of the old job still finishes the old one.
+func TestNewImportLeavesTheSessionOfAFailedImport(t *testing.T) {
+	for _, hashing := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hashing_%t", hashing), func(t *testing.T) {
+			f := newImporterFixture(t)
+			ctx := context.Background()
+			storage := &secondUploadFails{Storage: f.storage}
+			storage.uploads.Store(1) // the first upload of this test fails, so no part is stored
+			cs := channels.NewService(f.db.Pool, channels.TelegramCreator{Storage: f.storage}, channels.Config{PartLimit: 1000})
+			pipeline := transfer.NewPipeline(f.uploads, cs, storage, nil, transfer.Config{Receipts: f.policy, DisableHashing: !hashing})
+			work := func(job river.Job[UploadSourceArgs]) error {
+				return NewUploadSourceWorker(f.db.Pool, f.catalog, f.uploads, pipeline, nil, 1, false, []string{f.root}).Work(ctx, &job)
+			}
+			start := func() (*river.Job[UploadBatchArgs], *river.Job[UploadSourceArgs]) {
+				batch := f.admit(t, f.parent.String())
+				if err := f.batch(t, batch); err != nil {
+					t.Fatal(err)
+				}
+				return batch, f.child(t, batch)
+			}
+			session := func(batch *river.Job[UploadBatchArgs], child *river.Job[UploadSourceArgs]) *sqlcgen.UploadSession {
+				attempt, err := f.uploads.GetImportAttempt(ctx, 1001, uuid.MustParse(batch.Args.BatchID), 0, child.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				session, err := f.uploads.Get(ctx, 1001, uuid.UUID(attempt.UploadID.Bytes))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return session
+			}
+			oldBatch, oldChild := start()
+			if err := work(*oldChild); !errors.Is(err, errSecondUpload) {
+				t.Fatalf("first import = %v, want %v", err, errSecondUpload)
+			}
+			failed := session(oldBatch, oldChild)
+			newBatch, newChild := start()
+			if err := work(*newChild); err != nil {
+				t.Fatalf("new import: %v", err)
+			}
+			fresh := session(newBatch, newChild)
+			if fresh.ID == failed.ID || !fresh.FileID.Valid {
+				t.Fatalf("new import used session %v, failed import %v", fresh, failed)
+			}
+			f.download(t, uuid.UUID(fresh.FileID.Bytes), f.payload)
+			if err := work(*oldChild); err != nil {
+				t.Fatalf("retry of the failed import: %v", err)
+			}
+			resumed := session(oldBatch, oldChild)
+			if resumed.ID != failed.ID || !resumed.FileID.Valid {
+				t.Fatalf("retry used session %v, want %v", resumed, failed)
+			}
+			f.download(t, uuid.UUID(resumed.FileID.Bytes), f.payload)
 		})
 	}
 }
