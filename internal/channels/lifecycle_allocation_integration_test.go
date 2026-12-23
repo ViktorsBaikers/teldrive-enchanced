@@ -669,6 +669,94 @@ func TestB2ChannelAdminControls(t *testing.T) {
 			})
 		}
 	})
+	t.Run("unknown_message_protects_while_it_can_be_needed", func(t *testing.T) {
+		ctx := context.Background()
+		lost := errors.New("connection lost")
+		expect := func(t *testing.T, f *allocationFixture, when string, want error) {
+			t.Helper()
+			deletes := int32(0)
+			if want == nil {
+				deletes = 1
+			}
+			if e := f.ch.Delete(ctx, 1001, 9002); !errors.Is(e, want) || f.remote.deletes.Load() != deletes {
+				t.Errorf("Delete %s: %v after %d requests", when, e, f.remote.deletes.Load())
+			}
+		}
+		exec := func(t *testing.T, f *allocationFixture, query string) {
+			t.Helper()
+			if tag, e := f.db.Pool.Exec(ctx, query); e != nil || tag.RowsAffected() != 1 {
+				t.Errorf("%s: %v %v", query, tag, e)
+			}
+		}
+		const unknown = "UPDATE remote_write_receipts SET state='unresolved' WHERE channel_id=9002 AND state='reserved'"
+		t.Run("two_users", func(t *testing.T) {
+			f := newAllocation(t)
+			f.remote.beforeUpload = func(context.Context) error { return lost }
+			ids := map[int64]uuid.UUID{}
+			for _, user := range []int64{1001, 2002} {
+				insertChannel(t, f.db.Pool, user, 9002, false)
+				ids[user] = f.session(t, "broken.bin", user)
+				if _, e := f.put(ctx, ids[user], user, 9002); e == nil {
+					t.Fatal("broken upload succeeded")
+				}
+			}
+			expect(t, f, "with two open uploads", channels.ErrChannelInUse)
+			if _, e := f.up.Abort(ctx, 1001, ids[1001]); e != nil {
+				t.Fatal(e)
+			}
+			expect(t, f, "with the open upload of the other user", channels.ErrChannelInUse)
+			if _, e := f.up.Abort(ctx, 2002, ids[2002]); e != nil {
+				t.Fatal(e)
+			}
+			expect(t, f, "after both uploads ended", nil)
+		})
+		t.Run("expired_upload_with_a_running_lease", func(t *testing.T) {
+			f := newAllocation(t)
+			insertChannel(t, f.db.Pool, 1001, 9002, false)
+			id := f.session(t, "slow.bin", 1001)
+			f.remote.beforeUpload = func(context.Context) error {
+				exec(t, f, "UPDATE upload_sessions SET state='expired', expires_at=now() WHERE state='open'")
+				expect(t, f, "while the expired upload sends", channels.ErrChannelInUse)
+				exec(t, f, unknown)
+				expect(t, f, "while the lease of the expired upload runs", channels.ErrChannelInUse)
+				exec(t, f, "UPDATE upload_parts SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE channel_id=9002 AND lease_expires_at>clock_timestamp()")
+				expect(t, f, "after the lease of the expired upload", nil)
+				return lost
+			}
+			if _, e := f.put(ctx, id, 1001, 9002); e == nil {
+				t.Error("upload of an expired session succeeded")
+			}
+		})
+		t.Run("copy_in_progress", func(t *testing.T) {
+			f := newAllocation(t)
+			insertChannel(t, f.db.Pool, 1001, 9001, true)
+			id := f.session(t, "source.bin", 1001)
+			part, e := f.put(ctx, id, 1001, 9001)
+			if e != nil {
+				t.Fatal(e)
+			}
+			source := f.complete(t, id, 1001)
+			insertChannel(t, f.db.Pool, 1001, 9002, false)
+			if _, e = f.ch.Select(ctx, 1001, 9002); e != nil {
+				t.Fatal(e)
+			}
+			f.remote.beforeCopy = func(context.Context) error {
+				if _, e := f.ch.Select(ctx, 1001, 9001); e != nil {
+					t.Error(e)
+				}
+				expect(t, f, "while the copy sends", channels.ErrChannelInUse)
+				exec(t, f, unknown)
+				expect(t, f, "while the copy with an unknown message goes on", channels.ErrChannelInUse)
+				return lost
+			}
+			name := "copy.bin"
+			if _, e = f.ops.Copy(ctx, fileops.CopyInput{UserID: 1001, FileID: uuid.UUID(source.ID.Bytes), Name: &name}); !errors.Is(e, lost) {
+				t.Fatalf("broken copy: %v", e)
+			}
+			expect(t, f, "after the copy ended", nil)
+			f.download(t, part.Part)
+		})
+	})
 	t.Run("delete_first_explicit_upload", func(t *testing.T) {
 		t.Run("original_empty_check_gap", func(t *testing.T) { allocationEmptyCheckGap(t, false) })
 		t.Run("cancel_before_intent", func(t *testing.T) { allocationEmptyCheckGap(t, true) })
