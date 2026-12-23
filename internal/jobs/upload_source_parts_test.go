@@ -98,3 +98,37 @@ func TestSendSourcePartsRejectsAShortSource(t *testing.T) {
 		t.Fatalf("canceled error = %v", err)
 	}
 }
+
+func TestSkippedPartsAreReadButNotSent(t *testing.T) {
+	data := []byte("aaaabbbbccccdd")
+	for _, local := range []bool{false, true} {
+		tracker := newUploadProgressTracker(nil, 0, uuid.New(), UploadFileSource{Size: 14}, 4, 1, 4, nil)
+		stream := bytes.NewReader(data)
+		source := func(int64, int64) io.Reader { return stream }
+		if local {
+			source = fileParts(bytes.NewReader(data))
+		}
+		var sent string
+		err := sendSourceParts(t.Context(), 14, 4, 1, tracker, source, skipParts(map[int32]bool{1: true, 3: true}, func(_ context.Context, _ int32, _ int64, body io.Reader) error {
+			part, err := io.ReadAll(body)
+			sent += string(part) + " "
+			return err
+		}))
+		if err != nil || sent != "bbbb dd " || tracker.stored.Load() != 14 || tracker.completed.Load() != 4 {
+			t.Fatalf("local %t: sent %q, %d bytes in %d parts, error %v", local, sent, tracker.stored.Load(), tracker.completed.Load(), err)
+		}
+	}
+}
+
+func TestSourceChanged(t *testing.T) {
+	for _, test := range []struct {
+		inspected, current string
+		want               bool
+	}{
+		{`"a"`, `"a"`, false}, {`"a"`, `"b"`, true}, {`"a"`, "", true}, {`W/"a"`, `W/"a"`, true}, {"", "", false}, {"", `"a"`, false},
+	} {
+		if got := sourceChanged(test.inspected, test.current); got != test.want {
+			t.Errorf("sourceChanged(%s, %s) = %t", test.inspected, test.current, got)
+		}
+	}
+}

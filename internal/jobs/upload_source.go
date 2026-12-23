@@ -460,7 +460,7 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 			return err
 		}
 	}
-	hadModTime := job.Args.Source.HasModTime
+	hadModTime, validator := job.Args.Source.HasModTime, job.Args.Source.Validator
 	sourceReader, err := w.openSource(ctx, &job.Args.Source)
 	if err != nil {
 		return err
@@ -588,14 +588,22 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	if err := tracker.update(ctx, "uploading", false); err != nil {
 		return err
 	}
+	unchecked, err := w.storedPartsWithoutChecksum(ctx, session.ID)
+	if err != nil {
+		return err
+	}
+	if len(unchecked) > 0 && sourceChanged(validator, job.Args.Source.Validator) {
+		_ = tracker.finish(ctx, "failed", nil)
+		return fmt.Errorf("%w: HTTP source changed during upload", errInvalidUploadSource)
+	}
 	partSource := func(int64, int64) io.Reader { return buffered }
 	if localFile != nil {
 		partSource = fileParts(localFile)
 	}
-	if err := sendSourceParts(ctx, session.ExpectedSize, session.PartSize, concurrency, tracker, partSource, func(ctx context.Context, partNo int32, size int64, body io.Reader) error {
+	if err := sendSourceParts(ctx, session.ExpectedSize, session.PartSize, concurrency, tracker, partSource, skipParts(unchecked, func(ctx context.Context, partNo int32, size int64, body io.Reader) error {
 		_, err := w.pipeline.UploadPart(ctx, transfer.UploadPartRequest{UserID: job.Args.UserID, UploadID: uploadID, PartNo: partNo, PlainSize: size, Body: body})
 		return err
-	}); err != nil {
+	})); err != nil {
 		_ = tracker.finish(ctx, "failed", nil)
 		return err
 	}
@@ -634,13 +642,48 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	return tracker.finish(ctx, "completed", &fileID)
 }
 
+// storedPartsWithoutChecksum returns the parts sent with uploads.hashing-enabled=false. The
+// server refuses to take them again because it cannot compare them, so a retry skips them.
+func (w *UploadSourceWorker) storedPartsWithoutChecksum(ctx context.Context, uploadID pgtype.UUID) (map[int32]bool, error) {
+	parts, err := w.queries.ListUploadPartsByUploadIDs(ctx, []pgtype.UUID{uploadID})
+	if err != nil {
+		return nil, fmt.Errorf("list stored upload parts: %w", err)
+	}
+	unchecked := make(map[int32]bool)
+	for _, part := range parts {
+		if part.State == sqlcgen.UploadPartStateStored && !part.Checksum.Valid {
+			unchecked[part.PartNo] = true
+		}
+	}
+	return unchecked, nil
+}
+
+// sourceChanged follows If-Range: a weak ETag does not prove equal bytes. Without a
+// validator from the inspection of the source there is nothing to compare.
+func sourceChanged(inspected, current string) bool {
+	return inspected != "" && (inspected != current || strings.HasPrefix(current, "W/"))
+}
+
 func fileParts(file io.ReaderAt) func(offset, size int64) io.Reader {
 	return func(offset, size int64) io.Reader { return io.NewSectionReader(file, offset, size) }
 }
 
+type sendPart func(ctx context.Context, partNo int32, size int64, body io.Reader) error
+
+// skipParts reads the parts in skip without sending them: a stream has to pass them.
+func skipParts(skip map[int32]bool, send sendPart) sendPart {
+	return func(ctx context.Context, partNo int32, size int64, body io.Reader) error {
+		if skip[partNo] {
+			_, err := io.Copy(io.Discard, body)
+			return err
+		}
+		return send(ctx, partNo, size, body)
+	}
+}
+
 // sendSourceParts sends up to concurrency parts at once. A source that can be read
 // only once needs a concurrency of 1: its parts are then read and sent in order.
-func sendSourceParts(ctx context.Context, size, partSize int64, concurrency int, tracker *uploadProgressTracker, source func(offset, size int64) io.Reader, send func(ctx context.Context, partNo int32, size int64, body io.Reader) error) error {
+func sendSourceParts(ctx context.Context, size, partSize int64, concurrency int, tracker *uploadProgressTracker, source func(offset, size int64) io.Reader, send sendPart) error {
 	reportCtx, stopReport := context.WithCancel(ctx)
 	var report sync.WaitGroup
 	defer report.Wait()
@@ -954,6 +997,7 @@ func (w *UploadSourceWorker) openSource(ctx context.Context, source *UploadFileS
 	source.MIMEType = strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0])
 	source.ModTime, err = http.ParseTime(response.Header.Get("Last-Modified"))
 	source.HasModTime = err == nil
+	source.Validator = httpValidator(response.Header)
 	return response.Body, nil
 }
 
@@ -1312,15 +1356,23 @@ func inspectHTTPSource(ctx context.Context, client *http.Client, source UploadSo
 		return UploadFileSource{}, fmt.Errorf("%w: HTTP destination name is required", errInvalidUploadSource)
 	}
 	modTime, timeErr := http.ParseTime(response.Header.Get("Last-Modified"))
-	validator := strings.TrimSpace(response.Header.Get("ETag"))
-	if validator == "" && timeErr == nil {
-		validator = modTime.Format(http.TimeFormat)
-	}
 	destination, err := validateDestinationPath(name)
 	if err != nil {
 		return UploadFileSource{}, err
 	}
-	return UploadFileSource{Type: "http", Location: parsed.String(), Headers: headers, DestinationPath: destination, Size: size, ModTime: modTime.UTC(), HasModTime: timeErr == nil, MIMEType: strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]), Validator: validator}, nil
+	return UploadFileSource{Type: "http", Location: parsed.String(), Headers: headers, DestinationPath: destination, Size: size, ModTime: modTime.UTC(), HasModTime: timeErr == nil, MIMEType: strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]), Validator: httpValidator(response.Header)}, nil
+}
+
+// httpValidator returns what identifies the representation: the ETag, else the time of its last change.
+func httpValidator(header http.Header) string {
+	if etag := strings.TrimSpace(header.Get("ETag")); etag != "" {
+		return etag
+	}
+	modTime, err := http.ParseTime(header.Get("Last-Modified"))
+	if err != nil {
+		return ""
+	}
+	return modTime.UTC().Format(http.TimeFormat)
 }
 
 func mergeUploadHeaders(defaults, overrides map[string]string) map[string]string {

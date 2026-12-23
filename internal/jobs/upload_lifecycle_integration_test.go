@@ -11,9 +11,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	fixture "github.com/tgdrive/teldrive/v2/internal/testutil/lifecycle"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
@@ -323,6 +326,89 @@ func TestB2ImporterTerminalParent(t *testing.T) {
 			f.preserved(t)
 		})
 	}
+}
+
+// Without hashing the server refuses a stored part, so the retry must not send it again.
+func TestImporterRetrySkipsPartsStoredWithoutChecksum(t *testing.T) {
+	const partSize = 64 << 20
+	for _, mode := range []string{"local", "http", "http_changed"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newImporterFixture(t)
+			ctx := context.Background()
+			f.payload = append(bytes.Repeat([]byte("0123456789abcdef"), partSize/16), "tail"...)
+			if err := os.WriteFile(f.location, f.payload, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cs := channels.NewService(f.db.Pool, channels.TelegramCreator{Storage: f.storage}, channels.Config{PartLimit: 1000})
+			storage := &secondUploadFails{Storage: f.storage}
+			f.pipeline = transfer.NewPipeline(f.uploads, cs, storage, nil, transfer.Config{Receipts: f.policy, DisableHashing: true})
+			var tag atomic.Value
+			tag.Store(`"first"`)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("ETag", tag.Load().(string))
+				w.Header().Set("Content-Type", "application/octet-stream")
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(f.payload))
+			}))
+			defer server.Close()
+			source := UploadSource{Type: "local", Path: f.location, DestinationPath: "source.txt"}
+			if mode != "local" {
+				source = UploadSource{Type: "http", URL: server.URL, DestinationPath: "source.txt"}
+			}
+			batch := f.admitArgs(t, UploadBatchArgs{BatchID: uuid.NewString(), UserID: 1001, Destination: f.parent.String(), ChunkSize: partSize, Sources: []UploadSource{source}})
+			if err := NewUploadBatchWorker(f.db.Pool, server.Client(), f.catalog, f.uploads, []string{f.root}).Work(rivertest.WorkContext(ctx, f.runtime.client.Client), batch); err != nil {
+				t.Fatal(err)
+			}
+			child := f.child(t, batch)
+			first := *child
+			worker := NewUploadSourceWorker(f.db.Pool, f.catalog, f.uploads, f.pipeline, server.Client(), 1, false, []string{f.root})
+			if err := worker.Work(ctx, &first); !errors.Is(err, errSecondUpload) {
+				t.Fatalf("first attempt = %v, want %v", err, errSecondUpload)
+			}
+			var stored int
+			if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM upload_parts WHERE state='stored' AND checksum IS NULL").Scan(&stored); err != nil || stored != 1 {
+				t.Fatalf("stored parts without checksum = %d, %v; want 1", stored, err)
+			}
+			if mode == "http_changed" {
+				tag.Store(`"second"`)
+			}
+			err := worker.Work(ctx, child)
+			if mode == "http_changed" {
+				if !errors.Is(err, errInvalidUploadSource) {
+					t.Fatalf("a changed source was joined to the stored part: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempt, err := f.uploads.GetImportAttempt(ctx, 1001, uuid.MustParse(batch.Args.BatchID), 0, child.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := f.uploads.Get(ctx, 1001, uuid.UUID(attempt.UploadID.Bytes))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.download(t, uuid.UUID(session.FileID.Bytes), f.payload)
+			if got := storage.uploads.Load(); got != 3 {
+				t.Fatalf("uploads = %d, want 3: the stored part must not be sent again", got)
+			}
+		})
+	}
+}
+
+var errSecondUpload = errors.New("second upload refused")
+
+type secondUploadFails struct {
+	*fixture.Storage
+	uploads atomic.Int32
+}
+
+func (s *secondUploadFails) Upload(ctx context.Context, request telegramstore.UploadRequest) (telegramstore.StoredPart, error) {
+	if s.uploads.Add(1) == 2 {
+		return telegramstore.StoredPart{}, errSecondUpload
+	}
+	return s.Storage.Upload(ctx, request)
 }
 
 func TestB2ImporterAttemptDurability(t *testing.T) {
