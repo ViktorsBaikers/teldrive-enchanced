@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -567,6 +568,27 @@ func TestSourceAndCheckHonourContext(t *testing.T) {
 	}
 }
 
+// A read that got less than it asked for must not end the run for the others.
+func TestByteLimitWaitsForRunningReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopped := false
+		b := &budget{max: 100, stop: func(error) { stopped = true }}
+		slow, late := io.Pipe()
+		go func() { _, _ = b.reader(slow).Read(make([]byte, 100)) }()
+		synctest.Wait()
+		read := make(chan int)
+		go func() {
+			n, _ := io.ReadFull(b.reader(strings.NewReader(strings.Repeat("x", 100))), make([]byte, 100))
+			read <- n
+		}()
+		synctest.Wait()
+		_, _ = late.Write(make([]byte, 30))
+		if n := <-read; n != 70 || b.total() != 100 || !stopped {
+			t.Errorf("read %d bytes, total %d, stopped %t", n, b.total(), stopped)
+		}
+	})
+}
+
 func TestByteLimitCountsBothDirections(t *testing.T) {
 	s := newLoadServer(t)
 	// 1 MiB up and 5 MiB down fit into 7 MiB; the check download of 1 MiB does too, 6.5 MiB cuts it.
@@ -821,6 +843,7 @@ func TestLocalFilesNeverOnFUSE(t *testing.T) {
 	for name, args := range map[string][]string{
 		"out in the library":       {"--out", filepath.Join(library, "x.csv")},
 		"out through a link":       {"--out", filepath.Join(link(library, "dir-link"), "x.csv")},
+		"out leaves a link":        {"--out", link(library, "left-link") + "/../x.csv"},
 		"out is a link to a file":  {"--out", link(filepath.Join(library, "film"), "file-link")},
 		"out is a dangling link":   {"--out", link(filepath.Join(library, "new"), "dangling")},
 		"settings are a link":      {"--out", out},

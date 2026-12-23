@@ -110,6 +110,8 @@ func safeReason(err error) string {
 type budget struct {
 	mu        sync.Mutex
 	used, max int64
+	reading   int       // reads that hold bytes in used which they may give back
+	readDone  sync.Cond // of reading
 	stop      context.CancelCauseFunc
 	left      []string
 	clock
@@ -130,16 +132,24 @@ type budgetReader struct {
 
 func (r *budgetReader) Read(p []byte) (int, error) {
 	r.mu.Lock()
+	r.readDone.L = &r.mu
+	for r.used == r.max && r.reading > 0 {
+		r.readDone.Wait()
+	}
 	allowed := min(int64(len(p)), r.max-r.used)
-	r.used += allowed
-	r.mu.Unlock()
 	if allowed == 0 && len(p) > 0 {
+		r.mu.Unlock()
 		r.stop(errByteLimit)
 		return 0, errByteLimit
 	}
+	r.used += allowed
+	r.reading++
+	r.mu.Unlock()
 	n, err := r.in.Read(p[:allowed])
 	r.mu.Lock()
 	r.used -= allowed - int64(n)
+	r.reading--
+	r.readDone.Broadcast()
 	r.mu.Unlock()
 	return n, err
 }
@@ -706,6 +716,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		o.variant = "mixed/" + o.variant
 	} else {
 		o.variant = o.targets[0].Alias + "/" + o.variant
+	}
+	if o.out != filepath.Clean(o.out) {
+		return reason("local_path_not_clean") // cleaning drops the link before a "..", the kernel follows it
 	}
 	for _, name := range []string{o.out, o.out + settingsSuffix} {
 		if err := checkLocal(name); err != nil {
