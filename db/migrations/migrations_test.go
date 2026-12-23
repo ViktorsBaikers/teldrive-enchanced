@@ -124,6 +124,7 @@ var forkMigrations = []string{
 	"900023_receipt_attempt_release.sql",
 	"900024_guarded_upload_detach.sql",
 	"900025_receipt_lookup_indexes.sql",
+	"900026_final_deletion_pending.sql",
 }
 
 func TestMigrationNumberingReservesForkRange(t *testing.T) {

@@ -946,44 +946,28 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 		return nil, 0, err
 	}
 	q := s.queries.WithTx(tx)
-	candidates, err := q.ListPurgeCandidates(ctx, sqlcgen.ListPurgeCandidatesParams{UserID: userID, FileIds: purgeEntryIDs(entries)})
-	if err != nil {
+	if entries, err = duePurge(ctx, q, userID, entries, strict); err != nil || len(entries) == 0 {
 		return nil, 0, err
 	}
-	current := make(map[uuid.UUID]*sqlcgen.ListPurgeCandidatesRow, len(candidates))
-	for _, row := range candidates {
-		current[uuid.UUID(row.ID.Bytes)] = row
-	}
-	due := make(map[uuid.UUID]bool, len(entries))
-	ids := make([]uuid.UUID, 0, len(entries))
-	for _, entry := range entries {
-		row := current[entry.id]
-		if row == nil {
-			continue
-		}
-		trashed := row.Status == sqlcgen.FileStatusTrashed || row.Status == sqlcgen.FileStatusDeletionPending
-		if (entry.id == entry.root && trashed) || row.ParentPending || (row.ParentID.Valid && due[uuid.UUID(row.ParentID.Bytes)]) {
-			due[entry.id] = true
-			ids = append(ids, entry.id)
-		} else if strict && entry.id == entry.root {
-			return nil, 0, ErrNotTrashed
-		}
-	}
-	if len(ids) == 0 {
-		return nil, 0, nil
-	}
-	rows := pgUUIDs(ids)
+	rows := purgeEntryIDs(entries)
 	channelIDs, err := q.ListPurgeChannelIDs(ctx, rows)
 	if err != nil {
 		return nil, 0, err
 	}
-	if err = lifecycle.LockHierarchyTx(ctx, tx, userID, ids, nil, channelIDs...); err != nil {
-		return nil, 0, err
-	}
-	if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, ids); err != nil {
+	if err = lifecycle.LockHierarchyTx(ctx, tx, userID, entryUUIDs(entries), nil, channelIDs...); err != nil {
 		return nil, 0, err
 	}
 	if err = q.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: rows}); err != nil {
+		return nil, 0, err
+	}
+	// Upstream 2.0.19 restores and moves without the owner lock. Only what is still due
+	// under the row locks may lose its uploads and its messages.
+	if entries, err = duePurge(ctx, q, userID, entries, strict); err != nil || len(entries) == 0 {
+		return nil, 0, err
+	}
+	rows = purgeEntryIDs(entries)
+	ids := entryUUIDs(entries)
+	if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, ids); err != nil {
 		return nil, 0, err
 	}
 	count, err := q.MarkFileIDsDeletionPending(ctx, sqlcgen.MarkFileIDsDeletionPendingParams{UserID: userID, FileIds: rows})
@@ -1011,6 +995,35 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 	}
 	s.catalog.InvalidateFiles(ctx, userID, ids...)
 	return receipts, count, nil
+}
+
+// duePurge returns the entries that are to be deleted now, parents before children: a
+// root that is in the trash, and everything below an entry that is deleted.
+func duePurge(ctx context.Context, q *sqlcgen.Queries, userID int64, entries []purgeEntry, strict bool) ([]purgeEntry, error) {
+	candidates, err := q.ListPurgeCandidates(ctx, sqlcgen.ListPurgeCandidatesParams{UserID: userID, FileIds: purgeEntryIDs(entries)})
+	if err != nil {
+		return nil, err
+	}
+	current := make(map[uuid.UUID]*sqlcgen.ListPurgeCandidatesRow, len(candidates))
+	for _, row := range candidates {
+		current[uuid.UUID(row.ID.Bytes)] = row
+	}
+	due := make(map[uuid.UUID]bool, len(entries))
+	kept := make([]purgeEntry, 0, len(entries))
+	for _, entry := range entries {
+		row := current[entry.id]
+		if row == nil {
+			continue
+		}
+		trashed := row.Status == sqlcgen.FileStatusTrashed || row.Status == sqlcgen.FileStatusDeletionPending
+		if (entry.id == entry.root && trashed) || row.ParentPending || (row.ParentID.Valid && due[uuid.UUID(row.ParentID.Bytes)]) {
+			due[entry.id] = true
+			kept = append(kept, entry)
+		} else if strict && entry.id == entry.root {
+			return nil, ErrNotTrashed
+		}
+	}
+	return kept, nil
 }
 
 func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []purgeEntry) error {
@@ -1086,13 +1099,15 @@ func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []pur
 	return incomplete
 }
 
-func purgeEntryIDs(entries []purgeEntry) []pgtype.UUID {
-	ids := make([]pgtype.UUID, len(entries))
+func entryUUIDs(entries []purgeEntry) []uuid.UUID {
+	ids := make([]uuid.UUID, len(entries))
 	for i, entry := range entries {
-		ids[i] = dbtypes.UUID(entry.id)
+		ids[i] = entry.id
 	}
 	return ids
 }
+
+func purgeEntryIDs(entries []purgeEntry) []pgtype.UUID { return pgUUIDs(entryUUIDs(entries)) }
 
 func (s *Service) loadTree(ctx context.Context, userID int64, rootID uuid.UUID) ([]treeNode, error) {
 	rows, err := s.queries.LoadFileSubtree(ctx, sqlcgen.LoadFileSubtreeParams{
