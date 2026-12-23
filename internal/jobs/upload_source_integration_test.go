@@ -87,6 +87,69 @@ func TestUploadSourceWorkerPublishesAndSkipsMatchingLocalFile(t *testing.T) {
 	}
 }
 
+// pairedUploadStorage finishes an upload only once a second one has started.
+type pairedUploadStorage struct {
+	uploadWorkerStorage
+	started sync.WaitGroup
+}
+
+func (s *pairedUploadStorage) Upload(ctx context.Context, request telegramstore.UploadRequest) (telegramstore.StoredPart, error) {
+	both := make(chan struct{})
+	s.started.Done()
+	go func() { s.started.Wait(); close(both) }()
+	select {
+	case <-both:
+		return s.uploadWorkerStorage.Upload(ctx, request)
+	case <-time.After(10 * time.Second):
+		return telegramstore.StoredPart{}, fmt.Errorf("no second part was sent at the same time")
+	}
+}
+
+func TestUploadSourceWorkerSendsLocalPartsInParallel(t *testing.T) {
+	db := testpostgres.New(t)
+	seedCleanupOwner(t, db.Pool)
+	root := t.TempDir()
+	filePath := filepath.Join(root, "large.bin")
+	const partSize = 64 << 20
+	file, err := os.Create(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for part := range int64(2) {
+		if _, err := file.WriteAt([]byte{byte(part + 1)}, part*partSize); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := file.Truncate(2 * partSize); err != nil {
+		t.Fatal(err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	storage := &pairedUploadStorage{}
+	storage.started.Add(2)
+	uploadService := uploads.NewService(db.Pool)
+	catalogService := catalog.NewService(db.Pool, nil)
+	channelService := channels.NewService(db.Pool, channels.TelegramCreator{Storage: storage}, channels.Config{PartLimit: 1000})
+	policy := bindUploadPolicy(t, db.Pool, storage, catalogService, uploadService)
+	pipeline := transfer.NewPipeline(uploadService, channelService, storage, nil, transfer.Config{Receipts: policy})
+	admission := newSourceAdmission(t, db.Pool, storage, catalogService, uploadService, pipeline, policy, nil, []string{root})
+	worker := jobs.NewUploadSourceWorker(db.Pool, catalogService, uploadService, pipeline, nil, 0, false, []string{root})
+	if err := worker.Work(context.Background(), admission.job(t, jobs.UploadSourceArgs{
+		UserID: 1001, PartConcurrency: 2, ChunkSize: partSize,
+		Source: jobs.UploadFileSource{Type: "local", Location: filePath, DestinationPath: "large.bin", Size: info.Size(), ModTime: info.ModTime(), HasModTime: true},
+	})); err != nil {
+		t.Fatalf("Work() error = %v", err)
+	}
+	if storage.uploads != 2 {
+		t.Fatalf("Telegram uploads = %d, want 2", storage.uploads)
+	}
+}
+
 func TestUploadSourceWorkerDiscoversStoredUploadWithoutReadingSource(t *testing.T) {
 	for _, hasModTime := range []bool{true, false} {
 		t.Run(fmt.Sprintf("hasModTime=%t", hasModTime), func(t *testing.T) {

@@ -2427,6 +2427,7 @@ export interface components {
             maxSize?: string;
             /**
              * Format: int32
+             * @description Parts of one local file sent at the same time. HTTP sources are read once and sent part by part.
              * @default 4
              */
             partConcurrency: number;

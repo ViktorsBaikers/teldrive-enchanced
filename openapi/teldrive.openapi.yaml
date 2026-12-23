@@ -8685,6 +8685,8 @@ components:
           format: int32
           minimum: 1
           maximum: 16
+          description: Parts of one local file sent at the same time. HTTP sources are
+            read once and sent part by part.
           default: 4
         chunkSize:
           type: integer

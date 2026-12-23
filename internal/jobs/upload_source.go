@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
@@ -578,32 +579,31 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	if job.JobRow != nil {
 		jobID = job.ID
 	}
-	tracker := newUploadProgressTracker(client, jobID, uploadID, job.Args.Source, session.PartSize, 1, partCount, nil)
+	localFile, _ := sourceReader.(*os.File)
+	concurrency := 1
+	if localFile != nil {
+		concurrency = job.Args.PartConcurrency
+	}
+	tracker := newUploadProgressTracker(client, jobID, uploadID, job.Args.Source, session.PartSize, concurrency, partCount, nil)
 	if err := tracker.update(ctx, "uploading", false); err != nil {
 		return err
 	}
-	var consumed int64
-	for part := range partCount {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		size := min(session.PartSize, session.ExpectedSize-consumed)
-		// Limit each part so the pipeline EOF probe cannot consume the next part.
-		body := &io.LimitedReader{R: buffered, N: size}
-		_, err = w.pipeline.UploadPart(ctx, transfer.UploadPartRequest{UserID: job.Args.UserID, UploadID: uploadID, PartNo: int32(part + 1), PlainSize: size, Body: io.TeeReader(body, tracker)})
-		if err != nil {
-			_ = tracker.finish(ctx, "failed", nil)
-			return err
-		}
-		if body.N != 0 {
-			return io.ErrUnexpectedEOF
-		}
-		consumed += size
-		tracker.partCompleted(ctx, size)
+	partSource := func(int64, int64) io.Reader { return buffered }
+	if localFile != nil {
+		partSource = func(offset, size int64) io.Reader { return io.NewSectionReader(localFile, offset, size) }
 	}
-	if _, err := buffered.ReadByte(); !errors.Is(err, io.EOF) {
+	if err := sendSourceParts(ctx, session.ExpectedSize, session.PartSize, concurrency, tracker, partSource, func(ctx context.Context, partNo int32, size int64, body io.Reader) error {
+		_, err := w.pipeline.UploadPart(ctx, transfer.UploadPartRequest{UserID: job.Args.UserID, UploadID: uploadID, PartNo: partNo, PlainSize: size, Body: body})
+		return err
+	}); err != nil {
 		_ = tracker.finish(ctx, "failed", nil)
-		return errors.New("upload source did not end at declared size")
+		return err
+	}
+	if localFile == nil {
+		if _, err := buffered.ReadByte(); !errors.Is(err, io.EOF) {
+			_ = tracker.finish(ctx, "failed", nil)
+			return errors.New("upload source did not end at declared size")
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -616,7 +616,7 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 		}
 		info, statErr := current.Stat()
 		_ = current.Close()
-		opened, openedErr := sourceReader.(*os.File).Stat()
+		opened, openedErr := localFile.Stat()
 		if statErr != nil || openedErr != nil || !os.SameFile(opened, info) || info.Size() != job.Args.Source.Size || !info.ModTime().Equal(job.Args.Source.ModTime) {
 			_ = tracker.finish(ctx, "failed", nil)
 			return fmt.Errorf("%w: local source changed during upload", errInvalidUploadSource)
@@ -625,13 +625,58 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	if err := tracker.update(ctx, "completing", false); err != nil {
 		return err
 	}
-	file, err := w.uploads.Complete(ctx, uploads.CompleteInput{UserID: job.Args.UserID, UploadID: uploadID, Size: consumed})
+	file, err := w.uploads.Complete(ctx, uploads.CompleteInput{UserID: job.Args.UserID, UploadID: uploadID, Size: session.ExpectedSize})
 	if err != nil {
 		_ = tracker.finish(ctx, "failed", nil)
 		return err
 	}
 	fileID, _ := dbtypes.GoogleUUID(file.ID)
 	return tracker.finish(ctx, "completed", &fileID)
+}
+
+// sendSourceParts sends up to concurrency parts at once. A source that can be read
+// only once needs a concurrency of 1: its parts are then read and sent in order.
+func sendSourceParts(ctx context.Context, size, partSize int64, concurrency int, tracker *uploadProgressTracker, source func(offset, size int64) io.Reader, send func(ctx context.Context, partNo int32, size int64, body io.Reader) error) error {
+	reportCtx, stopReport := context.WithCancel(ctx)
+	var report sync.WaitGroup
+	defer report.Wait()
+	defer stopReport()
+	report.Go(func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-reportCtx.Done():
+				return
+			case <-ticker.C:
+				_ = tracker.update(reportCtx, "uploading", false)
+			}
+		}
+	})
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(concurrency)
+	for offset := int64(0); offset < size && groupCtx.Err() == nil; offset += partSize {
+		group.Go(func() error {
+			if err := groupCtx.Err(); err != nil {
+				return err
+			}
+			length := min(partSize, size-offset)
+			// Limit each part so the pipeline EOF probe cannot consume the next part.
+			body := &io.LimitedReader{R: source(offset, length), N: length}
+			if err := send(groupCtx, int32(offset/partSize)+1, length, io.TeeReader(body, tracker)); err != nil {
+				return err
+			}
+			if body.N != 0 {
+				return io.ErrUnexpectedEOF
+			}
+			tracker.partCompleted(groupCtx, length)
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // Selection commits before materialization; uncertain acknowledgements never select another UUID.

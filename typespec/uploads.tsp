@@ -114,6 +114,7 @@ model UploadImportRequest {
   minSize?: string;
   maxSize?: string;
 
+  /** Parts of one local file sent at the same time. HTTP sources are read once and sent part by part. */
   @minValue(1)
   @maxValue(16)
   partConcurrency?: int32 = 4;

@@ -14097,13 +14097,14 @@ func (s *UploadDailyStatistics) SetCompletedFiles(val int64) {
 // Ref: #/components/schemas/UploadImportRequest
 type UploadImportRequest struct {
 	// Destination folder UUID or absolute drive path from root.
-	Destination     string                        `json:"destination"`
-	Sources         []UploadImportSource          `json:"sources"`
-	Headers         OptUploadImportRequestHeaders `json:"headers"`
-	Exclude         []string                      `json:"exclude"`
-	MinSize         OptString                     `json:"minSize"`
-	MaxSize         OptString                     `json:"maxSize"`
-	PartConcurrency OptInt32                      `json:"partConcurrency"`
+	Destination string                        `json:"destination"`
+	Sources     []UploadImportSource          `json:"sources"`
+	Headers     OptUploadImportRequestHeaders `json:"headers"`
+	Exclude     []string                      `json:"exclude"`
+	MinSize     OptString                     `json:"minSize"`
+	MaxSize     OptString                     `json:"maxSize"`
+	// Parts of one local file sent at the same time. HTTP sources are read once and sent part by part.
+	PartConcurrency OptInt32 `json:"partConcurrency"`
 	// Preferred upload part size. Values are aligned to the nearest 16 MiB.
 	ChunkSize  OptInt64 `json:"chunkSize"`
 	Encryption OptBool  `json:"encryption"`
