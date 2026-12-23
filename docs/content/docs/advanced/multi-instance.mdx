@@ -83,7 +83,7 @@ For a new content key:
 
 ## Upgrades
 
-Back up PostgreSQL before migrations. Avoid prolonged mixed-version deployments unless the release explicitly supports them.
+Back up PostgreSQL before migrations. Stop all instances of the old version before the first instance of the new one starts; a rolling upgrade is not supported.
 
 See [Upgrading](/deployment/upgrading).
 

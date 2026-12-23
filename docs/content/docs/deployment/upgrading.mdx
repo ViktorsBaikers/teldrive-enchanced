@@ -27,6 +27,9 @@ every hour, for up to 48 hours.
 3. Back up PostgreSQL.
 4. Verify you still have `security.data-key` and content-encryption keys.
 5. Keep the previous image/binary available.
+6. Stop every instance of the old version completely.
+
+**Two versions must never run on the same database, not even with workers off.** Stop the old version before you start anything of the new one, including `check`. The purge of 2.0.19 and earlier can delete the Telegram messages of a file that the new version has just restored, and no setting of the new version prevents that. For a rollback it is the other way round: stop the new version completely before the old one starts.
 
 Use a pinned release tag:
 
@@ -38,6 +41,7 @@ image: ghcr.io/tgdrive/teldrive:X.Y.Z
 
 ```bash
 docker compose pull teldrive
+docker compose stop teldrive
 docker compose run --rm teldrive check
 docker compose up -d teldrive
 docker compose logs --tail=250 teldrive
@@ -54,7 +58,7 @@ Keep old and new binaries side by side:
 /usr/local/lib/teldrive/teldrive-X.Y.Z
 ```
 
-Validate before switching:
+Stop the old version, then validate the new one before you start it:
 
 ```bash
 /usr/local/lib/teldrive/teldrive-X.Y.Z check --config /etc/teldrive/config.toml
@@ -80,11 +84,11 @@ A full rollback:
 
 1. stop new uploads and let the running ones finish. Let rclone mounts write back their pending files, and never delete a VFS cache that still holds unsent files;
 2. back up the current database as well, with its keys and configuration;
-3. stop the new version;
+3. stop every instance of the new version completely;
 4. restore the pre-upgrade PostgreSQL backup;
 5. restore the previous binary/image and matching configuration, with `jobs.run-workers: false`;
 6. run `teldrive check`, then verify listing, a download and an upload before serving traffic.
 
-For multi-instance deployments, coordinate the rollout and avoid unsupported mixed-version operation.
+For multi-instance deployments, stop all instances of one version before the first instance of the other starts. A rolling upgrade is not supported.
 
 See [Backup and restore](/deployment/backup-and-restore).
