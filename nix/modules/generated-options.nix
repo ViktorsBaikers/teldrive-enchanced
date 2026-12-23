@@ -254,7 +254,7 @@
     "download-media-only" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);
       default = null;
-      description = "Read file content over the media-only addresses of a Telegram data center, which are not limited in speed like the regular ones; a data center without them, or whose media-only addresses do not work, is read over the regular ones; applies only with download-client-pool (Default: true)";
+      description = "Read file content over the media-only addresses of a Telegram data center, which are not limited in speed like the regular ones; a data center without them, or whose media-only addresses do not work, is read over the regular ones; applies only with download-client-pool and more than one connection per bot (Default: true)";
     };
     "download-pool-connections" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);

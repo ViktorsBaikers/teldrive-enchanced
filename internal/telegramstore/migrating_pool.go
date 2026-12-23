@@ -51,7 +51,7 @@ func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bi
 	if closed {
 		return errMigratingPoolClosed
 	}
-	if _, file := input.(*tg.UploadGetFileRequest); file && p.media != nil {
+	if _, file := output.(*tg.UploadFileBox); file && p.media != nil {
 		return p.invokeMedia(ctx, input, output, &migrated)
 	}
 	err = p.api.Invoke(ctx, input, output)
@@ -64,17 +64,18 @@ func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bi
 }
 
 func (p *migratingPool) invokeMedia(ctx context.Context, input bin.Encoder, output bin.Decoder, migrated *bool) error {
-	api := p.api
+	var err error
 	if dc := p.media.dc(ctx); dc > 0 {
-		api = p.media.route(dc)
+		err = p.media.invoke(ctx, dc, input, output)
+	} else {
+		err = p.api.Invoke(ctx, input, output)
 	}
-	err := api.Invoke(ctx, input, output)
 	redirect, ok := tgerr.AsType(err, "FILE_MIGRATE")
 	if !ok || redirect.Argument <= 0 {
 		return err
 	}
 	*migrated = true
-	return p.media.route(redirect.Argument).Invoke(ctx, input, output)
+	return p.media.invoke(ctx, redirect.Argument, input, output)
 }
 
 func (p *migratingPool) invokeSub(ctx context.Context, dc int, input bin.Encoder, output bin.Decoder) error {
@@ -169,6 +170,9 @@ func (p *migratingPool) Close() error {
 	err := errors.Join(mediaErr, p.home.Close())
 	for _, pool := range pools {
 		err = errors.Join(err, pool.Close())
+	}
+	if p.media != nil {
+		p.media.requests.Wait()
 	}
 	return err
 }

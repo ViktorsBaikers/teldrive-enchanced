@@ -153,14 +153,18 @@ func (p *redialPacer) MediaOnly(ctx context.Context, dc int, list dcs.List) (tra
 	p.mu.Lock()
 	watch := p.media[dc]
 	p.mu.Unlock()
+	var dial *mediaDial
 	if watch != nil {
-		watch.dialing()
+		dial = watch.dialing()
 	}
 	conn, err := p.dial(ctx, -dc, list, func(ctx context.Context, _ int, list dcs.List) (transport.Conn, error) {
 		return p.resolver.MediaOnly(ctx, dc, list)
 	})
 	if watch != nil {
-		watch.dialed(ctx, err)
+		watch.dialed(ctx, dial, err)
+		if err == nil {
+			conn = &watchedConn{Conn: conn, watch: watch, dial: dial}
+		}
 	}
 	return conn, err
 }

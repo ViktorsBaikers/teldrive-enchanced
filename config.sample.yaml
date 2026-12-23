@@ -59,6 +59,7 @@ telegram:
   # Accounts one stream may use when Telegram makes it wait; 1 keeps it on one.
   download-stream-bots: 4
   # Telegram limits the speed of file reads over the regular addresses of a data center.
+  # This needs more than one connection per bot.
   download-media-only: true
   # Zero uses download-read-parallel.
   download-pool-connections: 0

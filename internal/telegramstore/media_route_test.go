@@ -39,6 +39,10 @@ type mediaSim struct {
 	// answer replaces the answer of the media-only pools.
 	answer func(ctx context.Context, conn *fakeConn, output bin.Decoder) error
 	media  *fakeDC
+	// before, if set, runs before a regular pool answers a getFile.
+	before func(ctx context.Context) error
+	// refuseRegular is the error of DC, if any.
+	refuseRegular error
 
 	asked, opened, closed, dials atomic.Int32 // of media-only pools
 	regular                      atomic.Int32 // getFile on a regular pool
@@ -53,13 +57,25 @@ func newMediaSim(t *testing.T, option bool) *mediaSim {
 	return &mediaSim{t: t, factory: factory, media: &fakeDC{open: fakeOpenTime}}
 }
 
-func (s *mediaSim) serve(dc int) *testDCPool {
-	return &testDCPool{InvokeFunc: func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
-		if _, ok := input.(*tg.UploadGetFileRequest); !ok {
+type regularPool struct{ telegram.InvokeFunc }
+
+func (regularPool) Close() error { return nil }
+
+func (s *mediaSim) serve(dc int) regularPool {
+	return regularPool{func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		if err := input.Encode(&bin.Buffer{}); err != nil {
+			return err
+		}
+		if _, ok := output.(*tg.UploadFileBox); !ok {
 			s.other.Add(1)
 			return nil
 		}
 		s.regular.Add(1)
+		if s.before != nil {
+			if err := s.before(ctx); err != nil {
+				return err
+			}
+		}
 		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{byte(dc)}}
 		return nil
 	}}
@@ -83,6 +99,11 @@ func (c mediaConn) Run(ctx context.Context) error {
 		return err
 	}
 	defer conn.Close()
+	defer c.kill()
+	if c.dc.open > 0 {
+		answered := time.AfterFunc(c.dc.open-time.Nanosecond, func() { _ = conn.Recv(ctx, nil) })
+		defer answered.Stop()
+	}
 	return c.fakeConn.Run(ctx)
 }
 
@@ -111,12 +132,21 @@ type countedClose struct {
 
 func (c countedClose) Close() error { c.closed.Add(1); return c.CloseInvoker.Close() }
 
+type answeringConn struct{ nopConn }
+
+func (answeringConn) Recv(context.Context, *bin.Buffer) error { return nil }
+
 func (s *mediaSim) client(size int) (*tg.Client, func()) {
 	s.t.Helper()
 	pacer := newRedialPacer(mediaResolver{s})
 	client := &recordingDCPoolClient{
 		home: s.serve(2), homeDC: 2,
-		openDC: func(_ context.Context, dc int, _ int64) (telegram.CloseInvoker, error) { return s.serve(dc), nil },
+		openDC: func(_ context.Context, dc int, _ int64) (telegram.CloseInvoker, error) {
+			if s.refuseRegular != nil {
+				return nil, s.refuseRegular
+			}
+			return s.serve(dc), nil
+		},
 		openMedia: func(_ context.Context, dc int, size int64) (telegram.CloseInvoker, error) {
 			s.asked.Add(1)
 			if s.refuse != nil {
@@ -159,7 +189,7 @@ func (r mediaResolver) MediaOnly(ctx context.Context, dc int, _ dcs.List) (trans
 			return nil, err
 		}
 	}
-	return nopConn{}, nil
+	return answeringConn{}, nil
 }
 
 // readFrom reads a chunk of a file in dc and returns who answered.
@@ -406,11 +436,10 @@ func TestMediaRouteDialFailures(t *testing.T) {
 		silent bool // connections open, but do not get ready
 		wait   time.Duration
 		dials  int32
-		shared bool // other clients do not try
 	}{
-		{"refused", refusedDial, false, 0, 2, true},
-		{"no answer", hangingDial, false, mediaOpenLimit, 1, true},
-		{"silent peer", nil, true, mediaOpenLimit, 1, false},
+		{"refused", refusedDial, false, 0, 2},
+		{"no answer", hangingDial, false, mediaAnswerLimit, 3},
+		{"silent peer", nil, true, mediaAnswerLimit, 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -421,22 +450,25 @@ func TestMediaRouteDialFailures(t *testing.T) {
 					sim.media.open = 0
 				}
 				api, closePool := sim.client(4)
-				defer closePool()
 				before := metricSamples(t, "teldrive_telegram_rpc_attempts_total")
 				sim.expect(api, 2, 2, test.wait)
 				attempts := `teldrive_telegram_rpc_attempts_total{method="upload.getFile",outcome="ok"}`
 				if got := metricSamples(t, "teldrive_telegram_rpc_attempts_total")[attempts] - before[attempts]; got != 1 {
 					t.Errorf("attempts = %v, want 1", got)
 				}
+				if test.wait > 0 {
+					sim.expect(api, 2, 2, test.wait)
+					sim.expect(api, 2, 2, test.wait) // three of them do not end the route: the limit of the dial does
+					time.Sleep(mediaOpenLimit - 3*test.wait)
+				}
 				synctest.Wait()
 				if got := sim.dials.Load(); got != test.dials || sim.closed.Load() != 1 {
 					t.Errorf("dials = %d, closed pools = %d", got, sim.closed.Load())
 				}
-				other, closeOther := sim.client(4)
-				defer closeOther()
-				if test.shared {
-					sim.expect(other, 2, 2, 0)
-				}
+				closePool() // the other accounts know of the failure also after this client ends
+				api, closePool = sim.client(4)
+				defer closePool()
+				sim.expect(api, 2, 2, 0)
 				started := time.Now()
 				for time.Since(started) < 4*mediaRetry-time.Minute { // no reader waits again
 					sim.expect(api, 2, 2, 0)
@@ -465,11 +497,12 @@ func TestMediaRouteFailsForImpatientReaders(t *testing.T) {
 		sim.dial = hangingDial
 		api, closePool := sim.client(4)
 		defer closePool()
-		for range 2 {
-			if err := getFileTimeout(api, 6*time.Second); !errors.Is(err, context.DeadlineExceeded) && err != nil {
+		for range int(mediaOpenLimit / time.Second) {
+			if err := getFileTimeout(api, time.Second); !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("read = %v", err)
 			}
 		}
+		synctest.Wait()
 		sim.expect(api, 2, 2, 0)
 	})
 }
@@ -492,27 +525,288 @@ func TestMediaRouteCancelledReaderIsNoFailure(t *testing.T) {
 	})
 }
 
+// Requests that wait long for a busy connection use the regular addresses, but
+// do not end the route.
 func TestMediaRouteBusyPoolIsNoFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, true)
-		sim.answer = func(_ context.Context, _ *fakeConn, output bin.Decoder) error {
-			time.Sleep(mediaOpenLimit + time.Second)
-			output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{20}}
-			return nil
-		}
+		sim.answer = answerAfter(1500 * time.Millisecond)
 		api, closePool := sim.client(2)
 		defer closePool()
 		var reads sync.WaitGroup
-		for range 6 {
+		for range 10 {
 			reads.Go(func() {
-				if got, err := readFrom(t.Context(), api, 2); err != nil || got != 20 {
-					t.Errorf("read = %d, %v", got, err)
+				if _, err := readFrom(t.Context(), api, 2); err != nil {
+					t.Error(err)
 				}
 			})
 		}
 		reads.Wait()
-		if sim.regular.Load() != 0 {
-			t.Errorf("regular reads = %d", sim.regular.Load())
+		time.Sleep(time.Minute)
+		sim.expect(api, 2, 20, 1500*time.Millisecond)
+		if sim.regular.Load() != 8 || sim.opened.Load() != 1 {
+			t.Errorf("regular reads = %d, pools = %d", sim.regular.Load(), sim.opened.Load())
+		}
+	})
+}
+
+func answerAfter(d time.Duration) func(context.Context, *fakeConn, bin.Decoder) error {
+	return func(_ context.Context, _ *fakeConn, output bin.Decoder) error {
+		time.Sleep(d)
+		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{20}}
+		return nil
+	}
+}
+
+// silentConn keeps a request until the connection is lost, also a cancelled
+// one: gotd waits for the answer to its cancel.
+func silentConn(_ context.Context, conn *fakeConn, _ bin.Decoder) error {
+	<-conn.lost.Done()
+	return fmt.Errorf("%w: %w", rpc.ErrResultLost, context.Canceled)
+}
+
+// hangingRegular keeps a regular pool from answering until the request ends.
+func hangingRegular(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+
+func TestMediaRouteSilentConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := captureLog(t)
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(2)
+		defer closePool()
+		sim.expect(api, 2, 20, fakeOpenTime)
+		sim.answer = silentConn
+		before := metricSamples(t, "teldrive_telegram_")
+		// The first two requests keep both connections, the third gets none.
+		for range 3 {
+			sim.expect(api, 2, 2, mediaAnswerLimit)
+		}
+		synctest.Wait()
+		if sim.closed.Load() != 1 {
+			t.Error("the route did not fail after three requests")
+		}
+		sim.expect(api, 2, 2, 0)
+		after := metricSamples(t, "teldrive_telegram_")
+		for name, want := range map[string]float64{
+			`teldrive_telegram_download_requests_total{route="media_only"}`:              3,
+			`teldrive_telegram_download_requests_total{route="regular"}`:                 4,
+			`teldrive_telegram_rpc_attempts_total{method="upload.getFile",outcome="ok"}`: 4,
+			`teldrive_telegram_rpc_total{method="upload.getFile",outcome="ok"}`:          4,
+		} {
+			if got := after[name] - before[name]; got != want {
+				t.Errorf("%s = %v, want %v", name, got, want)
+			}
+		}
+		sim.answer = nil
+		other, closeOther := sim.client(2)
+		defer closeOther()
+		sim.expect(other, 2, 20, fakeOpenTime) // only this client failed
+		time.Sleep(mediaRetry - time.Second)
+		sim.expect(api, 2, 2, 0)
+		time.Sleep(time.Second)
+		sim.expect(api, 2, 2, 0)
+		time.Sleep(time.Second)
+		sim.expect(api, 2, 20, 0)
+		if got := strings.Count(log.String(), "media_only_failed"); got != 1 {
+			t.Errorf("log = %s", log)
+		}
+	})
+}
+
+func TestMediaRouteAnswerResetsSilence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(8)
+		defer closePool()
+		for range 3 {
+			sim.answer = nil
+			sim.expect(api, 2, 20, fakeOpenTime)
+			sim.answer = silentConn
+			for range 2 {
+				if got, err := readFrom(t.Context(), api, 2); err != nil || got != 2 {
+					t.Errorf("read = %d, %v", got, err)
+				}
+			}
+			sim.media.killAll()
+			synctest.Wait()
+		}
+		if sim.opened.Load() != 1 || sim.closed.Load() != 0 {
+			t.Errorf("pools = %d, closed = %d", sim.opened.Load(), sim.closed.Load())
+		}
+	})
+}
+
+func TestMediaRouteSecondRequest(t *testing.T) {
+	failing := func(err error) func(context.Context) error { return func(context.Context) error { return err } }
+	flood := tgerr.New(420, "FLOOD_WAIT_30")
+	for _, test := range []struct {
+		name    string
+		dc      int
+		media   func(context.Context, *fakeConn, bin.Decoder) error
+		before  func(context.Context) error
+		refuse  error
+		want    byte
+		took    time.Duration
+		seconds int32 // regular requests for two reads
+	}{
+		{"regular first", 2, answerAfter(3 * time.Second), nil, nil, 2, mediaAnswerLimit, 2},
+		{"media first", 2, answerAfter(3 * time.Second), hangingRegular, nil, 20, 3 * time.Second, 2},
+		{"error", 2, answerAfter(3 * time.Second), failing(tgerr.New(500, "INTERNAL")), nil, 20, 3 * time.Second, 2},
+		{"flood wait", 2, answerAfter(3 * time.Second), failing(flood), nil, 20, 3 * time.Second, 1},
+		{"no pool", 4, answerAfter(3 * time.Second), nil, errors.New("transfer failed"), 20, 3 * time.Second, 0},
+		{"media flood", 2, func(context.Context, *fakeConn, bin.Decoder) error { time.Sleep(3 * time.Second); return flood },
+			func(context.Context) error { time.Sleep(2 * time.Second); return nil }, nil, 2, 4 * time.Second, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sim := newMediaSim(t, true)
+				api, closePool := sim.client(4)
+				defer closePool()
+				sim.expect(api, test.dc, byte(10*test.dc), fakeOpenTime)
+				sim.answer, sim.before, sim.refuseRegular = test.media, test.before, test.refuse
+				for range 2 {
+					sim.expect(api, test.dc, test.want, test.took)
+					time.Sleep(4 * time.Second) // the other one ends too
+				}
+				if sim.regular.Load() != test.seconds || sim.factory.DownloadFlooded(42) {
+					t.Errorf("second requests = %d, want %d, flooded = %t", sim.regular.Load(), test.seconds, sim.factory.DownloadFlooded(42))
+				}
+				time.Sleep(30 * time.Second)
+				synctest.Wait()
+				sim.before, sim.refuseRegular = nil, nil
+				sim.expect(api, test.dc, byte(test.dc), mediaAnswerLimit)
+			})
+		})
+	}
+}
+
+func TestMediaRouteCountsTimeoutsNotCancels(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(8)
+		defer closePool()
+		sim.expect(api, 2, 20, fakeOpenTime)
+		sim.answer, sim.before = silentConn, hangingRegular
+		for range 5 {
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(3*time.Second, cancel)
+			started := time.Now()
+			if _, err := readFrom(ctx, api, 2); !errors.Is(err, context.Canceled) || time.Since(started) != 3*time.Second {
+				t.Errorf("read = %v after %s", err, time.Since(started))
+			}
+		}
+		if synctest.Wait(); sim.closed.Load() != 0 {
+			t.Fatal("cancelled readers ended the route")
+		}
+		for range mediaSilentRequests {
+			if err := getFileTimeout(api, 3*time.Second); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("read = %v", err)
+			}
+		}
+		if synctest.Wait(); sim.closed.Load() != 1 {
+			t.Error("requests without any answer did not end the route")
+		}
+	})
+}
+
+func TestMediaRouteCloseWithSilentRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(4)
+		sim.expect(api, 2, 20, fakeOpenTime)
+		sim.answer, sim.before = silentConn, hangingRegular
+		done := make(chan error, 1)
+		go func() { _, err := readFrom(context.Background(), api, 2); done <- err }()
+		time.Sleep(mediaAnswerLimit + time.Second)
+		started := time.Now()
+		closePool()
+		if took := time.Since(started); took != 0 {
+			t.Errorf("close took %s", took)
+		}
+		if err := <-done; !errors.Is(err, errMigratingPoolClosed) {
+			t.Errorf("read = %v", err)
+		}
+	})
+}
+
+func TestMediaRoutePanicReachesCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(4)
+		defer closePool()
+		sim.answer = func(context.Context, *fakeConn, bin.Decoder) error { panic("decode") }
+		defer func() {
+			if cause := recover(); !strings.Contains(fmt.Sprint(cause), "decode") {
+				t.Errorf("recovered %v", cause)
+			}
+		}()
+		_, _ = readFrom(t.Context(), api, 2)
+	})
+}
+
+// A long flood wait of the transfer to one DC does not stop reads of another.
+func TestMediaRouteTransferFloodIsNotForReads(t *testing.T) {
+	flood := tgerr.New(420, "FLOOD_WAIT_3600")
+	for name, media := range map[string]error{"media-only": flood, "regular": telegram.ErrNoMediaOnly} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sim := newMediaSim(t, true)
+				sim.refuseRegular = flood
+				sim.refuse = func(dc int) error {
+					if dc == 4 {
+						return media
+					}
+					return nil
+				}
+				api, closePool := sim.client(4)
+				defer closePool()
+				if _, err := readFrom(t.Context(), api, 4); !tgerr.Is(err, "FLOOD_WAIT") {
+					t.Errorf("read of DC 4 = %v", err)
+				}
+				if sim.factory.DownloadFlooded(42) {
+					t.Error("the flood wait of the transfer counts for getFile")
+				}
+				sim.expect(api, 2, 20, fakeOpenTime)
+			})
+		})
+	}
+}
+
+// A connection that got ready does not give the hanging dials more time.
+func TestMediaRouteHangingDialKeepsItsLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		sim.dial = func(ctx context.Context, dc int) error {
+			if sim.dials.Load() == 1 {
+				return nil
+			}
+			return hangingDial(ctx, dc)
+		}
+		api, closePool := sim.client(4)
+		defer closePool()
+		go func() { _, _ = readFrom(t.Context(), api, 2) }()
+		synctest.Wait()
+		var reads sync.WaitGroup
+		for range 3 {
+			reads.Go(func() {
+				if _, err := readFrom(t.Context(), api, 2); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		reads.Wait()
+		sim.answer = answerAfter(time.Millisecond)
+		time.Sleep(mediaOpenLimit - mediaAnswerLimit - time.Second)
+		sim.expect(api, 2, 20, time.Millisecond)
+		if sim.closed.Load() != 0 {
+			t.Error("the route ended early")
+		}
+		time.Sleep(time.Second)
+		if synctest.Wait(); sim.closed.Load() != 1 {
+			t.Error("the hanging dials did not end the route in time")
+		}
+		if ok, again := sim.factory.mediaFailures.claim(2); !ok || again {
+			t.Error("the failure is shared, but a connection got ready")
 		}
 	})
 }
