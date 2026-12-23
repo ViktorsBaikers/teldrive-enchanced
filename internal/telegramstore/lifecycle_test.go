@@ -294,7 +294,7 @@ func TestB2DestructiveInvocationBudget(t *testing.T) {
 			})
 		})
 	}
-	for _, name := range []string{"empty", "dedup_chunks", "invalid", "cancelled", "cancel_mid_chunks", "partial_failure"} {
+	for _, name := range []string{"empty", "dedup_chunks", "invalid", "above_int32", "cancelled", "cancel_mid_chunks", "partial_failure"} {
 		t.Run(name, func(t *testing.T) {
 			seen := map[int]int{}
 			batches := 0
@@ -308,6 +308,9 @@ func TestB2DestructiveInvocationBudget(t *testing.T) {
 			}
 			if name == "invalid" {
 				ids = append(ids, 0)
+			}
+			if name == "above_int32" {
+				ids = append(ids, 1<<32+7)
 			}
 			if name == "cancelled" {
 				cancel()
@@ -333,7 +336,7 @@ func TestB2DestructiveInvocationBudget(t *testing.T) {
 				}
 			}, nil)
 			err := s.DeleteMessages(ctx, 1, 202, ids)
-			if name == "empty" || name == "invalid" || name == "cancelled" {
+			if name == "empty" || name == "invalid" || name == "above_int32" || name == "cancelled" {
 				if batches != 0 {
 					t.Fatal("invalid/empty/cancelled input sent")
 				}
@@ -445,5 +448,15 @@ func TestDeleteMessagesReportsWhatEachBlockReached(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestDocumentLookupRefusesAMessageIDAboveInt32(t *testing.T) {
+	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, _ bin.Decoder) error {
+		t.Errorf("sent %T", in)
+		return errors.New("sent")
+	}))
+	if _, err := documentLocation(t.Context(), api, 101, 1<<32+7); !errors.Is(err, ErrMessageNotFound) {
+		t.Errorf("lookup = %v", err)
 	}
 }

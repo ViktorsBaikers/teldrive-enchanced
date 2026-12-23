@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -789,7 +790,7 @@ func (s *GotdStorage) DeleteMessages(ctx context.Context, userID, channelID int6
 	unique := make([]int64, 0, len(messageIDs))
 	seen := make(map[int64]struct{}, len(messageIDs))
 	for _, id := range messageIDs {
-		if id <= 0 || int64(int(id)) != id {
+		if id <= 0 || id > math.MaxInt32 {
 			return ErrInvalidRequest
 		}
 		if _, exists := seen[id]; !exists {
@@ -1142,6 +1143,9 @@ func documentLocation(ctx context.Context, api *tg.Client, channelID, messageID 
 }
 
 func documentLocationCached(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (cachedDocumentLocation, error) {
+	if messageID <= 0 || messageID > math.MaxInt32 {
+		return cachedDocumentLocation{}, ErrMessageNotFound // Telegram has no such ID; the cast below would name another message
+	}
 	channel, err := inputChannelCached(ctx, api, channelID, c)
 	if err != nil {
 		return cachedDocumentLocation{}, err
