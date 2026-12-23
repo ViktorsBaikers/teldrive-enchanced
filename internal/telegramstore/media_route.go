@@ -31,12 +31,19 @@ const (
 	// mediaResends is how often one attempt is sent again after its connection
 	// ended before the answer. Media servers do that under sustained load.
 	mediaResends = 5
-	// mediaAnswerLimit is far above the usual answer of tens of milliseconds, and
-	// short enough that the read-ahead of a player hides the wait. On a slow link
-	// it is mediaAnswerFactor times the median of the last mediaAnswerTimes answers.
-	mediaAnswerLimit  = 2 * time.Second
+	// mediaAnswerLimit is above the usual answer of tens of milliseconds, and also
+	// above the first ones of a connection. On a slow link the limit is
+	// mediaAnswerFactor times the median of the last mediaAnswerTimes answers.
+	mediaAnswerLimit  = time.Second
 	mediaAnswerFactor = 3
 	mediaAnswerTimes  = 8
+	// mediaSuspectLimit replaces mediaAnswerLimit after a request without an answer
+	// in time: the next ones may meet the same silent connections.
+	mediaSuspectLimit = 300 * time.Millisecond
+	// mediaSecondRequests at a time bound the extra load, which on a slow link
+	// delays the answers further; with two that did not end at 2 MiB/s. More
+	// requests wait for their turn.
+	mediaSecondRequests = 1
 	// mediaSilentRequests in a row without an answer in time end the route.
 	mediaSilentRequests = 3
 )
@@ -282,7 +289,7 @@ func (m *mediaRoutes) route(dc int) tg.Invoker {
 	defer m.mu.Unlock()
 	route, ok := m.routes[dc]
 	if !ok {
-		route = &mediaRoute{mediaRoutes: m, dc: dc}
+		route = &mediaRoute{mediaRoutes: m, dc: dc, seconds: make(chan struct{}, mediaSecondRequests)}
 		route.api = m.wrap(route)
 		m.routes[dc] = route
 	}
@@ -307,6 +314,8 @@ type mediaRoute struct {
 	dc  int
 	api tg.Invoker // the route with the middleware of the account
 
+	seconds chan struct{} // holds the running second requests
+
 	mu      sync.Mutex
 	current *mediaAttempt
 	retry   time.Time // zero unless the route failed for this client
@@ -325,7 +334,9 @@ type mediaAttempt struct {
 
 	answers int             // of Telegram; guarded by the mutex of the route, like silent
 	silent  int             // requests in a row without an answer in time
-	times   []time.Duration // of the last answers, including the wait for a connection
+	times   []time.Duration // of the last answers to chunks, including the wait for a connection
+
+	suspected time.Time // of the last request without an answer in time, until a later one got it
 }
 
 // openError is an answer of Telegram to the opening of a pool. It hides the
@@ -383,12 +394,15 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 	media := r.send(raceCtx, func(box *tg.UploadFileBox) error {
 		return r.invokeMedia(raceCtx, attempt, encodedRequest(request.Buf), box)
 	})
+	chunk := input.(*tg.UploadGetFileRequest).Limit == telegramReadChunk
 	started, latest := time.Now(), mediaOpenLimit
 	if deadline, ok := ctx.Deadline(); ok {
 		latest = min(latest, time.Until(deadline)/2)
 	}
-	timer := time.NewTimer(r.answerLimit(attempt, latest))
+	shortest := r.shortestLimit(attempt)
+	timer := time.NewTimer(r.answerLimit(attempt, shortest, latest))
 	defer timer.Stop()
+	var turn chan<- struct{} // set while the second request waits for its turn
 	var second <-chan *mediaAnswer
 	var mediaErr error
 	answered, late := false, false
@@ -404,11 +418,13 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 			_, failed := tgerr.As(mediaErr)
 			_, flood := tgerr.AsFloodWait(mediaErr)
 			if answered = mediaErr == nil || failed; answered {
-				r.answered(attempt)
+				r.answered(attempt, started)
 			}
 			switch {
 			case mediaErr == nil:
-				r.addAnswerTime(attempt, time.Since(started))
+				if chunk {
+					r.addAnswerTime(attempt, time.Since(started))
+				}
 				*output.(*tg.UploadFileBox) = answer.box
 				return nil
 			case second != nil && (flood || !answered):
@@ -423,8 +439,7 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 			second = nil
 			err := answer.result()
 			if err == nil {
-				// The first request would have taken longer.
-				r.addAnswerTime(attempt, time.Since(started))
+				r.suspect(attempt) // an answer to an earlier request must not have ended it
 				lost()
 				*output.(*tg.UploadFileBox) = answer.box
 				return nil
@@ -440,16 +455,23 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 				return mediaErr
 			}
 		case <-timer.C:
-			if left := r.answerLimit(attempt, latest) - time.Since(started); left > 0 && r.answeredSince(attempt, seen) {
-				timer.Reset(left) // the link is slow, not silent
+			if left := r.answerLimit(attempt, shortest, latest) - time.Since(started); left > 0 {
+				timer.Reset(left) // the answers to others show that the link is slow
 				continue
 			}
 			late = true
-			if r.maySendSecond() {
-				second = r.send(raceCtx, func(box *tg.UploadFileBox) error {
-					return r.invokeRegular(raceCtx, encodedRequest(request.Buf), box)
-				})
+			r.suspect(attempt)
+			turn = r.seconds
+		case turn <- struct{}{}:
+			turn = nil
+			if !r.maySendSecond() {
+				<-r.seconds
+				continue
 			}
+			second = r.send(raceCtx, func(box *tg.UploadFileBox) error {
+				defer func() { <-r.seconds }()
+				return r.invokeRegular(raceCtx, encodedRequest(request.Buf), box)
+			})
 		case <-ctx.Done():
 			lost()
 			return ctx.Err()
@@ -574,43 +596,53 @@ func (r *mediaRoute) attempt() (*mediaAttempt, int) {
 	return attempt, attempt.answers
 }
 
-func (r *mediaRoute) answered(attempt *mediaAttempt) {
+func (r *mediaRoute) answered(attempt *mediaAttempt, started time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	attempt.answers++
 	attempt.silent = 0
+	if started.After(attempt.suspected) {
+		attempt.suspected = time.Time{}
+	}
 }
 
-func (r *mediaRoute) answeredSince(attempt *mediaAttempt, seen int) bool {
+// suspect marks the route until a later request gets an answer.
+func (r *mediaRoute) suspect(attempt *mediaAttempt) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return attempt.answers != seen
+	attempt.suspected = time.Now()
 }
 
-// addAnswerTime ignores the time before the first connection is ready, which
-// says nothing about the link.
 func (r *mediaRoute) addAnswerTime(attempt *mediaAttempt, took time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !attempt.ready.Load() {
-		return
-	}
 	if len(attempt.times) == mediaAnswerTimes {
 		attempt.times = slices.Delete(attempt.times, 0, 1)
 	}
 	attempt.times = append(attempt.times, took)
 }
 
+// shortestLimit is the limit of a request that starts now when answers are quick.
+// Without any answer it is not known whether they are.
+func (r *mediaRoute) shortestLimit(attempt *mediaAttempt) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if attempt.suspected.IsZero() || len(attempt.times) == 0 {
+		return mediaAnswerLimit
+	}
+	return mediaSuspectLimit
+}
+
 // answerLimit is how long a request may wait for its answer before it is sent
-// again. The median keeps a few silent connections from raising it.
-func (r *mediaRoute) answerLimit(attempt *mediaAttempt, latest time.Duration) time.Duration {
+// again. The median keeps a few late answers from raising it.
+func (r *mediaRoute) answerLimit(attempt *mediaAttempt, shortest, latest time.Duration) time.Duration {
 	r.mu.Lock()
 	times := slices.Sorted(slices.Values(attempt.times))
 	r.mu.Unlock()
 	if len(times) == 0 {
-		return mediaAnswerLimit
+		return shortest
 	}
-	return max(mediaAnswerLimit, min(mediaAnswerFactor*times[(len(times)-1)/2], latest))
+	return max(shortest, min(mediaAnswerFactor*times[(len(times)-1)/2], latest))
 }
 
 // unanswered counts a request that got no answer in time, unless others got one
