@@ -120,16 +120,20 @@ func (s *Service) Select(ctx context.Context, userID, channelID int64) (*sqlcgen
 	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
 		return nil, err
 	}
-	if err := lifecycle.RequireWritableChannelsTx(ctx, tx, []int64{channelID}); err != nil {
+	if err := lifecycle.LockChannelWritesTx(ctx, tx, []int64{channelID}); err != nil {
 		return nil, err
 	}
 	q := s.queries.WithTx(tx)
+	// The registration comes first: others must not learn that the channel is closed.
 	channel, err := q.GetChannelForUser(ctx, sqlcgen.GetChannelForUserParams{UserID: userID, ChannelID: channelID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidChannel
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get channel for selection: %w", err)
+	}
+	if err := lifecycle.RequireWritableChannelsTx(ctx, tx, []int64{channelID}); err != nil {
+		return nil, err
 	}
 	if channel.Health == sqlcgen.ChannelHealthUnavailable {
 		return nil, ErrChannelUnhealthy
@@ -163,6 +167,14 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 		return err
 	}
 	q := s.queries.WithTx(tx)
+	// The registration comes first: others must not learn that the channel is closed.
+	channel, err := q.GetChannelForUser(ctx, sqlcgen.GetChannelForUserParams{UserID: userID, ChannelID: channelID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidChannel
+	}
+	if err != nil {
+		return fmt.Errorf("get channel for deletion: %w", err)
+	}
 	// An earlier Delete that failed leaves the channel closed. The same user may request
 	// it again, and any user once that one has no registration left; every check below
 	// applies as for the first time.
@@ -182,13 +194,6 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("get channel of the deletion request: %w", err)
 		}
-	}
-	channel, err := q.GetChannelForUser(ctx, sqlcgen.GetChannelForUserParams{UserID: userID, ChannelID: channelID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrInvalidChannel
-	}
-	if err != nil {
-		return fmt.Errorf("get channel for deletion: %w", err)
 	}
 	if channel.Selected {
 		return ErrSelectedChannel
