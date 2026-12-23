@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -94,9 +95,7 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 		return problem(http.StatusUnprocessableEntity, "invalid_event_types", "event types are invalid", err)
 	}
 
-	// Legacy clients reconnect with fresh credentials after this bounded
-	// authority window instead of keeping a revoked stream open indefinitely.
-	ctx, cancel := context.WithTimeout(ctx, orderedAuthorityCap)
+	openCtx, cancel := context.WithTimeout(ctx, orderedAuthorityCap)
 	defer cancel()
 
 	wake, unsubscribe, err := h.handler.Events.Subscribe(userID)
@@ -106,16 +105,22 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 	defer unsubscribe()
 
 	if !cursorSet {
-		cursor, err = h.handler.Events.CurrentCursor(ctx, userID)
+		cursor, err = h.handler.Events.CurrentCursor(openCtx, userID)
 		if err != nil {
 			return mapServiceError(err)
 		}
 	}
-	expired, err := h.handler.Events.CursorExpired(ctx, userID, cursor)
+	expired, err := h.handler.Events.CursorExpired(openCtx, userID, cursor)
 	if err != nil {
 		return mapServiceError(err)
 	}
-	initial, err := h.handler.Events.ListAfter(ctx, userID, cursor, eventTypes)
+	if expired {
+		cursor, err = h.handler.Events.CurrentCursor(openCtx, userID)
+		if err != nil {
+			return mapServiceError(err)
+		}
+	}
+	pending, err := h.handler.Events.ListAfter(openCtx, userID, cursor, eventTypes)
 	if err != nil {
 		return mapServiceError(err)
 	}
@@ -132,15 +137,28 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 	}
 
 	if expired {
-		_ = writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
+		if err := writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
 			return writeStreamControl(w, "sync.required", map[string]string{"reason": "cursor_expired"})
-		})
-		return nil
+		}); err != nil {
+			return nil
+		}
 	}
 
+	// Released rclone clients give up for good after ten closed streams,
+	// so a passing database error must not end one.
+	listAfter := func() []userevents.Event {
+		listCtx, cancel := context.WithTimeout(ctx, orderedDBTimeout)
+		defer cancel()
+		events, err := h.handler.Events.ListAfter(listCtx, userID, cursor, eventTypes)
+		if err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "api.event_list_failed", "error_kind", ErrorKind(err))
+		}
+		return events
+	}
 	heartbeat := time.NewTicker(h.handler.Events.Heartbeat())
 	defer heartbeat.Stop()
-	pending := initial
+	authority := time.NewTicker(orderedAuthorityCap)
+	defer authority.Stop()
 	for {
 		for len(pending) > 0 {
 			if err := writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
@@ -158,13 +176,7 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 				pending = nil
 				break
 			}
-			pending, err = h.handler.Events.ListAfter(ctx, userID, cursor, eventTypes)
-			if err != nil {
-				_ = writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
-					return writeStreamControl(w, "stream.error", map[string]string{"code": "service_unavailable"})
-				})
-				return nil
-			}
+			pending = listAfter()
 		}
 
 		select {
@@ -172,25 +184,17 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 			return nil
 		case <-h.handler.Events.Done():
 			return nil
+		case <-authority.C:
+			if streamCredentialRejected(ctx) {
+				return nil
+			}
 		case _, ok := <-wake:
 			if !ok {
 				return nil
 			}
-			pending, err = h.handler.Events.ListAfter(ctx, userID, cursor, eventTypes)
-			if err != nil {
-				_ = writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
-					return writeStreamControl(w, "stream.error", map[string]string{"code": "service_unavailable"})
-				})
-				return nil
-			}
+			pending = listAfter()
 		case <-heartbeat.C:
-			pending, err = h.handler.Events.ListAfter(ctx, userID, cursor, eventTypes)
-			if err != nil {
-				_ = writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
-					return writeStreamControl(w, "stream.error", map[string]string{"code": "service_unavailable"})
-				})
-				return nil
-			}
+			pending = listAfter()
 			if len(pending) == 0 {
 				if err := writeAndFlushStream(w, h.handler.Events.WriteTimeout(), func() error {
 					_, err := fmt.Fprint(w, ": keep-alive\n\n")

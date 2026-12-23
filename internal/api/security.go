@@ -153,7 +153,10 @@ func (s *Security) HandleBearerAuth(ctx context.Context, operation gen.Operation
 		return ctx, ErrInvalidIdentity
 	}
 	auth.Roles = append([]string(nil), identity.Roles...)
-	return principal.WithIdentity(ctx, identity), nil
+	return withStreamRecheck(principal.WithIdentity(ctx, identity), operation, func(ctx context.Context) error {
+		_, err := s.HandleBearerAuth(ctx, operation, auth)
+		return err
+	}), nil
 }
 
 func (s *Security) HandleExternalApiKeyAuth(ctx context.Context, operation gen.OperationName, auth gen.ExternalApiKeyAuth) (context.Context, error) {
@@ -182,7 +185,10 @@ func (s *Security) HandleExternalApiKeyAuth(ctx context.Context, operation gen.O
 		return ctx, ErrInvalidIdentity
 	}
 	auth.Roles = append([]string(nil), identity.Roles...)
-	return principal.WithIdentity(ctx, identity), nil
+	return withStreamRecheck(principal.WithIdentity(ctx, identity), operation, func(ctx context.Context) error {
+		_, err := s.HandleExternalApiKeyAuth(ctx, operation, auth)
+		return err
+	}), nil
 }
 
 func (s *Security) HandleCookieAuth(ctx context.Context, _ gen.OperationName, auth gen.CookieAuth) (context.Context, error) {
@@ -229,7 +235,33 @@ func (s *Security) HandleEventTicketAuth(ctx context.Context, operation gen.Oper
 	if userID <= 0 {
 		return ctx, ErrInvalidIdentity
 	}
-	return principal.WithIdentity(ctx, principal.Identity{UserID: userID, Source: "event_ticket"}), nil
+	ctx = principal.WithIdentity(ctx, principal.Identity{UserID: userID, Source: "event_ticket"})
+	return withStreamRecheck(ctx, operation, func(ctx context.Context) error {
+		_, err := s.HandleEventTicketAuth(ctx, operation, auth)
+		return err
+	}), nil
+}
+
+type streamRecheckKey struct{}
+
+// withStreamRecheck lets an event stream repeat the check of the credential that opened it.
+func withStreamRecheck(ctx context.Context, operation gen.OperationName, recheck func(context.Context) error) context.Context {
+	if operation != gen.StreamEventsOperation {
+		return ctx
+	}
+	return context.WithValue(ctx, streamRecheckKey{}, recheck)
+}
+
+// streamCredentialRejected is false when the check itself fails: only a refusal ends a stream.
+func streamCredentialRejected(ctx context.Context) bool {
+	recheck, ok := ctx.Value(streamRecheckKey{}).(func(context.Context) error)
+	if !ok {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, orderedDBTimeout)
+	defer cancel()
+	err := recheck(ctx)
+	return errors.Is(err, ErrUnauthenticated) || errors.Is(err, ErrInvalidIdentity)
 }
 
 func withOrderedProof(ctx context.Context, proof principal.OrderedProof) (context.Context, error) {
