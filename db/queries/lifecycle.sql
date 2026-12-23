@@ -38,11 +38,13 @@ WHERE a.user_id = sqlc.arg(user_id)::bigint AND EXISTS (
 ORDER BY a.attempt_id FOR UPDATE;
 
 -- name: LockReceiptCopyOperations :exec
+-- An OR over two conditions here reads every receipt of the ledger.
 SELECT op.id FROM /* TEMPLATE: schema */remote_write_receipts op
 WHERE op.user_id = sqlc.arg(user_id)::bigint AND op.row_kind = 'copy_operation'
-  AND (op.id = ANY(sqlc.arg(receipt_ids)::uuid[]) OR EXISTS (
-      SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
-      WHERE r.operation_id = op.id AND r.id = ANY(sqlc.arg(receipt_ids)::uuid[])))
+  AND op.id IN (
+      SELECT unnest(sqlc.arg(receipt_ids)::uuid[])
+      UNION ALL
+      SELECT r.operation_id FROM /* TEMPLATE: schema */remote_write_receipts r WHERE r.id = ANY(sqlc.arg(receipt_ids)::uuid[]))
 ORDER BY op.id FOR UPDATE;
 
 -- name: LockReceiptUploadSessions :exec

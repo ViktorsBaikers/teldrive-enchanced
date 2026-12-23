@@ -800,6 +800,8 @@ WHERE r.user_id=sqlc.arg(user_id)::bigint AND f.status='deletion_pending'
  AND f.id=ANY(sqlc.arg(file_ids)::uuid[]) AND r.row_kind='message_attempt'
 ORDER BY r.id;
 
+-- The status is a correlated lookup as in StageReceiptCleanups: a join reads the view for
+-- every receipt ever written, once per part.
 -- name: DeleteAcknowledgedFileParts :exec
 DELETE FROM /* TEMPLATE: schema */file_parts p
 USING /* TEMPLATE: schema */files f, /* TEMPLATE: schema */remote_write_receipts r
@@ -807,12 +809,13 @@ WHERE p.file_id=f.id AND f.user_id=sqlc.arg(user_id)::bigint
  AND f.id=ANY(sqlc.arg(file_ids)::uuid[]) AND f.status='deletion_pending'
  AND r.row_kind='message_attempt' AND r.user_id=f.user_id AND r.result_file_id=f.id
  AND r.part_no=p.part_no AND r.channel_id=p.channel_id AND r.message_id=p.message_id AND r.state='deleted'
- AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */lifecycle_receipt_status status
- WHERE status.id=r.id AND status.has_references);
+ AND (SELECT NOT status.has_references
+ FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id=r.id);
 
 -- name: GetPurgeRetentionSummary :one
 SELECT count(*) FILTER (WHERE r.id IS NULL)::bigint AS legacy_unknown,
- count(*) FILTER (WHERE status.has_references)::bigint AS protected,
+ count(*) FILTER (WHERE (SELECT status.has_references
+  FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id=r.id))::bigint AS protected,
  count(*) FILTER (WHERE r.state NOT IN ('deleted','exhausted'))::bigint AS pending,
  count(*) FILTER (WHERE r.state='exhausted')::bigint AS exhausted
 FROM /* TEMPLATE: schema */file_parts p
@@ -820,7 +823,6 @@ JOIN /* TEMPLATE: schema */files f ON f.id=p.file_id
 LEFT JOIN /* TEMPLATE: schema */remote_write_receipts r
  ON r.row_kind='message_attempt' AND r.user_id=f.user_id AND r.result_file_id=f.id
  AND r.part_no=p.part_no AND r.channel_id=p.channel_id AND r.message_id=p.message_id
-LEFT JOIN /* TEMPLATE: schema */lifecycle_receipt_status status ON status.id=r.id
 WHERE f.user_id=sqlc.arg(user_id)::bigint AND f.id=ANY(sqlc.arg(file_ids)::uuid[]);
 
 -- name: ClearUploadSessionParentsByFileIDs :exec

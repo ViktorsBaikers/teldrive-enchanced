@@ -420,6 +420,89 @@ FROM children`, rootID)
 	}
 }
 
+// Reading the status of every receipt for each part of a batch would take minutes here.
+func TestPurgeLargeBatchBesideLargeReceiptLedger(t *testing.T) {
+	f := newPurgeFixture(t)
+	ctx := context.Background()
+	seedBulkRows(t, ctx, f.pool, `
+WITH library AS (
+    INSERT INTO files (user_id,name,kind,size,status,mod_time)
+    SELECT 1001, 'library-' || value, 'file', 10, 'active', now() FROM generate_series(1, 2000) AS value
+    RETURNING id
+), parts AS (
+    INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size)
+    SELECT id, part_no, 9002, row_number() OVER ()::bigint, 1, 1 FROM library, generate_series(1, 10) AS part_no
+    RETURNING file_id, part_no, channel_id, message_id
+)
+INSERT INTO remote_write_receipts (id,row_kind,user_id,channel_id,message_id,origin_kind,part_no,lease_token,result_file_id,lease_expires_at,state)
+SELECT gen_random_uuid(), 'message_attempt', 1001, channel_id, message_id, 'legacy', part_no, gen_random_uuid(), file_id, now(), 'bound' FROM parts`)
+	root := f.folder(t, "wide", 300, 8)
+	if err := f.service.Purge(ctx, 1001, root); err != nil {
+		t.Fatalf("Purge() error = %v", err)
+	}
+	if deleted := f.deleted(); deleted != 2400 {
+		t.Fatalf("deleted messages = %d, want 2400", deleted)
+	}
+	var files, parts, receipts int
+	if err := f.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM files),(SELECT count(*) FROM file_parts),(SELECT count(*) FROM remote_write_receipts WHERE state='bound')").Scan(&files, &parts, &receipts); err != nil {
+		t.Fatal(err)
+	}
+	if files != 2000 || parts != 20000 || receipts != 20000 {
+		t.Fatalf("library has %d files, %d parts and %d receipts", files, parts, receipts)
+	}
+}
+
+type purgeFixture struct {
+	pool    *pgxpool.Pool
+	storage *fileStorage
+	service *Service
+}
+
+func newPurgeFixture(t *testing.T) *purgeFixture {
+	t.Helper()
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (channel_id,user_id,name,selected) VALUES (9001,1001,'storage',true),(9002,1001,'library',false)"); err != nil {
+		t.Fatal(err)
+	}
+	storage := &fileStorage{}
+	service, err := NewService(db.Pool, catalog.NewService(db.Pool, nil), channels.NewService(db.Pool, nil, channels.Config{PartLimit: 100}), storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composeFileopsFixture(t, service)
+	return &purgeFixture{pool: db.Pool, storage: storage, service: service}
+}
+
+// folder puts a folder with files that were stored without receipts into the trash.
+func (f *purgeFixture) folder(t *testing.T, name string, files, parts int) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	root := uuid.New()
+	seedBulkRows(t, ctx, f.pool, `INSERT INTO files (id,user_id,name,kind,status,mod_time,deleted_at) VALUES ($1,1001,$2,'folder','trashed',now(),now())`, root, name)
+	seedBulkRows(t, ctx, f.pool, `
+WITH children AS (
+    INSERT INTO files (user_id,parent_id,name,kind,size,status,mod_time,deleted_at)
+    SELECT 1001, $1, 'child-' || value, 'file', $3::int, 'trashed', now(), now() FROM generate_series(1, $2::int) AS value
+    RETURNING id
+)
+INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size)
+SELECT id, part_no, 9001, (SELECT COALESCE(max(message_id), 0) FROM file_parts WHERE channel_id=9001) + row_number() OVER (), 1, 1
+FROM children, generate_series(1, $3::int) AS part_no`, root, files, parts)
+	return root
+}
+
+func (f *purgeFixture) deleted() int {
+	total := 0
+	for _, call := range f.storage.deleteCallsSnapshot() {
+		total += len(call)
+	}
+	return total
+}
+
 func TestCopyCompensatesPartialTelegramSuccess(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()

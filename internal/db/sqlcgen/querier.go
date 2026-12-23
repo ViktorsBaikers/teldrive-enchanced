@@ -48,6 +48,8 @@ type Querier interface {
 	CreateTelegramLoginFlow(ctx context.Context, arg CreateTelegramLoginFlowParams) (*TelegramLoginFlow, error)
 	CreateUploadCompletionReceipt(ctx context.Context, arg CreateUploadCompletionReceiptParams) (int64, error)
 	CreateUploadSession(ctx context.Context, arg CreateUploadSessionParams) (*UploadSession, error)
+	// The status is a correlated lookup as in StageReceiptCleanups: a join reads the view for
+	// every receipt ever written, once per part.
 	DeleteAcknowledgedFileParts(ctx context.Context, arg DeleteAcknowledgedFilePartsParams) error
 	DeleteBot(ctx context.Context, arg DeleteBotParams) (int64, error)
 	DeleteChannelRegistrationsForIntent(ctx context.Context, arg DeleteChannelRegistrationsForIntentParams) (int64, error)
@@ -164,6 +166,7 @@ type Querier interface {
 	ListChannels(ctx context.Context, arg ListChannelsParams) ([]*Channel, error)
 	ListChannelsForOrphanCleanup(ctx context.Context) ([]*Channel, error)
 	// Scans return existing provenance only; age and missing references create none.
+	// The status is a correlated lookup: a join reads the view for every receipt.
 	ListCleanupMessageDispositions(ctx context.Context, arg ListCleanupMessageDispositionsParams) ([]*ListCleanupMessageDispositionsRow, error)
 	ListCompletedUploadPartProofs(ctx context.Context, arg ListCompletedUploadPartProofsParams) ([]*ListCompletedUploadPartProofsRow, error)
 	ListCopyDestinationOperations(ctx context.Context, arg ListCopyDestinationOperationsParams) ([]*RemoteWriteReceipt, error)
@@ -236,6 +239,7 @@ type Querier interface {
 	LockImportBatchPins(ctx context.Context, arg LockImportBatchPinsParams) error
 	LockImportBatchesForLifecycle(ctx context.Context, arg LockImportBatchesForLifecycleParams) error
 	LockImportDestinationPinsForLifecycle(ctx context.Context, arg LockImportDestinationPinsForLifecycleParams) error
+	// An OR over two conditions here reads every receipt of the ledger.
 	LockReceiptCopyOperations(ctx context.Context, arg LockReceiptCopyOperationsParams) error
 	LockReceiptImportAttempts(ctx context.Context, arg LockReceiptImportAttemptsParams) error
 	LockReceiptImportBatches(ctx context.Context, arg LockReceiptImportBatchesParams) error

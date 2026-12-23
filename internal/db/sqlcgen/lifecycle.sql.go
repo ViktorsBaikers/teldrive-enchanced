@@ -972,9 +972,10 @@ func (q *Queries) LockCopyOperation(ctx context.Context, arg LockCopyOperationPa
 const lockReceiptCopyOperations = `-- name: LockReceiptCopyOperations :exec
 SELECT op.id FROM /* TEMPLATE: schema */remote_write_receipts op
 WHERE op.user_id = $1::bigint AND op.row_kind = 'copy_operation'
-  AND (op.id = ANY($2::uuid[]) OR EXISTS (
-      SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
-      WHERE r.operation_id = op.id AND r.id = ANY($2::uuid[])))
+  AND op.id IN (
+      SELECT unnest($2::uuid[])
+      UNION ALL
+      SELECT r.operation_id FROM /* TEMPLATE: schema */remote_write_receipts r WHERE r.id = ANY($2::uuid[]))
 ORDER BY op.id FOR UPDATE
 `
 
@@ -983,6 +984,7 @@ type LockReceiptCopyOperationsParams struct {
 	ReceiptIds []pgtype.UUID `json:"receipt_ids"`
 }
 
+// An OR over two conditions here reads every receipt of the ledger.
 func (q *Queries) LockReceiptCopyOperations(ctx context.Context, arg LockReceiptCopyOperationsParams) error {
 	_, err := q.db.Exec(ctx, lockReceiptCopyOperations, arg.UserID, arg.ReceiptIds)
 	return err

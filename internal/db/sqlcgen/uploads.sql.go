@@ -1637,10 +1637,11 @@ func (q *Queries) ListActiveAncestorChain(ctx context.Context, arg ListActiveAnc
 const listCleanupMessageDispositions = `-- name: ListCleanupMessageDispositions :many
 SELECT r.id, r.user_id, COALESCE(r.message_id, 0)::bigint AS message_id,
        r.state, r.attempts,
-       COALESCE(status.origin_eligible, false)::boolean AS origin_eligible,
-       COALESCE(status.has_references, true)::boolean AS has_references
+       COALESCE((SELECT status.origin_eligible
+         FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id), false)::boolean AS origin_eligible,
+       COALESCE((SELECT status.has_references
+         FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id), true)::boolean AS has_references
 FROM /* TEMPLATE: schema */remote_write_receipts r
-JOIN /* TEMPLATE: schema */lifecycle_receipt_status status ON status.id = r.id
 WHERE r.row_kind = 'message_attempt'
   AND r.channel_id = $1::bigint
   AND r.message_id = ANY($2::bigint[])
@@ -1663,6 +1664,7 @@ type ListCleanupMessageDispositionsRow struct {
 }
 
 // Scans return existing provenance only; age and missing references create none.
+// The status is a correlated lookup: a join reads the view for every receipt.
 func (q *Queries) ListCleanupMessageDispositions(ctx context.Context, arg ListCleanupMessageDispositionsParams) ([]*ListCleanupMessageDispositionsRow, error) {
 	rows, err := q.db.Query(ctx, listCleanupMessageDispositions, arg.ChannelID, arg.MessageIds)
 	if err != nil {

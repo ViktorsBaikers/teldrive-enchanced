@@ -174,8 +174,8 @@ WHERE p.file_id=f.id AND f.user_id=$1::bigint
  AND f.id=ANY($2::uuid[]) AND f.status='deletion_pending'
  AND r.row_kind='message_attempt' AND r.user_id=f.user_id AND r.result_file_id=f.id
  AND r.part_no=p.part_no AND r.channel_id=p.channel_id AND r.message_id=p.message_id AND r.state='deleted'
- AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */lifecycle_receipt_status status
- WHERE status.id=r.id AND status.has_references)
+ AND (SELECT NOT status.has_references
+ FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id=r.id)
 `
 
 type DeleteAcknowledgedFilePartsParams struct {
@@ -183,6 +183,8 @@ type DeleteAcknowledgedFilePartsParams struct {
 	FileIds []pgtype.UUID `json:"file_ids"`
 }
 
+// The status is a correlated lookup as in StageReceiptCleanups: a join reads the view for
+// every receipt ever written, once per part.
 func (q *Queries) DeleteAcknowledgedFileParts(ctx context.Context, arg DeleteAcknowledgedFilePartsParams) error {
 	_, err := q.db.Exec(ctx, deleteAcknowledgedFileParts, arg.UserID, arg.FileIds)
 	return err
@@ -437,7 +439,8 @@ func (q *Queries) GetPublicFileByID(ctx context.Context, fileID pgtype.UUID) (*F
 
 const getPurgeRetentionSummary = `-- name: GetPurgeRetentionSummary :one
 SELECT count(*) FILTER (WHERE r.id IS NULL)::bigint AS legacy_unknown,
- count(*) FILTER (WHERE status.has_references)::bigint AS protected,
+ count(*) FILTER (WHERE (SELECT status.has_references
+  FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id=r.id))::bigint AS protected,
  count(*) FILTER (WHERE r.state NOT IN ('deleted','exhausted'))::bigint AS pending,
  count(*) FILTER (WHERE r.state='exhausted')::bigint AS exhausted
 FROM /* TEMPLATE: schema */file_parts p
@@ -445,7 +448,6 @@ JOIN /* TEMPLATE: schema */files f ON f.id=p.file_id
 LEFT JOIN /* TEMPLATE: schema */remote_write_receipts r
  ON r.row_kind='message_attempt' AND r.user_id=f.user_id AND r.result_file_id=f.id
  AND r.part_no=p.part_no AND r.channel_id=p.channel_id AND r.message_id=p.message_id
-LEFT JOIN /* TEMPLATE: schema */lifecycle_receipt_status status ON status.id=r.id
 WHERE f.user_id=$1::bigint AND f.id=ANY($2::uuid[])
 `
 
