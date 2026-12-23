@@ -91,8 +91,8 @@ INSERT INTO upstream16.upload_sessions(id,user_id,parent_id,name,expected_size,m
 	if err := migrations.Up(ctx, sqlDB, schema); err != nil {
 		t.Fatal(err)
 	}
-	if v := appliedVersion(t, ctx, sqlDB, schema); v != 900020 {
-		t.Fatalf("upgraded version = %d, want 900020", v)
+	if v := appliedVersion(t, ctx, sqlDB, schema); v != 900021 {
+		t.Fatalf("upgraded version = %d, want 900021", v)
 	}
 	var receipts int
 	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM upstream16.upload_completion_receipts
@@ -209,12 +209,12 @@ DROP TABLE /* TEMPLATE: schema */future_upstream;
 	if err != nil || len(results) != 1 || results[0].Source.Version != 17 {
 		t.Fatalf("Up with future upstream migration = %v %v", results, err)
 	}
-	if current, err := provider.GetDBVersion(ctx); err != nil || current != 900020 {
-		t.Fatalf("current version = %d %v, want max 900020", current, err)
+	if current, err := provider.GetDBVersion(ctx); err != nil || current != 900021 {
+		t.Fatalf("current version = %d %v, want max 900021", current, err)
 	}
 	var order string
 	if err := sqlDB.QueryRowContext(ctx, `SELECT string_agg(version_id::text, ',' ORDER BY id DESC)
-FROM (SELECT * FROM outoforder.migrations ORDER BY id DESC LIMIT 6) m`).Scan(&order); err != nil || order != "17,900020,900019,900018,900017,16" {
+FROM (SELECT * FROM outoforder.migrations ORDER BY id DESC LIMIT 7) m`).Scan(&order); err != nil || order != "17,900021,900020,900019,900018,900017,16" {
 		t.Fatalf("applied order = %q %v", order, err)
 	}
 	var created bool
@@ -226,6 +226,11 @@ FROM (SELECT * FROM outoforder.migrations ORDER BY id DESC LIMIT 6) m`).Scan(&or
 	}
 	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('outoforder.future_upstream') IS NOT NULL").Scan(&created); err != nil || created {
 		t.Fatalf("Down left future upstream table: %v %v", created, err)
+	}
+	for version := int64(900021); version > 900020; version-- {
+		if res, err := provider.Down(ctx); err != nil || res.Source.Version != version {
+			t.Fatalf("Down = %v %v, want version %d", res, err, version)
+		}
 	}
 	if _, err := provider.Down(ctx); err == nil || !strings.Contains(err.Error(), "900020_rollup_and_cleanup_indexes is forward-only") {
 		t.Fatalf("next Down = %v, want 900020 forward-only refusal", err)

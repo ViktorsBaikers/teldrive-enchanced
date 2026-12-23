@@ -1207,6 +1207,42 @@ func TestB3BulkCatalogLane(t *testing.T) {
 		}
 	})
 
+	// One allocator update per event exhausted the five-second budget at this size.
+	t.Run("bulk_lane_places_rows_in_insertion_order", func(t *testing.T) {
+		f := f.forTest(t)
+		first, second := f.user(), f.user()
+		tx := f.transaction()
+		if _, err := tx.Exec(f.ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+			t.Fatalf("select bulk lane: %v", err)
+		}
+		if _, err := tx.Exec(f.ctx, `
+			INSERT INTO user_events (user_id, event_type, resource_type, payload)
+			SELECT CASE WHEN n % 2 = 0 THEN $1::bigint ELSE $2::bigint END, 'test.bulk.wide', 'test', '{}'::jsonb
+			FROM generate_series(1, 8000) n`, first, second); err != nil {
+			t.Fatalf("wide bulk append: %v", err)
+		}
+		if err := tx.Commit(f.ctx); err != nil {
+			t.Fatalf("wide bulk commit: %v", err)
+		}
+		var ordered, contiguous bool
+		if err := f.pool.QueryRow(f.ctx, `
+			SELECT bool_and(strict_position > previous) FILTER (WHERE previous IS NOT NULL),
+				max(strict_position) - min(strict_position) + 1 = 8000 AND count(*) = 8000
+			FROM (SELECT strict_position, lag(strict_position) OVER (ORDER BY id) AS previous
+				FROM user_events WHERE event_type = 'test.bulk.wide') placed`).Scan(&ordered, &contiguous); err != nil {
+			t.Fatal(err)
+		}
+		if !ordered || !contiguous {
+			t.Fatalf("wide bulk positions ordered=%v contiguous=%v", ordered, contiguous)
+		}
+		for _, userID := range []int64{first, second} {
+			positions := f.positions(userID)
+			if state := f.state(userID); len(positions) != 4000 || state.High != positions[3999] || state.Floor != 0 {
+				t.Fatalf("wide bulk stream: positions=%d state=%#v", len(positions), state)
+			}
+		}
+	})
+
 	t.Run("setting_does_not_leak_to_pool", func(t *testing.T) {
 		f := f.forTest(t)
 		userID := f.user()

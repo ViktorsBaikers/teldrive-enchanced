@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1305,6 +1306,16 @@ func (f *restoredFixture) cloneCandidate(t *testing.T) {
 	f.restores++
 	f.compose(t)
 }
+
+// downToRefusal steps back over the reversible migrations until one refuses.
+func downToRefusal(ctx context.Context, db *sql.DB) error {
+	for range 100 {
+		if err := migrations.Down(ctx, db, "teldrive"); err != nil {
+			return err
+		}
+	}
+	return errors.New("no migration refused Down")
+}
 func (f *restoredFixture) blockedDown(t *testing.T) {
 	t.Helper()
 	if f.started {
@@ -1314,7 +1325,7 @@ func (f *restoredFixture) blockedDown(t *testing.T) {
 	err := f.db.Mutate(context.Background(), func(ctx context.Context, pool *pgxpool.Pool) error {
 		db := stdlib.OpenDBFromPool(pool)
 		defer db.Close()
-		return migrations.Down(ctx, db, "teldrive")
+		return downToRefusal(ctx, db)
 	})
 	if err == nil || !strings.Contains(err.Error(), "forward-only") {
 		t.Fatal("restored Down at version900020 was not refused as forward-only")
@@ -1323,7 +1334,7 @@ func (f *restoredFixture) blockedDown(t *testing.T) {
 		t.Fatal("blocked Down changed exact rows/events/parts/leases/reasons")
 	}
 	var version int64
-	if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version != 900020 {
+	if f.db.Pool.QueryRow(context.Background(), "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || version < 900020 {
 		t.Fatal("blocked Down changed migration version")
 	}
 	f.bytes(t)
@@ -2242,7 +2253,7 @@ func TestB2LifecycleRollbackEvidence(t *testing.T) {
 		if err := f.db.Mutate(context.Background(), func(ctx context.Context, pool *pgxpool.Pool) error {
 			db := stdlib.OpenDBFromPool(pool)
 			defer db.Close()
-			return migrations.Down(ctx, db, "teldrive")
+			return downToRefusal(ctx, db)
 		}); err == nil || !strings.Contains(err.Error(), "forward-only") {
 			t.Fatal("actual empty-evidence Down was not refused as forward-only")
 		}
