@@ -119,7 +119,7 @@ model FileListQuery {
   @maxLength(4096)
   path?: string;
 
-  /** Exact, case-sensitive file name in the listed folder. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+  /** Exact, case-sensitive file name in the listed folder, at most 255 bytes in UTF-8. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
   @query
   @minLength(1)
   @maxLength(255)
@@ -463,6 +463,8 @@ namespace Files {
    * Current result access, not former source or destination access, governs completed replay.
    * A folder with more than 8000 entries and file parts, counting the entries that it
    * replaces and the parts of unfinished uploads in them, returns 422/copy_too_large before anything is copied. A retry cannot succeed.
+   * With conflictPolicy=replace, a copy that would replace its source, a part of it, a folder
+   * that contains it or an entry of another kind returns 409/conflict. A retry cannot succeed.
    */
   @post
   @route("/{fileId}/copy")

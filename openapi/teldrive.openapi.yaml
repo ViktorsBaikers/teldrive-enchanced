@@ -2188,6 +2188,12 @@ paths:
 
         replaces and the parts of unfinished uploads in them, returns
         422/copy_too_large before anything is copied. A retry cannot succeed.
+
+        With conflictPolicy=replace, a copy that would replace its source, a
+        part of it, a folder
+
+        that contains it or an entry of another kind returns 409/conflict. A
+        retry cannot succeed.
       parameters:
         - $ref: "#/components/parameters/IdempotencyHeader"
         - name: fileId
@@ -7117,9 +7123,9 @@ components:
       name: name
       in: query
       required: false
-      description: Exact, case-sensitive file name in the listed folder. Requires
-        scope=folder and parentId or path; returns at most one active item and
-        no cursor.
+      description: Exact, case-sensitive file name in the listed folder, at most 255
+        bytes in UTF-8. Requires scope=folder and parentId or path; returns at
+        most one active item and no cursor.
       schema:
         type: string
         minLength: 1

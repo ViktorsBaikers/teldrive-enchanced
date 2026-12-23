@@ -110,7 +110,9 @@ type Handler interface {
 	// destination folder is unavailable"; restore cannot revive that attempt. Current result access, not
 	// former source or destination access, governs completed replay. A folder with more than 8000 entries
 	// and file parts, counting the entries that it replaces and the parts of unfinished uploads in them,
-	// returns 422/copy_too_large before anything is copied. A retry cannot succeed.
+	// returns 422/copy_too_large before anything is copied. A retry cannot succeed. With
+	// conflictPolicy=replace, a copy that would replace its source, a part of it, a folder that contains
+	// it or an entry of another kind returns 409/conflict. A retry cannot succeed.
 	//
 	// POST /v1/files/{fileId}/copy
 	CopyFile(ctx context.Context, req *FileCopyRequest, params CopyFileParams) (CopyFileRes, error)

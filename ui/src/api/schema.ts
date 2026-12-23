@@ -702,6 +702,8 @@ export interface paths {
          *     Current result access, not former source or destination access, governs completed replay.
          *     A folder with more than 8000 entries and file parts, counting the entries that it
          *     replaces and the parts of unfinished uploads in them, returns 422/copy_too_large before anything is copied. A retry cannot succeed.
+         *     With conflictPolicy=replace, a copy that would replace its source, a part of it, a folder
+         *     that contains it or an entry of another kind returns 409/conflict. A retry cannot succeed.
          */
         post: operations["copyFile"];
         delete?: never;
@@ -2774,7 +2776,7 @@ export interface components {
         "FileListQuery.parentId": components["schemas"]["Uuid"];
         /** @description Resolve the listing root relative to the user's drive root. */
         "FileListQuery.path": string;
-        /** @description Exact, case-sensitive file name in the listed folder. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+        /** @description Exact, case-sensitive file name in the listed folder, at most 255 bytes in UTF-8. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
         "FileListQuery.name": string;
         "FileListQuery.kind": components["schemas"]["FileKind"];
         "FileListQuery.status": components["schemas"]["FileStatus"];
@@ -4948,7 +4950,7 @@ export interface operations {
                 parentId?: components["parameters"]["FileListQuery.parentId"];
                 /** @description Resolve the listing root relative to the user's drive root. */
                 path?: components["parameters"]["FileListQuery.path"];
-                /** @description Exact, case-sensitive file name in the listed folder. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+                /** @description Exact, case-sensitive file name in the listed folder, at most 255 bytes in UTF-8. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
                 name?: components["parameters"]["FileListQuery.name"];
                 kind?: components["parameters"]["FileListQuery.kind"];
                 status?: components["parameters"]["FileListQuery.status"];
