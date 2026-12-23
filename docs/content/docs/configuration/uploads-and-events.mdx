@@ -64,10 +64,12 @@ interrupted import job therefore keep such parts and send only the missing ones,
 bytes. The import job compares the size, the modification time if there is one, and for HTTP the
 `ETag` (without one, `Last-Modified`) with what it saw when the import was queued, and stops if
 they differ. A change that keeps the size and the modification time of a local file is not noticed.
-If an HTTP source sends neither header, or a weak `ETag`, nothing proves that it is unchanged: the
-interrupted job stops and asks for a new import, which sends the file from the beginning. The same
-happens when `hashing-enabled` was changed between two attempts, because a file cannot be completed
-from parts with and without checksums.
+If an HTTP source sends neither header, or a weak `ETag`, nothing proves that it is unchanged: if
+parts are still missing, the interrupted job stops and asks for a new import, which sends the file
+from the beginning. The same happens when `hashing-enabled` was changed between two attempts, because
+a file cannot be completed from parts with and without checksums. With `hashing-enabled` off, a
+source that sends a new strong `ETag` or a new `Last-Modified` with every response cannot be
+imported, because it always counts as changed. Enable hashing for such a source.
 
 HTTP imports consume one full response for MIME detection, part replay, and publication.
 With hashing enabled, queued metadata, matching validators, or matching destination metadata
