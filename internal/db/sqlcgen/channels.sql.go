@@ -157,6 +157,24 @@ func (q *Queries) DeleteBot(ctx context.Context, arg DeleteBotParams) (int64, er
 	return result.RowsAffected(), nil
 }
 
+const deleteChannelRegistration = `-- name: DeleteChannelRegistration :execrows
+DELETE FROM /* TEMPLATE: schema */channels
+WHERE user_id = $1::bigint AND channel_id = $2::bigint
+`
+
+type DeleteChannelRegistrationParams struct {
+	UserID    int64 `json:"user_id"`
+	ChannelID int64 `json:"channel_id"`
+}
+
+func (q *Queries) DeleteChannelRegistration(ctx context.Context, arg DeleteChannelRegistrationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteChannelRegistration, arg.UserID, arg.ChannelID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteChannelRegistrationsForIntent = `-- name: DeleteChannelRegistrationsForIntent :execrows
 DELETE FROM /* TEMPLATE: schema */channels
 WHERE channel_id = $1::bigint
@@ -368,6 +386,19 @@ func (q *Queries) InsertPendingBots(ctx context.Context, arg InsertPendingBotsPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const isChannelRegistered = `-- name: IsChannelRegistered :one
+SELECT EXISTS (
+    SELECT 1 FROM /* TEMPLATE: schema */channels WHERE channel_id = $1::bigint
+)::boolean AS registered
+`
+
+func (q *Queries) IsChannelRegistered(ctx context.Context, channelID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, isChannelRegistered, channelID)
+	var registered bool
+	err := row.Scan(&registered)
+	return registered, err
 }
 
 const listBotIDs = `-- name: ListBotIDs :many

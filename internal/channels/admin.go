@@ -26,6 +26,12 @@ var (
 // channelDeletionTimeout bounds the request to Telegram, see RestartChannelDeletion.
 const channelDeletionTimeout = time.Minute
 
+const (
+	remoteDeleteFailed = "remote_delete_failed"
+	// finalizationFailed is recorded only after Telegram confirmed the deletion.
+	finalizationFailed = "finalization_failed"
+)
+
 type ListInput struct {
 	UserID         int64
 	AfterCreatedAt *time.Time
@@ -158,14 +164,24 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 	}
 	q := s.queries.WithTx(tx)
 	// An earlier Delete that failed leaves the channel closed. The same user may request
-	// it again; every check below applies as for the first time.
+	// it again, and any user once that one has no registration left; every check below
+	// applies as for the first time.
 	intent, err := q.GetChannelDeletionIntent(ctx, channelID)
 	closed := err == nil
-	if closed && (intent.State != "closing" || intent.RequestedBy != userID) {
-		return lifecycle.ErrChannelWriteUnavailable
-	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("read channel deletion intent: %w", err)
+	}
+	if closed && intent.State != "closing" {
+		return lifecycle.ErrChannelWriteUnavailable
+	}
+	if closed && intent.RequestedBy != userID {
+		_, err := q.GetChannelForUser(ctx, sqlcgen.GetChannelForUserParams{UserID: intent.RequestedBy, ChannelID: channelID})
+		if err == nil {
+			return lifecycle.ErrChannelWriteUnavailable
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("get channel of the deletion request: %w", err)
+		}
 	}
 	channel, err := q.GetChannelForUser(ctx, sqlcgen.GetChannelForUserParams{UserID: userID, ChannelID: channelID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -207,22 +223,32 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 	remoteCtx, stop := context.WithTimeout(ctx, channelDeletionTimeout)
 	defer stop()
 	remoteErr := s.creator.Delete(remoteCtx, userID, channelID)
-	if closed && errors.Is(remoteErr, telegramstore.ErrInvalidChannel) {
-		// The earlier request deleted the channel, but its answer or the finalization was lost.
+	missing := closed && errors.Is(remoteErr, telegramstore.ErrInvalidChannel)
+	if missing {
+		// The earlier request deleted the channel, or this user lost access to it. Only a
+		// finalization that failed after Telegram's confirmation tells them apart.
+		missing = intent.FailureCode.String != finalizationFailed
 		remoteErr = nil
 	}
 	finalCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if remoteErr != nil {
-		return s.recordDeletionFailure(channelID, intentID, "remote_delete_failed", fmt.Errorf("delete Telegram channel: %w", remoteErr))
+		return s.recordDeletionFailure(channelID, intentID, remoteDeleteFailed, fmt.Errorf("delete Telegram channel: %w", remoteErr))
 	}
-	if err := s.finalizeChannelDeletion(finalCtx, userID, channelID, intentID); err != nil {
-		return s.recordDeletionFailure(channelID, intentID, "finalization_failed", err)
+	if err := s.finalizeChannelDeletion(finalCtx, userID, channelID, intentID, missing); err != nil {
+		code := finalizationFailed
+		if missing {
+			code = remoteDeleteFailed
+		}
+		return s.recordDeletionFailure(channelID, intentID, code, err)
 	}
 	return nil
 }
 
-func (s *Service) finalizeChannelDeletion(finalCtx context.Context, userID, channelID int64, intentID pgtype.UUID) error {
+// finalizeChannelDeletion removes every registration of a channel that Telegram deleted. Of a
+// channel that is only missing for this user, it leaves those of other users, and the channel
+// stays closed until the last one is gone.
+func (s *Service) finalizeChannelDeletion(finalCtx context.Context, userID, channelID int64, intentID pgtype.UUID, missing bool) error {
 	finalTx, err := s.pool.Begin(finalCtx)
 	if err != nil {
 		return fmt.Errorf("begin channel deletion finalization: %w", err)
@@ -235,6 +261,33 @@ func (s *Service) finalizeChannelDeletion(finalCtx context.Context, userID, chan
 		return err
 	}
 	fq := s.queries.WithTx(finalTx)
+	if missing {
+		removed, err := fq.DeleteChannelRegistration(finalCtx, sqlcgen.DeleteChannelRegistrationParams{UserID: userID, ChannelID: channelID})
+		if err != nil {
+			return fmt.Errorf("remove missing channel registration: %w", err)
+		}
+		if removed != 1 {
+			return errors.New("missing channel registration changed")
+		}
+		registered, err := fq.IsChannelRegistered(finalCtx, channelID)
+		if err != nil {
+			return fmt.Errorf("check channel registrations: %w", err)
+		}
+		if registered {
+			// The recorded failure lets the next user request the deletion at once.
+			count, err := fq.RecordChannelDeletionFailure(finalCtx, sqlcgen.RecordChannelDeletionFailureParams{ChannelID: channelID, IntentID: intentID, FailureCode: remoteDeleteFailed})
+			if err != nil {
+				return fmt.Errorf("record missing channel: %w", err)
+			}
+			if count != 1 {
+				return errors.New("channel deletion intent changed")
+			}
+			if err := finalTx.Commit(finalCtx); err != nil {
+				return fmt.Errorf("commit missing channel removal: %w", err)
+			}
+			return nil
+		}
+	}
 	count, err := fq.FinalizeChannelDeletionIntent(finalCtx, sqlcgen.FinalizeChannelDeletionIntentParams{ChannelID: channelID, IntentID: intentID})
 	if err != nil {
 		return fmt.Errorf("finalize channel deletion intent: %w", err)
@@ -246,7 +299,7 @@ func (s *Service) finalizeChannelDeletion(finalCtx context.Context, userID, chan
 	if err != nil {
 		return fmt.Errorf("remove deleted channel registrations: %w", err)
 	}
-	if removed < 1 {
+	if removed < 1 && !missing {
 		return errors.New("deleted channel registration missing")
 	}
 	if err := finalTx.Commit(finalCtx); err != nil {

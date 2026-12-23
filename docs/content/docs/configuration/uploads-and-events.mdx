@@ -267,8 +267,11 @@ Cancellation, failure and ambiguous ACK leave the channel closed. There is no au
 retry or reopen. The user who requested the deletion can request it again: Delete repeats all
 checks and the RPC under the same closing intent. While a request is under way, a second one
 is refused with `channel_deleting`; if its outcome was never recorded, this lasts 90 seconds. When a repeated request finds
-that Telegram no longer has the channel for that user, the deletion is finished and the
-registrations are removed. A first request with that answer leaves the channel closed. Discover filters closing/deleted identities; Sync, Select, explicit Resolve,
+that Telegram no longer has the channel for that user, the registration of that user is
+removed. Telegram gives the same answer to a user who only lost access, so other users keep
+theirs, unless Telegram had confirmed the deletion before. The channel stays closed, and each
+of them can request the deletion in turn; the last one finishes it. A first request with that
+answer leaves the channel closed. Discover filters closing/deleted identities; Sync, Select, explicit Resolve,
 Create/rollover hints and authoritative Claim/Reserve/Observe/Store/Complete/Copy gates
 cannot publish into them. Channel selection is only a hint, never a write reservation.
 

@@ -82,6 +82,15 @@ WHERE channel_id = sqlc.arg(channel_id)::bigint
       AND gate.intent_id = sqlc.arg(intent_id)::uuid AND gate.state = 'deleted'
   );
 
+-- name: DeleteChannelRegistration :execrows
+DELETE FROM /* TEMPLATE: schema */channels
+WHERE user_id = sqlc.arg(user_id)::bigint AND channel_id = sqlc.arg(channel_id)::bigint;
+
+-- name: IsChannelRegistered :one
+SELECT EXISTS (
+    SELECT 1 FROM /* TEMPLATE: schema */channels WHERE channel_id = sqlc.arg(channel_id)::bigint
+)::boolean AS registered;
+
 -- name: HasChannelDeletionProtection :one
 SELECT (
     EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channels

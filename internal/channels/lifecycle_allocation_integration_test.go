@@ -554,7 +554,7 @@ func TestB2ChannelAdminControls(t *testing.T) {
 					if f.remote.deletes.Load() != 1 {
 						t.Fatal("failed Delete retried whole-channel RPC")
 					}
-					allocationDeleteAgain(t, f)
+					allocationDeleteAgain(t, f, mode == "accepted_ack_lost")
 				})
 			}
 			if name == "delete_cancelled_or_ambiguous_ack" {
@@ -995,11 +995,12 @@ func TestChannelDeletionRecordsAFinalizationThatTimedOut(t *testing.T) {
 	if e = blocker.Rollback(ctx); e != nil {
 		t.Fatal(e)
 	}
-	allocationDeleteAgain(t, f)
+	allocationDeleteAgain(t, f, false)
 }
 
 // allocationDeleteAgain requests the deletion of a channel that an earlier one left closed.
-func allocationDeleteAgain(t *testing.T, f *allocationFixture) {
+// With missing, nothing but the missing channel tells that Telegram deleted it.
+func allocationDeleteAgain(t *testing.T, f *allocationFixture, missing bool) {
 	t.Helper()
 	ctx := context.Background()
 	f.remote.deleteRelease, f.remote.deleteErr = nil, nil
@@ -1032,11 +1033,26 @@ func allocationDeleteAgain(t *testing.T, f *allocationFixture) {
 	e := f.ch.Delete(ctx, 1001, 9002)
 	var state string
 	var registrations int
-	if q := f.db.Pool.QueryRow(ctx, "SELECT state,(SELECT count(*) FROM channels WHERE channel_id=9002) FROM channel_deletion_intents WHERE channel_id=9002").Scan(&state, &registrations); q != nil {
-		t.Fatal(q)
+	read := func() {
+		t.Helper()
+		if q := f.db.Pool.QueryRow(ctx, "SELECT state,(SELECT count(*) FROM channels WHERE channel_id=9002) FROM channel_deletion_intents WHERE channel_id=9002").Scan(&state, &registrations); q != nil {
+			t.Fatal(q)
+		}
 	}
+	read()
 	if f.remote.deletes.Load() != 2 {
 		t.Fatalf("second Delete made %d RPCs", f.remote.deletes.Load()-1)
+	}
+	if missing {
+		var kept bool
+		if q := f.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM channels WHERE channel_id=9002 AND user_id=2002)").Scan(&kept); q != nil {
+			t.Fatal(q)
+		}
+		if e != nil || state != "closing" || registrations != 1 || !kept {
+			t.Fatalf("Delete of a missing channel = %v, %s with %d registrations, other user kept %v", e, state, registrations, kept)
+		}
+		e = f.ch.Delete(ctx, 2002, 9002)
+		read()
 	}
 	if e != nil || state != "deleted" || registrations != 0 {
 		t.Fatalf("second Delete = %v, %s with %d registrations", e, state, registrations)

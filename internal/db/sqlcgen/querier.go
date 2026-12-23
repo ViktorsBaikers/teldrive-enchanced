@@ -55,6 +55,7 @@ type Querier interface {
 	// every receipt ever written, once per part.
 	DeleteAcknowledgedFileParts(ctx context.Context, arg DeleteAcknowledgedFilePartsParams) error
 	DeleteBot(ctx context.Context, arg DeleteBotParams) (int64, error)
+	DeleteChannelRegistration(ctx context.Context, arg DeleteChannelRegistrationParams) (int64, error)
 	DeleteChannelRegistrationsForIntent(ctx context.Context, arg DeleteChannelRegistrationsForIntentParams) (int64, error)
 	DeleteCompletedUploadSession(ctx context.Context, arg DeleteCompletedUploadSessionParams) error
 	DeleteExpiredEventStreamTickets(ctx context.Context) (int64, error)
@@ -154,6 +155,7 @@ type Querier interface {
 	InsertPendingBots(ctx context.Context, arg InsertPendingBotsParams) ([]*Bot, error)
 	InsertRequestAdmission(ctx context.Context, arg InsertRequestAdmissionParams) (*RequestAdmission, error)
 	InsertUserEvent(ctx context.Context, arg InsertUserEventParams) (*InsertUserEventRow, error)
+	IsChannelRegistered(ctx context.Context, channelID int64) (bool, error)
 	IsLifecycleDestinationActive(ctx context.Context, arg IsLifecycleDestinationActiveParams) (bool, error)
 	LifecycleDatabaseTime(ctx context.Context) (pgtype.Timestamptz, error)
 	ListAPIKeys(ctx context.Context, arg ListAPIKeysParams) ([]*ApiKey, error)
