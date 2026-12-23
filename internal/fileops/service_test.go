@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -134,12 +135,13 @@ func TestIsolateRootsHalvesOneRootThatIsTooLargeForATransaction(t *testing.T) {
 		limit         int
 		childrenFirst bool
 		want          []purgeEntry
+		runs          int
 	}{
-		"statement canceled":     {"57014", 2, false, batch},
-		"transaction terminated": {"25P04", 2, false, batch},
-		"children first":         {"25P04", 1, true, reversed},
-		"one entry too large":    {"25P04", 0, false, nil},
-		"refused row":            {"P0001", 2, false, nil},
+		"statement canceled":     {"57014", 2, false, batch, 9},
+		"transaction terminated": {"25P04", 2, false, batch, 9},
+		"children first":         {"25P04", 1, true, reversed, 17},
+		"one entry too large":    {"25P04", 0, false, nil, 4},
+		"refused row":            {"P0001", 2, false, nil, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var done []purgeEntry
@@ -152,9 +154,26 @@ func TestIsolateRootsHalvesOneRootThatIsTooLargeForATransaction(t *testing.T) {
 				done = append(done, entries...)
 				return nil
 			})
-			if (err == nil) != (tc.want != nil) || !slices.Equal(done, tc.want) || runs > 2*len(batch) {
-				t.Fatalf("%d of %d entries in %d runs: %v", len(done), len(batch), runs, err)
+			if (err == nil) != (tc.want != nil) || !slices.Equal(done, tc.want) || runs != tc.runs {
+				t.Fatalf("%d of %d entries in %d runs, want %d: %v", len(done), len(batch), runs, tc.runs, err)
 			}
 		})
+	}
+}
+
+func TestOwnerWaitDoesNotSplitAPurge(t *testing.T) {
+	t.Parallel()
+	root := uuid.New()
+	batch := []purgeEntry{{id: root, root: root}, {id: uuid.New(), root: root}, {id: uuid.New(), root: uuid.New()}}
+	for waited, want := range map[time.Duration]int{0: 3, purgeOwnerWait: 1} {
+		runs := 0
+		_ = isolateRoots(context.Background(), batch, false, func(entries []purgeEntry) (err error) {
+			runs++
+			defer noSmallerAfter(waited, &err)
+			return &pgconn.PgError{Code: "57014"}
+		})
+		if runs != want {
+			t.Errorf("runs after waiting %v = %d, want %d", waited, runs, want)
+		}
 	}
 }

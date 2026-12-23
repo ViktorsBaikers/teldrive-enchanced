@@ -883,6 +883,9 @@ func purgeBatches(rows []*sqlcgen.ListPurgeEntriesRow) [][]purgeEntry {
 // keeps the parents before their children or, with childrenFirst, behind them.
 func isolateRoots(ctx context.Context, batch []purgeEntry, childrenFirst bool, run func([]purgeEntry) error) error {
 	err := run(batch)
+	if len(batch) == 1 && transactionTooLong(err) {
+		return fmt.Errorf("%w: %w", errNoSmallerPurge, err)
+	}
 	if err == nil || ctx.Err() != nil || !refusedByRow(err) {
 		return err
 	}
@@ -910,7 +913,10 @@ func isolateRoots(ctx context.Context, batch []purgeEntry, childrenFirst bool, r
 	if childrenFirst {
 		first, second = second, first
 	}
-	return errors.Join(isolateRoots(ctx, first, childrenFirst, run), isolateRoots(ctx, second, childrenFirst, run))
+	if err = isolateRoots(ctx, first, childrenFirst, run); errors.Is(err, errNoSmallerPurge) {
+		return err
+	}
+	return errors.Join(err, isolateRoots(ctx, second, childrenFirst, run))
 }
 
 // refusedByRow tells a constraint, a trigger or a transaction bound from a database
@@ -931,10 +937,22 @@ func refusedByRow(err error) bool {
 }
 
 // transactionTooLong reports a canceled statement or the end of the time that a
-// transaction with events has.
+// transaction with events has, unless a smaller transaction would end the same way.
 func transactionTooLong(err error) bool {
 	var refusal *pgconn.PgError
-	return errors.As(err, &refusal) && (refusal.Code == "57014" || refusal.Code == "25P04")
+	return !errors.Is(err, errNoSmallerPurge) && errors.As(err, &refusal) && (refusal.Code == "57014" || refusal.Code == "25P04")
+}
+
+var errNoSmallerPurge = errors.New("a smaller purge would take too long as well")
+
+// purgeOwnerWait is how long a purge may wait for the owner lock and still blame its size
+// when it runs out of time: the five seconds count from the start of the transaction.
+const purgeOwnerWait = time.Second
+
+func noSmallerAfter(waited time.Duration, err *error) {
+	if waited >= purgeOwnerWait && transactionTooLong(*err) {
+		*err = fmt.Errorf("%w: %w", errNoSmallerPurge, *err)
+	}
 }
 
 // markEntries runs markPurge for a batch in as many transactions as it needs.
@@ -958,7 +976,7 @@ func (s *Service) markEntries(ctx context.Context, userID int64, batch []purgeEn
 // markPurge moves the entries that are still due for deletion to deletion_pending and
 // stages the messages of their parts, unless statusOnly. It returns the receipts to
 // recover and the number of rows whose status changed.
-func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEntry, strict, statusOnly bool) ([]uuid.UUID, int64, error) {
+func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEntry, strict, statusOnly bool) (receipts []uuid.UUID, count int64, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -970,9 +988,12 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
 		return nil, 0, fmt.Errorf("select bulk event lane: %w", err)
 	}
+	started := time.Now()
 	if err = lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
 		return nil, 0, err
 	}
+	waited := time.Since(started)
+	defer noSmallerAfter(waited, &err)
 	q := s.queries.WithTx(tx)
 	if entries, err = duePurge(ctx, q, userID, entries, strict); err != nil || len(entries) == 0 {
 		return nil, 0, err
@@ -998,11 +1019,10 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 	if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, ids); err != nil {
 		return nil, 0, err
 	}
-	count, err := q.MarkFileIDsDeletionPending(ctx, sqlcgen.MarkFileIDsDeletionPendingParams{UserID: userID, FileIds: rows})
+	count, err = q.MarkFileIDsDeletionPending(ctx, sqlcgen.MarkFileIDsDeletionPendingParams{UserID: userID, FileIds: rows})
 	if err != nil {
 		return nil, 0, err
 	}
-	var receipts []uuid.UUID
 	if !statusOnly {
 		if receipts, err = s.stagePurge(ctx, tx, userID, rows); err != nil {
 			return nil, 0, err
@@ -1065,7 +1085,7 @@ func duePurge(ctx context.Context, q *sqlcgen.Queries, userID int64, entries []p
 	return kept, nil
 }
 
-func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []purgeEntry) error {
+func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []purgeEntry) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -1077,9 +1097,12 @@ func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []pur
 	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
 		return fmt.Errorf("select bulk event lane: %w", err)
 	}
+	started := time.Now()
 	if err = lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
 		return err
 	}
+	waited := time.Since(started)
+	defer noSmallerAfter(waited, &err)
 	q := s.queries.WithTx(tx)
 	rows, err := q.LoadFileSubtrees(ctx, sqlcgen.LoadFileSubtreesParams{UserID: userID, FileIds: purgeEntryIDs(entries)})
 	if err != nil {

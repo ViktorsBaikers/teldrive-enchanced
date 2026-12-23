@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -497,6 +498,44 @@ CREATE TRIGGER slow_adoption AFTER INSERT ON remote_write_receipts REFERENCING N
 	}
 	if deleted := f.deleted(); deleted != 70 || files != 0 || parts != 0 {
 		t.Fatalf("deleted messages = %d, want 70; left %d files and %d parts", deleted, files, parts)
+	}
+
+	// Smaller transactions do not help a slow database or a purge that waited for its owner.
+	if _, err := f.pool.Exec(ctx, `
+DROP TRIGGER slow_mark ON files;
+CREATE SEQUENCE marks;
+CREATE FUNCTION refuse_mark() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN PERFORM nextval('marks'); RAISE EXCEPTION 'too slow' USING ERRCODE='57014'; END $$;
+CREATE TRIGGER refuse_mark AFTER UPDATE ON files FOR EACH STATEMENT EXECUTE FUNCTION refuse_mark()`); err != nil {
+		t.Fatal(err)
+	}
+	slow := f.folder(t, "slow", 8, 1)
+	if err := f.service.QueuePurge(ctx, 1001, slow); err == nil {
+		t.Fatal("QueuePurge() in a slow database reported success")
+	}
+	alone := f.sequence(t, "marks")
+	if alone != 5 {
+		t.Fatalf("purge of 9 entries in a slow database = %d transactions, want 5", alone)
+	}
+	owner, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Rollback(ctx)
+	if err := lifecycle.LockOwnerTx(ctx, owner, 1001); err != nil {
+		t.Fatal(err)
+	}
+	queued := make(chan error, 1)
+	go func() { queued <- f.service.QueuePurge(ctx, 1001, slow) }()
+	time.Sleep(purgeOwnerWait + 500*time.Millisecond)
+	if err := owner.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-queued; err == nil {
+		t.Fatal("QueuePurge() after a long wait reported success")
+	}
+	if waited := f.sequence(t, "marks") - alone; waited != 1 {
+		t.Fatalf("purge after a long wait = %d transactions, want 1", waited)
 	}
 }
 
