@@ -549,6 +549,7 @@ func TestMediaRouteBusyPoolIsNoFailure(t *testing.T) {
 			})
 		}
 		reads.Wait()
+		synctest.Wait()
 		if sim.regular.Load() < mediaSilentRequests || sim.closed.Load() != 0 {
 			t.Errorf("regular reads = %d, closed pools = %d", sim.regular.Load(), sim.closed.Load())
 		}
