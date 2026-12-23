@@ -48,3 +48,17 @@ func TestBuildTelegramComponentsPassesDownloadPoolOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteTelegramFactoryMediaOnly(t *testing.T) {
+	for _, test := range []struct{ pool, option, want bool }{{true, true, true}, {true, false, false}, {false, true, false}} {
+		cfg := config.Default()
+		cfg.Telegram.DownloadClientPool, cfg.Telegram.DownloadMediaOnly = test.pool, test.option
+		factory, err := newRemoteTelegramFactory(cfg, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := reflect.ValueOf(factory).Elem().FieldByName("config").FieldByName("DownloadMediaOnly").Bool(); got != test.want {
+			t.Errorf("client pool %t, option %t: media-only = %t, want %t", test.pool, test.option, got, test.want)
+		}
+	}
+}

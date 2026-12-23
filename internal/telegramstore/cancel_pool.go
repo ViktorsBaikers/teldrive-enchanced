@@ -29,6 +29,8 @@ type cancelSafePool struct {
 	// abandoned calls, and lets further requests wait here, where a cancel is safe.
 	slots *semaphore.Weighted
 	size  int64
+	// onReady, if set, is called for every connection that is ready for a call.
+	onReady func()
 
 	mu     sync.Mutex
 	calls  map[*pooledCall]struct{}
@@ -46,7 +48,7 @@ func (p *cancelSafePool) Invoke(ctx context.Context, input bin.Encoder, output b
 		return fmt.Errorf("acquire connection: %w", err)
 	}
 	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	call := &pooledCall{Context: callCtx, cancel: cancel, caller: ctx, input: input, done: make(chan struct{}), pacer: p.pacer, waiting: true}
+	call := &pooledCall{Context: callCtx, cancel: cancel, caller: ctx, input: input, done: make(chan struct{}), pacer: p.pacer, onReady: p.onReady, waiting: true}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -125,7 +127,8 @@ type pooledCall struct {
 	err      error
 	panicked string
 
-	pacer *redialPacer
+	pacer   *redialPacer
+	onReady func()
 
 	mu      sync.Mutex
 	sent    bool // the request is on a ready connection
@@ -186,6 +189,9 @@ func (c *pooledCall) stop() bool {
 }
 
 func (c *pooledCall) Encode(b *bin.Buffer) error {
+	if c.onReady != nil {
+		c.onReady()
+	}
 	c.mu.Lock()
 	if c.ended {
 		c.mu.Unlock()

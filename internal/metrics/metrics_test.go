@@ -36,6 +36,7 @@ func TestTelegramRPCMetricsExposed(t *testing.T) {
 	telegramRPCDuration.Reset()
 	ObserveTelegramRPC("upload.getFile", "ok", 25*time.Second)
 	AddTelegramDownloadBytes(1536)
+	AddTelegramDownloadRequest("media_only")
 
 	response := httptest.NewRecorder()
 	Handler().ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
@@ -45,6 +46,7 @@ func TestTelegramRPCMetricsExposed(t *testing.T) {
 		`teldrive_telegram_rpc_duration_seconds_count{method="upload.getFile"} 1` + "\n",
 		`teldrive_telegram_rpc_duration_seconds_bucket{method="upload.getFile",le="30"} 1` + "\n",
 		"\nteldrive_telegram_download_bytes_total ",
+		`teldrive_telegram_download_requests_total{route="media_only"} 1` + "\n",
 		"\nteldrive_telegram_precise_limit_rejected_total 0\n",
 		"\nteldrive_telegram_download_streams_widened_total 0\n",
 	} {

@@ -72,6 +72,8 @@ func newRemoteTelegramFactory(cfg config.Config, logger *slog.Logger) (*telegram
 		NTP:           cfg.Telegram.NTP,
 		NTPServer:     cfg.Telegram.NTPServer,
 		Logger:        gotdLogger,
+
+		DownloadMediaOnly: cfg.Telegram.DownloadClientPool && cfg.Telegram.DownloadMediaOnly,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create Telegram client factory: %w", err)

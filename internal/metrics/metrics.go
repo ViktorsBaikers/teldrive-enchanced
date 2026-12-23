@@ -66,6 +66,12 @@ var (
 		Help:      "File bytes received from Telegram by content downloads, including alignment bytes.",
 	})
 
+	telegramDownloadRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "teldrive",
+		Name:      "telegram_download_requests_total",
+		Help:      "upload.getFile requests handed to a connection pool, by route: media_only for the media-only addresses of a DC, regular for the others. A request that changes the route or is sent again after a lost connection counts each time. Clients with one connection have no pool and are not counted.",
+	}, []string{"route"})
+
 	telegramPreciseLimitRejected = prometheus.NewCounter(prometheus.CounterOpts{
 		Namespace: "teldrive",
 		Name:      "telegram_precise_limit_rejected_total",
@@ -91,6 +97,7 @@ func init() {
 		telegramRPCAttempts,
 		telegramRPCDuration,
 		telegramDownloadBytes,
+		telegramDownloadRequests,
 		telegramPreciseLimitRejected,
 		telegramDownloadStreamsWidened,
 	)
@@ -140,6 +147,12 @@ func ObserveTelegramRPCAttempt(method, outcome string) {
 // AddTelegramDownloadBytes records file bytes received from Telegram.
 func AddTelegramDownloadBytes(n int) {
 	telegramDownloadBytes.Add(float64(n))
+}
+
+// AddTelegramDownloadRequest records an upload.getFile request to a connection
+// pool. Route is media_only or regular.
+func AddTelegramDownloadRequest(route string) {
+	telegramDownloadRequests.WithLabelValues(route).Inc()
 }
 
 // AddTelegramDownloadStreamWidened records a stream that uses its first further account.

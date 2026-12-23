@@ -251,6 +251,11 @@
       default = null;
       description = "Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while Telegram makes the others wait with a flood wait; 1 keeps every stream on one account; applies only with download-client-pool (Default: 4) [validate: min=1,max=32]";
     };
+    "download-media-only" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.bool);
+      default = null;
+      description = "Read file content over the media-only addresses of a Telegram data center, which are not limited in speed like the regular ones; a data center without them, or whose media-only addresses do not work, is read over the regular ones; applies only with download-client-pool (Default: true)";
+    };
     "download-pool-connections" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
       default = null;

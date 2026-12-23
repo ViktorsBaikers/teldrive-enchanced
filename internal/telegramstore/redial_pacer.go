@@ -41,7 +41,8 @@ var errSendTimeout = errors.New("Telegram send timeout")
 type redialPacer struct {
 	resolver dcs.Resolver
 	mu       sync.Mutex
-	failed   map[int][]failedDial // by DC; each delays one later dial
+	failed   map[int][]failedDial // by DC, negative for its media-only addresses; each delays one later dial
+	media    map[int]*mediaWatch  // by DC
 	waiting  int                  // callers without a connection
 	since    time.Time            // start of waiting, or the last sign that requests get through
 	changed  chan struct{}        // closed when waiting starts or ends, or since moves
@@ -54,7 +55,7 @@ type failedDial struct {
 }
 
 func newRedialPacer(resolver dcs.Resolver) *redialPacer {
-	return &redialPacer{resolver: resolver, failed: make(map[int][]failedDial), changed: make(chan struct{})}
+	return &redialPacer{resolver: resolver, failed: make(map[int][]failedDial), media: make(map[int]*mediaWatch), changed: make(chan struct{})}
 }
 
 // start counts a caller until started is called: whoever starts a client waits
@@ -149,7 +150,34 @@ func (p *redialPacer) Primary(ctx context.Context, dc int, list dcs.List) (trans
 }
 
 func (p *redialPacer) MediaOnly(ctx context.Context, dc int, list dcs.List) (transport.Conn, error) {
-	return p.dial(ctx, dc, list, p.resolver.MediaOnly)
+	p.mu.Lock()
+	watch := p.media[dc]
+	p.mu.Unlock()
+	if watch != nil {
+		watch.dialing()
+	}
+	conn, err := p.dial(ctx, -dc, list, func(ctx context.Context, _ int, list dcs.List) (transport.Conn, error) {
+		return p.resolver.MediaOnly(ctx, dc, list)
+	})
+	if watch != nil {
+		watch.dialed(ctx, err)
+	}
+	return conn, err
+}
+
+// watchMedia lets watch see the dials to the media-only addresses of dc until
+// the returned function is called.
+func (p *redialPacer) watchMedia(dc int, watch *mediaWatch) (end func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.media[dc] = watch
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.media[dc] == watch { // else the next attempt has begun
+			delete(p.media, dc)
+		}
+	}
 }
 
 func (p *redialPacer) CDN(ctx context.Context, dc int, list dcs.List) (transport.Conn, error) {

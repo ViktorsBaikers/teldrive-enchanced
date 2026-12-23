@@ -26,6 +26,7 @@ type dcPoolEntry struct {
 // stats redirects without migrating the primary session. Unlike invokeSub's
 // single-connection pool, target pools retain the configured connection count.
 // Each request starts on the home DC: different files may live on different DCs.
+// With media, file reads start on the DC of the file and use its media-only pool.
 type migratingPool struct {
 	home   telegram.CloseInvoker
 	api    tg.Invoker
@@ -34,6 +35,7 @@ type migratingPool struct {
 	mu     sync.Mutex
 	pools  map[int]*dcPoolEntry
 	closed bool
+	media  *mediaRoutes // nil: file reads use the regular pools
 }
 
 func newMigratingPool(home telegram.CloseInvoker, open func(context.Context, int) (telegram.CloseInvoker, error), wrap func(tg.Invoker) tg.Invoker) *migratingPool {
@@ -49,6 +51,9 @@ func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bi
 	if closed {
 		return errMigratingPoolClosed
 	}
+	if _, file := input.(*tg.UploadGetFileRequest); file && p.media != nil {
+		return p.invokeMedia(ctx, input, output, &migrated)
+	}
 	err = p.api.Invoke(ctx, input, output)
 	rpcErr, ok := tgerr.As(err)
 	if !ok || !rpcErr.IsOneOf("FILE_MIGRATE", "STATS_MIGRATE") || rpcErr.Argument <= 0 {
@@ -58,17 +63,51 @@ func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bi
 	return p.invokeSub(ctx, rpcErr.Argument, input, output)
 }
 
+func (p *migratingPool) invokeMedia(ctx context.Context, input bin.Encoder, output bin.Decoder, migrated *bool) error {
+	api := p.api
+	if dc := p.media.dc(ctx); dc > 0 {
+		api = p.media.route(dc)
+	}
+	err := api.Invoke(ctx, input, output)
+	redirect, ok := tgerr.AsType(err, "FILE_MIGRATE")
+	if !ok || redirect.Argument <= 0 {
+		return err
+	}
+	*migrated = true
+	return p.media.route(redirect.Argument).Invoke(ctx, input, output)
+}
+
 func (p *migratingPool) invokeSub(ctx context.Context, dc int, input bin.Encoder, output bin.Decoder) error {
-	api, openErr := p.target(ctx, dc)
-	if openErr != nil {
-		return fmt.Errorf("open Telegram target DC %d: %w", dc, openErr)
+	entry, err := p.target(ctx, dc)
+	if err != nil {
+		return err
 	}
 	// Like gotd's invokeSub, invoke directly on the authorized target rather
 	// than recursively redirecting or changing the primary session.
-	return api.Invoke(ctx, input, output)
+	return entry.api.Invoke(ctx, input, output)
 }
 
-func (p *migratingPool) target(ctx context.Context, dc int) (tg.Invoker, error) {
+// regular returns the pool to the regular addresses of dc, without middleware.
+func (p *migratingPool) regular(ctx context.Context, dc int) (tg.Invoker, error) {
+	if dc == p.media.home {
+		return p.home, nil
+	}
+	entry, err := p.target(ctx, dc)
+	if err != nil {
+		return nil, err
+	}
+	return entry.pool, nil
+}
+
+func (p *migratingPool) target(ctx context.Context, dc int) (*dcPoolEntry, error) {
+	entry, err := p.openTarget(ctx, dc)
+	if err != nil {
+		return nil, fmt.Errorf("open Telegram target DC %d: %w", dc, err)
+	}
+	return entry, nil
+}
+
+func (p *migratingPool) openTarget(ctx context.Context, dc int) (*dcPoolEntry, error) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -83,9 +122,9 @@ func (p *migratingPool) target(ctx context.Context, dc int) (tg.Invoker, error) 
 			if ctx.Err() == nil && (errors.Is(entry.err, context.Canceled) || errors.Is(entry.err, context.DeadlineExceeded)) {
 				// Another request opened the pool and ended. Its entry is gone, and
 				// one waiter opens next, so each attempt returns at least one request.
-				return p.target(ctx, dc)
+				return p.openTarget(ctx, dc)
 			}
-			return entry.api, entry.err
+			return entry, entry.err
 		}
 	}
 	entry := &dcPoolEntry{ready: make(chan struct{})}
@@ -106,7 +145,7 @@ func (p *migratingPool) target(ctx context.Context, dc int) (tg.Invoker, error) 
 	entry.err = err
 	close(entry.ready)
 	p.mu.Unlock()
-	return entry.api, entry.err
+	return entry, entry.err
 }
 
 func (p *migratingPool) Close() error {
@@ -123,7 +162,11 @@ func (p *migratingPool) Close() error {
 		}
 	}
 	p.mu.Unlock()
-	err := p.home.Close()
+	var mediaErr error
+	if p.media != nil {
+		mediaErr = p.media.close()
+	}
+	err := errors.Join(mediaErr, p.home.Close())
 	for _, pool := range pools {
 		err = errors.Join(err, pool.Close())
 	}

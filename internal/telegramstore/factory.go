@@ -61,6 +61,9 @@ type FactoryConfig struct {
 	Logger              log.Logger
 	NTP                 bool
 	NTPServer           string
+	// DownloadMediaOnly sends upload.getFile of PooledAPI over the media-only
+	// addresses of a DC, and over the regular ones while those do not work.
+	DownloadMediaOnly bool
 }
 
 // Factory creates unstarted gotd clients. Each caller must execute the client
@@ -79,6 +82,8 @@ type Factory struct {
 
 	transfersMu sync.Mutex
 	transfers   map[int64]*semaphore.Weighted
+
+	mediaFailures mediaFailures
 
 	pacers sync.Map // weak.Pointer[telegram.Client] to *redialPacer
 }
@@ -248,11 +253,14 @@ func (f *Factory) NewWithUpdates(storage telegram.SessionStorage, handler telegr
 type dcPoolClient interface {
 	Pool(max int64) (telegram.CloseInvoker, error)
 	DC(ctx context.Context, dc int, max int64) (telegram.CloseInvoker, error)
+	MediaOnly(ctx context.Context, dc int, max int64) (telegram.CloseInvoker, error)
+	Config() tg.Config
 }
 
 // PooledAPI opens up to size connections per DC and charges their requests to
 // the rate-limit budget of accountID. File/stats redirects follow gotd's
-// invokeDirect/invokeSub flow with size connections instead of one.
+// invokeDirect/invokeSub flow with size connections instead of one. With
+// DownloadMediaOnly, file reads use further pools of size connections.
 func (f *Factory) PooledAPI(client *telegram.Client, accountID int64, size int) (*tg.Client, func() error, error) {
 	if f == nil || client == nil || accountID <= 0 || size < 1 {
 		return nil, nil, ErrTelegramConfiguration
@@ -271,18 +279,37 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Telegram connection pool: %w", err)
 	}
-	router := newMigratingPool(newCancelSafePool(invoker, size, pacer), func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
-		// DC uses gotd's own connection setup and authorization transfer, the
-		// same path as invokeSub, but preserves our multi-connection pool size.
-		// The transfer needs the primary connection and the first one to dc.
+	// DC and MediaOnly use gotd's own connection setup and authorization
+	// transfer, the same path as invokeSub, but preserve our multi-connection
+	// pool size. The transfer needs the primary connection and the first one to dc.
+	open := func(ctx context.Context, dc int, dial func(context.Context, int, int64) (telegram.CloseInvoker, error)) (*cancelSafePool, error) {
 		pacer.wait(true)
 		defer pacer.wait(false)
-		pool, err := client.DC(ctx, dc, int64(size))
+		pool, err := dial(ctx, dc, int64(size))
 		if err != nil {
 			return nil, err
 		}
 		return newCancelSafePool(pool, size, pacer), nil
-	}, func(invoker tg.Invoker) tg.Invoker { return f.wrapInvoker(accountID, invoker) })
+	}
+	wrap := func(invoker tg.Invoker) tg.Invoker { return f.wrapInvoker(accountID, invoker) }
+	router := newMigratingPool(newCancelSafePool(invoker, size, pacer), func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
+		pool, err := open(ctx, dc, client.DC)
+		if err != nil {
+			return nil, err // not a typed nil in the interface
+		}
+		return pool, nil
+	}, func(invoker tg.Invoker) tg.Invoker { return wrap(countDownloadRoute(invoker, "regular")) })
+	if f.config.DownloadMediaOnly {
+		router.media = &mediaRoutes{
+			home: client.Config().ThisDC, limit: min(f.config.DialTimeout, mediaOpenLimit),
+			pacer: pacer, failures: &f.mediaFailures, regular: router.regular, wrap: wrap,
+			open: func(ctx context.Context, dc int) (*cancelSafePool, error) {
+				return open(ctx, dc, client.MediaOnly)
+			},
+			routes: make(map[int]*mediaRoute),
+		}
+		router.media.ctx, router.media.cancel = context.WithCancel(context.Background())
+	}
 	return tg.NewClient(router), router.Close, nil
 }
 

@@ -203,7 +203,7 @@ func (s *GotdStorage) OpenRange(ctx context.Context, request RangeRequest) (io.R
 				refreshed, refreshErr := refreshDocumentLocation(refreshCtx, api, request.ChannelID, request.MessageID, s.globalCache)
 				return refreshed.Location, refreshErr
 			}
-			return fillRangeWithLocation(runCtx, request, reader, document, reader.fetchFrom(newRangeSource(api, document.Location, refresh)))
+			return fillRangeWithLocation(runCtx, request, reader, document, reader.fetchFrom(newRangeSource(api, document, refresh)))
 		})
 		reader.finish(err)
 	}()
@@ -365,7 +365,7 @@ func (s *gotdDownloadSession) OpenRange(ctx context.Context, request RangeReques
 }
 
 func (s *gotdDownloadSession) rangeSource(api *tg.Client, request RangeRequest, document cachedDocumentLocation) *rangeSource {
-	return newRangeSource(api, document.Location, func(ctx context.Context) (*tg.InputDocumentFileLocation, error) {
+	return newRangeSource(api, document, func(ctx context.Context) (*tg.InputDocumentFileLocation, error) {
 		refreshed, err := s.refreshDocumentLocation(ctx, api, request.ChannelID, request.MessageID)
 		return refreshed.Location, err
 	})
@@ -524,7 +524,7 @@ func (r *telegramRangeReader) finish(err error) {
 type rangeFetch func(context.Context, telegramReadPlan) ([]byte, error)
 
 func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location *tg.InputDocumentFileLocation, offset, remaining int64, refresh func(context.Context) (*tg.InputDocumentFileLocation, error)) error {
-	return r.fillFrom(ctx, r.fetchFrom(newRangeSource(api, location, refresh)), offset, remaining)
+	return r.fillFrom(ctx, r.fetchFrom(newRangeSource(api, cachedDocumentLocation{Location: location}, refresh)), offset, remaining)
 }
 
 func (r *telegramRangeReader) fetchFrom(source *rangeSource) rangeFetch {

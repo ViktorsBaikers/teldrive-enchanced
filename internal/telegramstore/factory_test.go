@@ -131,6 +131,9 @@ type recordingDCPoolClient struct {
 	home     telegram.CloseInvoker
 	poolSize int64
 	openDC   func(context.Context, int, int64) (telegram.CloseInvoker, error)
+	homeDC   int
+	// openMedia is nil when no DC has media-only addresses.
+	openMedia func(context.Context, int, int64) (telegram.CloseInvoker, error)
 }
 
 func (c *recordingDCPoolClient) Pool(size int64) (telegram.CloseInvoker, error) {
@@ -141,6 +144,15 @@ func (c *recordingDCPoolClient) Pool(size int64) (telegram.CloseInvoker, error) 
 func (c *recordingDCPoolClient) DC(ctx context.Context, dc int, size int64) (telegram.CloseInvoker, error) {
 	return c.openDC(ctx, dc, size)
 }
+
+func (c *recordingDCPoolClient) MediaOnly(ctx context.Context, dc int, size int64) (telegram.CloseInvoker, error) {
+	if c.openMedia == nil {
+		return nil, fmt.Errorf("%w: DC %d", telegram.ErrNoMediaOnly, dc)
+	}
+	return c.openMedia(ctx, dc, size)
+}
+
+func (c *recordingDCPoolClient) Config() tg.Config { return tg.Config{ThisDC: c.homeDC} }
 
 func TestFactoryPooledMigrationRetainsConnectionCountAndReusesDCs(t *testing.T) {
 	for _, redirect := range []string{"FILE_MIGRATE", "STATS_MIGRATE"} {

@@ -391,14 +391,15 @@ type rangeSource struct {
 	api     *tg.Client
 	refresh func(context.Context) (*tg.InputDocumentFileLocation, error)
 	slot    *floodGateSlot
+	dc      int // of the document, zero if unknown
 
 	refreshMu sync.Mutex
 	mu        sync.RWMutex
 	location  *tg.InputDocumentFileLocation
 }
 
-func newRangeSource(api *tg.Client, location *tg.InputDocumentFileLocation, refresh func(context.Context) (*tg.InputDocumentFileLocation, error)) *rangeSource {
-	return &rangeSource{api: api, location: location, refresh: refresh, slot: &floodGateSlot{}}
+func newRangeSource(api *tg.Client, document cachedDocumentLocation, refresh func(context.Context) (*tg.InputDocumentFileLocation, error)) *rangeSource {
+	return &rangeSource{api: api, location: document.Location, dc: document.DC, refresh: refresh, slot: &floodGateSlot{}}
 }
 
 func (s *rangeSource) current() *tg.InputDocumentFileLocation {
@@ -410,7 +411,7 @@ func (s *rangeSource) current() *tg.InputDocumentFileLocation {
 // fetch returns a timeout after the first attempt when moveOn is set, as another
 // account can then take the chunk.
 func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan telegramReadPlan, moveOn bool) ([]byte, error) {
-	ctx = context.WithValue(ctx, floodGateSlotKey{}, s.slot)
+	ctx = withDocumentDC(context.WithValue(ctx, floodGateSlotKey{}, s.slot), s.dc)
 	usedLocation := s.current()
 	download := func(callCtx context.Context, loc *tg.InputDocumentFileLocation) (tg.UploadFileClass, error) {
 		return s.api.UploadGetFile(callCtx, &tg.UploadGetFileRequest{
