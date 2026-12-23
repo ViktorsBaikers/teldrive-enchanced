@@ -753,7 +753,7 @@ func TestB2CompensationDeadline(t *testing.T) {
 				parent, cancel := context.WithTimeout(context.Background(), time.Second)
 				defer cancel()
 				primary := errors.New("post-publication failure")
-				ledger := &unitUploadReceipts{observeDelay: 4 * time.Second, recoverDelay: elapsed - 4*time.Second}
+				ledger := &unitUploadReceipts{observeDelay: 4 * time.Second, recoverDelay: elapsed}
 				pipeline := NewPipeline(catalog, fixedChannelResolver(9), &leaseStorage{cancelAfterUpload: cancel, uploadError: primary}, nil, Config{Receipts: ledger})
 				_, err := pipeline.UploadPart(parent, UploadPartRequest{UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Body: bytes.NewBufferString("data")})
 				if !errors.Is(err, primary) {
@@ -762,14 +762,49 @@ func TestB2CompensationDeadline(t *testing.T) {
 				if ledger.observationErr != nil {
 					t.Fatalf("parent canceled detached observation: %v", ledger.observationErr)
 				}
-				if ledger.recoveries != 1 || ledger.remaining != time.Second {
-					t.Fatalf("remaining budget renewed: %v, calls=%d", ledger.remaining, ledger.recoveries)
+				if ledger.recoveries != 1 || ledger.remaining != 5*time.Second {
+					t.Fatalf("compensation budget: %v, calls=%d", ledger.remaining, ledger.recoveries)
 				}
 				if errors.Is(ledger.finalErr, context.DeadlineExceeded) != (elapsed >= 5*time.Second) {
 					t.Fatalf("elapsed=%v, budget=%v", elapsed, ledger.finalErr)
 				}
-				if !ledger.recoveryDeadline.Equal(ledger.observationDeadline) {
-					t.Fatal("recovery changed shared deadline")
+			})
+		})
+	}
+}
+
+type slowCatalog struct {
+	*leaseCatalog
+	delay time.Duration
+	err   error
+}
+
+func (c *slowCatalog) StorePart(ctx context.Context, _ uploads.StorePartInput) (*sqlcgen.UploadPart, error) {
+	time.Sleep(c.delay)
+	return &sqlcgen.UploadPart{State: sqlcgen.UploadPartStateStored}, errors.Join(c.err, ctx.Err())
+}
+
+func (*slowCatalog) GetPart(ctx context.Context, _ int64, _ uuid.UUID, _ int32) (*sqlcgen.UploadPart, error) {
+	return &sqlcgen.UploadPart{State: sqlcgen.UploadPartStateUploading}, ctx.Err()
+}
+
+func TestUploadPartSavesAStoredPartInASlowDatabase(t *testing.T) {
+	refused := errors.New("part refused")
+	for name, refusal := range map[string]error{"saved": nil, "refused": refused} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				catalog := &slowCatalog{newLeaseCatalog(), 12 * time.Second, refusal}
+				ledger := &unitUploadReceipts{observeDelay: 12 * time.Second}
+				pipeline := NewPipeline(catalog, fixedChannelResolver(9), &leaseStorage{}, nil, Config{Receipts: ledger})
+				got, err := pipeline.UploadPart(t.Context(), UploadPartRequest{UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Body: bytes.NewBufferString("data")})
+				if refusal == nil {
+					if err != nil || got == nil || ledger.recoveries != 0 {
+						t.Fatalf("UploadPart() = %+v, %v, recoveries = %d", got, err, ledger.recoveries)
+					}
+					return
+				}
+				if !errors.Is(err, refused) || ledger.recoveries != 1 || ledger.remaining != 5*time.Second {
+					t.Fatalf("UploadPart() = %v, recoveries = %d with %v left", err, ledger.recoveries, ledger.remaining)
 				}
 			})
 		})
@@ -777,12 +812,12 @@ func TestB2CompensationDeadline(t *testing.T) {
 }
 
 type unitUploadReceipts struct {
-	recoverErr                            error
-	recoveries                            int
-	observeDelay, recoverDelay            time.Duration
-	observationErr, finalErr              error
-	observationDeadline, recoveryDeadline time.Time
-	remaining                             time.Duration
+	recoverErr                 error
+	recoveries                 int
+	observeDelay, recoverDelay time.Duration
+	observationErr, finalErr   error
+	recoveryDeadline           time.Time
+	remaining                  time.Duration
 }
 
 func (*unitUploadReceipts) Reserve(context.Context, lifecycle.ReserveInput) (*sqlcgen.RemoteWriteReceipt, error) {
@@ -790,7 +825,6 @@ func (*unitUploadReceipts) Reserve(context.Context, lifecycle.ReserveInput) (*sq
 }
 func (r *unitUploadReceipts) Observe(ctx context.Context, _ lifecycle.ObserveInput) (*sqlcgen.RemoteWriteReceipt, error) {
 	r.observationErr = ctx.Err()
-	r.observationDeadline, _ = ctx.Deadline()
 	if r.observeDelay > 0 {
 		time.Sleep(r.observeDelay)
 	}

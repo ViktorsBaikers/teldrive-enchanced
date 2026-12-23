@@ -37,6 +37,9 @@ var (
 )
 
 const partCleanupTimeout = 5 * time.Second
+
+// partSaveTimeout is longer: what it saves is a finished upload, which would be sent again.
+const partSaveTimeout = 30 * time.Second
 const defaultLeaseRenewInterval = 20 * time.Second
 const leaseRenewRetryDelay = 3 * time.Second
 
@@ -244,15 +247,16 @@ func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*
 		Threads:   p.config.UploadThreads,
 	})
 	slog.DebugContext(ctx, "uploading part to telegram", "upload_id", request.UploadID, "part_no", request.PartNo, "channel_id", channelID, "stored_size", storedSize, "threads", p.config.UploadThreads)
-	// One detached budget covers observation, finalization and all compensation.
-	budget, cancelBudget := partCleanupContext(ctx)
-	defer cancelBudget()
+	// Saving is detached from the request. Compensation has its own budget, also when
+	// saving has used up this one.
+	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), partSaveTimeout)
+	defer cancelSave()
 	if stored.ChannelID == channelID && stored.MessageID > 0 {
-		if _, observeErr := p.config.Receipts.Observe(budget, lifecycle.ObserveInput{
+		if _, observeErr := p.config.Receipts.Observe(saveCtx, lifecycle.ObserveInput{
 			ReceiptID: receiptID, UserID: request.UserID, ChannelID: channelID, MessageID: stored.MessageID,
 			LeaseToken: claim.LeaseToken, UploadID: &request.UploadID, PartNo: request.PartNo,
 		}); observeErr != nil {
-			return nil, p.failPart(budget, request, claim.LeaseToken, "receipt_observation_failed", errors.Join(err, observeErr))
+			return nil, p.failPart(ctx, request, claim.LeaseToken, "receipt_observation_failed", errors.Join(err, observeErr))
 		}
 	} else if err == nil {
 		err = ErrStoredSizeMismatch
@@ -261,13 +265,13 @@ func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*
 		err = errors.Join(err, renewErr)
 	}
 	if err != nil {
-		return nil, p.failReceipt(budget, request, claim.LeaseToken, receiptID, "telegram_upload_failed", err)
+		return nil, p.failReceipt(ctx, request, claim.LeaseToken, receiptID, "telegram_upload_failed", err)
 	}
 	if stored.Size != storedSize {
-		return nil, p.failReceipt(budget, request, claim.LeaseToken, receiptID, "telegram_size_mismatch", ErrStoredSizeMismatch)
+		return nil, p.failReceipt(ctx, request, claim.LeaseToken, receiptID, "telegram_size_mismatch", ErrStoredSizeMismatch)
 	}
 	if err := exact.Verify(); err != nil {
-		return nil, p.failReceipt(budget, request, claim.LeaseToken, receiptID, "body_size_mismatch", err)
+		return nil, p.failReceipt(ctx, request, claim.LeaseToken, receiptID, "body_size_mismatch", err)
 	}
 
 	var (
@@ -277,16 +281,16 @@ func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*
 	if shouldHash {
 		blockHashes = hasher.Sum()
 		if len(blockHashes) == 0 || len(blockHashes)%treehash.DigestSize != 0 {
-			return nil, p.failReceipt(budget, request, claim.LeaseToken, receiptID, "hash_generation_failed", ErrInvalidUpload)
+			return nil, p.failReceipt(ctx, request, claim.LeaseToken, receiptID, "hash_generation_failed", ErrInvalidUpload)
 		}
 		value := treehash.SumToHex(treehash.ComputeTreeHash(blockHashes))
 		actualChecksum = &value
 		if request.Checksum != nil && !strings.EqualFold(*request.Checksum, value) {
-			return nil, p.failReceipt(budget, request, claim.LeaseToken, receiptID, "checksum_mismatch", ErrChecksumMismatch)
+			return nil, p.failReceipt(ctx, request, claim.LeaseToken, receiptID, "checksum_mismatch", ErrChecksumMismatch)
 		}
 	}
 
-	part, err := p.catalog.StorePart(budget, uploads.StorePartInput{
+	part, err := p.catalog.StorePart(saveCtx, uploads.StorePartInput{
 		UploadID:            request.UploadID,
 		ReceiptID:           receiptID,
 		PartNo:              request.PartNo,
@@ -302,6 +306,8 @@ func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*
 	if err != nil {
 		// A returned error is not rollback proof. Independently read the durable
 		// slot before releasing it; unavailable/missing proof preserves uncertainty.
+		budget, cancelBudget := partCleanupContext(ctx)
+		defer cancelBudget()
 		current, readErr := p.catalog.GetPart(budget, request.UserID, request.UploadID, request.PartNo)
 		if errors.Is(readErr, uploads.ErrParentUnavailable) {
 			return nil, p.failReceipt(budget, request, claim.LeaseToken, receiptID, "part_storage_failed", errors.Join(err, readErr))
@@ -464,6 +470,8 @@ func (p *Pipeline) failPart(ctx context.Context, request UploadPartRequest, leas
 }
 
 func (p *Pipeline) failReceipt(ctx context.Context, request UploadPartRequest, token, receiptID uuid.UUID, code string, cause error) error {
+	ctx, cancel := partCleanupContext(ctx)
+	defer cancel()
 	_, failErr := p.catalog.FailPart(ctx, uploads.FailPartInput{UploadID: request.UploadID, PartNo: request.PartNo, LeaseToken: token, ReceiptID: receiptID, ErrorCode: code, Guarded: request.Guarded, RecoveryIncarnation: request.RecoveryIncarnation})
 	if failErr != nil && !errors.Is(failErr, uploads.ErrLeaseLost) {
 		return errors.Join(cause, failErr)
