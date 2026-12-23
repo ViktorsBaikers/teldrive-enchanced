@@ -460,7 +460,7 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 			return err
 		}
 	}
-	hadModTime, validator := job.Args.Source.HasModTime, job.Args.Source.Validator
+	hadModTime, inspected := job.Args.Source.HasModTime, job.Args.Source.Validator
 	sourceReader, err := w.openSource(ctx, &job.Args.Source)
 	if err != nil {
 		return err
@@ -588,19 +588,20 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	if err := tracker.update(ctx, "uploading", false); err != nil {
 		return err
 	}
-	unchecked, err := w.storedPartsWithoutChecksum(ctx, session.ID)
+	parts, err := w.queries.ListUploadPartsByUploadIDs(ctx, []pgtype.UUID{session.ID})
 	if err != nil {
-		return err
+		return fmt.Errorf("list stored upload parts: %w", err)
 	}
-	if len(unchecked) > 0 && sourceChanged(validator, job.Args.Source.Validator) {
+	skip, err := partsToSkip(parts, partCount, w.pipeline.Hashes(session), job.Args.Source, inspected)
+	if err != nil {
 		_ = tracker.finish(ctx, "failed", nil)
-		return fmt.Errorf("%w: HTTP source changed during upload", errInvalidUploadSource)
+		return err
 	}
 	partSource := func(int64, int64) io.Reader { return buffered }
 	if localFile != nil {
 		partSource = fileParts(localFile)
 	}
-	if err := sendSourceParts(ctx, session.ExpectedSize, session.PartSize, concurrency, tracker, partSource, skipParts(unchecked, func(ctx context.Context, partNo int32, size int64, body io.Reader) error {
+	if err := sendSourceParts(ctx, session.ExpectedSize, session.PartSize, concurrency, tracker, partSource, skipParts(skip, func(ctx context.Context, partNo int32, size int64, body io.Reader) error {
 		_, err := w.pipeline.UploadPart(ctx, transfer.UploadPartRequest{UserID: job.Args.UserID, UploadID: uploadID, PartNo: partNo, PlainSize: size, Body: body})
 		return err
 	})); err != nil {
@@ -642,26 +643,37 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	return tracker.finish(ctx, "completed", &fileID)
 }
 
-// storedPartsWithoutChecksum returns the parts sent with uploads.hashing-enabled=false. The
-// server refuses to take them again because it cannot compare them, so a retry skips them.
-func (w *UploadSourceWorker) storedPartsWithoutChecksum(ctx context.Context, uploadID pgtype.UUID) (map[int32]bool, error) {
-	parts, err := w.queries.ListUploadPartsByUploadIDs(ctx, []pgtype.UUID{uploadID})
-	if err != nil {
-		return nil, fmt.Errorf("list stored upload parts: %w", err)
-	}
-	unchecked := make(map[int32]bool)
+// partsToSkip returns the stored parts without a checksum. The server refuses to take them
+// again because it cannot compare them, so a retry reads past them. It refuses the retry
+// when the file could then hold two versions of the source, or parts that cannot be completed
+// together. inspected is the validator that the HTTP source had when the import was queued.
+func partsToSkip(parts []*sqlcgen.UploadPart, partCount int, hashing bool, source UploadFileSource, inspected string) (map[int32]bool, error) {
+	skip := make(map[int32]bool)
+	stored := 0
 	for _, part := range parts {
-		if part.State == sqlcgen.UploadPartStateStored && !part.Checksum.Valid {
-			unchecked[part.PartNo] = true
+		if part.State != sqlcgen.UploadPartStateStored {
+			continue
+		}
+		stored++
+		if !part.Checksum.Valid {
+			skip[part.PartNo] = true
 		}
 	}
-	return unchecked, nil
-}
-
-// sourceChanged follows If-Range: a weak ETag does not prove equal bytes. Without a
-// validator from the inspection of the source there is nothing to compare.
-func sourceChanged(inspected, current string) bool {
-	return inspected != "" && (inspected != current || strings.HasPrefix(current, "W/"))
+	if stored < partCount && (hashing && len(skip) > 0 || !hashing && len(skip) < stored) {
+		return nil, river.JobCancel(fmt.Errorf("%w: uploads.hashing-enabled was changed since the first part was sent; start a new import", errInvalidUploadSource))
+	}
+	if source.Type != "http" || hashing && len(skip) == 0 {
+		return skip, nil
+	}
+	// As with If-Range, a weak ETag does not prove equal bytes.
+	proven := inspected != "" && !strings.HasPrefix(inspected, "W/")
+	if !proven && len(skip) > 0 {
+		return nil, river.JobCancel(fmt.Errorf("%w: nothing proves that the HTTP source is unchanged since the interruption (no ETag and no Last-Modified, or a weak ETag) while uploads.hashing-enabled is off; start a new import", errInvalidUploadSource))
+	}
+	if proven && inspected != source.Validator { // another mirror may have answered, so River tries again
+		return nil, fmt.Errorf("%w: HTTP source changed since the import was queued; start a new import", errInvalidUploadSource)
+	}
+	return skip, nil
 }
 
 func fileParts(file io.ReaderAt) func(offset, size int64) io.Reader {
@@ -915,7 +927,8 @@ func (w *UploadSourceWorker) findResumableUpload(ctx context.Context, userID int
 			continue
 		}
 		stored, compatible := resumableStoredParts(partsByUpload[uploadID], session.ExpectedSize, session.PartSize)
-		if compatible {
+		// Without hashing the missing parts would get no checksum, and a mix cannot be completed.
+		if compatible && (len(stored) == 0 || w.pipeline.Hashes(session) || int64(len(stored))*session.PartSize >= session.ExpectedSize) {
 			return session, stored, nil
 		}
 	}

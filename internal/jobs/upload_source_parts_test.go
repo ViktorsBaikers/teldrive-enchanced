@@ -5,11 +5,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/riverqueue/river"
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 )
 
 func TestSendSourcePartsConcurrency(t *testing.T) {
@@ -120,15 +124,50 @@ func TestSkippedPartsAreReadButNotSent(t *testing.T) {
 	}
 }
 
-func TestSourceChanged(t *testing.T) {
+func TestPartsToSkip(t *testing.T) {
+	part := func(no int32, state sqlcgen.UploadPartState, checksum string) *sqlcgen.UploadPart {
+		return &sqlcgen.UploadPart{PartNo: no, State: state, Checksum: pgtype.Text{String: checksum, Valid: checksum != ""}}
+	}
+	const stored = sqlcgen.UploadPartStateStored
+	open := part(2, sqlcgen.UploadPartStateFailed, "")
+	none := []*sqlcgen.UploadPart{open}
+	bare := []*sqlcgen.UploadPart{part(1, stored, ""), open}
+	hashed := []*sqlcgen.UploadPart{part(1, stored, "aa"), open}
 	for _, test := range []struct {
+		name               string
+		parts              []*sqlcgen.UploadPart
+		count              int
+		hashing            bool
+		kind               string
 		inspected, current string
-		want               bool
+		skip               int
+		failure            string
+		final              bool
 	}{
-		{`"a"`, `"a"`, false}, {`"a"`, `"b"`, true}, {`"a"`, "", true}, {`W/"a"`, `W/"a"`, true}, {"", "", false}, {"", `"a"`, false},
+		{"local", bare, 2, false, "local", "", "", 1, "", false},
+		{"same strong ETag", bare, 2, false, "http", `"a"`, `"a"`, 1, "", false},
+		{"other ETag", bare, 2, false, "http", `"a"`, `"b"`, 0, "source changed", false},
+		{"ETag gone", bare, 2, false, "http", `"a"`, "", 0, "source changed", false},
+		{"other ETag before the first part", none, 2, false, "http", `"a"`, `"b"`, 0, "source changed", false},
+		{"weak ETag", bare, 2, false, "http", `W/"a"`, `W/"a"`, 0, "nothing proves", true},
+		{"nothing to compare", bare, 2, false, "http", "", "", 0, "nothing proves", true},
+		{"nothing to compare then", bare, 2, false, "http", "", `"a"`, 0, "nothing proves", true},
+		{"first part, nothing to compare", none, 2, false, "http", "", "", 0, "", false},
+		{"first part, weak ETag", none, 2, false, "http", `W/"a"`, `W/"b"`, 0, "", false},
+		{"hashing on", hashed, 2, true, "http", `"a"`, `"b"`, 0, "", false},
+		{"switched on", bare, 2, true, "local", "", "", 0, "hashing-enabled was changed", true},
+		{"switched off", hashed, 2, false, "local", "", "", 0, "hashing-enabled was changed", true},
+		{"switched on, all stored", bare[:1], 1, true, "local", "", "", 1, "", false},
+		{"switched off, all stored", hashed[:1], 1, false, "local", "", "", 0, "", false},
 	} {
-		if got := sourceChanged(test.inspected, test.current); got != test.want {
-			t.Errorf("sourceChanged(%s, %s) = %t", test.inspected, test.current, got)
+		skip, err := partsToSkip(test.parts, test.count, test.hashing, UploadFileSource{Type: test.kind, Validator: test.current}, test.inspected)
+		var canceled *river.JobCancelError
+		if test.failure != "" {
+			if !errors.Is(err, errInvalidUploadSource) || !strings.Contains(err.Error(), test.failure) || errors.As(err, &canceled) != test.final {
+				t.Errorf("%s: error %v, final %t", test.name, err, canceled != nil)
+			}
+		} else if err != nil || len(skip) != test.skip || test.skip == 1 && !skip[1] {
+			t.Errorf("%s: skip %v, error %v; want %d parts", test.name, skip, err, test.skip)
 		}
 	}
 }

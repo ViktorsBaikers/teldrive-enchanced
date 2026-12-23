@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -329,57 +330,95 @@ func TestB2ImporterTerminalParent(t *testing.T) {
 }
 
 // Without hashing the server refuses a stored part, so the retry must not send it again.
-func TestImporterRetrySkipsPartsStoredWithoutChecksum(t *testing.T) {
+// Where that could mix two versions or two kinds of parts, a new import has to start over.
+func TestImporterRetryOfPartsStoredWithoutChecksum(t *testing.T) {
 	const partSize = 64 << 20
-	for _, mode := range []string{"local", "http", "http_changed"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, test := range []struct {
+		name, tag     string
+		http          bool
+		first, second bool // hashing
+		change        bool
+		resumes       bool
+	}{
+		{name: "local", resumes: true},
+		{name: "http", http: true, tag: `"first"`, resumes: true},
+		{name: "http_changed", http: true, tag: `"first"`, change: true},
+		{name: "http_unproven", http: true, change: true},
+		{name: "hashing_switched_on", second: true},
+		{name: "hashing_switched_off", first: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			f := newImporterFixture(t)
 			ctx := context.Background()
 			f.payload = append(bytes.Repeat([]byte("0123456789abcdef"), partSize/16), "tail"...)
 			if err := os.WriteFile(f.location, f.payload, 0600); err != nil {
 				t.Fatal(err)
 			}
-			cs := channels.NewService(f.db.Pool, channels.TelegramCreator{Storage: f.storage}, channels.Config{PartLimit: 1000})
-			storage := &secondUploadFails{Storage: f.storage}
-			f.pipeline = transfer.NewPipeline(f.uploads, cs, storage, nil, transfer.Config{Receipts: f.policy, DisableHashing: true})
-			var tag atomic.Value
-			tag.Store(`"first"`)
+			type version struct {
+				tag     string
+				payload []byte
+			}
+			var current atomic.Pointer[version]
+			current.Store(&version{test.tag, f.payload})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("ETag", tag.Load().(string))
+				now := current.Load()
+				if now.tag != "" {
+					w.Header().Set("ETag", now.tag)
+				}
 				w.Header().Set("Content-Type", "application/octet-stream")
-				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(f.payload))
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(now.payload))
 			}))
 			defer server.Close()
 			source := UploadSource{Type: "local", Path: f.location, DestinationPath: "source.txt"}
-			if mode != "local" {
+			if test.http {
 				source = UploadSource{Type: "http", URL: server.URL, DestinationPath: "source.txt"}
 			}
-			batch := f.admitArgs(t, UploadBatchArgs{BatchID: uuid.NewString(), UserID: 1001, Destination: f.parent.String(), ChunkSize: partSize, Sources: []UploadSource{source}})
-			if err := NewUploadBatchWorker(f.db.Pool, server.Client(), f.catalog, f.uploads, []string{f.root}).Work(rivertest.WorkContext(ctx, f.runtime.client.Client), batch); err != nil {
-				t.Fatal(err)
+			// One part at a time, so that the first one is stored when the second one fails.
+			start := func() (*river.Job[UploadBatchArgs], *river.Job[UploadSourceArgs]) {
+				batch := f.admitArgs(t, UploadBatchArgs{BatchID: uuid.NewString(), UserID: 1001, Destination: f.parent.String(), ChunkSize: partSize, PartConcurrency: 1, Sources: []UploadSource{source}})
+				if err := NewUploadBatchWorker(f.db.Pool, server.Client(), f.catalog, f.uploads, []string{f.root}).Work(rivertest.WorkContext(ctx, f.runtime.client.Client), batch); err != nil {
+					t.Fatal(err)
+				}
+				return batch, f.child(t, batch)
 			}
-			child := f.child(t, batch)
-			first := *child
-			worker := NewUploadSourceWorker(f.db.Pool, f.catalog, f.uploads, f.pipeline, server.Client(), 1, false, []string{f.root})
-			if err := worker.Work(ctx, &first); !errors.Is(err, errSecondUpload) {
+			storage := &secondUploadFails{Storage: f.storage}
+			work := func(hashing bool, job river.Job[UploadSourceArgs]) error {
+				cs := channels.NewService(f.db.Pool, channels.TelegramCreator{Storage: f.storage}, channels.Config{PartLimit: 1000})
+				pipeline := transfer.NewPipeline(f.uploads, cs, storage, nil, transfer.Config{Receipts: f.policy, DisableHashing: !hashing})
+				return NewUploadSourceWorker(f.db.Pool, f.catalog, f.uploads, pipeline, server.Client(), 1, false, []string{f.root}).Work(ctx, &job)
+			}
+			batch, child := start()
+			if err := work(test.first, *child); !errors.Is(err, errSecondUpload) {
 				t.Fatalf("first attempt = %v, want %v", err, errSecondUpload)
 			}
-			var stored int
-			if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM upload_parts WHERE state='stored' AND checksum IS NULL").Scan(&stored); err != nil || stored != 1 {
-				t.Fatalf("stored parts without checksum = %d, %v; want 1", stored, err)
+			var stored []int32
+			if err := f.db.Pool.QueryRow(ctx, "SELECT array_agg(part_no) FROM upload_parts WHERE state='stored' AND (checksum IS NOT NULL)=$1", test.first).Scan(&stored); err != nil || !slices.Equal(stored, []int32{1}) {
+				t.Fatalf("stored parts = %v, %v; want 1", stored, err)
 			}
-			if mode == "http_changed" {
-				tag.Store(`"second"`)
-			}
-			err := worker.Work(ctx, child)
-			if mode == "http_changed" {
-				if !errors.Is(err, errInvalidUploadSource) {
-					t.Fatalf("a changed source was joined to the stored part: %v", err)
+			if test.change {
+				changed := bytes.ToUpper(f.payload)
+				f.payload = changed
+				tag := ""
+				if test.tag != "" {
+					tag = `"second"`
 				}
-				return
+				current.Store(&version{tag, changed})
 			}
-			if err != nil {
-				t.Fatal(err)
+			err := work(test.second, *child)
+			sent := int32(3) // the first part, the refused one and the second part again
+			if test.resumes {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if !errors.Is(err, errInvalidUploadSource) || storage.uploads.Load() != 2 {
+					t.Fatalf("second attempt = %v after %d uploads, want an early refusal", err, storage.uploads.Load())
+				}
+				sent = 4
+				batch, child = start()
+				if err := work(test.second, *child); err != nil {
+					t.Fatalf("new import: %v", err)
+				}
 			}
 			attempt, err := f.uploads.GetImportAttempt(ctx, 1001, uuid.MustParse(batch.Args.BatchID), 0, child.ID)
 			if err != nil {
@@ -390,8 +429,8 @@ func TestImporterRetrySkipsPartsStoredWithoutChecksum(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.download(t, uuid.UUID(session.FileID.Bytes), f.payload)
-			if got := storage.uploads.Load(); got != 3 {
-				t.Fatalf("uploads = %d, want 3: the stored part must not be sent again", got)
+			if got := storage.uploads.Load(); got != sent {
+				t.Fatalf("uploads = %d, want %d", got, sent)
 			}
 		})
 	}

@@ -193,7 +193,7 @@ func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*
 	renewErrors := p.renewPartLease(uploadCtx, cancelUpload, request, claim.LeaseToken)
 
 	exact := newExactReader(uploadCtx, request.Body, request.PlainSize)
-	shouldHash := !p.config.DisableHashing || request.Checksum != nil || session.ExpectedHashAlgorithm.Valid
+	shouldHash := p.Hashes(session) || request.Checksum != nil
 	var hasher *treehash.BlockHasher
 	plainReader := io.Reader(exact)
 	if shouldHash {
@@ -332,6 +332,11 @@ func (p *Pipeline) UploadPart(ctx context.Context, request UploadPartRequest) (*
 	}
 	slog.DebugContext(ctx, "upload part completed", "upload_id", request.UploadID, "part_no", request.PartNo, "channel_id", stored.ChannelID, "message_id", stored.MessageID, "stored_size", stored.Size)
 	return &UploadPartResult{Part: part}, nil
+}
+
+// Hashes reports whether the parts of session get a checksum.
+func (p *Pipeline) Hashes(session *sqlcgen.UploadSession) bool {
+	return !p.config.DisableHashing || session.ExpectedHashAlgorithm.Valid
 }
 
 func (p *Pipeline) replayPart(ctx context.Context, request UploadPartRequest, part *sqlcgen.UploadPart) (*UploadPartResult, error) {
