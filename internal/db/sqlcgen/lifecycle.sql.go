@@ -524,6 +524,30 @@ func (q *Queries) LifecycleDatabaseTime(ctx context.Context) (pgtype.Timestamptz
 	return now, err
 }
 
+const listClosedChannels = `-- name: ListClosedChannels :many
+SELECT channel_id FROM /* TEMPLATE: schema */channel_deletion_intents WHERE channel_id = ANY($1::bigint[])
+`
+
+func (q *Queries) ListClosedChannels(ctx context.Context, channelIds []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listClosedChannels, channelIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var channel_id int64
+		if err := rows.Scan(&channel_id); err != nil {
+			return nil, err
+		}
+		items = append(items, channel_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCopyDestinationOperations = `-- name: ListCopyDestinationOperations :many
 SELECT id, row_kind, user_id, channel_id, message_id, origin_kind, upload_id, part_no, lease_token, operation_id, result_file_id, destination_parent_id, destination_is_root, terminal_failure_code, terminal_at, published_at, origin_part_created_at, origin_part_updated_at, state, lease_expires_at, next_attempt_at, attempts, primary_code, cleanup_code, job_id, wakeup_job_id, created_at, updated_at FROM /* TEMPLATE: schema */remote_write_receipts
 WHERE user_id = $1::bigint AND row_kind = 'copy_operation'

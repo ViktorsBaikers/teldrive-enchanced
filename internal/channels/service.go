@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -489,16 +490,21 @@ func (s *Service) FilterDiscoverable(ctx context.Context, userID int64, remote [
 	if s == nil || s.pool == nil || userID <= 0 {
 		return nil, ErrInvalidOwner
 	}
-	result := make([]RemoteChannel, 0, len(remote))
-	for _, channel := range remote {
+	ids := make([]int64, len(remote))
+	for i, channel := range remote {
 		if channel.ID == 0 {
 			return nil, ErrInvalidChannel
 		}
-		_, err := s.queries.GetChannelDeletionIntent(ctx, channel.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
+		ids[i] = channel.ID
+	}
+	closed, err := s.queries.ListClosedChannels(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("filter channel intents: %w", err)
+	}
+	result := make([]RemoteChannel, 0, len(remote))
+	for _, channel := range remote {
+		if !slices.Contains(closed, channel.ID) {
 			result = append(result, channel)
-		} else if err != nil {
-			return nil, fmt.Errorf("filter channel intent: %w", err)
 		}
 	}
 	return result, nil

@@ -179,6 +179,7 @@ type Querier interface {
 	// Scans return existing provenance only; age and missing references create none.
 	// The status is a correlated lookup: a join reads the view for every receipt.
 	ListCleanupMessageDispositions(ctx context.Context, arg ListCleanupMessageDispositionsParams) ([]*ListCleanupMessageDispositionsRow, error)
+	ListClosedChannels(ctx context.Context, channelIds []int64) ([]int64, error)
 	ListCompletedUploadPartProofs(ctx context.Context, arg ListCompletedUploadPartProofsParams) ([]*ListCompletedUploadPartProofsRow, error)
 	ListCopyDestinationOperations(ctx context.Context, arg ListCopyDestinationOperationsParams) ([]*RemoteWriteReceipt, error)
 	ListCopyOperationReceipts(ctx context.Context, arg ListCopyOperationReceiptsParams) ([]*RemoteWriteReceipt, error)

@@ -334,6 +334,9 @@ GROUP BY r.job_id,r.user_id;
 -- name: GetChannelDeletionIntent :one
 SELECT * FROM /* TEMPLATE: schema */channel_deletion_intents WHERE channel_id = sqlc.arg(channel_id)::bigint;
 
+-- name: ListClosedChannels :many
+SELECT channel_id FROM /* TEMPLATE: schema */channel_deletion_intents WHERE channel_id = ANY(sqlc.arg(channel_ids)::bigint[]);
+
 -- name: InsertChannelDeletionIntent :one
 INSERT INTO /* TEMPLATE: schema */channel_deletion_intents(channel_id,intent_id,requested_by)
 VALUES (sqlc.arg(channel_id)::bigint,sqlc.arg(intent_id)::uuid,sqlc.arg(requested_by)::bigint)

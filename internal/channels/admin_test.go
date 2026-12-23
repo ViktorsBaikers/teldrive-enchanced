@@ -3,6 +3,7 @@ package channels
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
@@ -35,5 +36,20 @@ func TestClosedChannelOfAnotherUserIsUnknown(t *testing.T) {
 	}
 	if err := s.Delete(t.Context(), 1001, 9002); !errors.Is(err, ErrInvalidChannel) {
 		t.Errorf("Delete() error = %v", err)
+	}
+}
+
+func TestFilterDiscoverableAsksOnce(t *testing.T) {
+	pool := onepool.New(t, map[string]any{"ListClosedChannels": &struct{ ID int64 }{9002}})
+	s := NewService(pool, nil, Config{})
+	got, err := s.FilterDiscoverable(t.Context(), 1001, []RemoteChannel{{ID: 9003}, {ID: 9002}, {ID: 9001}})
+	if err != nil || !slices.Equal(got, []RemoteChannel{{ID: 9003}, {ID: 9001}}) {
+		t.Errorf("FilterDiscoverable() = %v, %v", got, err)
+	}
+	if n := pool.Stat().AcquireCount(); n != 1 {
+		t.Errorf("queries = %d, want 1", n)
+	}
+	if _, err := s.FilterDiscoverable(t.Context(), 1001, []RemoteChannel{{ID: 9001}, {}}); !errors.Is(err, ErrInvalidChannel) {
+		t.Errorf("FilterDiscoverable() without an ID = %v", err)
 	}
 }
