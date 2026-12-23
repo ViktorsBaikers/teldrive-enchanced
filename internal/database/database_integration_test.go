@@ -146,16 +146,33 @@ func TestRollbackRefusesForwardOnlyMigration(t *testing.T) {
 			if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{schema, "river_migration"}.Sanitize()).Scan(&riverBefore); err != nil {
 				t.Fatal(err)
 			}
-			err := database.Rollback(ctx, cfg)
-			if err == nil || !strings.Contains(err.Error(), "forward-only") {
-				t.Fatalf("rollback of forward-only migration = %v, want refusal", err)
+			const forwardOnly = int64(900020)
+			applied := func() (version int64) {
+				t.Helper()
+				if err := db.Pool.QueryRow(ctx, "SELECT max(version_id) FROM "+table+" WHERE is_applied").Scan(&version); err != nil {
+					t.Fatal(err)
+				}
+				return version
 			}
-			var after int64
-			if err := db.Pool.QueryRow(ctx, "SELECT max(version_id) FROM "+table+" WHERE is_applied").Scan(&after); err != nil {
-				t.Fatal(err)
+			// The migrations above it can be undone, one with each command.
+			for version := latest; version > forwardOnly; {
+				if err := database.Rollback(ctx, cfg); err != nil {
+					t.Fatalf("rollback of %d = %v", version, err)
+				}
+				after := applied()
+				if after >= version || after < forwardOnly {
+					t.Fatalf("rollback of %d reached %d", version, after)
+				}
+				version = after
 			}
-			if after != latest {
-				t.Fatalf("refused rollback changed version: %d, want %d", after, latest)
+			for range 2 {
+				err := database.Rollback(ctx, cfg)
+				if err == nil || !strings.Contains(err.Error(), "900020_rollup_and_cleanup_indexes is forward-only") {
+					t.Fatalf("rollback of forward-only migration = %v, want refusal", err)
+				}
+				if after := applied(); after != forwardOnly {
+					t.Fatalf("refused rollback changed version: %d, want %d", after, forwardOnly)
+				}
 			}
 			var riverAfter int
 			if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{schema, "river_migration"}.Sanitize()).Scan(&riverAfter); err != nil {

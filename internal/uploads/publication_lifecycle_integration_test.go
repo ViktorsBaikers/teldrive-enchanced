@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -709,12 +710,22 @@ func TestB2ImportSelectionSnapshot(t *testing.T) {
 			}
 			sqlDB := stdlib.OpenDBFromPool(f.pool)
 			defer sqlDB.Close()
-			if e := migrations.Down(ctx, sqlDB, "teldrive"); e == nil {
-				t.Fatal("Down erased selected evidence")
+			// Migrations above the last forward-only one can be undone; the evidence is older.
+			var refusal error
+			for range 100 {
+				if refusal = migrations.Down(ctx, sqlDB, "teldrive"); refusal != nil {
+					break
+				}
+			}
+			if refusal == nil || !strings.Contains(refusal.Error(), "forward-only") {
+				t.Fatalf("Down erased selected evidence: %v", refusal)
 			}
 			retained, e := restarted.GetImportAttempt(ctx, 1001, batch, 0, jobID)
 			if e != nil || !bytes.Equal(retained.SelectedCreate, selected.SelectedCreate) {
 				t.Fatalf("Down changed snapshot: %v", e)
+			}
+			if e = migrations.Up(ctx, sqlDB, "teldrive"); e != nil {
+				t.Fatal(e)
 			}
 			if _, e = f.catalog.Trash(ctx, 1001, f.parent); e != nil {
 				t.Fatal(e)
