@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -895,6 +896,44 @@ func (c *storeCatalog) GetPart(ctx context.Context, userID int64, uploadID uuid.
 func (c *storeCatalog) FailPart(_ context.Context, in uploads.FailPartInput) (*sqlcgen.UploadPart, error) {
 	c.failed = append(c.failed, in.ErrorCode)
 	return &sqlcgen.UploadPart{}, nil
+}
+
+func TestUploadPartReadsThePartAgainBeforeItGivesItUp(t *testing.T) {
+	t.Parallel()
+	lost, unreadable := errors.New("commit answer lost"), errors.New("cannot read")
+	for _, test := range []struct {
+		name  string
+		state sqlcgen.UploadPartState
+		err   error
+		fails int
+	}{
+		{"stored after all", sqlcgen.UploadPartStateStored, nil, 0},
+		{"unknown", "", unreadable, 0},
+		{"not stored", sqlcgen.UploadPartStateUploading, nil, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			catalog := &storeCatalog{leaseCatalog: newLeaseCatalog(), storeErr: lost, after: func() (*sqlcgen.UploadPart, error) {
+				return &sqlcgen.UploadPart{State: test.state}, test.err
+			}}
+			receipts := &unitUploadReceipts{}
+			pipeline := NewPipeline(catalog, fixedChannelResolver(9), &leaseStorage{}, nil, Config{Receipts: receipts})
+			_, err := pipeline.UploadPart(t.Context(), UploadPartRequest{UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Body: bytes.NewBufferString("data")})
+			if !errors.Is(err, lost) || test.err != nil && !errors.Is(err, test.err) || len(catalog.failed) != test.fails || receipts.recoveries != test.fails {
+				t.Fatalf("error = %v, failed %v, recoveries %d; want %d", err, catalog.failed, receipts.recoveries, test.fails)
+			}
+		})
+	}
+}
+
+func TestUploadPartRejectsALongBodyAfterTheUpload(t *testing.T) {
+	t.Parallel()
+	catalog := &storeCatalog{leaseCatalog: newLeaseCatalog()}
+	receipts := &unitUploadReceipts{}
+	pipeline := NewPipeline(catalog, fixedChannelResolver(9), &leaseStorage{}, nil, Config{Receipts: receipts})
+	_, err := pipeline.UploadPart(t.Context(), UploadPartRequest{UserID: 1, UploadID: catalog.uploadID, PartNo: 1, PlainSize: 4, Body: bytes.NewBufferString("data+")})
+	if !errors.Is(err, ErrBodyTooLong) || catalog.stored || !slices.Equal(catalog.failed, []string{"body_size_mismatch"}) || receipts.recoveries != 1 {
+		t.Fatalf("error = %v, stored %t, failed %v, recoveries %d", err, catalog.stored, catalog.failed, receipts.recoveries)
+	}
 }
 
 type unitUploadReceipts struct {
