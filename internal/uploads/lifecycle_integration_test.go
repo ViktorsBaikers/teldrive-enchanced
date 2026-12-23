@@ -431,7 +431,7 @@ func TestB2UploadAdmissionDomain(t *testing.T) {
 }
 
 func TestB2ImportAttemptAssociation(t *testing.T) {
-	for _, name := range []string{"q_rollback", "q_lost_ack", "q_to_a_loss", "a_folder_rollback", "a_child_rollback", "a_lost_ack", "a_to_s_loss", "s_rollback", "s_lost_ack", "s_to_b_loss", "b_rollback", "b_lost_ack", "selected_once", "compatible_resume", "stale_candidate", "incompatible_candidate", "materialized_missing", "result_replay", "wrong_owner_job", "changed_prefix", "root_empty_dispatch", "removed_job_replay", "legacy_unknown_candidate", "completed_before_parent_trash"} {
+	for _, name := range []string{"q_rollback", "q_lost_ack", "q_to_a_loss", "a_folder_rollback", "a_child_rollback", "a_lost_ack", "a_to_s_loss", "s_rollback", "s_lost_ack", "s_to_b_loss", "b_rollback", "b_lost_ack", "selected_once", "existing_session", "materialized_missing", "result_replay", "wrong_owner_job", "changed_prefix", "root_empty_dispatch", "removed_job_replay", "legacy_unknown_session", "completed_before_parent_trash"} {
 		t.Run(name, func(t *testing.T) {
 			f := newB2Domain(t)
 			ctx := context.Background()
@@ -644,21 +644,10 @@ func TestB2ImportAttemptAssociation(t *testing.T) {
 				lose()
 			}
 			sin := ReserveImportAttemptInput{UserID: 1001, BatchID: batch, SourceIndex: 0, JobID: childID, UploadID: uuid.New(), Create: CreateInput{UserID: 1001, ParentID: &parent, Name: "file.bin", ExpectedSize: 0}}
-			if name == "stale_candidate" {
-				sin.Candidate = true
-			}
-			if name == "incompatible_candidate" {
-				other := sin.Create
-				other.Name = "another-source.bin"
-				sin.UploadID = f.create(t, other)
-				sin.Candidate = true
-			}
-			if name == "compatible_resume" || name == "legacy_unknown_candidate" {
-				candidate := f.create(t, sin.Create)
-				sin.UploadID = candidate
-				sin.Candidate = true
-				if name == "legacy_unknown_candidate" {
-					if _, err = f.pool.Exec(ctx, "UPDATE upload_sessions SET terminal_failure_code='upload_destination_unknown' WHERE id=$1", candidate); err != nil {
+			if name == "existing_session" || name == "legacy_unknown_session" {
+				sin.UploadID = f.create(t, sin.Create)
+				if name == "legacy_unknown_session" {
+					if _, err = f.pool.Exec(ctx, "UPDATE upload_sessions SET terminal_failure_code='upload_destination_unknown' WHERE id=$1", sin.UploadID); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -669,22 +658,18 @@ func TestB2ImportAttemptAssociation(t *testing.T) {
 			}
 			defer tx.Rollback(ctx)
 			selection, err := f.service.ReserveImportAttemptTx(ctx, tx, sin)
-			if name == "stale_candidate" || name == "incompatible_candidate" {
-				want := ErrNotFound
-				if name == "incompatible_candidate" {
-					want = ErrInvalidState
-				}
-				if !errors.Is(err, want) {
-					t.Fatalf("explicit candidate fallback: %v", err)
+			if name == "existing_session" {
+				if !errors.Is(err, ErrInvalidState) {
+					t.Fatalf("import took over an upload: %v", err)
 				}
 				_ = tx.Rollback(ctx)
 				retained, e := f.service.GetImportAttempt(ctx, 1001, batch, 0, childID)
 				if e != nil || retained.UploadID.Valid || retained.SessionMaterialized {
-					t.Fatalf("refused candidate changed association %v", e)
+					t.Fatalf("refused upload changed association %v", e)
 				}
 				return
 			}
-			if name == "a_to_s_loss" || name == "legacy_unknown_candidate" {
+			if name == "a_to_s_loss" || name == "legacy_unknown_session" {
 				if !errors.Is(err, ErrParentUnavailable) {
 					t.Fatalf("terminal S replacement %v", err)
 				}
