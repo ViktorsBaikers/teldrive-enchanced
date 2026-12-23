@@ -356,3 +356,49 @@ func TestSaveLimitStartsOncePerConnection(t *testing.T) {
 		}
 	})
 }
+
+// Every client of an account needs the limit, and inside the rate limiter.
+func TestAccountMiddlewareLimitsSilentSaves(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		rateLimit bool
+		account   int64
+	}{{"no rate limit", false, 1}, {"account", true, 1}, {"no account", true, 0}} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				config := FactoryConfig{AppID: 1, AppHash: "test", MaxRetries: 1}
+				if test.rateLimit {
+					config.RateLimit, config.RateInterval, config.RateBurst = true, 2*saveAnswerLimit, 1
+				}
+				factory, err := NewFactory(config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var sent []time.Duration
+				started := time.Now()
+				invoker := factory.wrapInvoker(test.account, telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, _ bin.Decoder) error {
+					sent = append(sent, time.Since(started))
+					if len(sent) != 2 {
+						return nil
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}))
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
+				for range 2 {
+					if err := invoker.Invoke(ctx, &tg.UploadSaveFilePartRequest{}, &tg.BoolBox{}); err != nil {
+						t.Fatalf("sent at %s, error %v", sent, err)
+					}
+				}
+				want := []time.Duration{0, 0, saveAnswerLimit + 500*time.Millisecond}
+				if test.rateLimit {
+					want = []time.Duration{0, 2 * saveAnswerLimit, 4 * saveAnswerLimit}
+				}
+				if !slices.Equal(sent, want) {
+					t.Fatalf("sent at %s, want %s", sent, want)
+				}
+			})
+		})
+	}
+}
