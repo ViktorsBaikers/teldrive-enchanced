@@ -164,17 +164,27 @@ func TestReplacingCompletionWithALostCommitAnswer(t *testing.T) {
 	}
 }
 
-func TestGuardedCompletionHoldsAnAncestryConflict(t *testing.T) {
+func TestGuardedCompletionHoldsADestinationConflict(t *testing.T) {
+	for _, name := range []string{"ancestry", "binding"} {
+		t.Run(name, func(t *testing.T) { testGuardedCompletionHold(t, name == "binding") })
+	}
+}
+
+func testGuardedCompletionHold(t *testing.T, otherName bool) {
 	uploadID, parentID, incarnation, key := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	session := openSession(uploadID)
 	session.Guarded, session.ParentID = true, dbtypes.UUID(parentID)
 	fingerprint := [32]byte{1}
+	boundName := session.Name
+	if otherName {
+		boundName = "other.bin"
+	}
 	actor := int64(1001)
 	pool, log := tracedPool(t, map[string]any{
 		"GetUploadSessionForUser":      session,
 		"LockUploadSessionForUser":     session,
 		"GetRequestAdmissionForActor":  &sqlcgen.RequestAdmission{ID: dbtypes.UUID(uuid.New()), UserID: 1001, RequestFingerprint: fingerprint[:], UploadID: dbtypes.UUID(uploadID)},
-		"GetGuardedUploadBinding":      &sqlcgen.GuardedUploadBinding{UploadID: dbtypes.UUID(uploadID), ParentID: dbtypes.UUID(parentID), Name: session.Name, RecoveryIncarnation: dbtypes.UUID(incarnation)},
+		"GetGuardedUploadBinding":      &sqlcgen.GuardedUploadBinding{UploadID: dbtypes.UUID(uploadID), ParentID: dbtypes.UUID(parentID), Name: boundName, RecoveryIncarnation: dbtypes.UUID(incarnation)},
 		"GetRecoveryIncarnation":       &struct{ ID pgtype.UUID }{dbtypes.UUID(incarnation)},
 		"HasPhysicalDeletionFence":     &struct{ Fenced bool }{},
 		"IsLifecycleDestinationActive": &struct{ Active bool }{true},
