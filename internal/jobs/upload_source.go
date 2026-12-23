@@ -928,7 +928,7 @@ func (w *UploadSourceWorker) findResumableUpload(ctx context.Context, userID int
 		}
 		stored, compatible := resumableStoredParts(partsByUpload[uploadID], session.ExpectedSize, session.PartSize)
 		// Without hashing the missing parts would get no checksum, and a mix cannot be completed.
-		if compatible && (len(stored) == 0 || w.pipeline.Hashes(session) || int64(len(stored))*session.PartSize >= session.ExpectedSize) {
+		if compatible && (len(stored) == 0 || int64(len(stored))*session.PartSize >= session.ExpectedSize || w.pipeline.Hashes(session)) {
 			return session, stored, nil
 		}
 	}
