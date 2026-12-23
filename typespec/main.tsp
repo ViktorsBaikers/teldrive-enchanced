@@ -19,6 +19,9 @@ using TypeSpec.OpenAPI;
 /**
  * Backend-first API for rclone and other TelDrive clients. Upload sessions are
  * durable, API instances are stateless, and completed files are immediately readable.
+ *
+ * A request body may have at most 1 MiB, except the bytes of an upload part. A larger one gets
+ * 413 with the code `request_too_large`; split long lists into several requests.
  */
 @service(#{ title: "TelDrive API" })
 @info(#{ version: "1.0.0", summary: "Telegram-backed cloud drive API" })

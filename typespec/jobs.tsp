@@ -182,7 +182,8 @@ namespace Jobs {
     | JsonResponse<201, Job>
     | ErrorResponse<400>
     | ErrorResponse<401>
-    | ErrorResponse<409>;
+    | ErrorResponse<409>
+    | ErrorResponse<413>;
 
   @get
   @route("/statistics")
@@ -272,7 +273,8 @@ namespace PeriodicJobs {
     | ErrorResponse<400>
     | ErrorResponse<401>
     | ErrorResponse<403>
-    | ErrorResponse<409>;
+    | ErrorResponse<409>
+    | ErrorResponse<413>;
 
   @get
   @route("/catalog")
@@ -293,7 +295,8 @@ namespace PeriodicJobs {
     | ErrorResponse<401>
     | ErrorResponse<403>
     | ErrorResponse<404>
-    | ErrorResponse<409>;
+    | ErrorResponse<409>
+    | ErrorResponse<413>;
 
   @delete
   @route("/{periodicJobId}")

@@ -254,6 +254,18 @@ func encodeBookmarkFilesResponse(response BookmarkFilesRes, w http.ResponseWrite
 
 		return nil
 
+	case *BookmarkFilesRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *BookmarkFilesUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -321,6 +333,18 @@ func encodeBulkMoveFilesResponse(response BulkMoveFilesRes, w http.ResponseWrite
 
 		return nil
 
+	case *BulkMoveFilesRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *BulkMoveFilesUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -379,6 +403,18 @@ func encodeBulkTrashFilesResponse(response BulkTrashFilesRes, w http.ResponseWri
 	case *BulkTrashFilesConflict:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(409)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *BulkTrashFilesRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -664,6 +700,18 @@ func encodeCompleteGuardedUploadResponse(response CompleteGuardedUploadRes, w ht
 
 		return nil
 
+	case *CompleteGuardedUploadRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *CompleteGuardedUploadUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -840,6 +888,18 @@ func encodeCompletePublicShareUploadResponse(response CompletePublicShareUploadR
 	case *CompletePublicShareUploadGone:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(410)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *CompletePublicShareUploadRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -1034,6 +1094,18 @@ func encodeCompleteUploadResponse(response CompleteUploadRes, w http.ResponseWri
 
 		return nil
 
+	case *CompleteUploadRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *CompleteUploadUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -1139,6 +1211,18 @@ func encodeCookieTelegramLoginVerifyCodeResponse(response CookieTelegramLoginVer
 
 		return nil
 
+	case *CookieTelegramLoginVerifyCodeRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *CookieTelegramLoginVerifyCodeUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -1235,6 +1319,18 @@ func encodeCookieTelegramLoginVerifyPasswordResponse(response CookieTelegramLogi
 	case *CookieTelegramLoginVerifyPasswordGone:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(410)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *CookieTelegramLoginVerifyPasswordRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -1352,6 +1448,18 @@ func encodeCookieTelegramQRLoginPollResponse(response CookieTelegramQRLoginPollR
 	case *CookieTelegramQRLoginPollGone:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(410)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *CookieTelegramQRLoginPollRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -1487,6 +1595,18 @@ func encodeCopyFileResponse(response CopyFileRes, w http.ResponseWriter) error {
 
 		return nil
 
+	case *CopyFileRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *CopyFileUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -1542,6 +1662,18 @@ func encodeCreateApiKeyResponse(response CreateApiKeyRes, w http.ResponseWriter)
 
 		return nil
 
+	case *CreateApiKeyRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *CreateApiKeyUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -1588,6 +1720,18 @@ func encodeCreateBotsResponse(response CreateBotsRes, w http.ResponseWriter) err
 	case *CreateBotsUnauthorized:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(401)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *CreateBotsRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -1655,6 +1799,18 @@ func encodeCreateChannelResponse(response CreateChannelRes, w http.ResponseWrite
 	case *CreateChannelConflict:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(409)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *CreateChannelRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -1786,6 +1942,18 @@ func encodeCreateFileAccessGrantResponse(response CreateFileAccessGrantRes, w ht
 
 		return nil
 
+	case *CreateFileAccessGrantRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *CreateFileAccessGrantUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -1879,6 +2047,18 @@ func encodeCreateFolderResponse(response CreateFolderRes, w http.ResponseWriter)
 	case *CreateFolderConflict:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(409)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *CreateFolderRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -2082,6 +2262,18 @@ func encodeCreateJobResponse(response CreateJobRes, w http.ResponseWriter) error
 
 		return nil
 
+	case *CreateJobRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	default:
 		return errors.Errorf("unexpected response type: %T", response)
 	}
@@ -2149,6 +2341,18 @@ func encodeCreatePeriodicJobResponse(response CreatePeriodicJobRes, w http.Respo
 
 		return nil
 
+	case *CreatePeriodicJobRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	default:
 		return errors.Errorf("unexpected response type: %T", response)
 	}
@@ -2207,6 +2411,18 @@ func encodeCreatePublicShareFolderResponse(response CreatePublicShareFolderRes, 
 	case *CreatePublicShareFolderGone:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(410)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *CreatePublicShareFolderRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -2319,6 +2535,18 @@ func encodeCreatePublicShareUploadResponse(response CreatePublicShareUploadRes, 
 
 		return nil
 
+	case *CreatePublicShareUploadRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *CreatePublicShareUploadUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -2377,6 +2605,18 @@ func encodeCreateShareResponse(response CreateShareRes, w http.ResponseWriter) e
 	case *CreateShareConflict:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(409)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *CreateShareRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -2583,6 +2823,18 @@ func encodeCreateUploadImportResponse(response CreateUploadImportRes, w http.Res
 	case *CreateUploadImportConflict:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(409)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *CreateUploadImportRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -5964,6 +6216,18 @@ func encodeMoveFileResponse(response MoveFileRes, w http.ResponseWriter) error {
 
 		return nil
 
+	case *MoveFileRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *MoveFileUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -6326,6 +6590,18 @@ func encodePutFileViewStateResponse(response PutFileViewStateRes, w http.Respons
 	case *PutFileViewStateNotFound:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(404)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *PutFileViewStateRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -6888,6 +7164,18 @@ func encodeRefreshSessionResponse(response RefreshSessionRes, w http.ResponseWri
 
 		return nil
 
+	case *RefreshSessionRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *RefreshSessionTooManyRequests:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(429)
@@ -6912,9 +7200,21 @@ func encodeRemoveFileBookmarksResponse(response RemoveFileBookmarksRes, w http.R
 
 		return nil
 
-	case *ErrorEnvelope:
+	case *RemoveFileBookmarksUnauthorized:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(401)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *RemoveFileBookmarksRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -7655,6 +7955,18 @@ func encodeSyncChannelsResponse(response SyncChannelsRes, w http.ResponseWriter)
 
 		return nil
 
+	case *SyncChannelsRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *SyncChannelsUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -7713,6 +8025,18 @@ func encodeTelegramLoginStartResponse(response TelegramLoginStartRes, w http.Res
 	case *TelegramLoginStartConflict:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(409)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *TelegramLoginStartRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -7813,6 +8137,18 @@ func encodeTelegramLoginVerifyCodeResponse(response TelegramLoginVerifyCodeRes, 
 
 		return nil
 
+	case *TelegramLoginVerifyCodeRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *TelegramLoginVerifyCodeUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -7883,6 +8219,18 @@ func encodeTelegramLoginVerifyPasswordResponse(response TelegramLoginVerifyPassw
 	case *TelegramLoginVerifyPasswordGone:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(410)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *TelegramLoginVerifyPasswordRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -7974,6 +8322,18 @@ func encodeTelegramQRLoginPollResponse(response TelegramQRLoginPollRes, w http.R
 	case *TelegramQRLoginPollGone:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(410)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *TelegramQRLoginPollRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -8249,6 +8609,18 @@ func encodeUpdateAdminUserResponse(response UpdateAdminUserRes, w http.ResponseW
 
 		return nil
 
+	case *UpdateAdminUserRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *UpdateAdminUserUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -8348,6 +8720,18 @@ func encodeUpdateFileResponse(response UpdateFileRes, w http.ResponseWriter) err
 
 		return nil
 
+	case *UpdateFileRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *UpdateFileUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -8394,6 +8778,18 @@ func encodeUpdateFileAccessGrantResponse(response UpdateFileAccessGrantRes, w ht
 	case *UpdateFileAccessGrantNotFound:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(404)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *UpdateFileAccessGrantRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)
@@ -8494,6 +8890,18 @@ func encodeUpdatePeriodicJobResponse(response UpdatePeriodicJobRes, w http.Respo
 
 		return nil
 
+	case *UpdatePeriodicJobRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	default:
 		return errors.Errorf("unexpected response type: %T", response)
 	}
@@ -8573,6 +8981,18 @@ func encodeUpdatePublicShareFileResponse(response UpdatePublicShareFileRes, w ht
 
 		return nil
 
+	case *UpdatePublicShareFileRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *UpdatePublicShareFileUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -8628,6 +9048,18 @@ func encodeUpdateShareResponse(response UpdateShareRes, w http.ResponseWriter) e
 
 		return nil
 
+	case *UpdateShareRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *UpdateShareUnprocessableEntity:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(422)
@@ -8662,6 +9094,18 @@ func encodeUpdateUserPreferencesResponse(response UpdateUserPreferencesRes, w ht
 	case *UpdateUserPreferencesUnauthorized:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(401)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
+	case *UpdateUserPreferencesRequestEntityTooLarge:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(413)
 
 		e := new(jx.Encoder)
 		response.Encode(e)

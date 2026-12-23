@@ -2917,6 +2917,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3057,6 +3066,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3138,6 +3156,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3210,6 +3237,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3253,6 +3289,15 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3334,6 +3379,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3399,6 +3453,15 @@ export interface operations {
             };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3481,6 +3544,15 @@ export interface operations {
             };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3716,6 +3788,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3885,6 +3966,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4013,6 +4103,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4221,6 +4320,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4323,6 +4431,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4517,6 +4634,15 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4923,6 +5049,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4955,6 +5090,15 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5116,6 +5260,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5192,6 +5345,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5260,6 +5422,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5857,6 +6028,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5949,6 +6129,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6004,6 +6193,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6127,6 +6325,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6810,6 +7017,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6880,6 +7096,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7344,6 +7569,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7455,6 +7689,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7538,6 +7781,15 @@ export interface operations {
             };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7648,6 +7900,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7731,6 +7992,15 @@ export interface operations {
             };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8836,6 +9106,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8988,6 +9267,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9073,6 +9361,15 @@ export interface operations {
             };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9302,6 +9599,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9466,6 +9772,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9921,6 +10236,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     getPeriodicJobCatalog: {
@@ -10052,6 +10376,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

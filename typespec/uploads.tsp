@@ -440,6 +440,7 @@ namespace Uploads {
     | ErrorResponse<409>
     | ErrorResponse<410>
     | ErrorResponse<412>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /**
@@ -459,6 +460,7 @@ namespace Uploads {
     | ErrorResponse<403>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<503>;
 
@@ -571,6 +573,7 @@ namespace Uploads {
     | ErrorResponse<404>
     | ErrorResponse<409>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Abort an upload and schedule physical Telegram cleanup. */

@@ -95,6 +95,7 @@ namespace Channels {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
   @post
@@ -103,6 +104,7 @@ namespace Channels {
     | JsonResponse<201, ChannelSummary>
     | ErrorResponse<401>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
 
@@ -147,6 +149,7 @@ namespace Bots {
     | JsonResponse<200, BotCreateResponse>
     | ErrorResponse<400>
     | ErrorResponse<401>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
   /** Re-verify all saved bots, with one independent task per bot. */

@@ -28,6 +28,10 @@ environment:
 
 Only expose directories Teldrive is allowed to read.
 
+An API request body may have at most 1 MiB, except the bytes of an upload part. A larger one is
+refused with `413` and the code `request_too_large`. Split an import with a very long list of
+sources or exclusions into several requests.
+
 ### Completion and resume compatibility
 
 Upgrade the service, every worker, browser assets, and custom rclone together. Upload sessions

@@ -397,6 +397,7 @@ namespace Files {
     | EmptyResponse<204>
     | ErrorResponse<401>
     | ErrorResponse<404>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Remove bookmarks from selected files and folders. */
@@ -405,7 +406,8 @@ namespace Files {
   @operationId("removeFileBookmarks")
   op removeBookmarks(@body body: BookmarkFilesRequest):
     | EmptyResponse<204>
-    | ErrorResponse<401>;
+    | ErrorResponse<401>
+    | ErrorResponse<413>;
 
   /** Return file or folder metadata. */
   @get
@@ -430,6 +432,7 @@ namespace Files {
     | ErrorResponse<404>
     | ErrorResponse<409>
     | ErrorResponse<412>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Move a file or folder using metadata only. */
@@ -447,6 +450,7 @@ namespace Files {
     | ErrorResponse<404>
     | ErrorResponse<409>
     | ErrorResponse<412>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /**
@@ -471,6 +475,7 @@ namespace Files {
     | ErrorResponse<404>
     | ErrorResponse<403>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Move a file or folder to trash. */
@@ -584,6 +589,7 @@ namespace Files {
     | JsonResponse<200, FileViewState>
     | ErrorResponse<401>
     | ErrorResponse<404>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Clear the authenticated user's synchronized viewer state. */
@@ -603,6 +609,7 @@ namespace Files {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Transactionally move multiple files or folders to trash. */
@@ -614,6 +621,7 @@ namespace Files {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Aggregate active file counts and bytes by category. */
@@ -642,5 +650,6 @@ namespace Folders {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 }

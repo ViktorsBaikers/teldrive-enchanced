@@ -536,6 +536,10 @@ func (s *BookmarkFilesRequest) SetFileIds(val []UUID) {
 	s.FileIds = val
 }
 
+type BookmarkFilesRequestEntityTooLarge ErrorEnvelope
+
+func (*BookmarkFilesRequestEntityTooLarge) bookmarkFilesRes() {}
+
 type BookmarkFilesUnauthorized ErrorEnvelope
 
 func (*BookmarkFilesUnauthorized) bookmarkFilesRes() {}
@@ -702,6 +706,10 @@ type BulkMoveFilesNotFound ErrorEnvelope
 
 func (*BulkMoveFilesNotFound) bulkMoveFilesRes() {}
 
+type BulkMoveFilesRequestEntityTooLarge ErrorEnvelope
+
+func (*BulkMoveFilesRequestEntityTooLarge) bulkMoveFilesRes() {}
+
 type BulkMoveFilesUnauthorized ErrorEnvelope
 
 func (*BulkMoveFilesUnauthorized) bulkMoveFilesRes() {}
@@ -717,6 +725,10 @@ func (*BulkTrashFilesConflict) bulkTrashFilesRes() {}
 type BulkTrashFilesNotFound ErrorEnvelope
 
 func (*BulkTrashFilesNotFound) bulkTrashFilesRes() {}
+
+type BulkTrashFilesRequestEntityTooLarge ErrorEnvelope
+
+func (*BulkTrashFilesRequestEntityTooLarge) bulkTrashFilesRes() {}
 
 type BulkTrashFilesUnauthorized ErrorEnvelope
 
@@ -1499,6 +1511,10 @@ type CompleteGuardedUploadPreconditionFailed ErrorEnvelope
 
 func (*CompleteGuardedUploadPreconditionFailed) completeGuardedUploadRes() {}
 
+type CompleteGuardedUploadRequestEntityTooLarge ErrorEnvelope
+
+func (*CompleteGuardedUploadRequestEntityTooLarge) completeGuardedUploadRes() {}
+
 type CompleteGuardedUploadUnauthorized ErrorEnvelope
 
 func (*CompleteGuardedUploadUnauthorized) completeGuardedUploadRes() {}
@@ -1535,6 +1551,10 @@ type CompletePublicShareUploadOK CopyFileCreatedHeaders
 
 func (*CompletePublicShareUploadOK) completePublicShareUploadRes() {}
 
+type CompletePublicShareUploadRequestEntityTooLarge ErrorEnvelope
+
+func (*CompletePublicShareUploadRequestEntityTooLarge) completePublicShareUploadRes() {}
+
 type CompletePublicShareUploadUnauthorized ErrorEnvelope
 
 func (*CompletePublicShareUploadUnauthorized) completePublicShareUploadRes() {}
@@ -1570,6 +1590,10 @@ func (*CompleteUploadNotFound) completeUploadRes() {}
 type CompleteUploadOK CopyFileCreatedHeaders
 
 func (*CompleteUploadOK) completeUploadRes() {}
+
+type CompleteUploadRequestEntityTooLarge ErrorEnvelope
+
+func (*CompleteUploadRequestEntityTooLarge) completeUploadRes() {}
 
 type CompleteUploadUnauthorized ErrorEnvelope
 
@@ -1682,6 +1706,10 @@ type CookieTelegramLoginVerifyCodeGone ErrorEnvelope
 
 func (*CookieTelegramLoginVerifyCodeGone) cookieTelegramLoginVerifyCodeRes() {}
 
+type CookieTelegramLoginVerifyCodeRequestEntityTooLarge ErrorEnvelope
+
+func (*CookieTelegramLoginVerifyCodeRequestEntityTooLarge) cookieTelegramLoginVerifyCodeRes() {}
+
 type CookieTelegramLoginVerifyCodeTooManyRequests ErrorEnvelope
 
 func (*CookieTelegramLoginVerifyCodeTooManyRequests) cookieTelegramLoginVerifyCodeRes() {}
@@ -1702,6 +1730,11 @@ type CookieTelegramLoginVerifyPasswordGone ErrorEnvelope
 
 func (*CookieTelegramLoginVerifyPasswordGone) cookieTelegramLoginVerifyPasswordRes() {}
 
+type CookieTelegramLoginVerifyPasswordRequestEntityTooLarge ErrorEnvelope
+
+func (*CookieTelegramLoginVerifyPasswordRequestEntityTooLarge) cookieTelegramLoginVerifyPasswordRes() {
+}
+
 type CookieTelegramLoginVerifyPasswordTooManyRequests ErrorEnvelope
 
 func (*CookieTelegramLoginVerifyPasswordTooManyRequests) cookieTelegramLoginVerifyPasswordRes() {}
@@ -1721,6 +1754,10 @@ func (*CookieTelegramQRLoginPollBadRequest) cookieTelegramQRLoginPollRes() {}
 type CookieTelegramQRLoginPollGone ErrorEnvelope
 
 func (*CookieTelegramQRLoginPollGone) cookieTelegramQRLoginPollRes() {}
+
+type CookieTelegramQRLoginPollRequestEntityTooLarge ErrorEnvelope
+
+func (*CookieTelegramQRLoginPollRequestEntityTooLarge) cookieTelegramQRLoginPollRes() {}
 
 type CookieTelegramQRLoginPollTooManyRequests ErrorEnvelope
 
@@ -1786,6 +1823,10 @@ type CopyFileNotFound ErrorEnvelope
 
 func (*CopyFileNotFound) copyFileRes() {}
 
+type CopyFileRequestEntityTooLarge ErrorEnvelope
+
+func (*CopyFileRequestEntityTooLarge) copyFileRes() {}
+
 type CopyFileUnauthorized ErrorEnvelope
 
 func (*CopyFileUnauthorized) copyFileRes() {}
@@ -1798,6 +1839,10 @@ type CreateApiKeyConflict ErrorEnvelope
 
 func (*CreateApiKeyConflict) createApiKeyRes() {}
 
+type CreateApiKeyRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateApiKeyRequestEntityTooLarge) createApiKeyRes() {}
+
 type CreateApiKeyUnauthorized ErrorEnvelope
 
 func (*CreateApiKeyUnauthorized) createApiKeyRes() {}
@@ -1809,6 +1854,10 @@ func (*CreateApiKeyUnprocessableEntity) createApiKeyRes() {}
 type CreateBotsBadRequest ErrorEnvelope
 
 func (*CreateBotsBadRequest) createBotsRes() {}
+
+type CreateBotsRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateBotsRequestEntityTooLarge) createBotsRes() {}
 
 type CreateBotsTooManyRequests ErrorEnvelope
 
@@ -1825,6 +1874,10 @@ func (*CreateBotsUnprocessableEntity) createBotsRes() {}
 type CreateChannelConflict ErrorEnvelope
 
 func (*CreateChannelConflict) createChannelRes() {}
+
+type CreateChannelRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateChannelRequestEntityTooLarge) createChannelRes() {}
 
 type CreateChannelTooManyRequests ErrorEnvelope
 
@@ -1854,6 +1907,10 @@ type CreateFileAccessGrantNotFound ErrorEnvelope
 
 func (*CreateFileAccessGrantNotFound) createFileAccessGrantRes() {}
 
+type CreateFileAccessGrantRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateFileAccessGrantRequestEntityTooLarge) createFileAccessGrantRes() {}
+
 type CreateFileAccessGrantUnauthorized ErrorEnvelope
 
 func (*CreateFileAccessGrantUnauthorized) createFileAccessGrantRes() {}
@@ -1869,6 +1926,10 @@ func (*CreateFolderConflict) createFolderRes() {}
 type CreateFolderNotFound ErrorEnvelope
 
 func (*CreateFolderNotFound) createFolderRes() {}
+
+type CreateFolderRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateFolderRequestEntityTooLarge) createFolderRes() {}
 
 type CreateFolderUnauthorized ErrorEnvelope
 
@@ -1922,6 +1983,10 @@ type CreateJobConflict ErrorEnvelope
 
 func (*CreateJobConflict) createJobRes() {}
 
+type CreateJobRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateJobRequestEntityTooLarge) createJobRes() {}
+
 type CreateJobUnauthorized ErrorEnvelope
 
 func (*CreateJobUnauthorized) createJobRes() {}
@@ -1938,6 +2003,10 @@ type CreatePeriodicJobForbidden ErrorEnvelope
 
 func (*CreatePeriodicJobForbidden) createPeriodicJobRes() {}
 
+type CreatePeriodicJobRequestEntityTooLarge ErrorEnvelope
+
+func (*CreatePeriodicJobRequestEntityTooLarge) createPeriodicJobRes() {}
+
 type CreatePeriodicJobUnauthorized ErrorEnvelope
 
 func (*CreatePeriodicJobUnauthorized) createPeriodicJobRes() {}
@@ -1953,6 +2022,10 @@ func (*CreatePublicShareFolderGone) createPublicShareFolderRes() {}
 type CreatePublicShareFolderNotFound ErrorEnvelope
 
 func (*CreatePublicShareFolderNotFound) createPublicShareFolderRes() {}
+
+type CreatePublicShareFolderRequestEntityTooLarge ErrorEnvelope
+
+func (*CreatePublicShareFolderRequestEntityTooLarge) createPublicShareFolderRes() {}
 
 type CreatePublicShareFolderUnauthorized ErrorEnvelope
 
@@ -1982,6 +2055,10 @@ type CreatePublicShareUploadNotFound ErrorEnvelope
 
 func (*CreatePublicShareUploadNotFound) createPublicShareUploadRes() {}
 
+type CreatePublicShareUploadRequestEntityTooLarge ErrorEnvelope
+
+func (*CreatePublicShareUploadRequestEntityTooLarge) createPublicShareUploadRes() {}
+
 type CreatePublicShareUploadUnauthorized ErrorEnvelope
 
 func (*CreatePublicShareUploadUnauthorized) createPublicShareUploadRes() {}
@@ -1997,6 +2074,10 @@ func (*CreateShareConflict) createShareRes() {}
 type CreateShareNotFound ErrorEnvelope
 
 func (*CreateShareNotFound) createShareRes() {}
+
+type CreateShareRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateShareRequestEntityTooLarge) createShareRes() {}
 
 type CreateShareUnauthorized ErrorEnvelope
 
@@ -2033,6 +2114,10 @@ func (*CreateUploadImportForbidden) createUploadImportRes() {}
 type CreateUploadImportNotFound ErrorEnvelope
 
 func (*CreateUploadImportNotFound) createUploadImportRes() {}
+
+type CreateUploadImportRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateUploadImportRequestEntityTooLarge) createUploadImportRes() {}
 
 type CreateUploadImportServiceUnavailable ErrorEnvelope
 
@@ -3891,7 +3976,6 @@ func (*ErrorEnvelope) listSharedRes()                {}
 func (*ErrorEnvelope) listSharedWithMeRes()          {}
 func (*ErrorEnvelope) logoutCookieSessionRes()       {}
 func (*ErrorEnvelope) logoutSessionRes()             {}
-func (*ErrorEnvelope) removeFileBookmarksRes()       {}
 
 // Ref: #/components/schemas/EventStreamTicket
 type EventStreamTicket struct {
@@ -8558,6 +8642,10 @@ type MoveFilePreconditionFailed ErrorEnvelope
 
 func (*MoveFilePreconditionFailed) moveFileRes() {}
 
+type MoveFileRequestEntityTooLarge ErrorEnvelope
+
+func (*MoveFileRequestEntityTooLarge) moveFileRes() {}
+
 type MoveFileUnauthorized ErrorEnvelope
 
 func (*MoveFileUnauthorized) moveFileRes() {}
@@ -11752,6 +11840,10 @@ type PutFileViewStateNotFound ErrorEnvelope
 
 func (*PutFileViewStateNotFound) putFileViewStateRes() {}
 
+type PutFileViewStateRequestEntityTooLarge ErrorEnvelope
+
+func (*PutFileViewStateRequestEntityTooLarge) putFileViewStateRes() {}
+
 type PutFileViewStateUnauthorized ErrorEnvelope
 
 func (*PutFileViewStateUnauthorized) putFileViewStateRes() {}
@@ -11950,6 +12042,10 @@ type RefreshCookieSessionUnauthorized ErrorEnvelope
 
 func (*RefreshCookieSessionUnauthorized) refreshCookieSessionRes() {}
 
+type RefreshSessionRequestEntityTooLarge ErrorEnvelope
+
+func (*RefreshSessionRequestEntityTooLarge) refreshSessionRes() {}
+
 type RefreshSessionTooManyRequests ErrorEnvelope
 
 func (*RefreshSessionTooManyRequests) refreshSessionRes() {}
@@ -11977,6 +12073,14 @@ func (s *RefreshTokenRequest) SetRefreshToken(val string) {
 type RemoveFileBookmarksNoContent struct{}
 
 func (*RemoveFileBookmarksNoContent) removeFileBookmarksRes() {}
+
+type RemoveFileBookmarksRequestEntityTooLarge ErrorEnvelope
+
+func (*RemoveFileBookmarksRequestEntityTooLarge) removeFileBookmarksRes() {}
+
+type RemoveFileBookmarksUnauthorized ErrorEnvelope
+
+func (*RemoveFileBookmarksUnauthorized) removeFileBookmarksRes() {}
 
 type ResetPeriodicJobsForbidden ErrorEnvelope
 
@@ -13249,6 +13353,10 @@ type SyncChannelsOKApplicationJSON []ChannelSummary
 
 func (*SyncChannelsOKApplicationJSON) syncChannelsRes() {}
 
+type SyncChannelsRequestEntityTooLarge ErrorEnvelope
+
+func (*SyncChannelsRequestEntityTooLarge) syncChannelsRes() {}
+
 type SyncChannelsTooManyRequests ErrorEnvelope
 
 func (*SyncChannelsTooManyRequests) syncChannelsRes() {}
@@ -13311,6 +13419,10 @@ func (s *TelegramLoginStartRequest) SetPhoneNumber(val string) {
 	s.PhoneNumber = val
 }
 
+type TelegramLoginStartRequestEntityTooLarge ErrorEnvelope
+
+func (*TelegramLoginStartRequestEntityTooLarge) telegramLoginStartRes() {}
+
 // Ref: #/components/schemas/TelegramLoginStartResponse
 type TelegramLoginStartResponse struct {
 	FlowId           UUID      `json:"flowId"`
@@ -13368,6 +13480,10 @@ type TelegramLoginVerifyCodeGone ErrorEnvelope
 
 func (*TelegramLoginVerifyCodeGone) telegramLoginVerifyCodeRes() {}
 
+type TelegramLoginVerifyCodeRequestEntityTooLarge ErrorEnvelope
+
+func (*TelegramLoginVerifyCodeRequestEntityTooLarge) telegramLoginVerifyCodeRes() {}
+
 type TelegramLoginVerifyCodeTooManyRequests ErrorEnvelope
 
 func (*TelegramLoginVerifyCodeTooManyRequests) telegramLoginVerifyCodeRes() {}
@@ -13387,6 +13503,10 @@ func (*TelegramLoginVerifyPasswordBadRequest) telegramLoginVerifyPasswordRes() {
 type TelegramLoginVerifyPasswordGone ErrorEnvelope
 
 func (*TelegramLoginVerifyPasswordGone) telegramLoginVerifyPasswordRes() {}
+
+type TelegramLoginVerifyPasswordRequestEntityTooLarge ErrorEnvelope
+
+func (*TelegramLoginVerifyPasswordRequestEntityTooLarge) telegramLoginVerifyPasswordRes() {}
 
 type TelegramLoginVerifyPasswordTooManyRequests ErrorEnvelope
 
@@ -13448,6 +13568,10 @@ func (s *TelegramQRLoginPollRequest) GetFlowId() UUID {
 func (s *TelegramQRLoginPollRequest) SetFlowId(val UUID) {
 	s.FlowId = val
 }
+
+type TelegramQRLoginPollRequestEntityTooLarge ErrorEnvelope
+
+func (*TelegramQRLoginPollRequestEntityTooLarge) telegramQRLoginPollRes() {}
 
 type TelegramQRLoginPollTooManyRequests ErrorEnvelope
 
@@ -13772,6 +13896,10 @@ type UpdateAdminUserNotFound ErrorEnvelope
 
 func (*UpdateAdminUserNotFound) updateAdminUserRes() {}
 
+type UpdateAdminUserRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateAdminUserRequestEntityTooLarge) updateAdminUserRes() {}
+
 type UpdateAdminUserUnauthorized ErrorEnvelope
 
 func (*UpdateAdminUserUnauthorized) updateAdminUserRes() {}
@@ -13783,6 +13911,10 @@ func (*UpdateAdminUserUnprocessableEntity) updateAdminUserRes() {}
 type UpdateFileAccessGrantNotFound ErrorEnvelope
 
 func (*UpdateFileAccessGrantNotFound) updateFileAccessGrantRes() {}
+
+type UpdateFileAccessGrantRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateFileAccessGrantRequestEntityTooLarge) updateFileAccessGrantRes() {}
 
 type UpdateFileAccessGrantUnauthorized ErrorEnvelope
 
@@ -13803,6 +13935,10 @@ func (*UpdateFileNotFound) updateFileRes() {}
 type UpdateFilePreconditionFailed ErrorEnvelope
 
 func (*UpdateFilePreconditionFailed) updateFileRes() {}
+
+type UpdateFileRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateFileRequestEntityTooLarge) updateFileRes() {}
 
 type UpdateFileUnauthorized ErrorEnvelope
 
@@ -13828,6 +13964,10 @@ type UpdatePeriodicJobNotFound ErrorEnvelope
 
 func (*UpdatePeriodicJobNotFound) updatePeriodicJobRes() {}
 
+type UpdatePeriodicJobRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdatePeriodicJobRequestEntityTooLarge) updatePeriodicJobRes() {}
+
 type UpdatePeriodicJobUnauthorized ErrorEnvelope
 
 func (*UpdatePeriodicJobUnauthorized) updatePeriodicJobRes() {}
@@ -13848,6 +13988,10 @@ type UpdatePublicShareFilePreconditionFailed ErrorEnvelope
 
 func (*UpdatePublicShareFilePreconditionFailed) updatePublicShareFileRes() {}
 
+type UpdatePublicShareFileRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdatePublicShareFileRequestEntityTooLarge) updatePublicShareFileRes() {}
+
 type UpdatePublicShareFileUnauthorized ErrorEnvelope
 
 func (*UpdatePublicShareFileUnauthorized) updatePublicShareFileRes() {}
@@ -13860,6 +14004,10 @@ type UpdateShareNotFound ErrorEnvelope
 
 func (*UpdateShareNotFound) updateShareRes() {}
 
+type UpdateShareRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateShareRequestEntityTooLarge) updateShareRes() {}
+
 type UpdateShareUnauthorized ErrorEnvelope
 
 func (*UpdateShareUnauthorized) updateShareRes() {}
@@ -13867,6 +14015,10 @@ func (*UpdateShareUnauthorized) updateShareRes() {}
 type UpdateShareUnprocessableEntity ErrorEnvelope
 
 func (*UpdateShareUnprocessableEntity) updateShareRes() {}
+
+type UpdateUserPreferencesRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateUserPreferencesRequestEntityTooLarge) updateUserPreferencesRes() {}
 
 type UpdateUserPreferencesUnauthorized ErrorEnvelope
 

@@ -5,10 +5,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/knadh/koanf/parsers/yaml"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 )
@@ -110,5 +112,37 @@ func TestUploadPartBodyHasNoRequestLimit(t *testing.T) {
 		if response.Code == http.StatusRequestEntityTooLarge || response.Code == http.StatusNotFound {
 			t.Fatalf("%s: status = %d", path, response.Code)
 		}
+	}
+}
+
+func TestContractDeclaresTheRequestBodyLimit(t *testing.T) {
+	data, err := os.ReadFile("../../openapi/teldrive.openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := yaml.Parser().Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := 0
+	for path, item := range document["paths"].(map[string]any) {
+		for method, value := range item.(map[string]any) {
+			operation, _ := value.(map[string]any)
+			body, _ := operation["requestBody"].(map[string]any)
+			if body == nil {
+				continue
+			}
+			_, stream := body["content"].(map[string]any)["application/octet-stream"]
+			if stream {
+				continue
+			}
+			limited++
+			if _, declared := operation["responses"].(map[string]any)["413"]; !declared {
+				t.Errorf("%s %s does not declare 413", method, path)
+			}
+		}
+	}
+	if limited == 0 {
+		t.Fatal("no operation with a request body found")
 	}
 }

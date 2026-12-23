@@ -147,6 +147,7 @@ namespace Shares {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   @get
@@ -164,6 +165,7 @@ namespace Shares {
     | JsonResponse<200, ShareSummary>
     | ErrorResponse<401>
     | ErrorResponse<404>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   @delete
@@ -182,6 +184,7 @@ namespace Shares {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   @get
@@ -202,6 +205,7 @@ namespace Shares {
     | JsonResponse<200, FileAccessGrantSummary>
     | ErrorResponse<401>
     | ErrorResponse<404>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   @delete
@@ -424,6 +428,7 @@ namespace PublicShares {
     | ErrorResponse<403>
     | ErrorResponse<404>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   @patch
@@ -442,6 +447,7 @@ namespace PublicShares {
     | ErrorResponse<404>
     | ErrorResponse<410>
     | ErrorResponse<412>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   @delete
@@ -482,6 +488,7 @@ namespace PublicShares {
     | ErrorResponse<404>
     | ErrorResponse<409>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Exact-body replay rechecks current result access after verification; terminal destination loss returns 409/upload_parent_unavailable. */
@@ -524,6 +531,7 @@ namespace PublicShares {
     | ErrorResponse<404>
     | ErrorResponse<409>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   @delete
