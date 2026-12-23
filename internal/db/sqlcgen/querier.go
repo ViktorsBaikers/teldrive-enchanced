@@ -140,11 +140,11 @@ type Querier interface {
 	GetUserPreferences(ctx context.Context, userID int64) (*UserPreference, error)
 	GetUserPreferencesForUpdate(ctx context.Context, userID int64) (*UserPreference, error)
 	HasChannelDeletionProtection(ctx context.Context, channelID int64) (bool, error)
+	// One statement for all messages: a query per message overran the event transaction budget.
+	// LATERAL with LIMIT keeps the index lookup; a join may read the whole receipt table.
 	HasPhysicalDeletionFence(ctx context.Context, arg HasPhysicalDeletionFenceParams) (bool, error)
 	HasShareDownloadSession(ctx context.Context, arg HasShareDownloadSessionParams) (bool, error)
 	IncrementShareDownloadCount(ctx context.Context, id pgtype.UUID) (*FileShare, error)
-	// One statement for all messages: a query per message overran the event transaction budget.
-	// LATERAL with LIMIT keeps the index lookup; a join may read the whole receipt table.
 	InsertAuditEvent(ctx context.Context, arg InsertAuditEventParams) (*AuditEvent, error)
 	InsertChannelDeletionIntent(ctx context.Context, arg InsertChannelDeletionIntentParams) (*ChannelDeletionIntent, error)
 	// The receipt is looked up per part: the planner takes the rows of a join for one and may
@@ -182,6 +182,7 @@ type Querier interface {
 	// Scans return existing provenance only; age and missing references create none.
 	// The status is a correlated lookup: a join reads the view for every receipt.
 	ListCleanupMessageDispositions(ctx context.Context, arg ListCleanupMessageDispositionsParams) ([]*ListCleanupMessageDispositionsRow, error)
+	// A part that 2.0.19 stored has neither a receipt nor an alias; the published part stands for it.
 	ListCompletedUploadPartProofs(ctx context.Context, arg ListCompletedUploadPartProofsParams) ([]*ListCompletedUploadPartProofsRow, error)
 	ListCopyDestinationOperations(ctx context.Context, arg ListCopyDestinationOperationsParams) ([]*RemoteWriteReceipt, error)
 	ListCopyOperationReceipts(ctx context.Context, arg ListCopyOperationReceiptsParams) ([]*RemoteWriteReceipt, error)

@@ -1728,8 +1728,8 @@ func (q *Queries) ListCleanupMessageDispositions(ctx context.Context, arg ListCl
 const listCompletedUploadPartProofs = `-- name: ListCompletedUploadPartProofs :many
 SELECT s.id AS upload_id, p.part_no, p.channel_id, p.message_id,
        p.plain_size, p.stored_size, p.checksum, p.salt, p.block_hashes,
-       COALESCE(r.origin_part_created_at, a.created_at)::timestamptz AS created_at,
-       COALESCE(r.origin_part_updated_at, a.updated_at)::timestamptz AS updated_at
+       COALESCE(r.origin_part_created_at, a.created_at, p.created_at)::timestamptz AS created_at,
+       COALESCE(r.origin_part_updated_at, a.updated_at, p.created_at)::timestamptz AS updated_at
 FROM (
   -- Guarded completed sessions are retained; ordinary ones are replaced by their receipt.
   SELECT us.id, us.user_id, us.file_id FROM /* TEMPLATE: schema */upload_sessions us
@@ -1755,7 +1755,6 @@ LEFT JOIN /* TEMPLATE: schema */upload_parts a
  AND a.checksum IS NOT DISTINCT FROM p.checksum AND a.salt IS NOT DISTINCT FROM p.salt
  AND a.block_hashes IS NOT DISTINCT FROM p.block_hashes
 WHERE p.plain_size IS NOT NULL
-  AND (r.id IS NOT NULL OR a.upload_id IS NOT NULL)
   AND ($3::integer IS NULL OR p.part_no > $3::integer)
 ORDER BY p.part_no LIMIT $4
 `
@@ -1781,6 +1780,7 @@ type ListCompletedUploadPartProofsRow struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+// A part that 2.0.19 stored has neither a receipt nor an alias; the published part stands for it.
 func (q *Queries) ListCompletedUploadPartProofs(ctx context.Context, arg ListCompletedUploadPartProofsParams) ([]*ListCompletedUploadPartProofsRow, error) {
 	rows, err := q.db.Query(ctx, listCompletedUploadPartProofs,
 		arg.UploadID,
