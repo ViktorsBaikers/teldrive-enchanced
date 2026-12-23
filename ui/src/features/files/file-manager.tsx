@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useKeyboard } from "react-aria/useKeyboard";
 import { DropZone, FileTrigger, type Selection } from "react-aria-components";
 import { toast } from "sonner";
-import { normalizeApiError, userMessage } from "@/api/errors";
+import { ApiError, normalizeApiError, userMessage } from "@/api/errors";
 import type { FileEntry } from "@/api/types";
 import { currentUserQueryOptions } from "@/auth/queries";
 import { BackgroundUploadDialog } from "@/components/background-upload-dialog";
@@ -29,7 +29,7 @@ import { useAppLocale } from "@/lib/locale";
 import { FileBrowser } from "./file-browser";
 import { FileSelectionToolbar } from "./file-selection-toolbar";
 import { FileSortControls } from "./file-sort-controls";
-import { useFileActions } from "./mutations";
+import { type CopyRetry, copyFailureMessage, useFileActions } from "./mutations";
 import { useInfiniteFilePages } from "./queries";
 import { SearchControls } from "./search-controls";
 import {
@@ -138,6 +138,7 @@ export function FileManagerPage({
     mode: "move" | "copy";
     files: FileEntry[];
     pane: PaneId;
+    copyRetry: CopyRetry;
   }>();
   const [actionError, setActionError] = useState<string>();
   const operationLock = useRef(false);
@@ -158,6 +159,8 @@ export function FileManagerPage({
   const clipboardSourceParentId = useFileClipboardStore((state) => state.sourceParentId);
   const clipboardSourcePane = useFileClipboardStore((state) => state.sourcePane);
   const setClipboard = useFileClipboardStore((state) => state.set);
+  const clipboardCopyRetry = useFileClipboardStore((state) => state.copyRetry);
+  const keepInClipboard = useFileClipboardStore((state) => state.keep);
   const clearClipboard = useFileClipboardStore((state) => state.clear);
 
   const primaryFileQuery = useInfiniteFilePages(
@@ -387,12 +390,36 @@ export function FileManagerPage({
     );
   };
 
+  // Reports the finished copies and leaves only the failed files to be tried again.
+  const copyFiles = async (
+    files: FileEntry[],
+    parentId: string | undefined,
+    retry: CopyRetry,
+    onFailed: (failed: FileEntry[]) => void,
+  ) => {
+    const failed = await fileActions.copyMany(files, parentId, "rename", retry);
+    if (failed.length === 0) return;
+    onFailed(failed.map(({ file }) => file));
+    const count = files.length - failed.length;
+    if (count > 0)
+      toast.success(t(count === 1 ? "manager.copiedOne" : "manager.copiedMany", { count }));
+    throw new ApiError({
+      status: 207,
+      code: "copy_incomplete",
+      message: copyFailureMessage(failed, files.length),
+    });
+  };
+
   const transferSelected = async (parentId?: string) => {
     const target = destination;
     if (!target || target.files.length === 0 || pending) return;
     await performAction(
       async () => {
-        if (target.mode === "copy") return fileActions.copyMany(target.files, parentId, "rename");
+        if (target.mode === "copy")
+          return copyFiles(target.files, parentId, target.copyRetry, (failed) => {
+            setDestination({ ...target, files: failed });
+            setPaneSelectedKeys(target.pane, new Set(failed.map((file) => file.id)));
+          });
         if (target.files.length === 1) return fileActions.move(target.files[0], parentId, "rename");
         return fileActions.bulkMove(
           target.files.map((file) => file.id),
@@ -423,7 +450,7 @@ export function FileManagerPage({
     if (files.length === 0) return;
     if (searchMode && mode === "copy") {
       setActionError(undefined);
-      setDestination({ mode: "copy", files: [...files], pane });
+      setDestination({ mode: "copy", files: [...files], pane, copyRetry: { keys: new Map() } });
       return;
     }
     const location = paneLocation(pane);
@@ -435,15 +462,19 @@ export function FileManagerPage({
     pane: PaneId,
     cutConflictPolicy: "fail" | "rename" | "replace" | "skip" = "fail",
   ) => {
-    if (!clipboardMode || clipboardItems.length === 0) return;
+    if (!clipboardMode || clipboardItems.length === 0 || operationLock.current) return;
     const location = paneLocation(pane);
     if (clipboardMode === "cut" && clipboardSourceParentId === location.parentId) {
       toast.info(t("manager.alreadyHere"));
       return;
     }
+    operationLock.current = true;
+    setOperationPending(true);
     try {
       if (clipboardMode === "copy") {
-        await fileActions.copyMany(clipboardItems, location.parentId, "rename");
+        await copyFiles(clipboardItems, location.parentId, clipboardCopyRetry, (failed) =>
+          keepInClipboard(clipboardCopyRetry, failed),
+        );
       } else if (clipboardItems.length === 1) {
         await fileActions.move(clipboardItems[0], location.parentId, cutConflictPolicy);
       } else {
@@ -469,7 +500,13 @@ export function FileManagerPage({
         setPasteConflictPane(pane);
         return;
       }
-      toast.error(t("manager.pasteFailed"), { description: userMessage(error) });
+      toast.error(t("manager.pasteFailed"), {
+        description: userMessage(error),
+        duration: 15_000, // it may explain how to start over
+      });
+    } finally {
+      operationLock.current = false;
+      setOperationPending(false);
     }
   };
 
@@ -800,7 +837,12 @@ export function FileManagerPage({
         onMove={() => {
           setActivePane(pane);
           setActionError(undefined);
-          setDestination({ mode: "move", files: [...selectedFiles], pane });
+          setDestination({
+            mode: "move",
+            files: [...selectedFiles],
+            pane,
+            copyRetry: { keys: new Map() },
+          });
         }}
         onTrash={() => void trashSelected(pane)}
         onClear={() => setPaneSelectedKeys(pane, new Set())}

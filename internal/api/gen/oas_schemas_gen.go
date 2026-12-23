@@ -1827,6 +1827,10 @@ type CopyFileRequestEntityTooLarge ErrorEnvelope
 
 func (*CopyFileRequestEntityTooLarge) copyFileRes() {}
 
+type CopyFileServiceUnavailable ErrorEnvelope
+
+func (*CopyFileServiceUnavailable) copyFileRes() {}
+
 type CopyFileUnauthorized ErrorEnvelope
 
 func (*CopyFileUnauthorized) copyFileRes() {}

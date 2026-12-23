@@ -65,6 +65,9 @@ type Querier interface {
 	// The child has its parent's user by the foreign key; naming it lets files_list_idx find it.
 	DeleteFileCatalogRowsByIDs(ctx context.Context, arg DeleteFileCatalogRowsByIDsParams) (int64, error)
 	DeleteFileViewState(ctx context.Context, arg DeleteFileViewStateParams) (int64, error)
+	// A part without a message cannot be stored any more once its upload has ended. It stays while
+	// a receipt of it may still name a message.
+	DeleteUnsentUploadParts(ctx context.Context) (int64, error)
 	DeleteUploadPartsForCleanup(ctx context.Context, parts []byte) (int64, error)
 	DeleteUserEventsBefore(ctx context.Context, arg DeleteUserEventsBeforeParams) (int64, error)
 	DisableUnhealthyBot(ctx context.Context, arg DisableUnhealthyBotParams) (int64, error)
@@ -139,6 +142,8 @@ type Querier interface {
 	// Nothing ever settles an unresolved receipt without a message ID. Once its upload or copy
 	// has ended, a message it may have left cannot become part of a file, so it protects nothing.
 	HasChannelDeletionProtection(ctx context.Context, channelID int64) (bool, error)
+	// One statement for all messages: a query per message overran the event transaction budget.
+	// LATERAL with LIMIT keeps the index lookup; a join may read the whole receipt table.
 	HasPhysicalDeletionFence(ctx context.Context, arg HasPhysicalDeletionFenceParams) (bool, error)
 	HasShareDownloadSession(ctx context.Context, arg HasShareDownloadSessionParams) (bool, error)
 	IncrementShareDownloadCount(ctx context.Context, id pgtype.UUID) (*FileShare, error)
@@ -153,7 +158,7 @@ type Querier interface {
 	InsertGuardedUploadBinding(ctx context.Context, arg InsertGuardedUploadBindingParams) (*GuardedUploadBinding, error)
 	InsertGuardedUploadResult(ctx context.Context, arg InsertGuardedUploadResultParams) (*GuardedUploadResult, error)
 	InsertImportBatchAdmission(ctx context.Context, arg InsertImportBatchAdmissionParams) (*ImportBatch, error)
-	InsertImportChild(ctx context.Context, arg InsertImportChildParams) (*ImportJobAttempt, error)
+	InsertImportChildren(ctx context.Context, arg InsertImportChildrenParams) (int64, error)
 	InsertImportDestinationPin(ctx context.Context, arg InsertImportDestinationPinParams) error
 	InsertPendingBots(ctx context.Context, arg InsertPendingBotsParams) ([]*Bot, error)
 	InsertRequestAdmission(ctx context.Context, arg InsertRequestAdmissionParams) (*RequestAdmission, error)
@@ -180,6 +185,7 @@ type Querier interface {
 	// The status is a correlated lookup: a join reads the view for every receipt.
 	ListCleanupMessageDispositions(ctx context.Context, arg ListCleanupMessageDispositionsParams) ([]*ListCleanupMessageDispositionsRow, error)
 	ListClosedChannels(ctx context.Context, channelIds []int64) ([]int64, error)
+	// A part that 2.0.19 stored has neither a receipt nor an alias; the published part stands for it.
 	ListCompletedUploadPartProofs(ctx context.Context, arg ListCompletedUploadPartProofsParams) ([]*ListCompletedUploadPartProofsRow, error)
 	ListCopyDestinationOperations(ctx context.Context, arg ListCopyDestinationOperationsParams) ([]*RemoteWriteReceipt, error)
 	ListCopyOperationReceipts(ctx context.Context, arg ListCopyOperationReceiptsParams) ([]*RemoteWriteReceipt, error)

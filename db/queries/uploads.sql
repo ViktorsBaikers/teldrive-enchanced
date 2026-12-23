@@ -515,6 +515,26 @@ WHERE part.upload_id = cleanup_part.upload_id
       AND (other.upload_id, other.part_no) <> (part.upload_id, part.part_no)
   );
 
+-- A part without a message cannot be stored any more once its upload has ended. It stays while
+-- a receipt of it may still name a message.
+-- name: DeleteUnsentUploadParts :execrows
+DELETE FROM /* TEMPLATE: schema */upload_parts AS part
+USING (
+    SELECT p.upload_id, p.part_no
+    FROM /* TEMPLATE: schema */upload_parts p
+    JOIN /* TEMPLATE: schema */upload_sessions s ON s.id = p.upload_id
+    WHERE p.message_id IS NULL
+      AND s.state IN ('aborted', 'expired')
+      AND s.terminal_failure_code IS DISTINCT FROM 'upload_destination_unknown'
+      AND NOT EXISTS (
+        SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
+        WHERE r.origin_kind = 'upload' AND r.upload_id = p.upload_id
+          AND r.part_no = p.part_no AND r.state <> 'deleted')
+    FOR UPDATE OF p SKIP LOCKED
+    LIMIT 1000
+) AS unsent
+WHERE part.upload_id = unsent.upload_id AND part.part_no = unsent.part_no;
+
 -- name: LockUploadDestinationConflict :one
 SELECT *
 FROM /* TEMPLATE: schema */files
@@ -603,11 +623,12 @@ LEFT JOIN /* TEMPLATE: schema */upload_parts a
 WHERE p.part_no = sqlc.arg(part_no)::integer
   AND p.plain_size IS NOT NULL AND (r.id IS NOT NULL OR a.upload_id IS NOT NULL);
 
+-- A part that 2.0.19 stored has neither a receipt nor an alias; the published part stands for it.
 -- name: ListCompletedUploadPartProofs :many
 SELECT s.id AS upload_id, p.part_no, p.channel_id, p.message_id,
        p.plain_size, p.stored_size, p.checksum, p.salt, p.block_hashes,
-       COALESCE(r.origin_part_created_at, a.created_at)::timestamptz AS created_at,
-       COALESCE(r.origin_part_updated_at, a.updated_at)::timestamptz AS updated_at
+       COALESCE(r.origin_part_created_at, a.created_at, p.created_at)::timestamptz AS created_at,
+       COALESCE(r.origin_part_updated_at, a.updated_at, p.created_at)::timestamptz AS updated_at
 FROM (
   -- Guarded completed sessions are retained; ordinary ones are replaced by their receipt.
   SELECT us.id, us.user_id, us.file_id FROM /* TEMPLATE: schema */upload_sessions us
@@ -633,7 +654,6 @@ LEFT JOIN /* TEMPLATE: schema */upload_parts a
  AND a.checksum IS NOT DISTINCT FROM p.checksum AND a.salt IS NOT DISTINCT FROM p.salt
  AND a.block_hashes IS NOT DISTINCT FROM p.block_hashes
 WHERE p.plain_size IS NOT NULL
-  AND (r.id IS NOT NULL OR a.upload_id IS NOT NULL)
   AND (sqlc.narg(after_part_no)::integer IS NULL OR p.part_no > sqlc.narg(after_part_no)::integer)
 ORDER BY p.part_no LIMIT sqlc.arg(page_size);
 
@@ -757,13 +777,14 @@ SET dispatched=true,parent_id=sqlc.narg(parent_id),destination_is_root=sqlc.arg(
 WHERE user_id=sqlc.arg(user_id)::bigint AND batch_id=sqlc.arg(batch_id)::uuid
   AND origin_job_id=sqlc.arg(origin_job_id)::bigint AND NOT dispatched AND terminal_failure_code IS NULL;
 
--- name: InsertImportChild :one
+-- name: InsertImportChildren :execrows
 INSERT INTO /* TEMPLATE: schema */import_job_attempts
  (attempt_id,user_id,batch_id,source_index,job_id,parent_id)
-SELECT sqlc.arg(attempt_id),b.user_id,b.batch_id,sqlc.arg(source_index),sqlc.arg(job_id),sqlc.narg(parent_id)
-FROM /* TEMPLATE: schema */import_batches b
+SELECT child.attempt_id,b.user_id,b.batch_id,child.source_index,child.job_id,child.parent_id
+FROM /* TEMPLATE: schema */import_batches b,
+     jsonb_to_recordset(sqlc.arg(children)::jsonb) AS child(attempt_id uuid,source_index integer,job_id bigint,parent_id uuid)
 WHERE b.user_id=sqlc.arg(user_id)::bigint AND b.batch_id=sqlc.arg(batch_id)::uuid
-  AND NOT b.dispatched AND b.terminal_failure_code IS NULL RETURNING *;
+  AND NOT b.dispatched AND b.terminal_failure_code IS NULL;
 
 -- name: SelectImportUpload :one
 UPDATE /* TEMPLATE: schema */import_job_attempts

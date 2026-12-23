@@ -847,11 +847,8 @@ func (h *Handler) CompleteGuardedUpload(ctx context.Context, req *gen.GuardedUpl
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
-	var segments []string
-	if upload, getErr := h.Uploads.GetGuarded(ctx, ownerID, uploadID, incarnation); getErr == nil && upload.Receipt != nil {
-		segments = upload.Receipt.ParentSegments
-	}
-	entry, err := guardedFileEntry(file, segments)
+	upload, _ := h.Uploads.GetGuarded(ctx, ownerID, uploadID, incarnation) // an error only leaves the location out
+	entry, err := guardedFileEntry(file, completedParentSegments(file, upload))
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
@@ -861,6 +858,14 @@ func (h *Handler) CompleteGuardedUpload(ctx context.Context, req *gen.GuardedUpl
 		Response: entry,
 	})
 	return &response, nil
+}
+
+// completedParentSegments returns the location of file, or nil when it has moved since it was read.
+func completedParentSegments(file *sqlcgen.File, upload *uploads.GuardedUpload) []string {
+	if upload == nil || upload.Receipt == nil || upload.Receipt.File.Generation != file.Generation || upload.Receipt.File.ParentID != file.ParentID {
+		return nil
+	}
+	return upload.Receipt.ParentSegments
 }
 
 func (h *Handler) guardedUploadOwner(ctx context.Context, uploadID uuid.UUID, requireEdit bool) (int64, error) {

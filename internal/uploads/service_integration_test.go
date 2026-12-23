@@ -349,6 +349,13 @@ func TestUploadConflictPoliciesAgainstRealPostgres(t *testing.T) {
 		t.Fatalf("renamed file name = %q, want report (1).txt", renamed.Name)
 	}
 
+	// More shares than one transaction may emit events for: each of them ends with the file.
+	for batch := range 2 {
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO file_shares(owner_id,file_id,token_prefix,token_hash,permission)
+ SELECT 1001,$1,'fixture',decode(md5($2||n::text)||md5(n::text),'hex'),'read' FROM generate_series(1,300) n`, originalID, fmt.Sprint(batch, "-")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	replaceSession, err := svc.Create(ctx, uploads.CreateInput{
 		UserID: 1001, Name: "report.txt", ExpectedSize: 0,
 		ConflictPolicy: sqlcgen.NameConflictPolicyReplace,

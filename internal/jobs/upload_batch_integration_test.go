@@ -5,6 +5,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -42,6 +43,30 @@ func TestUploadBatchWorkerCreatesDestinationPath(t *testing.T) {
 	child := f.child(t, job)
 	if child.Args.ParentID != resolved.String() {
 		t.Fatal("actual child has another parent")
+	}
+}
+
+func TestUploadBatchWorkerCreatesMoreFoldersThanTheEventCap(t *testing.T) {
+	f := newImporterFixture(t)
+	const folders = 600
+	tree := filepath.Join(f.root, "tree")
+	for i := range folders {
+		directory := filepath.Join(tree, fmt.Sprintf("folder-%03d", i))
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, "source.txt"), f.payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := f.admitArgs(t, UploadBatchArgs{BatchID: uuid.NewString(), UserID: 1001, Destination: f.parent.String(), Sources: []UploadSource{{Type: "local", Path: tree}}})
+	if err := f.batch(t, job); err != nil {
+		t.Fatal(err)
+	}
+	var created, dispatched int
+	if err := f.db.Pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM files WHERE name LIKE 'folder-%'),
+ (SELECT count(*) FROM import_job_attempts WHERE batch_id=$1)`, job.Args.BatchID).Scan(&created, &dispatched); err != nil || created != folders || dispatched != folders {
+		t.Fatalf("folders=%d dispatched=%d, want %d: %v", created, dispatched, folders, err)
 	}
 }
 

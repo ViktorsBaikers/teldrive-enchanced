@@ -197,6 +197,15 @@ FROM generate_series(1, 500) AS value`); err != nil {
 	if got := tracer.Count("MoveFileWithName"); got != 0 {
 		t.Fatalf("MoveFileWithName queries = %d, want 0", got)
 	}
+	tracer.Take()
+	if _, err := svc.BulkMove(ctx, 1001, fileIDs, nil, "replace"); err != nil {
+		t.Fatalf("BulkMove(replace) error = %v", err)
+	}
+	for _, name := range []string{"ListFileAncestorIDs", "LockActiveDestinationEntries", "MoveFilesWithNames"} {
+		if got := tracer.Count(name); got != 1 {
+			t.Fatalf("%s queries for a merge = %d, want 1", name, got)
+		}
+	}
 }
 
 func TestUpdatePartSizesManyUsesOneQuery(t *testing.T) {

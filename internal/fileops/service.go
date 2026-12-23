@@ -34,6 +34,11 @@ var (
 	ErrLifecycleUnavailable = errors.New("file operation lifecycle is not configured")
 	ErrPurgeIncomplete      = errors.New("physical purge is incomplete")
 	ErrCopyTooLarge         = errors.New("copy is too large to be published in one transaction")
+	ErrCopyReplacesSource   = fmt.Errorf("copy would replace its source or an entry of another kind: %w", catalog.ErrConflict)
+	// Stored results of a copy: its key can never succeed. The database forbids that such an
+	// operation is published.
+	ErrCopyFailed   = errors.New("the original copy failed")
+	ErrCopyConflict = fmt.Errorf("the original copy ended in a conflict: %w", catalog.ErrConflict)
 )
 
 type Service struct {
@@ -265,7 +270,7 @@ func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error)
 			idMap[oldID] = uuid.New()
 		}
 	}
-	rootName := source.Name
+	rootName := nodes[0].File.Name
 	if in.Name != nil {
 		rootName = *in.Name
 	}
@@ -279,7 +284,7 @@ func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error)
 	if err != nil {
 		return fail(fmt.Errorf("list copied file parts: %w", err))
 	}
-	_, replacing, err := copyConflict(ctx, s.queries, in, rootName)
+	_, replacing, err := copyConflict(ctx, s.queries, in, rootName, nodes)
 	if err != nil {
 		return fail(err)
 	}
@@ -390,13 +395,13 @@ func (s *Service) copyOutcome(ctx context.Context, userID int64, operationID pgt
 		case "copy_destination_unavailable":
 			return nil, lifecycle.ErrCopyDestinationUnavailable
 		case "copy_conflict":
-			return nil, catalog.ErrConflict
+			return nil, ErrCopyConflict
 		case "copy_source_unavailable":
 			return nil, ErrNotFound
 		case "copy_too_large":
 			return nil, ErrCopyTooLarge
 		default:
-			return nil, fmt.Errorf("original copy operation failed: %s", op.TerminalFailureCode.String)
+			return nil, fmt.Errorf("%w: %s", ErrCopyFailed, op.TerminalFailureCode.String)
 		}
 	}
 	if !op.PublishedAt.Valid {
@@ -498,8 +503,9 @@ func (s *Service) abandonCopy(ctx context.Context, owner int64, operationID uuid
 }
 
 // copyConflict returns the active destination entry that has the name of the copy and, when
-// the policy replaces it, its whole subtree.
-func copyConflict(ctx context.Context, q *sqlcgen.Queries, in CopyInput, rootName string) (*uuid.UUID, []uuid.UUID, error) {
+// the policy replaces it, its whole subtree. What is replaced does not go to the trash, so it
+// is never the source, a part of it, a folder that holds it or an entry of another kind.
+func copyConflict(ctx context.Context, q *sqlcgen.Queries, in CopyInput, rootName string, nodes []treeNode) (*uuid.UUID, []uuid.UUID, error) {
 	entries, err := q.ListActiveDestinationEntries(ctx, sqlcgen.ListActiveDestinationEntriesParams{UserID: in.UserID, ParentID: dbtypes.OptionalUUID(in.ParentID)})
 	if err != nil {
 		return nil, nil, err
@@ -512,6 +518,10 @@ func copyConflict(ctx context.Context, q *sqlcgen.Queries, in CopyInput, rootNam
 	if in.ConflictPolicy != sqlcgen.NameConflictPolicyReplace {
 		return &conflictID, nil, nil
 	}
+	inSource := func(node treeNode) bool { return node.File.ID == entries[index].ID }
+	if entries[index].Kind != nodes[0].File.Kind || slices.ContainsFunc(nodes, inSource) {
+		return nil, nil, ErrCopyReplacesSource
+	}
 	ids, err := q.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: in.UserID, RootIds: pgUUIDs([]uuid.UUID{conflictID})})
 	if err != nil {
 		return nil, nil, err
@@ -519,6 +529,9 @@ func copyConflict(ctx context.Context, q *sqlcgen.Queries, in CopyInput, rootNam
 	replaced := make([]uuid.UUID, len(ids))
 	for i, id := range ids {
 		replaced[i] = uuid.UUID(id.Bytes)
+	}
+	if slices.Contains(replaced, in.FileID) {
+		return nil, nil, ErrCopyReplacesSource
 	}
 	return &conflictID, replaced, nil
 }
@@ -539,7 +552,7 @@ func (s *Service) publishCopy(ctx context.Context, in CopyInput, operationID, to
 		return nil, nil, err, false
 	}
 	q := s.queries.WithTx(tx)
-	conflictID, replaced, err := copyConflict(ctx, q, in, rootName)
+	conflictID, replaced, err := copyConflict(ctx, q, in, rootName, nodes)
 	if err != nil {
 		return nil, nil, err, false
 	}
@@ -1084,10 +1097,9 @@ func (s *Service) markPurge(ctx context.Context, userID int64, entries []purgeEn
 			return nil, 0, err
 		}
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = s.catalog.CommitFiles(ctx, tx, userID, ids...); err != nil {
 		return nil, 0, fmt.Errorf("commit purge mark: %w", err)
 	}
-	s.catalog.InvalidateFiles(ctx, userID, ids...)
 	return receipts, count, nil
 }
 
@@ -1212,10 +1224,9 @@ func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []pur
 		}
 		incomplete = fmt.Errorf("%w: retained_catalog_rows=%d legacy_ownership_unknown=%d protected=%d pending=%d exhausted=%d", ErrPurgeIncomplete, int64(len(ids))-deleted, report.LegacyUnknown, report.Protected, report.Pending, report.Exhausted)
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = s.catalog.CommitFiles(ctx, tx, userID, ids...); err != nil {
 		return fmt.Errorf("commit purge finalization: %w", err)
 	}
-	s.catalog.InvalidateFiles(ctx, userID, ids...)
 	return incomplete
 }
 

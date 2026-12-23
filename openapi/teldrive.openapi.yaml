@@ -2175,6 +2175,14 @@ paths:
         Changed requests or inflight operations return ordinary 409/conflict
         after authorization.
 
+        The key of a copy that has finally failed returns 503/copy_failed, or
+        409/copy_conflict if it
+
+        ended in a conflict. Nothing was created. Both codes are final for this
+        key: a new try needs
+
+        a new key.
+
         Destination loss returns 409/upload_parent_unavailable with message
 
         "upload destination folder is unavailable"; restore cannot revive that
@@ -2188,6 +2196,12 @@ paths:
 
         replaces and the parts of unfinished uploads in them, returns
         422/copy_too_large before anything is copied. A retry cannot succeed.
+
+        With conflictPolicy=replace, a copy that would replace its source, a
+        part of it, a folder
+
+        that contains it or an entry of another kind returns 409/conflict. A
+        retry cannot succeed.
       parameters:
         - $ref: "#/components/parameters/IdempotencyHeader"
         - name: fileId
@@ -2244,6 +2258,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Service unavailable.
           content:
             application/json:
               schema:
@@ -7117,9 +7137,9 @@ components:
       name: name
       in: query
       required: false
-      description: Exact, case-sensitive file name in the listed folder. Requires
-        scope=folder and parentId or path; returns at most one active item and
-        no cursor.
+      description: Exact, case-sensitive file name in the listed folder, at most 255
+        bytes in UTF-8. Requires scope=folder and parentId or path; returns at
+        most one active item and no cursor.
       schema:
         type: string
         minLength: 1

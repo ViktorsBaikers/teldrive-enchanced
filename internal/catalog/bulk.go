@@ -97,10 +97,9 @@ func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUI
 	}); err != nil {
 		return nil, fmt.Errorf("revoke bulk trashed shares: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := s.CommitFiles(ctx, tx, userID, StableIDs(items)...); err != nil {
 		return nil, fmt.Errorf("commit bulk trash: %w", err)
 	}
-	s.InvalidateFiles(ctx, userID, StableIDs(items)...)
 	return items, nil
 }
 
@@ -157,15 +156,18 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 		return nil, err
 	}
 	locked := make(map[uuid.UUID]*sqlcgen.File, len(ids))
+	var parents []uuid.UUID // of the moved entries, each once
 	for _, file := range lockedRows {
 		id, ok := fileUUID(file)
 		if !ok {
 			return nil, ErrNotFound
 		}
 		if file.ParentID.Valid {
-			parent := uuid.UUID(file.ParentID.Bytes)
-			if err := checkActiveParent(ctx, queries, userID, &parent); err != nil {
-				return nil, err
+			if parent := uuid.UUID(file.ParentID.Bytes); !slices.Contains(parents, parent) {
+				if err := checkActiveParent(ctx, queries, userID, &parent); err != nil {
+					return nil, err
+				}
+				parents = append(parents, parent)
 			}
 		}
 		locked[id] = file
@@ -199,7 +201,7 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 	if policy == "replace" || policy == "skip" {
 		// Moving both an ancestor and its descendant is ambiguous during a merge.
 		// Reject the whole request rather than potentially processing either twice.
-		for _, id := range ids {
+		for _, id := range parents {
 			ancestors, err := queries.ListFileAncestorIDs(ctx, sqlcgen.ListFileAncestorIDsParams{
 				FileID: dbtypes.UUID(id), UserID: userID,
 			})
@@ -208,18 +210,18 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 			}
 			for _, ancestor := range ancestors {
 				ancestorID, ok := dbtypes.GoogleUUID(ancestor)
-				if _, selected := requested[ancestorID]; ok && selected && ancestorID != id {
+				if _, selected := requested[ancestorID]; ok && selected {
 					return nil, ErrConflict
 				}
 			}
 		}
 		var invalidated []uuid.UUID
-		// Retiring a merge entry must terminalize uploads, imports and copies that target its subtree.
-		retire := func(id uuid.UUID) error {
+		// Retiring merge entries must terminalize uploads, imports and copies that target their subtrees.
+		retire := func(ids []uuid.UUID) error {
 			if s.lifecycle == nil {
 				return ErrLifecycleUnavailable
 			}
-			subtree, err := queries.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: userID, RootIds: pgUUIDs([]uuid.UUID{id})})
+			subtree, err := queries.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: userID, RootIds: pgUUIDs(ids)})
 			if err != nil {
 				return err
 			}
@@ -233,25 +235,23 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 			if err := queries.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: subtree}); err != nil {
 				return err
 			}
-			return trashMergeEntry(ctx, queries, userID, id)
+			return trashMergeEntries(ctx, queries, userID, ids)
 		}
 		destinations := make(map[uuid.UUID]map[string]uuid.UUID)
-		result := make([]*sqlcgen.File, 0, len(ids))
-		for _, id := range ids {
-			file := locked[id]
-			if expectedGeneration != nil && file.Generation != *expectedGeneration {
+		sources := make([]*sqlcgen.File, len(ids))
+		for i, id := range ids {
+			sources[i] = locked[id]
+			if expectedGeneration != nil && sources[i].Generation != *expectedGeneration {
 				return nil, ErrPrecondition
 			}
-			moved, err := moveAndMerge(ctx, queries, userID, file, parentID, policy, requested, destinations, &invalidated, retire, 0)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, moved)
 		}
-		if err := tx.Commit(ctx); err != nil {
+		result, err := moveAndMerge(ctx, queries, userID, sources, parentID, policy, requested, destinations, &invalidated, retire, 0)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.CommitFiles(ctx, tx, userID, invalidated...); err != nil {
 			return nil, classifyWriteError("commit merged move", err)
 		}
-		s.InvalidateFiles(ctx, userID, invalidated...)
 		return result, nil
 	}
 
@@ -338,15 +338,14 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 		}
 		result = append(result, file)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, classifyWriteError("commit bulk move", err)
-	}
 	for _, file := range result {
 		if id, ok := fileUUID(file); ok {
 			invalidated = append(invalidated, id)
 		}
 	}
-	s.InvalidateFiles(ctx, userID, invalidated...)
+	if err := s.CommitFiles(ctx, tx, userID, invalidated...); err != nil {
+		return nil, classifyWriteError("commit bulk move", err)
+	}
 	return result, nil
 }
 

@@ -203,6 +203,34 @@ func TestGetPartAfterSessionDeletedReadsReceipt(t *testing.T) {
 	}
 }
 
+// 2.0.19 left neither receipts nor aliases for the parts of its completed uploads.
+func TestListPartsOfAnUploadCompletedBeforeTheUpgrade(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUploadOwner(t, db.Pool, 1001, 9001)
+	svc, _ := newUploadFixtureService(t, db.Pool)
+	fileID, uploadID := uuid.New(), uuid.New()
+	for _, query := range []string{
+		"INSERT INTO files(id,user_id,name,kind,size,mod_time) SELECT $1,1001,'legacy.bin','file',8,now() WHERE $2::uuid IS NOT NULL",
+		"INSERT INTO file_parts(file_id,part_no,channel_id,message_id,plain_size,stored_size) SELECT $1,n,9001,700+n,4,4 FROM generate_series(1,2) n WHERE $2::uuid IS NOT NULL",
+		"INSERT INTO upload_completion_receipts(upload_id,file_id,part_size,expires_at) VALUES($2,$1,4,now())",
+	} {
+		if _, err := db.Pool.Exec(ctx, query, fileID, uploadID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parts, err := svc.ListParts(ctx, uploads.ListPartsInput{UserID: 1001, UploadID: uploadID, Limit: 10})
+	if err != nil || len(parts) != 2 {
+		t.Fatalf("legacy part list = %+v, %v", parts, err)
+	}
+	for i, listed := range parts {
+		single, err := svc.GetPart(ctx, 1001, uploadID, int32(i+1))
+		if err != nil || listed.MessageID != single.MessageID || listed.CreatedAt != single.CreatedAt || listed.UpdatedAt != single.UpdatedAt {
+			t.Fatalf("part %d: listed %+v, single %+v, %v", i+1, listed, single, err)
+		}
+	}
+}
+
 func TestCompleteWithoutManifestBodySucceedsForPlainSession(t *testing.T) {
 	_, _, _, file := completePlainFixture(t, uploads.CompleteInput{NoManifest: true})
 	if !file.Size.Valid || file.Size.Int64 != 4 || !file.HashValue.Valid || file.HashValue.String != b1SourceRoot([]byte("data")) {

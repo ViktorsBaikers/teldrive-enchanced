@@ -1,26 +1,43 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { $api } from "@/api/client";
-import { ApiError } from "@/api/errors";
+import { ApiError, normalizeApiError, userMessage } from "@/api/errors";
 import type { FileEntry, MoveConflictPolicy, NameConflictPolicy } from "@/api/types";
 import { newIdempotencyKey } from "@/features/shared/idempotency";
 import { useAppLocale } from "@/lib/locale";
 
+/**
+ * The keys of copies whose result is unknown. A direct retry repeats them, so that a copy the
+ * server already made is not made twice. A new clipboard or dialog starts with none.
+ */
+export type CopyRetry = { parentId?: string; keys: Map<string, string> };
+
+type CopyFailure = { file: FileEntry; error: ApiError };
+
+export function copyFailureMessage(failed: CopyFailure[], count: number) {
+  const messages = [...new Set(failed.map(({ error }) => userMessage(error)))].join(" ");
+  if (count === 1) return messages;
+  const names = failed.slice(0, 3).map(({ file }) => file.name);
+  return `${names.join(", ")}${failed.length > 3 ? ", …" : ""}: ${messages}`;
+}
+
 export function useFileActions() {
   const queryClient = useQueryClient();
   const { t } = useAppLocale();
-  const createFolderMutation = $api.useMutation("post", "/v1/folders");
-  const renameMutation = $api.useMutation("patch", "/v1/files/{fileId}");
-  const moveMutation = $api.useMutation("post", "/v1/files/{fileId}/move");
+  // The server may have made the change before its answer was lost.
+  const refresh = { onError: () => invalidateFiles() };
+  const createFolderMutation = $api.useMutation("post", "/v1/folders", refresh);
+  const renameMutation = $api.useMutation("patch", "/v1/files/{fileId}", refresh);
+  const moveMutation = $api.useMutation("post", "/v1/files/{fileId}/move", refresh);
   const copyMutation = $api.useMutation("post", "/v1/files/{fileId}/copy");
-  const trashMutation = $api.useMutation("delete", "/v1/files/{fileId}");
-  const restoreMutation = $api.useMutation("post", "/v1/files/{fileId}/restore");
-  const purgeMutation = $api.useMutation("delete", "/v1/files/{fileId}/purge");
+  const trashMutation = $api.useMutation("delete", "/v1/files/{fileId}", refresh);
+  const restoreMutation = $api.useMutation("post", "/v1/files/{fileId}/restore", refresh);
+  const purgeMutation = $api.useMutation("delete", "/v1/files/{fileId}/purge", refresh);
 
-  const cleanTrashMutation = $api.useMutation("delete", "/v1/files/trash");
-  const bulkMoveMutation = $api.useMutation("post", "/v1/files/bulk/move");
-  const bulkTrashMutation = $api.useMutation("post", "/v1/files/bulk/trash");
-  const bookmarkMutation = $api.useMutation("post", "/v1/files/bookmarks");
-  const removeBookmarksMutation = $api.useMutation("delete", "/v1/files/bookmarks");
+  const cleanTrashMutation = $api.useMutation("delete", "/v1/files/trash", refresh);
+  const bulkMoveMutation = $api.useMutation("post", "/v1/files/bulk/move", refresh);
+  const bulkTrashMutation = $api.useMutation("post", "/v1/files/bulk/trash", refresh);
+  const bookmarkMutation = $api.useMutation("post", "/v1/files/bookmarks", refresh);
+  const removeBookmarksMutation = $api.useMutation("delete", "/v1/files/bookmarks", refresh);
 
   async function invalidateFiles() {
     await Promise.all([
@@ -101,24 +118,48 @@ export function useFileActions() {
     return result;
   }
 
+  /** Copies each file on its own and returns the files that failed. */
   async function copyMany(
     files: FileEntry[],
-    parentId?: string,
-    conflictPolicy: NameConflictPolicy = "fail",
-  ) {
-    const results = await Promise.all(
-      files.map((file) =>
-        sendCopy({
-          params: {
-            path: { fileId: file.id },
-            header: { "Idempotency-Key": newIdempotencyKey() },
-          },
+    parentId: string | undefined,
+    conflictPolicy: NameConflictPolicy,
+    retry: CopyRetry,
+  ): Promise<CopyFailure[]> {
+    if (retry.parentId !== parentId) retry.keys.clear();
+    retry.parentId = parentId;
+    const send = async (file: FileEntry) => {
+      const key = retry.keys.get(file.id) ?? newIdempotencyKey();
+      try {
+        await sendCopy({
+          params: { path: { fileId: file.id }, header: { "Idempotency-Key": key } },
           body: { parentId, conflictPolicy },
-        }),
-      ),
-    );
+        });
+        retry.keys.delete(file.id);
+      } catch (cause) {
+        const error = normalizeApiError(cause);
+        // A stored result or a copy that is gone: this key cannot succeed any more. Only a plain
+        // conflict may mean that the first copy still runs.
+        if (
+          error.code === "copy_failed" ||
+          ([404, 409, 422].includes(error.status) && error.code !== "conflict")
+        )
+          retry.keys.delete(file.id);
+        else if (error.status === 0 || error.retryable) retry.keys.set(file.id, key);
+        else if (error.code === "conflict" && retry.keys.has(file.id))
+          throw new ApiError({
+            status: error.status,
+            code: error.code,
+            message: t("files.copyUnfinished"),
+            requestId: error.requestId,
+          });
+        throw error;
+      }
+    };
+    const results = await Promise.allSettled(files.map(send));
     await invalidateFiles();
-    return results;
+    return results.flatMap((result, index) =>
+      result.status === "rejected" ? [{ file: files[index], error: result.reason }] : [],
+    );
   }
 
   async function trash(fileId: string) {
@@ -184,20 +225,6 @@ export function useFileActions() {
     return result;
   }
 
-  async function bulkRestore(fileIds: string[]) {
-    await Promise.all(
-      fileIds.map((fileId) =>
-        restoreMutation.mutateAsync({
-          params: {
-            path: { fileId },
-            header: { "Idempotency-Key": newIdempotencyKey() },
-          },
-        }),
-      ),
-    );
-    await invalidateFiles();
-  }
-
   const mutations = [
     createFolderMutation,
     renameMutation,
@@ -230,7 +257,6 @@ export function useFileActions() {
     bulkTrash,
     bookmarkFiles,
     removeBookmarks,
-    bulkRestore,
     pending: mutations.some((mutation) => mutation.isPending),
     error: mutations.find((mutation) => mutation.isError)?.error,
   };

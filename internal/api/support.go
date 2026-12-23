@@ -95,6 +95,11 @@ func mapServiceError(err error) error {
 		return problem(http.StatusConflict, "conflict", "upload route does not match the session", err)
 	case errors.Is(err, uploads.ErrParentUnavailable), errors.Is(err, catalog.ErrParentUnavailable), errors.Is(err, lifecycle.ErrCopyDestinationUnavailable):
 		return problem(http.StatusConflict, "upload_parent_unavailable", "upload destination folder is unavailable", err)
+	case errors.Is(err, fileops.ErrCopyFailed):
+		// Final all the same: released rclone clients copy again with a new key only after a 5xx.
+		return problem(http.StatusServiceUnavailable, "copy_failed", "the copy failed and created nothing; try again with a new Idempotency-Key", err)
+	case errors.Is(err, fileops.ErrCopyConflict):
+		return problem(http.StatusConflict, "copy_conflict", "the copy ended in a conflict and created nothing; try again with a new Idempotency-Key", err)
 	case errors.Is(err, lifecycle.ErrChannelWriteUnavailable), errors.Is(err, lifecycle.ErrRequestMismatch), errors.Is(err, jobs.ErrReceiptRetryUnavailable):
 		return problem(http.StatusConflict, "conflict", "operation conflicts with current state", err)
 	case errors.Is(err, context.Canceled):
@@ -143,6 +148,8 @@ func mapServiceError(err error) error {
 		return problem(http.StatusConflict, "upload_name_conflict", "destination name already exists", err)
 	case errors.Is(err, channels.ErrChannelDeleting):
 		return problem(http.StatusConflict, "channel_deleting", "channel is already being deleted; try again in two minutes if it is still listed", err)
+	case errors.Is(err, fileops.ErrCopyReplacesSource):
+		return problem(http.StatusConflict, "conflict", "a copy cannot replace its source, a folder that contains it or an entry of another kind; choose another name", err)
 	case errors.Is(err, catalog.ErrConflict), errors.Is(err, catalog.ErrCycle), errors.Is(err, channels.ErrSelectedChannel), errors.Is(err, channels.ErrChannelInUse), errors.Is(err, channels.ErrChannelFull), errors.Is(err, channels.ErrChannelUnhealthy), errors.Is(err, fileops.ErrNotTrashed):
 		return problem(http.StatusConflict, "conflict", "operation conflicts with current state", err)
 	case errors.Is(err, catalog.ErrPrecondition):

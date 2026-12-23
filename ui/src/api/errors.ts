@@ -1,3 +1,5 @@
+import { type AppLocale, isAppLocale, translate } from "@/lib/locales";
+
 export type ApiErrorDetails = Record<string, unknown>;
 
 export class ApiError extends Error {
@@ -96,9 +98,17 @@ export function invalidResponse(
   return new ApiError({ status: 200, code: "invalid_response", message });
 }
 
+// LocaleProvider mirrors the chosen language there; callers outside React have no other source.
+function currentLocale(): AppLocale {
+  const language = typeof document === "undefined" ? undefined : document.documentElement.lang;
+  return isAppLocale(language) ? language : "en";
+}
+
 export function userMessage(error: unknown): string {
   const normalized = normalizeApiError(error);
   switch (normalized.code) {
+    case "copy_failed":
+      return translate(currentLocale(), "files.copyFailed");
     case "content_unavailable":
       return "The content of this file is no longer available in Telegram.";
     case "upload_expired":
@@ -137,7 +147,7 @@ export function userMessage(error: unknown): string {
       return "Teldrive is receiving too many requests. Try again shortly.";
     default:
       return normalized.status >= 500
-        ? "Teldrive encountered a server error. Your data was not changed."
+        ? translate(currentLocale(), "errors.serverResultUnknown")
         : normalized.message;
   }
 }

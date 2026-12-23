@@ -77,6 +77,13 @@ function file(
   };
 }
 
+// Copies of these files are made, but the first answer is an error.
+const lostCopyAnswers = new Set<string>();
+// The first copies of these files fail for good, and the server remembers that for their keys.
+const failingCopies = new Set<string>();
+// The first copies of these files are interrupted by a restart, so their keys stay unfinished.
+const interruptedCopies = new Set<string>();
+
 async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<PreferencesApi> {
   let uploadSequence = 0;
   const uploadFiles = new Map<string, ReturnType<typeof file>>();
@@ -92,6 +99,7 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
     ],
   ]);
   const bookmarks = new Set<string>();
+  const copies = new Map<string, FixtureFile | "copy_failed" | "conflict">();
   const findNameConflict = (parentId: string | undefined, name: string, excludeId?: string) =>
     [...files.values()].find(
       (candidate) =>
@@ -352,6 +360,25 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
           name?: string;
           conflictPolicy?: "fail" | "rename" | "replace";
         };
+        const key = request.headers()["idempotency-key"];
+        const known = copies.get(key);
+        if (typeof known === "string")
+          return route.fulfill({
+            status: known === "conflict" ? 409 : 503,
+            json: { error: { code: known, message: "Server text" } },
+          });
+        if (known) return route.fulfill({ status: 201, json: known });
+        if (interruptedCopies.delete(id)) {
+          copies.set(key, "conflict");
+          return route.abort();
+        }
+        if (failingCopies.delete(id)) {
+          copies.set(key, "copy_failed");
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: "service_unavailable", message: "Unavailable" } },
+          });
+        }
         let name = body.name ?? entry.name;
         const conflict = findNameConflict(body.parentId, name);
         if (conflict) {
@@ -371,6 +398,12 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
           name,
         });
         files.set(copied.id, copied);
+        copies.set(key, copied);
+        if (lostCopyAnswers.delete(id))
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: "unavailable", message: "Unavailable" } },
+          });
         return route.fulfill({ status: 201, json: copied });
       }
       if (method === "POST" && operation === "move") {
@@ -1262,6 +1295,194 @@ test("split panes cut and copy items directly between folders", async ({ page, i
   await expect(page.getByRole("button", { name: /^Paste / })).toHaveCount(0);
 });
 
+test("a repeated paste makes no second copy and sends only what failed", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "desktop split view");
+  lostCopyAnswers.clear();
+  lostCopyAnswers.add(alphaId);
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const id = new URL(request.url()).pathname.match(/files\/([^/]+)\/copy$/)?.[1];
+    if (id) sent.push(id === alphaId ? "alpha" : "beta");
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Open split view" }).click();
+  const primary = page.getByTestId("file-pane-primary");
+  const secondary = page.getByTestId("file-pane-secondary");
+  await secondary.getByRole("row", { name: /Destination/ }).dblclick();
+  for (const name of [/alpha\.txt/, /beta\.txt/])
+    await primary.getByRole("row", { name }).locator('[data-slot="checkbox-control"]').click();
+  await primary.getByRole("button", { name: "Copy", exact: true }).click();
+  await secondary.getByRole("button", { name: "Paste 2 clipboard items" }).click();
+
+  // The list shows what the server did although one answer was an error.
+  await expect(secondary.getByText("alpha.txt", { exact: true })).toBeVisible();
+  await expect(secondary.getByText("beta.txt", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 item copied", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/^alpha\.txt: .*check the result before you try again/),
+  ).toBeVisible();
+
+  // By keyboard: the toasts overlap the action bar.
+  const paste = () =>
+    secondary.getByRole("button", { name: "Paste 1 clipboard item" }).press("Enter");
+  await paste();
+  await expect.poll(() => sent.sort()).toEqual(["alpha", "alpha", "beta"]);
+  await expect(page.getByText("1 item copied", { exact: true })).toHaveCount(2);
+  await expect(secondary.getByRole("row", { name: /\.txt/ })).toHaveCount(2);
+
+  // A finished copy is forgotten: the same paste makes another one.
+  await paste();
+  await expect(secondary.getByText("alpha (1).txt", { exact: true })).toBeVisible();
+});
+
+test("a copy that failed for good can be made again", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop split view");
+  lostCopyAnswers.clear();
+  failingCopies.clear();
+  failingCopies.add(alphaId);
+  const keys: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/copy")) keys.push(request.headers()["idempotency-key"]);
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Open split view" }).click();
+  const primary = page.getByTestId("file-pane-primary");
+  const secondary = page.getByTestId("file-pane-secondary");
+  await secondary.getByRole("row", { name: /Destination/ }).dblclick();
+  await primary.getByRole("row", { name: /alpha\.txt/ }).click();
+  await primary.getByRole("button", { name: "Copy", exact: true }).click();
+  // By keyboard: the toasts overlap the action bar.
+  const paste = secondary.getByRole("button", { name: "Paste 1 clipboard item" });
+  const copies = secondary.getByRole("row", { name: /\.txt/ });
+
+  await paste.press("Enter");
+  await expect(page.getByText(/check the result before you try again/)).toBeVisible();
+  await paste.press("Enter");
+  await expect(page.getByText("This item was not copied. You can copy it again.")).toBeVisible();
+  expect(keys[1]).toBe(keys[0]);
+  await expect(copies).toHaveCount(0);
+
+  await paste.press("Enter");
+  await expect(page.getByText("1 item copied", { exact: true })).toBeVisible();
+  expect(keys).toHaveLength(3);
+  expect(keys[2]).not.toBe(keys[0]);
+  await expect(copies).toHaveCount(1);
+});
+
+test("a copy that a restart interrupted can be started over", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop split view");
+  interruptedCopies.clear();
+  interruptedCopies.add(alphaId);
+  const keys: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/copy")) keys.push(request.headers()["idempotency-key"]);
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Open split view" }).click();
+  const primary = page.getByTestId("file-pane-primary");
+  const secondary = page.getByTestId("file-pane-secondary");
+  await secondary.getByRole("row", { name: /Destination/ }).dblclick();
+  const copy = async () => {
+    await primary.getByRole("row", { name: /alpha\.txt/ }).click();
+    await primary.getByRole("button", { name: "Copy", exact: true }).press("Enter");
+  };
+  const paste = secondary.getByRole("button", { name: "Paste 1 clipboard item" });
+  await copy();
+  await paste.press("Enter");
+  await expect(page.getByText(/could not reach the server/)).toBeVisible();
+  await paste.press("Enter");
+  const wayOut = page.getByText(
+    /clear the clipboard or close this dialog, then select the item and choose Copy/,
+  );
+  await expect(wayOut).toBeVisible();
+  expect(keys[1]).toBe(keys[0]);
+  // An ordinary message closes after 4 seconds, too early to read this one.
+  await page.waitForTimeout(5000);
+  await expect(wayOut).toBeVisible();
+
+  await secondary.getByRole("button", { name: "Clear copied items" }).press("Enter");
+  await copy();
+  await paste.press("Enter");
+  await expect(page.getByText("1 item copied", { exact: true })).toBeVisible();
+  expect(keys).toHaveLength(3);
+  expect(keys[2]).not.toBe(keys[0]);
+  await expect(secondary.getByRole("row", { name: /\.txt/ })).toHaveCount(1);
+});
+
+test("a paste that fails late leaves a newer clipboard alone", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop split view");
+  let release!: () => void;
+  const answer = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/files/*/copy", async (route) => {
+    await answer;
+    return route.fulfill({ status: 503, json: { error: { code: "test", message: "Failed" } } });
+  });
+  await page.goto("/files");
+  const row = (name: RegExp) => page.getByRole("row", { name });
+  await row(/alpha\.txt/).click();
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await page.getByRole("button", { name: "Paste 1 clipboard item" }).click();
+  await page.getByRole("link", { name: "Trash", exact: true }).click();
+  await expect(page).toHaveURL(/\/trash/);
+  await page.getByRole("link", { name: "Files", exact: true }).click();
+  await page.getByRole("button", { name: "Clear copied items" }).click();
+  await row(/beta\.txt/).click();
+  await page.getByRole("button", { name: "Cut", exact: true }).click();
+  release();
+  await expect(page.getByText("Clipboard items could not be pasted")).toBeVisible();
+
+  const moved = page.waitForRequest(/\/move$/);
+  await row(/Destination/).dblclick();
+  await page.getByRole("button", { name: "Paste 1 clipboard item" }).press("Enter");
+  expect((await moved).url()).toContain(betaId);
+});
+
+test("an unanswered copy is repeated only while its dialog and target stay", async ({ page }) => {
+  const keys: string[] = [];
+  await page.route("**/api/v1/files/*/copy", (route) => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    const status = keys.length === 5 ? 409 : 503;
+    return route.fulfill({ status, json: { error: { code: "test", message: "Refused" } } });
+  });
+  await page.goto("/search?q=alpha");
+  await page
+    .getByRole("row", { name: /alpha\.txt/ })
+    .locator('[data-slot="checkbox-control"]')
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Copy 1 item" });
+  const confirm = dialog.getByRole("button", { name: "Copy here" });
+  const send = async () => {
+    const before = keys.length;
+    await confirm.click();
+    await expect.poll(() => keys.length).toBe(before + 1);
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(confirm).toBeEnabled();
+  };
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await send();
+  await send();
+  expect(keys[1]).toBe(keys[0]);
+  await dialog.getByText("Destination", { exact: true }).click();
+  await send();
+  expect(keys[2]).not.toBe(keys[0]);
+
+  await dialog.press("Escape");
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await send();
+  expect(new Set(keys).size).toBe(3);
+  await dialog.press("Escape");
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  // A refusal is an answer: nothing was made, so the next try is a new copy.
+  await send();
+  await send();
+  expect(new Set(keys).size).toBe(5);
+});
+
 test("cut paste asks before resolving a name conflict", async ({ page, isMobile }) => {
   test.skip(isMobile, "desktop split view");
   await page.goto("/files");
@@ -1330,9 +1551,7 @@ for (const policy of ["replace", "skip"] as const) {
     await page.getByRole("button", { name: /^Paste 1 clipboard item$/ }).click();
     const dialog = page.getByRole("dialog", { name: "Item already exists" });
     await expect(dialog).toContainText("Applies to all conflicts");
-    await expect(dialog).toContainText(
-      "Skipped files stay at the source",
-    );
+    await expect(dialog).toContainText("Skipped files stay at the source");
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page.getByRole("button", { name: /^Paste 1 clipboard item$/ })).toBeVisible();
     await page.getByRole("button", { name: /^Paste 1 clipboard item$/ }).click();

@@ -8460,8 +8460,8 @@ type ListFilesParams struct {
 	ParentId OptUUID               `json:",omitempty,omitzero"`
 	// Resolve the listing root relative to the user's drive root.
 	Path OptString `json:",omitempty,omitzero"`
-	// Exact, case-sensitive file name in the listed folder. Requires scope=folder and parentId or path;
-	// returns at most one active item and no cursor.
+	// Exact, case-sensitive file name in the listed folder, at most 255 bytes in UTF-8. Requires
+	// scope=folder and parentId or path; returns at most one active item and no cursor.
 	Name   OptString              `json:",omitempty,omitzero"`
 	Kind   OptFileKind            `json:",omitempty,omitzero"`
 	Status OptFileListQueryStatus `json:",omitempty,omitzero"`

@@ -476,10 +476,9 @@ func (s *Service) Rename(ctx context.Context, userID int64, fileID uuid.UUID, ex
 	if err != nil {
 		return nil, classifyWriteError("rename file", err)
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = s.CommitFiles(ctx, tx, userID, fileID); err != nil {
 		return nil, err
 	}
-	s.invalidateFile(ctx, userID, fileID)
 	return file, nil
 }
 
@@ -568,11 +567,18 @@ func (s *Service) Restore(ctx context.Context, userID int64, fileID uuid.UUID) (
 	if root == nil {
 		return nil, ErrNotFound
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = s.CommitFiles(ctx, tx, userID, ids...); err != nil {
 		return nil, err
 	}
-	s.InvalidateFiles(ctx, userID, ids...)
 	return root, nil
+}
+
+// CommitFiles commits a change of these files and drops their cache entries even when the
+// commit fails: the change may be made and only the answer lost.
+func (s *Service) CommitFiles(ctx context.Context, tx pgx.Tx, userID int64, fileIDs ...uuid.UUID) error {
+	err := tx.Commit(ctx)
+	s.InvalidateFiles(ctx, userID, fileIDs...)
+	return err
 }
 
 func (s *Service) InvalidateFiles(ctx context.Context, userID int64, fileIDs ...uuid.UUID) {
@@ -591,10 +597,6 @@ func (s *Service) InvalidateFiles(ctx context.Context, userID int64, fileIDs ...
 		)
 		stripe.Unlock()
 	}
-}
-
-func (s *Service) invalidateFile(ctx context.Context, userID int64, fileID uuid.UUID) {
-	s.InvalidateFiles(ctx, userID, fileID)
 }
 
 func classifyWriteError(action string, err error) error {

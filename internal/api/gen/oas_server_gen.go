@@ -106,11 +106,15 @@ type Handler interface {
 	// Copy a file or folder with actor-scoped stable request admission. The same Idempotency-Key and
 	// original request return the current authorized result with the existing 201/FileEntry/ETag/Location
 	// response, without another copy. Changed requests or inflight operations return ordinary 409/conflict
-	// after authorization. Destination loss returns 409/upload_parent_unavailable with message "upload
-	// destination folder is unavailable"; restore cannot revive that attempt. Current result access, not
-	// former source or destination access, governs completed replay. A folder with more than 8000 entries
-	// and file parts, counting the entries that it replaces and the parts of unfinished uploads in them,
-	// returns 422/copy_too_large before anything is copied. A retry cannot succeed.
+	// after authorization. The key of a copy that has finally failed returns 503/copy_failed, or
+	// 409/copy_conflict if it ended in a conflict. Nothing was created. Both codes are final for this key:
+	// a new try needs a new key. Destination loss returns 409/upload_parent_unavailable with message
+	// "upload destination folder is unavailable"; restore cannot revive that attempt. Current result
+	// access, not former source or destination access, governs completed replay. A folder with more than
+	// 8000 entries and file parts, counting the entries that it replaces and the parts of unfinished
+	// uploads in them, returns 422/copy_too_large before anything is copied. A retry cannot succeed. With
+	// conflictPolicy=replace, a copy that would replace its source, a part of it, a folder that contains
+	// it or an entry of another kind returns 409/conflict. A retry cannot succeed.
 	//
 	// POST /v1/files/{fileId}/copy
 	CopyFile(ctx context.Context, req *FileCopyRequest, params CopyFileParams) (CopyFileRes, error)

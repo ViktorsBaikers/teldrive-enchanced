@@ -97,6 +97,29 @@ func TestMapServiceErrorCopyTooLargeIsFinal(t *testing.T) {
 	}
 }
 
+func TestMapServiceErrorNamesARefusedCopyReplacement(t *testing.T) {
+	var problem *Problem
+	err := mapServiceError(errors.Join(fileops.ErrCopyReplacesSource, errors.New("abandon copy")))
+	if !errors.As(err, &problem) || problem.Status != http.StatusConflict || problem.Code != "conflict" || !strings.Contains(problem.Message, "cannot replace its source") {
+		t.Fatalf("mapServiceError() = %#v, want a 409 that names the reason", err)
+	}
+}
+
+func TestMapServiceErrorNamesAStoredCopyFailure(t *testing.T) {
+	for _, tc := range []struct {
+		cause  error
+		status int
+		code   string
+	}{
+		{fileops.ErrCopyFailed, http.StatusServiceUnavailable, "copy_failed"},
+		{fileops.ErrCopyConflict, http.StatusConflict, "copy_conflict"},
+		{catalog.ErrConflict, http.StatusConflict, "conflict"},
+	} {
+		// No Retry-After: the same key gets the same answer.
+		assertErrorResponse(t, t.Context(), mapServiceError(fmt.Errorf("replay: %w", tc.cause)), tc.status, tc.code, "")
+	}
+}
+
 func TestMapServiceErrorNamesWhatExpired(t *testing.T) {
 	for cause, code := range map[error]string{
 		uploads.ErrExpired: "upload_expired", shares.ErrExpired: "share_expired", authn.ErrFlowNotFound: "login_expired",

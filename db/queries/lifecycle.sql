@@ -182,11 +182,19 @@ WHERE r.id = ANY(sqlc.arg(receipt_ids)::uuid[]) AND r.user_id = sqlc.arg(user_id
   AND (sqlc.narg(result_file_id)::uuid IS NULL OR r.result_file_id IS NULL OR r.result_file_id = sqlc.narg(result_file_id)::uuid)
   AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */channel_deletion_intents g WHERE g.channel_id = r.channel_id);
 
+-- One statement for all messages: a query per message overran the event transaction budget.
+-- LATERAL with LIMIT keeps the index lookup; a join may read the whole receipt table.
 -- name: HasPhysicalDeletionFence :one
-SELECT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts
-    WHERE row_kind = 'message_attempt'
-      AND channel_id = sqlc.arg(channel_id)::bigint AND message_id = sqlc.arg(message_id)::bigint
-      AND state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved')) AS fenced;
+SELECT EXISTS (SELECT 1 FROM (
+      SELECT unnest(sqlc.arg(channel_ids)::bigint[]) AS channel_id, unnest(sqlc.arg(message_ids)::bigint[]) AS message_id
+    ) AS message
+    CROSS JOIN LATERAL (
+      SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
+      WHERE r.row_kind = 'message_attempt'
+        AND r.channel_id = message.channel_id AND r.message_id = message.message_id
+        AND r.state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved')
+      LIMIT 1
+    ) AS receipt) AS fenced;
 
 -- name: GetReceiptEligibility :one
 SELECT * FROM /* TEMPLATE: schema */lifecycle_receipt_status WHERE id = sqlc.arg(receipt_id)::uuid;

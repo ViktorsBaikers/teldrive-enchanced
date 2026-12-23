@@ -406,6 +406,35 @@ func (q *Queries) DeleteCompletedUploadSession(ctx context.Context, arg DeleteCo
 	return err
 }
 
+const deleteUnsentUploadParts = `-- name: DeleteUnsentUploadParts :execrows
+DELETE FROM /* TEMPLATE: schema */upload_parts AS part
+USING (
+    SELECT p.upload_id, p.part_no
+    FROM /* TEMPLATE: schema */upload_parts p
+    JOIN /* TEMPLATE: schema */upload_sessions s ON s.id = p.upload_id
+    WHERE p.message_id IS NULL
+      AND s.state IN ('aborted', 'expired')
+      AND s.terminal_failure_code IS DISTINCT FROM 'upload_destination_unknown'
+      AND NOT EXISTS (
+        SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
+        WHERE r.origin_kind = 'upload' AND r.upload_id = p.upload_id
+          AND r.part_no = p.part_no AND r.state <> 'deleted')
+    FOR UPDATE OF p SKIP LOCKED
+    LIMIT 1000
+) AS unsent
+WHERE part.upload_id = unsent.upload_id AND part.part_no = unsent.part_no
+`
+
+// A part without a message cannot be stored any more once its upload has ended. It stays while
+// a receipt of it may still name a message.
+func (q *Queries) DeleteUnsentUploadParts(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnsentUploadParts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteUploadPartsForCleanup = `-- name: DeleteUploadPartsForCleanup :execrows
 DELETE FROM /* TEMPLATE: schema */upload_parts AS part
 USING /* TEMPLATE: schema */upload_sessions AS session,
@@ -1522,49 +1551,28 @@ func (q *Queries) InsertImportBatchAdmission(ctx context.Context, arg InsertImpo
 	return &i, err
 }
 
-const insertImportChild = `-- name: InsertImportChild :one
+const insertImportChildren = `-- name: InsertImportChildren :execrows
 INSERT INTO /* TEMPLATE: schema */import_job_attempts
  (attempt_id,user_id,batch_id,source_index,job_id,parent_id)
-SELECT $1,b.user_id,b.batch_id,$2,$3,$4
-FROM /* TEMPLATE: schema */import_batches b
-WHERE b.user_id=$5::bigint AND b.batch_id=$6::uuid
-  AND NOT b.dispatched AND b.terminal_failure_code IS NULL RETURNING attempt_id, user_id, batch_id, source_index, job_id, parent_id, upload_id, selected_create, session_materialized, result_file_id, terminal_failure_code, created_at
+SELECT child.attempt_id,b.user_id,b.batch_id,child.source_index,child.job_id,child.parent_id
+FROM /* TEMPLATE: schema */import_batches b,
+     jsonb_to_recordset($1::jsonb) AS child(attempt_id uuid,source_index integer,job_id bigint,parent_id uuid)
+WHERE b.user_id=$2::bigint AND b.batch_id=$3::uuid
+  AND NOT b.dispatched AND b.terminal_failure_code IS NULL
 `
 
-type InsertImportChildParams struct {
-	AttemptID   pgtype.UUID `json:"attempt_id"`
-	SourceIndex int32       `json:"source_index"`
-	JobID       int64       `json:"job_id"`
-	ParentID    pgtype.UUID `json:"parent_id"`
-	UserID      int64       `json:"user_id"`
-	BatchID     pgtype.UUID `json:"batch_id"`
+type InsertImportChildrenParams struct {
+	Children []byte      `json:"children"`
+	UserID   int64       `json:"user_id"`
+	BatchID  pgtype.UUID `json:"batch_id"`
 }
 
-func (q *Queries) InsertImportChild(ctx context.Context, arg InsertImportChildParams) (*ImportJobAttempt, error) {
-	row := q.db.QueryRow(ctx, insertImportChild,
-		arg.AttemptID,
-		arg.SourceIndex,
-		arg.JobID,
-		arg.ParentID,
-		arg.UserID,
-		arg.BatchID,
-	)
-	var i ImportJobAttempt
-	err := row.Scan(
-		&i.AttemptID,
-		&i.UserID,
-		&i.BatchID,
-		&i.SourceIndex,
-		&i.JobID,
-		&i.ParentID,
-		&i.UploadID,
-		&i.SelectedCreate,
-		&i.SessionMaterialized,
-		&i.ResultFileID,
-		&i.TerminalFailureCode,
-		&i.CreatedAt,
-	)
-	return &i, err
+func (q *Queries) InsertImportChildren(ctx context.Context, arg InsertImportChildrenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertImportChildren, arg.Children, arg.UserID, arg.BatchID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertImportDestinationPin = `-- name: InsertImportDestinationPin :exec
@@ -1719,8 +1727,8 @@ func (q *Queries) ListCleanupMessageDispositions(ctx context.Context, arg ListCl
 const listCompletedUploadPartProofs = `-- name: ListCompletedUploadPartProofs :many
 SELECT s.id AS upload_id, p.part_no, p.channel_id, p.message_id,
        p.plain_size, p.stored_size, p.checksum, p.salt, p.block_hashes,
-       COALESCE(r.origin_part_created_at, a.created_at)::timestamptz AS created_at,
-       COALESCE(r.origin_part_updated_at, a.updated_at)::timestamptz AS updated_at
+       COALESCE(r.origin_part_created_at, a.created_at, p.created_at)::timestamptz AS created_at,
+       COALESCE(r.origin_part_updated_at, a.updated_at, p.created_at)::timestamptz AS updated_at
 FROM (
   -- Guarded completed sessions are retained; ordinary ones are replaced by their receipt.
   SELECT us.id, us.user_id, us.file_id FROM /* TEMPLATE: schema */upload_sessions us
@@ -1746,7 +1754,6 @@ LEFT JOIN /* TEMPLATE: schema */upload_parts a
  AND a.checksum IS NOT DISTINCT FROM p.checksum AND a.salt IS NOT DISTINCT FROM p.salt
  AND a.block_hashes IS NOT DISTINCT FROM p.block_hashes
 WHERE p.plain_size IS NOT NULL
-  AND (r.id IS NOT NULL OR a.upload_id IS NOT NULL)
   AND ($3::integer IS NULL OR p.part_no > $3::integer)
 ORDER BY p.part_no LIMIT $4
 `
@@ -1772,6 +1779,7 @@ type ListCompletedUploadPartProofsRow struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+// A part that 2.0.19 stored has neither a receipt nor an alias; the published part stands for it.
 func (q *Queries) ListCompletedUploadPartProofs(ctx context.Context, arg ListCompletedUploadPartProofsParams) ([]*ListCompletedUploadPartProofsRow, error) {
 	rows, err := q.db.Query(ctx, listCompletedUploadPartProofs,
 		arg.UploadID,

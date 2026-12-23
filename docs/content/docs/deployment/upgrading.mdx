@@ -30,9 +30,10 @@ Follow this order. The backup comes last, so that nothing is missing from it if 
 4. Remove unknown keys from the configuration file. Versions up to 2.0.19 ignored a misspelled or obsolete key; now `run` and `check` refuse to start with `unknown configuration key "..."`. The [configuration reference](/configuration/reference) lists the valid keys. Environment variables are not checked.
 5. Turn off everything that updates or starts Teldrive by itself, such as Watchtower, until the upgrade is verified. It could start one version while the other still runs. Also turn off the backup timer and every other job that removes snapshots: `sudo systemctl disable --now teldrive-backup.timer`. `systemctl is-active teldrive-backup.service` must then print `inactive` or `failed`; if it prints `activating`, wait until the running backup is done.
 6. Open **Tasks** and let running and queued imports finish, or cancel them, whatever version you come from. The new version cannot continue imports of 2.0.19 or earlier; they fail with `upload not found`, also after **Retry**. The source files are not touched. Start cancelled and failed imports again after the upgrade.
-7. Stop all uploads and let rclone send its files, as described in [Before a backup that you want to restore](/deployment/backup-and-restore#before-a-backup-that-you-want-to-restore). Write nothing to the mounts until the upgrade is verified.
-8. Stop every instance of the old version completely. PostgreSQL keeps running.
-9. Back up PostgreSQL and keep the dump as a file as well, as described [below](#the-backup-before-the-upgrade).
+7. Finish or abort open uploads whose part size is not a multiple of 16 MiB. This version cannot continue them; abort such an upload and start it again.
+8. Stop all uploads and let rclone send its files, as described in [Before a backup that you want to restore](/deployment/backup-and-restore#before-a-backup-that-you-want-to-restore). Write nothing to the mounts until the upgrade is verified.
+9. Stop every instance of the old version completely. PostgreSQL keeps running.
+10. Back up PostgreSQL and keep the dump as a file as well, as described [below](#the-backup-before-the-upgrade).
 
 **Two versions must never run on the same database, not even with workers off.** Stop the old version before you start anything of the new one, including `check`. The purge of 2.0.19 and earlier can delete the Telegram messages of a file that the new version has just restored, and no setting of the new version prevents that. For a rollback it is the other way round: stop the new version completely before the old one starts.
 

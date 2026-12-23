@@ -146,6 +146,16 @@ func (w *UploadCleanupWorker) Work(ctx context.Context, job *river.Job[UploadCle
 			break
 		}
 	}
+	for {
+		removed, err := w.queries.DeleteUnsentUploadParts(ctx)
+		if err != nil {
+			return fmt.Errorf("delete unsent upload parts: %w", err)
+		}
+		output.RemovedParts += removed
+		if removed < 1000 {
+			break
+		}
+	}
 	params := sqlcgen.ListUploadSessionsPendingCleanupParams{PassCutoff: cutoff}
 	var failures []error
 	for {

@@ -119,7 +119,7 @@ model FileListQuery {
   @maxLength(4096)
   path?: string;
 
-  /** Exact, case-sensitive file name in the listed folder. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+  /** Exact, case-sensitive file name in the listed folder, at most 255 bytes in UTF-8. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
   @query
   @minLength(1)
   @maxLength(255)
@@ -458,11 +458,16 @@ namespace Files {
    * The same Idempotency-Key and original request return the current authorized
    * result with the existing 201/FileEntry/ETag/Location response, without another copy.
    * Changed requests or inflight operations return ordinary 409/conflict after authorization.
+   * The key of a copy that has finally failed returns 503/copy_failed, or 409/copy_conflict if it
+   * ended in a conflict. Nothing was created. Both codes are final for this key: a new try needs
+   * a new key.
    * Destination loss returns 409/upload_parent_unavailable with message
    * "upload destination folder is unavailable"; restore cannot revive that attempt.
    * Current result access, not former source or destination access, governs completed replay.
    * A folder with more than 8000 entries and file parts, counting the entries that it
    * replaces and the parts of unfinished uploads in them, returns 422/copy_too_large before anything is copied. A retry cannot succeed.
+   * With conflictPolicy=replace, a copy that would replace its source, a part of it, a folder
+   * that contains it or an entry of another kind returns 409/conflict. A retry cannot succeed.
    */
   @post
   @route("/{fileId}/copy")
@@ -478,7 +483,8 @@ namespace Files {
     | ErrorResponse<403>
     | ErrorResponse<409>
     | ErrorResponse<413>
-    | ErrorResponse<422>;
+    | ErrorResponse<422>
+    | ErrorResponse<503>;
 
   /** Move a file or folder to trash. */
   @delete

@@ -1022,7 +1022,7 @@ WHERE user_id=sqlc.arg(user_id)::bigint AND id=ANY(sqlc.arg(file_ids)::uuid[]) A
 ORDER BY id;
 
 -- name: ListActiveDestinationEntries :many
-SELECT id,name FROM /* TEMPLATE: schema */files
+SELECT id,name,kind FROM /* TEMPLATE: schema */files
 WHERE user_id=sqlc.arg(user_id)::bigint
  AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid AND status='active'
 ORDER BY id;
