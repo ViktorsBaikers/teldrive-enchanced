@@ -832,3 +832,53 @@ func TestCompletedUploadWithoutSessionIsNotOriginEligible(t *testing.T) {
 		t.Fatalf("sessions=%d completions=%d receipts=%d eligible=%d", sessions, completions, receipts, eligible)
 	}
 }
+
+func TestSupersededAttemptIsCleanedAfterCompletion(t *testing.T) {
+	f := newB2Domain(t)
+	ctx := context.Background()
+	body := []byte("superseded upload attempt")
+	id := f.create(t, CreateInput{UserID: 1001, Name: "superseded.bin", ExpectedSize: int64(len(body)), PartSize: treehash.BlockSize})
+	claim, err := f.service.ClaimPart(ctx, ClaimPartInput{UserID: 1001, UploadID: id, PartNo: 1, ChannelID: 9001, PlainSize: int64(len(body))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The server stops after Telegram has the message and before the part is stored.
+	first, lease := uuid.New(), time.Now().Add(500*time.Millisecond)
+	if _, err = f.ledger.Reserve(ctx, lifecycle.ReserveInput{ID: first, UserID: 1001, ChannelID: 9001, OriginKind: "upload", UploadID: &id, PartNo: 1, LeaseToken: claim.LeaseToken, LeaseExpiresAt: lease}); err != nil {
+		t.Fatal(err)
+	}
+	orphan, err := f.storage.Upload(ctx, telegramstore.UploadRequest{UserID: 1001, ChannelID: 9001, Reader: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.ledger.Observe(ctx, lifecycle.ObserveInput{ReceiptID: first, UserID: 1001, ChannelID: 9001, MessageID: orphan.MessageID, LeaseToken: claim.LeaseToken, UploadID: &id, PartNo: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, "UPDATE upload_parts SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE upload_id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Until(lease) + 100*time.Millisecond)
+	part, err, second := f.store(t, id, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.service.Complete(ctx, CompleteInput{UserID: 1001, UploadID: id, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	for receipt, want := range map[uuid.UUID]string{first: "cleanup_pending", second: "bound"} {
+		if err = f.ledger.DiscoverRecoveryCandidate(ctx, receipt, time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		var state string
+		if err = f.pool.QueryRow(ctx, "SELECT state FROM remote_write_receipts WHERE id=$1", receipt).Scan(&state); err != nil || state != want {
+			t.Fatalf("receipt state = %q %v, want %q", state, err, want)
+		}
+	}
+	if err = f.ledger.Recover(ctx, 1001, []uuid.UUID{first}); err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := f.storage.Bytes(9001, orphan.MessageID); kept {
+		t.Fatal("message of the superseded attempt was not deleted")
+	}
+	b2DomainBytes(t, f, part, body)
+}

@@ -91,8 +91,8 @@ INSERT INTO upstream16.upload_sessions(id,user_id,parent_id,name,expected_size,m
 	if err := migrations.Up(ctx, sqlDB, schema); err != nil {
 		t.Fatal(err)
 	}
-	if v := appliedVersion(t, ctx, sqlDB, schema); v != 900026 {
-		t.Fatalf("upgraded version = %d, want 900026", v)
+	if v := appliedVersion(t, ctx, sqlDB, schema); v != 900027 {
+		t.Fatalf("upgraded version = %d, want 900027", v)
 	}
 	var receipts int
 	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM upstream16.upload_completion_receipts
@@ -110,22 +110,24 @@ WHERE upload_id='00000000-0000-0000-0000-0000000000c1' AND file_id='00000000-000
 		t.Fatalf("terminal codes rootless=%v placed=%v", rootless, placed)
 	}
 	// Expired upload attempts without sessions: only the receipt distinguishes
-	// the completed upload from an abandoned one.
+	// the completed upload from an abandoned one, and only the stored attempt is bound.
 	if _, err := sqlDB.ExecContext(ctx, `
 INSERT INTO upstream16.remote_write_receipts(id,row_kind,user_id,channel_id,message_id,origin_kind,upload_id,part_no,lease_token,state,lease_expires_at) VALUES
- ('00000000-0000-0000-0000-0000000000e1','message_attempt',1001,9001,101,'upload','00000000-0000-0000-0000-0000000000c1',1,'00000000-0000-0000-0000-0000000000b1','observed',now()-interval '1 day'),
- ('00000000-0000-0000-0000-0000000000e2','message_attempt',1001,9001,102,'upload','00000000-0000-0000-0000-0000000000c2',1,'00000000-0000-0000-0000-0000000000b2','observed',now()-interval '1 day');
+ ('00000000-0000-0000-0000-0000000000e1','message_attempt',1001,9001,101,'upload','00000000-0000-0000-0000-0000000000c1',1,'00000000-0000-0000-0000-0000000000b1','bound',now()-interval '1 day'),
+ ('00000000-0000-0000-0000-0000000000e2','message_attempt',1001,9001,102,'upload','00000000-0000-0000-0000-0000000000c2',1,'00000000-0000-0000-0000-0000000000b2','observed',now()-interval '1 day'),
+ ('00000000-0000-0000-0000-0000000000e3','message_attempt',1001,9001,103,'upload','00000000-0000-0000-0000-0000000000c1',1,'00000000-0000-0000-0000-0000000000b3','observed',now()-interval '1 day');
 `); err != nil {
 		t.Fatal(err)
 	}
-	var completed, abandoned bool
+	var completed, abandoned, superseded bool
 	if err := sqlDB.QueryRowContext(ctx, `SELECT
  (SELECT origin_eligible FROM upstream16.lifecycle_receipt_status WHERE id='00000000-0000-0000-0000-0000000000e1'),
- (SELECT origin_eligible FROM upstream16.lifecycle_receipt_status WHERE id='00000000-0000-0000-0000-0000000000e2')`).Scan(&completed, &abandoned); err != nil {
+ (SELECT origin_eligible FROM upstream16.lifecycle_receipt_status WHERE id='00000000-0000-0000-0000-0000000000e2'),
+ (SELECT origin_eligible FROM upstream16.lifecycle_receipt_status WHERE id='00000000-0000-0000-0000-0000000000e3')`).Scan(&completed, &abandoned, &superseded); err != nil {
 		t.Fatal(err)
 	}
-	if completed || !abandoned {
-		t.Fatalf("origin_eligible completed=%v abandoned=%v, want false/true", completed, abandoned)
+	if completed || !abandoned || !superseded {
+		t.Fatalf("origin_eligible completed=%v abandoned=%v superseded=%v, want false/true/true", completed, abandoned, superseded)
 	}
 }
 
@@ -209,12 +211,12 @@ DROP TABLE /* TEMPLATE: schema */future_upstream;
 	if err != nil || len(results) != 1 || results[0].Source.Version != 17 {
 		t.Fatalf("Up with future upstream migration = %v %v", results, err)
 	}
-	if current, err := provider.GetDBVersion(ctx); err != nil || current != 900026 {
-		t.Fatalf("current version = %d %v, want max 900026", current, err)
+	if current, err := provider.GetDBVersion(ctx); err != nil || current != 900027 {
+		t.Fatalf("current version = %d %v, want max 900027", current, err)
 	}
 	var order string
 	if err := sqlDB.QueryRowContext(ctx, `SELECT string_agg(version_id::text, ',' ORDER BY id DESC)
-FROM (SELECT * FROM outoforder.migrations ORDER BY id DESC LIMIT 12) m`).Scan(&order); err != nil || order != "17,900026,900025,900024,900023,900022,900021,900020,900019,900018,900017,16" {
+FROM (SELECT * FROM outoforder.migrations ORDER BY id DESC LIMIT 13) m`).Scan(&order); err != nil || order != "17,900027,900026,900025,900024,900023,900022,900021,900020,900019,900018,900017,16" {
 		t.Fatalf("applied order = %q %v", order, err)
 	}
 	var created bool
@@ -227,7 +229,7 @@ FROM (SELECT * FROM outoforder.migrations ORDER BY id DESC LIMIT 12) m`).Scan(&o
 	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('outoforder.future_upstream') IS NOT NULL").Scan(&created); err != nil || created {
 		t.Fatalf("Down left future upstream table: %v %v", created, err)
 	}
-	for version := int64(900026); version > 900020; version-- {
+	for version := int64(900027); version > 900020; version-- {
 		if res, err := provider.Down(ctx); err != nil || res.Source.Version != version {
 			t.Fatalf("Down = %v %v, want version %d", res, err, version)
 		}
