@@ -28,6 +28,7 @@ import (
 	fixture "github.com/tgdrive/teldrive/v2/internal/testutil/lifecycle"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
+	"github.com/tgdrive/teldrive/v2/internal/treehash"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
 )
 
@@ -1224,6 +1225,81 @@ func TestPurgeFilesStoredWithoutReceipts(t *testing.T) {
 		}
 		f.preserve(t)
 	})
+}
+
+// The evidence of a guarded upload outlives its file and folder without holding them.
+func TestPurgeRemovesGuardedUploadsAndTheirFolders(t *testing.T) {
+	for _, target := range []string{"file", "folder", "aborted", "unfinished"} {
+		t.Run(target, func(t *testing.T) {
+			f := newCopyFixture(t)
+			ctx := context.Background()
+			var incarnation uuid.UUID
+			if err := f.pool.QueryRow(ctx, "SELECT incarnation FROM recovery_incarnations").Scan(&incarnation); err != nil {
+				t.Fatal(err)
+			}
+			admission := func() *lifecycle.RequestAdmissionInput {
+				actor, key := int64(1001), uuid.New()
+				return &lifecycle.RequestAdmissionInput{Scope: lifecycle.RequestScope{ActorUserID: &actor}, RequestKey: key, RequestFingerprint: sha256.Sum256(key[:])}
+			}
+			service := uploads.NewService(f.pool)
+			if err := service.BindLifecycle(f.ledger); err != nil {
+				t.Fatal(err)
+			}
+			session, err := service.Create(ctx, uploads.CreateInput{UserID: 1001, ParentID: &f.parent, Name: "guarded.bin", ExpectedSize: int64(len(f.body)), PartSize: treehash.BlockSize,
+				ConflictPolicy: sqlcgen.NameConflictPolicyFail, Admission: admission(), Guard: &uploads.GuardInput{RecoveryIncarnation: incarnation}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, root := uuid.UUID(session.ID.Bytes), f.parent
+			switch target {
+			case "aborted":
+				if _, err := service.Abort(ctx, 1001, id); err != nil {
+					t.Fatal(err)
+				}
+			case "file", "folder":
+				pipeline := transfer.NewPipeline(service, channels.NewService(f.pool, nil, channels.Config{}), f.storage, nil, transfer.Config{Receipts: f.ledger})
+				if _, err := pipeline.UploadPart(ctx, transfer.UploadPartRequest{UserID: 1001, UploadID: id, PartNo: 1, PlainSize: int64(len(f.body)), Body: bytes.NewReader(f.body), Guarded: true, RecoveryIncarnation: incarnation}); err != nil {
+					t.Fatal(err)
+				}
+				hasher := treehash.NewBlockHasher()
+				if _, err := hasher.Write(f.body); err != nil {
+					t.Fatal(err)
+				}
+				algorithm, value := string(treehash.TypeBlake3), treehash.SumToHex(treehash.ComputeTreeHash(hasher.Sum()))
+				file, err := service.Complete(ctx, uploads.CompleteInput{UserID: 1001, UploadID: id, Size: int64(len(f.body)), HashAlgorithm: &algorithm, HashValue: &value, Guarded: true, Admission: admission(), RecoveryIncarnation: incarnation})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if target == "file" {
+					root = uuid.UUID(file.ID.Bytes)
+				}
+			}
+			other := insertStoredFile(t, &testpostgres.Database{Pool: f.pool}, "other.bin", 50)
+			for _, trashed := range []uuid.UUID{root, other} {
+				if _, err := f.catalog.Trash(ctx, 1001, trashed); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.service.QueuePurge(ctx, 1001, trashed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.service.PurgeMany(ctx, 1001, []uuid.UUID{root, other}); err != nil {
+				t.Fatal(err)
+			}
+			var files, evidence int
+			if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM files WHERE id=ANY($1)),
+ (SELECT count(*) FROM upload_sessions s JOIN guarded_upload_bindings b ON b.upload_id=s.id WHERE s.id=$2 AND b.parent_id=$3)`, []uuid.UUID{root, other}, id, f.parent).Scan(&files, &evidence); err != nil {
+				t.Fatal(err)
+			}
+			if files != 0 || evidence != 1 {
+				t.Fatalf("remaining files=%d guarded evidence=%d", files, evidence)
+			}
+			if state, err := service.GetGuarded(ctx, 1001, id, incarnation); err == nil {
+				t.Fatalf("purged guarded upload still answers: %+v", state)
+			}
+			f.preserve(t)
+		})
+	}
 }
 
 // legacyFile stores messages 40 and 41 and a file of two parts that has no receipts.
