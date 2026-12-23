@@ -230,7 +230,7 @@ func (s *GotdStorage) OpenRange(ctx context.Context, request RangeRequest) (io.R
 				return err
 			}
 			refresh := func(refreshCtx context.Context) (*tg.InputDocumentFileLocation, error) {
-				refreshed, refreshErr := refreshDocumentLocation(refreshCtx, api, request.ChannelID, request.MessageID, s.globalCache)
+				refreshed, refreshErr := refreshDocumentLocation(refreshCtx, api, request.ChannelID, request.MessageID, document.Location.ID, s.globalCache)
 				return refreshed.Location, refreshErr
 			}
 			return fillRangeWithLocation(runCtx, request, reader, document, reader.fetchFrom(newRangeSource(api, document, refresh)))
@@ -289,12 +289,18 @@ func fetchDocumentLocation(ctx context.Context, api *tg.Client, channelID, messa
 	})
 }
 
-func refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (cachedDocumentLocation, error) {
+// refreshDocumentLocation refuses another document than documentID: its bytes do not
+// belong to the stream that asks.
+func refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID, documentID int64, c cache.Cacher) (cachedDocumentLocation, error) {
 	clientID, ok := ClientID(ctx)
 	if c != nil && ok {
 		_ = c.Delete(ctx, cache.Key("telegram", "document", clientID, channelID, messageID))
 	}
-	return fetchDocumentLocation(ctx, api, channelID, messageID, c)
+	refreshed, err := fetchDocumentLocation(ctx, api, channelID, messageID, c)
+	if err == nil && refreshed.Location.ID != documentID {
+		return cachedDocumentLocation{}, errDocumentReplaced
+	}
+	return refreshed, err
 }
 func (s *GotdStorage) OpenDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
 	if s == nil || s.runner == nil || userID <= 0 {
@@ -396,7 +402,7 @@ func (s *gotdDownloadSession) OpenRange(ctx context.Context, request RangeReques
 
 func (s *gotdDownloadSession) rangeSource(api *tg.Client, request RangeRequest, document cachedDocumentLocation) *rangeSource {
 	return newRangeSource(api, document, func(ctx context.Context) (*tg.InputDocumentFileLocation, error) {
-		refreshed, err := s.refreshDocumentLocation(ctx, api, request.ChannelID, request.MessageID)
+		refreshed, err := s.refreshDocumentLocation(ctx, api, request.ChannelID, request.MessageID, document.Location.ID)
 		return refreshed.Location, err
 	})
 }
@@ -405,8 +411,8 @@ func (s *gotdDownloadSession) documentLocation(ctx context.Context, api *tg.Clie
 	return fetchDocumentLocation(WithClientID(ctx, s.clientID), api, channelID, messageID, s.globalCache)
 }
 
-func (s *gotdDownloadSession) refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64) (cachedDocumentLocation, error) {
-	return refreshDocumentLocation(WithClientID(ctx, s.clientID), api, channelID, messageID, s.globalCache)
+func (s *gotdDownloadSession) refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID, documentID int64) (cachedDocumentLocation, error) {
+	return refreshDocumentLocation(WithClientID(ctx, s.clientID), api, channelID, messageID, documentID, s.globalCache)
 }
 
 func (s *gotdDownloadSession) client() (*tg.Client, error) {

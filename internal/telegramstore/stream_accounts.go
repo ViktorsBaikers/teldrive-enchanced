@@ -256,6 +256,7 @@ type accountRange struct {
 	reader   *telegramRangeReader
 	request  RangeRequest
 	size     int64
+	document int64 // the ID, the same for all accounts
 
 	mu      sync.Mutex
 	sources map[*streamAccount]*accountSource
@@ -275,7 +276,7 @@ func (a *streamAccounts) fillRange(ctx context.Context, request RangeRequest, re
 		account, shared := a.first()
 		located := r.locateFor(ctx, account, shared)
 		if located.err == nil {
-			r.size = located.document.Size
+			r.size, r.document = located.document.Size, located.document.Location.ID
 			return fillRangeWithLocation(ctx, request, reader, located.document, r.fetch)
 		}
 		if ctx.Err() != nil || !a.drop(account, located.err) && !(located.limited && r.forget(account, located.err)) {
@@ -363,6 +364,9 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 		if err = located.err; err == nil && located.document.Size != r.size {
 			err = fmt.Errorf("%w: account sees %d, stream reads %d", ErrSizeMismatch, located.document.Size, r.size)
 		}
+		if err == nil && located.document.Location.ID != r.document {
+			err = errDocumentReplaced
+		}
 		if err == nil {
 			payload, err = located.source.fetch(callCtx, r.reader, plan, shared)
 		}
@@ -386,6 +390,8 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 		}
 	}
 }
+
+var errDocumentReplaced = errors.New("the Telegram message has another document now")
 
 func chunkError(plan telegramReadPlan, err error) error {
 	return fmt.Errorf("download Telegram document chunk at %d: %w", plan.offset, err)

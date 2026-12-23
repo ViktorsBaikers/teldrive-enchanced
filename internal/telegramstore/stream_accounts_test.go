@@ -66,6 +66,7 @@ type simBot struct {
 	expireAt        int    // the file reference expires at this getFile
 	locates         int
 	size            int64 // zero: the real one
+	replaced        int   // the message has another document of the same size from this generation on; zero: never
 
 	connectErr, channelErr, messageErr, fileErr error
 	coolingDown                                 bool
@@ -145,6 +146,13 @@ func (l *simLease) Release() {
 	})
 }
 
+func (b *simBot) documentID() int64 {
+	if b.replaced > 0 && b.generation >= b.replaced {
+		return 10
+	}
+	return 9
+}
+
 func (b *simBot) reference() []byte { return fmt.Appendf(nil, "%d/%d", b.id, b.generation) }
 
 func (b *simBot) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
@@ -201,7 +209,7 @@ func (b *simBot) Invoke(ctx context.Context, input bin.Encoder, output bin.Decod
 		}
 		output.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: []tg.MessageClass{&tg.Message{
 			ID: simMessage, Media: &tg.MessageMediaDocument{Document: &tg.Document{
-				ID: 9, AccessHash: b.id, FileReference: b.reference(), Size: size, DCID: 4,
+				ID: b.documentID(), AccessHash: b.id, FileReference: b.reference(), Size: size, DCID: 4,
 			}},
 		}}}
 		return nil
@@ -239,7 +247,11 @@ func (b *simBot) Invoke(ctx context.Context, input bin.Encoder, output bin.Decod
 		b.tokens -= float64(in.Limit)
 		b.served++
 		end := min(in.Offset+int64(in.Limit), int64(len(s.source)))
-		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: slices.Clone(s.source[in.Offset:end])}
+		chunk := slices.Clone(s.source[in.Offset:end])
+		if location.ID != 9 {
+			clear(chunk)
+		}
+		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: chunk}
 		return nil
 	}
 	return fmt.Errorf("unexpected request %T", input)
@@ -432,6 +444,7 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 		{"second account cannot connect", func(s *simTelegram) { s.bots[1].connectErr = errors.New("no route") }},
 		{"second account is refused the file", func(s *simTelegram) { s.bots[1].fileErr = tgerr.New(401, "AUTH_KEY_UNREGISTERED") }},
 		{"second account sees another document", func(s *simTelegram) { s.bots[1].size = 1000 }},
+		{"second account sees another document of the same size", func(s *simTelegram) { s.bots[1].generation, s.bots[1].replaced = 1, 1 }},
 		{"first account fails after widening", func(s *simTelegram) {
 			s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 15
 		}},
@@ -461,6 +474,26 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 			})
 		})
 	}
+}
+
+// ReadParallel is 1, as time in a synctest bubble stands still while a chunk waits for the mutex of a refresh.
+func TestStreamBotsDropAnotherDocumentAfterARefresh(t *testing.T) {
+	inSim(t, 40*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2, ReadParallel: 1}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[1].expireAt, sim.bots[1].replaced = 3, 1
+		if _, err := readSim(t, sim, pool, 0); err != nil || sim.bots[1].locates != 2 {
+			t.Fatalf("read error = %v after %d locations of the second account", err, sim.bots[1].locates)
+		}
+	})
+}
+
+// A stream with one account must end when the message has another document after a refresh.
+func TestStreamKeepsItsDocumentAfterARefresh(t *testing.T) {
+	inSim(t, 20*telegramReadChunk, 1, DownloadClientPoolConfig{StreamBots: 1, ReadParallel: 1}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].expireAt, sim.bots[0].replaced = 5, 1
+		if _, err := readSim(t, sim, pool, 0); !errors.Is(err, errDocumentReplaced) {
+			t.Fatalf("read error = %v", err)
+		}
+	})
 }
 
 // A wait for another method of the further account must not hold up the stream.
