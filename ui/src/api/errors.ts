@@ -98,6 +98,14 @@ export function invalidResponse(
 
 export function userMessage(error: unknown): string {
   const normalized = normalizeApiError(error);
+  switch (normalized.code) {
+    case "content_unavailable":
+      return "The content of this file is no longer available in Telegram.";
+    case "upload_expired":
+      return "This upload has expired. Add the file again to start over.";
+    case "request_too_large":
+      return "The request is larger than the server allows.";
+  }
   switch (normalized.status) {
     case 0:
       return "Teldrive could not reach the server. Check your connection and try again.";
