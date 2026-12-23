@@ -57,7 +57,7 @@ var ErrRuntimeNotConfigured = errors.New("job runtime is not configured")
 func runtimeQueues() map[string]river.QueueConfig {
 	return map[string]river.QueueConfig{
 		CleanupQueue: {MaxWorkers: maintenanceWorkers},
-		SweepQueue:   {MaxWorkers: 1},
+		SweepQueue:   {MaxWorkers: 2}, // a purge must not wait for the orphan sweep, which may take four hours
 		UploadQueue:  {MaxWorkers: 2},
 	}
 }

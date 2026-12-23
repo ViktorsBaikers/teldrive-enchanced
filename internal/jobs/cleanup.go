@@ -23,7 +23,7 @@ import (
 const (
 	UploadCleanupSweepKind = "teldrive_cleanup_uploads"
 	CleanupQueue           = "maintenance"
-	// SweepQueue serialises long catalog/channel sweeps so they cannot starve short maintenance jobs.
+	// SweepQueue keeps long catalog/channel sweeps apart so they cannot starve short maintenance jobs.
 	SweepQueue = "sweeps"
 )
 

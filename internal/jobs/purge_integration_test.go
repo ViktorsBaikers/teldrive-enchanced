@@ -22,6 +22,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/fileops"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	fixture "github.com/tgdrive/teldrive/v2/internal/testutil/lifecycle"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
@@ -874,6 +875,72 @@ func TestStopCancelsJobsWithinTheShutdownTime(t *testing.T) {
 	var running int
 	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE state='running'").Scan(&running); err != nil || running != 0 {
 		t.Fatalf("jobs left running = %d: %v", running, err)
+	}
+}
+
+type blockedListing struct {
+	telegramstore.Storage
+	entered chan struct{}
+}
+
+func (s blockedListing) ListDocumentMessages(ctx context.Context, _ telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
+	close(s.entered)
+	<-ctx.Done()
+	return telegramstore.DocumentMessagePage{}, ctx.Err()
+}
+
+func TestPurgeDoesNotWaitForTheOrphanSweep(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	for _, statement := range []string{
+		"INSERT INTO users(user_id) VALUES(1001)",
+		"INSERT INTO channels(channel_id,user_id,name,selected) VALUES(9001,1001,'storage',true)",
+		"INSERT INTO files(id,user_id,name,kind,size,status,mod_time,deleted_at) VALUES(gen_random_uuid(),1001,'purged','file',0,'deletion_pending',now(),now())",
+	} {
+		if _, err := db.Pool.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storage := blockedListing{fixture.NewStorage(t, []fixture.ChannelScope{{ChannelID: 9001, Actors: []int64{1001}}}), make(chan struct{})}
+	policy := lifecycle.NewService(db.Pool, storage)
+	purged := make(chan struct{})
+	var once sync.Once
+	runtime, err := jobs.NewRuntime(db.Pool, storage, policy, &recordingPurgeService{after: func(ctx context.Context, _ int64, id uuid.UUID) error {
+		_, err := db.Pool.Exec(ctx, "DELETE FROM files WHERE id=$1", id)
+		once.Do(func() { close(purged) })
+		return err
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.BindReceiptEnqueuer(runtime); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		stop, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		if err := runtime.Stop(stop); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := runtime.RunPeriodicJob(ctx, "teldrive-orphaned-telegram-part-cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-storage.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the orphan sweep did not start")
+	}
+	if err := runtime.InsertPurge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-purged:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the purge waits for the orphan sweep")
 	}
 }
 

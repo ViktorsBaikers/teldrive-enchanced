@@ -191,8 +191,8 @@ func TestLongSweepsUseTheirOwnQueue(t *testing.T) {
 		t.Fatalf("OrphanCleanupArgs queue = %q, want %q", got, SweepQueue)
 	}
 	queues := runtimeQueues()
-	if got := queues[SweepQueue].MaxWorkers; got != 1 {
-		t.Fatalf("%s MaxWorkers = %d, want 1", SweepQueue, got)
+	if got := queues[SweepQueue].MaxWorkers; got != 2 {
+		t.Fatalf("%s MaxWorkers = %d, want 2", SweepQueue, got)
 	}
 	if got := queues[CleanupQueue].MaxWorkers; got != 2 {
 		t.Fatalf("%s MaxWorkers = %d, want 2", CleanupQueue, got)
