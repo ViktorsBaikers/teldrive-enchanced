@@ -106,13 +106,17 @@ func TestMapServiceErrorNamesARefusedCopyReplacement(t *testing.T) {
 }
 
 func TestMapServiceErrorNamesAStoredCopyFailure(t *testing.T) {
-	for cause, code := range map[error]string{
-		fileops.ErrCopyFailed: "copy_failed", fileops.ErrCopyConflict: "copy_conflict", catalog.ErrConflict: "conflict",
+	for _, tc := range []struct {
+		cause  error
+		status int
+		code   string
+	}{
+		{fileops.ErrCopyFailed, http.StatusServiceUnavailable, "copy_failed"},
+		{fileops.ErrCopyConflict, http.StatusConflict, "copy_conflict"},
+		{catalog.ErrConflict, http.StatusConflict, "conflict"},
 	} {
-		var problem *Problem
-		if err := mapServiceError(fmt.Errorf("replay: %w", cause)); !errors.As(err, &problem) || problem.Status != http.StatusConflict || problem.Code != code {
-			t.Errorf("mapServiceError(%v) = %#v, want HTTP 409 %s", cause, err, code)
-		}
+		// No Retry-After: the same key gets the same answer.
+		assertErrorResponse(t, t.Context(), mapServiceError(fmt.Errorf("replay: %w", tc.cause)), tc.status, tc.code, "")
 	}
 }
 

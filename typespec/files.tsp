@@ -458,8 +458,9 @@ namespace Files {
    * The same Idempotency-Key and original request return the current authorized
    * result with the existing 201/FileEntry/ETag/Location response, without another copy.
    * Changed requests or inflight operations return ordinary 409/conflict after authorization.
-   * The key of a copy that has finally failed returns 409/copy_failed, or 409/copy_conflict if it
-   * ended in a conflict. Nothing was created; only a request with a new key can succeed.
+   * The key of a copy that has finally failed returns 503/copy_failed, or 409/copy_conflict if it
+   * ended in a conflict. Nothing was created. Both codes are final for this key: a new try needs
+   * a new key.
    * Destination loss returns 409/upload_parent_unavailable with message
    * "upload destination folder is unavailable"; restore cannot revive that attempt.
    * Current result access, not former source or destination access, governs completed replay.
@@ -482,7 +483,8 @@ namespace Files {
     | ErrorResponse<403>
     | ErrorResponse<409>
     | ErrorResponse<413>
-    | ErrorResponse<422>;
+    | ErrorResponse<422>
+    | ErrorResponse<503>;
 
   /** Move a file or folder to trash. */
   @delete

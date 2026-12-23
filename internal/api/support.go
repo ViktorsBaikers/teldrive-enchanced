@@ -96,9 +96,10 @@ func mapServiceError(err error) error {
 	case errors.Is(err, uploads.ErrParentUnavailable), errors.Is(err, catalog.ErrParentUnavailable), errors.Is(err, lifecycle.ErrCopyDestinationUnavailable):
 		return problem(http.StatusConflict, "upload_parent_unavailable", "upload destination folder is unavailable", err)
 	case errors.Is(err, fileops.ErrCopyFailed):
-		return problem(http.StatusConflict, "copy_failed", "the copy failed and created nothing; try again with a new request", err)
+		// Final all the same: released rclone clients copy again with a new key only after a 5xx.
+		return problem(http.StatusServiceUnavailable, "copy_failed", "the copy failed and created nothing; try again with a new Idempotency-Key", err)
 	case errors.Is(err, fileops.ErrCopyConflict):
-		return problem(http.StatusConflict, "copy_conflict", "the copy ended in a conflict and created nothing; try again with a new request", err)
+		return problem(http.StatusConflict, "copy_conflict", "the copy ended in a conflict and created nothing; try again with a new Idempotency-Key", err)
 	case errors.Is(err, lifecycle.ErrChannelWriteUnavailable), errors.Is(err, lifecycle.ErrRequestMismatch), errors.Is(err, jobs.ErrReceiptRetryUnavailable):
 		return problem(http.StatusConflict, "conflict", "operation conflicts with current state", err)
 	case errors.Is(err, context.Canceled):
