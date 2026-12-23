@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,8 +32,11 @@ const (
 	// ended before the answer. Media servers do that under sustained load.
 	mediaResends = 5
 	// mediaAnswerLimit is far above the usual answer of tens of milliseconds, and
-	// short enough that the read-ahead of a player hides the wait.
-	mediaAnswerLimit = 2 * time.Second
+	// short enough that the read-ahead of a player hides the wait. On a slow link
+	// it is mediaAnswerFactor times the median of the last mediaAnswerTimes answers.
+	mediaAnswerLimit  = 2 * time.Second
+	mediaAnswerFactor = 3
+	mediaAnswerTimes  = 8
 	// mediaSilentRequests in a row without an answer in time end the route.
 	mediaSilentRequests = 3
 )
@@ -114,10 +118,11 @@ func (f *mediaFailures) addMissing(dc int) bool {
 // gotd pool does not tell: it dials again without end while a request waits.
 type mediaWatch struct {
 	limit time.Duration
-	fail  func(err error, shared bool)
+	fail  func(err error)
 
 	mu      sync.Mutex
 	dials   map[*mediaDial]struct{} // without a ready connection yet
+	open    int                     // connections that got ready and are not closed
 	failed  int                     // dials in a row
 	stopped bool
 }
@@ -128,6 +133,7 @@ type mediaDial struct {
 	over   bool // the next dial takes its place
 	alive  bool // the server has sent something
 	others bool // another connection got ready meanwhile
+	ready  bool // counted in open
 }
 
 func (w *mediaWatch) dialing() *mediaDial {
@@ -146,16 +152,20 @@ func (w *mediaWatch) dialing() *mediaDial {
 	dial.timer = time.AfterFunc(w.limit, func() {
 		w.mu.Lock()
 		_, waiting := w.dials[dial]
-		others := dial.others
+		delete(w.dials, dial)
+		others := w.others(dial)
 		w.mu.Unlock()
-		if waiting {
-			// Only without any ready connection is it about the addresses.
-			w.fail(fmt.Errorf("a connection did not get ready within %s", w.limit), !others)
+		if waiting && !others {
+			w.fail(fmt.Errorf("no connection got ready within %s", w.limit))
 		}
 	})
 	w.dials[dial] = struct{}{}
 	return dial
 }
+
+// others reports whether the addresses work, although this dial hangs. The
+// caller must hold w.mu.
+func (w *mediaWatch) others(dial *mediaDial) bool { return dial.others || w.open > 0 }
 
 func (w *mediaWatch) dialed(ctx context.Context, dial *mediaDial, err error) {
 	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
@@ -166,23 +176,29 @@ func (w *mediaWatch) dialed(ctx context.Context, dial *mediaDial, err error) {
 		w.failed = 0
 	} else {
 		dial.over = true
-		w.failed++
+		if hung := ctx.Err() != nil; !hung || !w.others(dial) {
+			w.failed++
+		}
 	}
 	failed := !w.stopped && w.failed >= mediaFailedDials
 	w.mu.Unlock()
 	if failed {
-		w.fail(err, true)
+		w.fail(err)
 	}
 }
 
-// ready ends the dials except those that hang: one connection does not speak
-// for the others.
+// ready ends the dials except those that hang: the time of the next one must not
+// start before its own dial.
 func (w *mediaWatch) ready() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.failed = 0
 	for dial := range w.dials {
 		if dial.over || dial.alive {
+			if !dial.over {
+				dial.ready = true
+				w.open++
+			}
 			dial.timer.Stop()
 			delete(w.dials, dial)
 		} else {
@@ -221,6 +237,10 @@ func (c *watchedConn) Recv(ctx context.Context, b *bin.Buffer) error {
 func (c *watchedConn) Close() error {
 	c.watch.mu.Lock()
 	c.dial.over = true
+	if c.dial.ready {
+		c.dial.ready = false
+		c.watch.open--
+	}
 	c.watch.mu.Unlock()
 	return c.Conn.Close()
 }
@@ -303,8 +323,9 @@ type mediaAttempt struct {
 	watch  *mediaWatch
 	ready  atomic.Bool // a connection has got ready
 
-	answers int // of Telegram; guarded by the mutex of the route, like silent
-	silent  int // requests in a row without an answer in time
+	answers int             // of Telegram; guarded by the mutex of the route, like silent
+	silent  int             // requests in a row without an answer in time
+	times   []time.Duration // of the last answers, including the wait for a connection
 }
 
 // openError is an answer of Telegram to the opening of a pool. It hides the
@@ -362,7 +383,11 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 	media := r.send(raceCtx, func(box *tg.UploadFileBox) error {
 		return r.invokeMedia(raceCtx, attempt, encodedRequest(request.Buf), box)
 	})
-	timer := time.NewTimer(mediaAnswerLimit)
+	started, latest := time.Now(), mediaOpenLimit
+	if deadline, ok := ctx.Deadline(); ok {
+		latest = min(latest, time.Until(deadline)/2)
+	}
+	timer := time.NewTimer(r.answerLimit(attempt, latest))
 	defer timer.Stop()
 	var second <-chan *mediaAnswer
 	var mediaErr error
@@ -383,6 +408,7 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 			}
 			switch {
 			case mediaErr == nil:
+				r.addAnswerTime(attempt, time.Since(started))
 				*output.(*tg.UploadFileBox) = answer.box
 				return nil
 			case second != nil && (flood || !answered):
@@ -397,6 +423,8 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 			second = nil
 			err := answer.result()
 			if err == nil {
+				// The first request would have taken longer.
+				r.addAnswerTime(attempt, time.Since(started))
 				lost()
 				*output.(*tg.UploadFileBox) = answer.box
 				return nil
@@ -412,6 +440,10 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 				return mediaErr
 			}
 		case <-timer.C:
+			if left := r.answerLimit(attempt, latest) - time.Since(started); left > 0 && r.answeredSince(attempt, seen) {
+				timer.Reset(left) // the link is slow, not silent
+				continue
+			}
 			late = true
 			if r.maySendSecond() {
 				second = r.send(raceCtx, func(box *tg.UploadFileBox) error {
@@ -549,6 +581,38 @@ func (r *mediaRoute) answered(attempt *mediaAttempt) {
 	attempt.silent = 0
 }
 
+func (r *mediaRoute) answeredSince(attempt *mediaAttempt, seen int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return attempt.answers != seen
+}
+
+// addAnswerTime ignores the time before the first connection is ready, which
+// says nothing about the link.
+func (r *mediaRoute) addAnswerTime(attempt *mediaAttempt, took time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !attempt.ready.Load() {
+		return
+	}
+	if len(attempt.times) == mediaAnswerTimes {
+		attempt.times = slices.Delete(attempt.times, 0, 1)
+	}
+	attempt.times = append(attempt.times, took)
+}
+
+// answerLimit is how long a request may wait for its answer before it is sent
+// again. The median keeps a few silent connections from raising it.
+func (r *mediaRoute) answerLimit(attempt *mediaAttempt, latest time.Duration) time.Duration {
+	r.mu.Lock()
+	times := slices.Sorted(slices.Values(attempt.times))
+	r.mu.Unlock()
+	if len(times) == 0 {
+		return mediaAnswerLimit
+	}
+	return max(mediaAnswerLimit, min(mediaAnswerFactor*times[(len(times)-1)/2], latest))
+}
+
 // unanswered counts a request that got no answer in time, unless others got one
 // since it started: then it may have waited for a busy connection. Before the
 // first connection is ready, the watch decides, and for every account.
@@ -585,7 +649,7 @@ func (r *mediaRoute) start() *mediaAttempt {
 	attempt.ctx, attempt.end = context.WithCancelCause(r.ctx)
 	attempt.watch = &mediaWatch{
 		limit: r.limit, dials: make(map[*mediaDial]struct{}),
-		fail: func(err error, shared bool) { r.fail(attempt, err, shared) },
+		fail: func(err error) { r.fail(attempt, err, true) },
 	}
 	r.current = attempt
 	r.attempts.Go(func() { r.run(attempt) })

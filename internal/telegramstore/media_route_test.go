@@ -497,11 +497,13 @@ func TestMediaRouteFailsForImpatientReaders(t *testing.T) {
 		sim.dial = hangingDial
 		api, closePool := sim.client(4)
 		defer closePool()
-		for range int(mediaOpenLimit / time.Second) {
+		started := time.Now()
+		for time.Since(started) < mediaOpenLimit-time.Second {
 			if err := getFileTimeout(api, time.Second); !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("read = %v", err)
 			}
 		}
+		time.Sleep(time.Second)
 		synctest.Wait()
 		sim.expect(api, 2, 2, 0)
 	})
@@ -530,9 +532,10 @@ func TestMediaRouteCancelledReaderIsNoFailure(t *testing.T) {
 func TestMediaRouteBusyPoolIsNoFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, true)
-		sim.answer = answerAfter(1500 * time.Millisecond)
 		api, closePool := sim.client(2)
 		defer closePool()
+		sim.warm(api, 2)
+		sim.answer = answerAfter(1500 * time.Millisecond)
 		var reads sync.WaitGroup
 		for range 10 {
 			reads.Go(func() {
@@ -544,10 +547,19 @@ func TestMediaRouteBusyPoolIsNoFailure(t *testing.T) {
 		reads.Wait()
 		time.Sleep(time.Minute)
 		sim.expect(api, 2, 20, 1500*time.Millisecond)
-		if sim.regular.Load() != 8 || sim.opened.Load() != 1 {
+		if sim.regular.Load() < mediaSilentRequests || sim.opened.Load() != 1 {
 			t.Errorf("regular reads = %d, pools = %d", sim.regular.Load(), sim.opened.Load())
 		}
 	})
+}
+
+// warm reads until the usual answer time of the route is known to be short.
+func (s *mediaSim) warm(api *tg.Client, dc int) {
+	s.t.Helper()
+	s.expect(api, dc, byte(10*dc), fakeOpenTime)
+	for range 7 {
+		s.expect(api, dc, byte(10*dc), 0)
+	}
 }
 
 func answerAfter(d time.Duration) func(context.Context, *fakeConn, bin.Decoder) error {
@@ -565,6 +577,31 @@ func silentConn(_ context.Context, conn *fakeConn, _ bin.Decoder) error {
 	return fmt.Errorf("%w: %w", rpc.ErrResultLost, context.Canceled)
 }
 
+// Without any answer yet, connections that are silent together cost 2 s once.
+func TestMediaRouteSilentFromTheStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		sim.answer = silentConn
+		api, closePool := sim.client(4)
+		defer closePool()
+		var reads sync.WaitGroup
+		for n := range 4 {
+			reads.Go(func() {
+				time.Sleep(time.Duration(n) * 100 * time.Millisecond)
+				started := time.Now()
+				got, err := readFrom(t.Context(), api, 2)
+				if took := time.Since(started); err != nil || got != 2 || took > mediaAnswerLimit {
+					t.Errorf("read = %d, %v after %s", got, err, took)
+				}
+			})
+		}
+		reads.Wait()
+		if synctest.Wait(); sim.closed.Load() != 1 {
+			t.Error("the route did not end")
+		}
+	})
+}
+
 // hangingRegular keeps a regular pool from answering until the request ends.
 func hangingRegular(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 
@@ -574,7 +611,7 @@ func TestMediaRouteSilentConnections(t *testing.T) {
 		sim := newMediaSim(t, true)
 		api, closePool := sim.client(2)
 		defer closePool()
-		sim.expect(api, 2, 20, fakeOpenTime)
+		sim.warm(api, 2)
 		sim.answer = silentConn
 		before := metricSamples(t, "teldrive_telegram_")
 		// The first two requests keep both connections, the third gets none.
@@ -662,7 +699,7 @@ func TestMediaRouteSecondRequest(t *testing.T) {
 				sim := newMediaSim(t, true)
 				api, closePool := sim.client(4)
 				defer closePool()
-				sim.expect(api, test.dc, byte(10*test.dc), fakeOpenTime)
+				sim.warm(api, test.dc)
 				sim.answer, sim.before, sim.refuseRegular = test.media, test.before, test.refuse
 				for range 2 {
 					sim.expect(api, test.dc, test.want, test.took)
@@ -772,22 +809,23 @@ func TestMediaRouteTransferFloodIsNotForReads(t *testing.T) {
 	}
 }
 
-// A connection that got ready does not give the hanging dials more time.
-func TestMediaRouteHangingDialKeepsItsLimit(t *testing.T) {
+// A hanging dial ends the route only when no connection got ready since then.
+func TestMediaRouteHangingDial(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, true)
+		var dials atomic.Int32
 		sim.dial = func(ctx context.Context, dc int) error {
-			if sim.dials.Load() == 1 {
+			if dials.Add(1) == 1 {
 				return nil
 			}
 			return hangingDial(ctx, dc)
 		}
 		api, closePool := sim.client(4)
 		defer closePool()
-		go func() { _, _ = readFrom(t.Context(), api, 2) }()
-		synctest.Wait()
+		sim.warm(api, 2)
+		sim.answer = answerAfter(10 * time.Millisecond)
 		var reads sync.WaitGroup
-		for range 3 {
+		for range 4 {
 			reads.Go(func() {
 				if _, err := readFrom(t.Context(), api, 2); err != nil {
 					t.Error(err)
@@ -795,18 +833,278 @@ func TestMediaRouteHangingDialKeepsItsLimit(t *testing.T) {
 			})
 		}
 		reads.Wait()
-		sim.answer = answerAfter(time.Millisecond)
-		time.Sleep(mediaOpenLimit - mediaAnswerLimit - time.Second)
-		sim.expect(api, 2, 20, time.Millisecond)
+		// The dials end while the only connection is busy, and start again.
+		time.Sleep(sim.factory.config.DialTimeout - mediaAnswerLimit - time.Second)
+		sim.answer = answerAfter(3 * time.Second)
+		if _, err := readFrom(t.Context(), api, 2); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(3 * sim.factory.config.DialTimeout)
+		synctest.Wait()
+		sim.answer = nil
+		sim.expect(api, 2, 20, 0)
 		if sim.closed.Load() != 0 {
-			t.Error("the route ended early")
+			t.Fatal("the hanging dials ended the route of a working connection")
 		}
-		time.Sleep(time.Second)
-		if synctest.Wait(); sim.closed.Load() != 1 {
-			t.Error("the hanging dials did not end the route in time")
+		for range 8 {
+			sim.expect(api, 2, 20, 0)
 		}
-		if ok, again := sim.factory.mediaFailures.claim(2); !ok || again {
-			t.Error("the failure is shared, but a connection got ready")
+		sim.media.killAll()
+		synctest.Wait()
+		started := time.Now()
+		sim.expect(api, 2, 2, mediaAnswerLimit)
+		for sim.closed.Load() == 0 && time.Since(started) < time.Minute {
+			time.Sleep(time.Second)
+			synctest.Wait()
+		}
+		if took := time.Since(started); took > mediaOpenLimit {
+			t.Errorf("the route ended after %s without a connection", took)
+		}
+		if ok, _ := sim.factory.mediaFailures.claim(2); ok {
+			t.Error("the failure is not shared")
+		}
+	})
+}
+
+// A connection that got ready after the dial began shows that the addresses
+// work, also when it has ended before the limit.
+func TestMediaRouteHangingDialAfterLostConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		var dials atomic.Int32
+		sim.dial = func(ctx context.Context, dc int) error {
+			if dials.Add(1) == 1 {
+				return hangingDial(ctx, dc)
+			}
+			return nil
+		}
+		api, closePool := sim.client(2)
+		defer closePool()
+		var reads sync.WaitGroup
+		for range 2 {
+			reads.Go(func() { _, _ = readFrom(t.Context(), api, 2) })
+		}
+		reads.Wait()
+		sim.media.killAll()
+		time.Sleep(mediaOpenLimit)
+		if synctest.Wait(); sim.closed.Load() != 0 {
+			t.Error("the hanging dial ended the route")
+		}
+	})
+}
+
+// slowLink gives all transfers the same share of its speed. As on a real link,
+// the answer to a cancelled request still uses it.
+type slowLink struct {
+	mu        sync.Mutex
+	transfers map[chan struct{}]float64 // bytes left
+}
+
+func (l *slowLink) run(ctx context.Context, bytesPerSecond float64) {
+	const step = 10 * time.Millisecond
+	for ticker := time.NewTicker(step); ; {
+		select {
+		case <-ctx.Done():
+			ticker.Stop()
+			return
+		case <-ticker.C:
+		}
+		l.mu.Lock()
+		share := bytesPerSecond * step.Seconds() / float64(max(1, len(l.transfers)))
+		for done, left := range l.transfers {
+			if l.transfers[done] = left - share; left <= share {
+				delete(l.transfers, done)
+				close(done)
+			}
+		}
+		l.mu.Unlock()
+	}
+}
+
+func (l *slowLink) transferChunk() {
+	done := make(chan struct{})
+	l.mu.Lock()
+	l.transfers[done] = telegramReadChunk
+	l.mu.Unlock()
+	<-done
+}
+
+func TestMediaRouteOnSlowLink(t *testing.T) {
+	const chunks, warmup, length = 16, 10 * time.Second, 60 * time.Second
+	for _, speed := range []float64{4, 7.5, 8, 12} { // MiB/s
+		for _, accounts := range []int{1, 4} {
+			t.Run(fmt.Sprintf("%v MiB/s, %d accounts", speed, accounts), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					link := &slowLink{transfers: make(map[chan struct{}]float64)}
+					linkCtx, stopLink := context.WithCancel(t.Context())
+					defer stopLink()
+					go link.run(linkCtx, speed*(1<<20))
+					sim := newMediaSim(t, true)
+					sim.answer = func(_ context.Context, _ *fakeConn, output bin.Decoder) error {
+						link.transferChunk()
+						output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{20}}
+						return nil
+					}
+					sim.before = func(context.Context) error { link.transferChunk(); return nil }
+					var useful atomic.Int32
+					var reads sync.WaitGroup
+					started := time.Now()
+					for range accounts {
+						api, closePool := sim.client(4)
+						defer closePool()
+						for range chunks / accounts {
+							reads.Go(func() {
+								for time.Since(started) < length {
+									ctx, cancel := context.WithTimeout(t.Context(), defaultTelegramReadTimeout)
+									_, err := readFrom(ctx, api, 2)
+									cancel()
+									if err != nil {
+										t.Error(err)
+									}
+									if at := time.Since(started); at > warmup && at <= length {
+										useful.Add(1)
+									}
+								}
+							})
+						}
+					}
+					reads.Wait()
+					if got := float64(useful.Load()) / (length - warmup).Seconds(); got < 0.9*speed {
+						t.Errorf("useful speed = %.1f MiB/s of %v, second requests = %d", got, speed, sim.regular.Load())
+					}
+					if sim.opened.Load() != int32(accounts) {
+						t.Errorf("pools = %d", sim.opened.Load())
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestMediaRouteSecondRequestFollowsAnswerTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(8)
+		defer closePool()
+		silent := func(after time.Duration) {
+			t.Helper()
+			sim.answer, sim.before = silentConn, nil
+			sim.expect(api, 2, 2, after)
+			sim.media.killAll()
+			time.Sleep(time.Second)
+			synctest.Wait()
+		}
+		read := func(times int, took time.Duration) {
+			sim.answer = answerAfter(took)
+			sim.before = func(context.Context) error { time.Sleep(took); return nil } // the same link
+			for range times {
+				if _, err := readFrom(t.Context(), api, 2); err != nil {
+					t.Error(err)
+				}
+			}
+			time.Sleep(2 * took) // the cancelled requests end too
+			synctest.Wait()
+		}
+		// Slow from the first answer on: only the first read needs both requests.
+		read(8, 2500*time.Millisecond)
+		if got := sim.regular.Load(); got != 1 {
+			t.Errorf("second requests = %d, want 1", got)
+		}
+		silent(7500 * time.Millisecond)
+		read(8, time.Millisecond)
+		silent(mediaAnswerLimit)
+		read(8, 5*time.Second)
+		silent(mediaOpenLimit) // no later than half of a read attempt
+		read(8, 5*time.Second)
+		sim.answer, sim.before = silentConn, nil
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		started := time.Now()
+		if _, err := readFrom(ctx, api, 2); err != nil || time.Since(started) != 2500*time.Millisecond {
+			t.Errorf("read with a short limit = %v after %s", err, time.Since(started))
+		}
+	})
+}
+
+// The time of an answer that lost to the second request counts too.
+func TestMediaRouteLearnsFromLostAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		sim.answer = answerAfter(5 * time.Second)
+		sim.before = func(context.Context) error { time.Sleep(2500 * time.Millisecond); return nil }
+		api, closePool := sim.client(4)
+		defer closePool()
+		sim.expect(api, 2, 2, 4500*time.Millisecond)
+		time.Sleep(time.Second) // its first request ends too
+		for range 8 {
+			sim.expect(api, 2, 20, 5*time.Second)
+		}
+		if sim.regular.Load() != 1 {
+			t.Errorf("second requests = %d, want 1", sim.regular.Load())
+		}
+	})
+}
+
+// A request learns from the answers to others while it waits.
+func TestMediaRouteLearnsWhileWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		sim.answer = func(ctx context.Context, conn *fakeConn, output bin.Decoder) error {
+			return answerAfter(time.Duration(conn.id)*1500*time.Millisecond)(ctx, conn, output)
+		}
+		api, closePool := sim.client(2)
+		defer closePool()
+		var reads sync.WaitGroup
+		for range 2 {
+			reads.Go(func() {
+				if got, err := readFrom(t.Context(), api, 2); err != nil || got != 20 {
+					t.Errorf("read = %d, %v", got, err)
+				}
+			})
+		}
+		reads.Wait()
+		if sim.regular.Load() != 0 {
+			t.Error("the slower answer was requested twice")
+		}
+	})
+}
+
+// One silent connection among quick ones delays no read for much more than 2 s.
+func TestMediaRouteOneSilentConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		sim.answer = func(ctx context.Context, conn *fakeConn, output bin.Decoder) error {
+			if conn.id == 1 {
+				select {
+				case <-ctx.Done():
+					time.Sleep(15 * time.Second) // gotd waits for the answer to the cancel
+					return ctx.Err()
+				case <-conn.lost.Done():
+					return rpc.ErrEngineClosed
+				}
+			}
+			return answerAfter(50*time.Millisecond)(ctx, conn, output)
+		}
+		api, closePool := sim.client(4)
+		defer closePool()
+		started := time.Now()
+		var reads sync.WaitGroup
+		for range 4 {
+			reads.Go(func() {
+				for time.Since(started) < time.Minute {
+					began := time.Now()
+					if _, err := readFrom(t.Context(), api, 2); err != nil {
+						t.Error(err)
+					}
+					if took := time.Since(began); took > mediaAnswerLimit+100*time.Millisecond {
+						t.Errorf("read took %s", took)
+					}
+				}
+			})
+		}
+		reads.Wait()
+		if sim.opened.Load() != 1 || sim.regular.Load() == 0 {
+			t.Errorf("pools = %d, second requests = %d", sim.opened.Load(), sim.regular.Load())
 		}
 	})
 }
