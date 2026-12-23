@@ -4,10 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
-ROOT_DIR="$(cd -- "$PROJECT_DIR/.." && pwd)"
-DOCS="$ROOT_DIR/docs/research/teldrive-rclone"
 CANDIDATE_IMAGE="teldrive-enchanced:b7-candidate-1"
-EXPECTED_ANCHOR="sha256:aeb7071a049882720e4cb6db10c3b48309d082dc0be03cd5fbc8cbd429947f44"
 
 SNAPSHOT=""; BUILD_RECEIPT=""; IMAGE=""; VULN=""; SBOM=""; SCHEMA=""; CLEANUP=""; OUT=""; SELF_TEST=false
 while [[ $# -gt 0 ]]; do
@@ -62,10 +59,6 @@ assemble() {
   cp -- "$SBOM" "$OUT/sbom.cdx.json"; chmod 600 "$OUT/sbom.cdx.json"
   cp -- "$SCHEMA" "$OUT/schema-compat-receipt.json"; chmod 600 "$OUT/schema-compat-receipt.json"
   cp -- "$CLEANUP" "$OUT/cleanup-receipt.json"; chmod 600 "$OUT/cleanup-receipt.json"
-  local d
-  for d in b7-provenance.md b7-acceptance.md b7-rollback.md b7-report.md; do
-    [[ -f "$DOCS/$d" ]] && { cp -- "$DOCS/$d" "$OUT/$d"; chmod 600 "$OUT/$d"; }
-  done
 
   docker save "$IMAGE" -o "$OUT/image.tar" || fail "image-save-failed"
   chmod 600 "$OUT/image.tar"
@@ -74,10 +67,12 @@ assemble() {
   image_digest="$(docker image inspect -f '{{index .RepoDigests 0}}' "$IMAGE" 2>/dev/null || true)"
   [[ -n "$image_digest" ]] || image_digest="local:$image_id"
 
-  local td_sha rc_sha snap_seal schema_out
+  local td_sha rc_sha snap_seal schema_out anchor_image
   td_sha="$(sha "$OUT/teldrive")"; rc_sha="$(sha "$OUT/rclone")"
   snap_seal="$(sha "$SNAPSHOT/manifest.txt")"
   schema_out="$(jq -r '.outcome // "UNKNOWN"' "$SCHEMA")"
+  anchor_image="$(jq -r '.previous_image_id // ""' "$SCHEMA")"
+  [[ -n "$anchor_image" ]] || fail "schema-compat-receipt-without-previous-image"
 
   jq -n \
     --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -85,18 +80,17 @@ assemble() {
     --arg snapshot_seal "$snap_seal" \
     --arg td_sha "$td_sha" --arg rc_sha "$rc_sha" \
     --arg image "$IMAGE" --arg image_id "$image_id" --arg image_digest "$image_digest" \
-    --arg anchor_image "$EXPECTED_ANCHOR" \
-    --arg anchor_rclone "fc428540" \
+    --arg anchor_image "$anchor_image" \
     --arg schema_out "$schema_out" \
     '{kind:"b7-release-bundle-v1", created_at:$created,
       candidate:{snapshot_sha256:$snapshot_sha, snapshot_seal_sha256:$snapshot_seal,
         teldrive_sha256:$td_sha, rclone_sha256:$rc_sha,
         image:$image, image_id:$image_id, image_digest:$image_digest},
-      rollback_anchor:{image:$anchor_image, rclone_binary_sha256_prefix:$anchor_rclone,
-        note:"observed production identity; B6 candidate is not the anchor"},
+      rollback_anchor:{image:$anchor_image,
+        note:"previous image measured by schema-compat.sh; B6 candidate is not the anchor"},
       schema_compat:{outcome:$schema_out},
       not_run:["real-key production restore","original-quality Plex playback","Windows mount/Plex/Docker/PostgreSQL","nfsmount environment","production rollout"],
-      pending_writes:"see b7-rollback.md",
+      pending_writes:"see schema-compat-receipt.json",
       publication:"none - local private bundle only"}' >"$OUT/release-manifest.json"
   chmod 600 "$OUT/release-manifest.json"
   checksums "$OUT"

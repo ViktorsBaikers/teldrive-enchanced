@@ -9,8 +9,8 @@ PROJECT_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 
 PRIVATE_ROOT="${B7_PRIVATE_DIR:-$HOME/.local/state/teldrive-b7}"
 B6_ROOT="${B6_PRIVATE_DIR:-$HOME/.local/state/teldrive-b6}"
-MEDIA_ROOT="${B7_MEDIA_ROOT:-$HOME/rclone/dropbox}"
-VFS_CACHE="${B7_VFS_CACHE:-$HOME/.teldrive/cache}"
+MEDIA_ROOT="${B7_MEDIA_ROOT:-}"
+VFS_CACHE="${B7_VFS_CACHE:-}"
 
 MANIFEST=""
 OUT=""
@@ -22,6 +22,7 @@ usage() {
 usage: cleanup-check.sh --manifest PATH (--dry-run|--execute) [--out DIR]
        cleanup-check.sh --collect [--manifest PATH] [--out DIR] [--release-input PATH ...]
        cleanup-check.sh --self-test
+B7_MEDIA_ROOT and B7_VFS_CACHE name the media root and VFS cache that must stay unchanged.
 EOF
   exit 2
 }
@@ -53,7 +54,7 @@ validate_path() {
   [[ "$p" == /* ]] || fail "path-not-absolute"
   rp="$(realpath -m -- "$p")"
   root="$(realpath -m -- "$root")"
-  [[ "$rp" == "$root" || "$rp" == "$root"/* ]] || fail "path-outside-private-root"
+  [[ "$rp" == "$root"/* ]] || fail "path-outside-private-root"
   media="$(realpath -m -- "$MEDIA_ROOT")"
   [[ "$rp" != "$media" && "$rp" != "$media"/* ]] || fail "media-path-refused"
   local rel
@@ -68,7 +69,7 @@ validate_path() {
 validate_name() {
   local n="$1"
   [[ "$n" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail "invalid-name"
-  [[ "$n" != *'*'* ]] || fail "wildcard-owned-path"
+  [[ "$n" == b7-* ]] || fail "name-not-owned"
 }
 
 inventory() {
@@ -200,8 +201,8 @@ self_test() {
   local rel="$tmp/release/receipt.json"; mkdir -p "$tmp/release"; : >"$rel"; chmod 600 "$rel"
   local ok=0
   expect_fail() {
-    local label="$1"; shift
-    if "$@" >/dev/null 2>&1; then echo "self-test: FAIL expected $label" >&2; ok=1; else echo "self-test: PASS $label"; fi
+    local label="$1" want="$2" got; shift 2
+    if got="$("$@" 2>&1)" || [[ "$got" != *"$want"* ]]; then echo "self-test: FAIL expected $label: $got" >&2; ok=1; else echo "self-test: PASS $label"; fi
   }
   mkmanifest() {
     local path="$1" workdir="$2" release="$3"
@@ -211,15 +212,19 @@ self_test() {
   }
   local m
   m="$tmp/m-wildcard.json"; mkmanifest "$m" "$root/*" "$rel"
-  expect_fail wildcard env B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o1"
+  expect_fail wildcard wildcard-owned-path env B7_VFS_CACHE="$tmp/cache" B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o1"
   m="$tmp/m-outside.json"; mkmanifest "$m" "/tmp/not-here" "$rel"
-  expect_fail outside env B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o2"
+  expect_fail outside path-outside-private-root env B7_VFS_CACHE="$tmp/cache" B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o2"
   m="$tmp/m-media.json"; mkmanifest "$m" "$tmp/media" "$rel"
-  expect_fail media env B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o3"
+  expect_fail media path-outside-private-root env B7_VFS_CACHE="$tmp/cache" B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o3"
   m="$tmp/m-release.json"; mkmanifest "$m" "$tmp/release" "$rel"
-  expect_fail release_descendant env B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o4"
+  expect_fail release_descendant path-outside-private-root env B7_VFS_CACHE="$tmp/cache" B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o4"
   m="$tmp/m-empty.json"; jq -n --arg p "$root/owned" '{run_id:"x",namespace:"n",containers:[],networks:[],mountpoints:[],work_dirs:[$p],audit_dirs:[],file_ids:[],release_inputs:[],readonly_media_root:"media"}' >"$m"; chmod 600 "$m"
-  expect_fail empty_release env B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o5"
+  expect_fail empty_release release-inputs-required env B7_VFS_CACHE="$tmp/cache" B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o5"
+  m="$tmp/m-root.json"; mkmanifest "$m" "$root" "$rel"
+  expect_fail private_root path-outside-private-root env B7_VFS_CACHE="$tmp/cache" B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o7"
+  m="$tmp/m-name.json"; mkmanifest "$m" "$root/owned" "$rel"; jq '.containers=["teldrive"]' "$m" >"$m.new"; cat "$m.new" >"$m"
+  expect_fail foreign_container name-not-owned env B7_VFS_CACHE="$tmp/cache" B7_PRIVATE_DIR="$root" B6_PRIVATE_DIR="$tmp/b6" B7_MEDIA_ROOT="$tmp/media" "$SCRIPT_DIR/cleanup-check.sh" --manifest "$m" --dry-run --out "$tmp/o8"
   # dry-run must not delete
   local owned="$root/owned"; mkdir -p "$owned"; chmod 700 "$owned"; : >"$owned/keep"
   m="$tmp/m-owned.json"; mkmanifest "$m" "$owned" "$rel"
@@ -233,6 +238,7 @@ self_test() {
 case "$MODE" in
   self-test) self_test ;;
   collect)
+    [[ -n "$MEDIA_ROOT" ]] || fail "media-root-required"
     [[ ${#RELEASE_INPUTS[@]} -gt 0 ]] || mapfile -t RELEASE_INPUTS < <(collect_release_inputs)
     [[ ${#RELEASE_INPUTS[@]} -gt 0 ]] || fail "release-inputs-required"
     OUT="${OUT:-$PRIVATE_ROOT/cleanup-manifest-$(date -u +%Y%m%dT%H%M%SZ)}"
@@ -243,6 +249,8 @@ case "$MODE" in
     ;;
   dry-run|execute)
     [[ -n "$MANIFEST" ]] || usage
+    [[ -n "$MEDIA_ROOT" ]] || fail "media-root-required"
+    [[ -n "$VFS_CACHE" ]] || fail "vfs-cache-required"
     OUT="${OUT:-$PRIVATE_ROOT/cleanup-$(date -u +%Y%m%dT%H%M%SZ)}"
     if [[ "$MODE" == execute ]]; then run_cleanup true "$OUT"; else run_cleanup false "$OUT"; fi
     ;;

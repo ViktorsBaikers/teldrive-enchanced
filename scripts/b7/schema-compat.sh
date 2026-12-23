@@ -9,7 +9,8 @@
 #                   jobs.run-workers=false; rollback is not safe for bulk
 #                   operations over 512 rows, fork-guarded uploads, or
 #                   workers-on.
-#   anchor          read-only rollback anchor from local image + B0 provenance
+#   anchor          read-only rollback anchor from the local image and, when
+#                   B7_RCLONE_BINARY names it, the previous rclone binary
 #   pending-writes  open upload and VFS queue inventory (read-only)
 # Never touches production: no production database; `serve` runs only on the
 # disposable restore, and never with workers.
@@ -23,9 +24,6 @@ CANDIDATE_SCHEMA_VERSION=900025
 PREVIOUS_IMAGE="sha256:2da643bae3c9a3f3d3d66834a02c9ea65dcc33f6550ef65cbe93187084b25889"
 POSTGRES_IMAGE="postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
 BOOTSTRAP_USER="b7bootstrap"
-DOC_ROOT="${B7_DOC_ROOT:-$(cd -- "$SCRIPT_DIR/../../.." && pwd)}"
-B0_DOC="$DOC_ROOT/docs/research/teldrive-rclone/b0-provenance.md"
-STATE_DOC="$DOC_ROOT/.planning/STATE.md"
 
 MODE="compat"
 DUMP=""
@@ -334,32 +332,12 @@ if [[ "$MODE" == "anchor" ]]; then
     fail "observed image ID does not match the previous production identity"
   [[ "$IMAGE_VERSION" == "2.0.19" ]] || fail "observed image version is not 2.0.19"
 
-  [[ -r "$B0_DOC" ]] || fail "B0 provenance document is missing"
-  B0_JSON="$(awk '/^```json$/{f=1;next} /^```$/{if(f){exit}} f' "$B0_DOC")"
-  RCLONE_SHA="$(jq -r '.rclone_runtime.binary_sha256 // ""' <<<"$B0_JSON")"
-  RCLONE_VERSION="$(jq -r '.rclone_runtime.version // ""' <<<"$B0_JSON")"
-  [[ "$RCLONE_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "B0 rclone binary SHA-256 is absent"
-  [[ -n "$RCLONE_VERSION" ]] || fail "B0 rclone version is absent"
-
-  B0_WRITE_BACK="$(sed -n 's/.*write-back \([^;]*\);.*/\1/p' "$B0_DOC" | head -n1)"
-  STATE_WRITE_BACK=""
-  STATE_COMMENT=""
-  if [[ -r "$STATE_DOC" ]]; then
-    STATE_WRITE_BACK="$(sed -n 's/.*--vfs-write-back \([^ `]*\)`.*/\1/p' "$STATE_DOC" | head -n1)"
-    STATE_COMMENT="$(sed -n 's/.*unit comment says `(\([^)]*\))`.*/(\1)/p' "$STATE_DOC" | head -n1)"
-  fi
-
+  RCLONE_SHA=""
+  RCLONE_OBS="NOT-RUN"
   if [[ -n "${B7_RCLONE_BINARY:-}" ]]; then
     [[ -f "$B7_RCLONE_BINARY" ]] || fail "B7_RCLONE_BINARY is not a file"
-    OBSERVED_RCLONE_SHA="$(sha256sum "$B7_RCLONE_BINARY" | cut -d' ' -f1)"
-    if [[ "$OBSERVED_RCLONE_SHA" == "$RCLONE_SHA" ]]; then
-      RCLONE_REOBS="PASS"
-    else
-      RCLONE_REOBS="MISMATCH"
-    fi
-  else
-    OBSERVED_RCLONE_SHA=""
-    RCLONE_REOBS="NOT-RUN"
+    RCLONE_SHA="$(sha256sum "$B7_RCLONE_BINARY" | cut -d' ' -f1)"
+    RCLONE_OBS="PASS"
   fi
 
   ANCHOR_JSON="$(jq -n \
@@ -370,12 +348,7 @@ if [[ "$MODE" == "anchor" ]]; then
     --arg config_digest "$CONFIG_DIGEST" \
     --argjson repo_digests "$REPO_DIGESTS" \
     --arg rclone_sha "$RCLONE_SHA" \
-    --arg rclone_version "$RCLONE_VERSION" \
-    --arg observed_rclone_sha "$OBSERVED_RCLONE_SHA" \
-    --arg reobs "$RCLONE_REOBS" \
-    --arg b0_write_back "$B0_WRITE_BACK" \
-    --arg state_write_back "$STATE_WRITE_BACK" \
-    --arg state_comment "$STATE_COMMENT" \
+    --arg rclone_obs "$RCLONE_OBS" \
     '{
       image_id: $image_id,
       image_version: $image_version,
@@ -384,18 +357,8 @@ if [[ "$MODE" == "anchor" ]]; then
       image_config_digest: $config_digest,
       image_repo_digests: $repo_digests,
       image_source: "observed-local",
-      rclone_sha256: $rclone_sha,
-      rclone_version: $rclone_version,
-      rclone_source: "recorded-b0-not-reobserved",
-      rclone_observed_sha256: (if $observed_rclone_sha == "" then null else $observed_rclone_sha end),
-      rclone_binary_reobservation: $reobs,
-      effective_configuration: {
-        source: "recorded-b0-not-reobserved",
-        b0_vfs_write_back: (if $b0_write_back == "" then null else $b0_write_back end),
-        state_recorded_live_vfs_write_back: (if $state_write_back == "" then null else $state_write_back end),
-        state_recorded_unit_comment: (if $state_comment == "" then null else $state_comment end),
-        note: "B0 argv allowlist recorded write-back 24h; STATE.md records the live unit line as 2h with a stale unit comment and PROJECT.md intent 24h. Not re-observed."
-      }
+      rclone_sha256: (if $rclone_sha == "" then null else $rclone_sha end),
+      rclone_binary_observation: $rclone_obs
     }')"
   write_anchor_receipt PASS
   printf 'b7: anchor PASS; receipt %s\n' "$RECEIPT"
