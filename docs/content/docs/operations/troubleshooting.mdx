@@ -87,7 +87,7 @@ systemctl show <unit> -p StandardOutput -p StandardError
 journalctl --disk-usage
 ```
 
-Redaction applies to paths Teldrive writes: the server sinks and the Teldrive rclone backend redact local and remote paths. Core rclone operations outside that backend can still log generic object paths; treat those log lines as sensitive when sharing.
+Redaction applies to paths Teldrive writes: the server sinks and the Teldrive rclone backend redact local and remote paths. Core rclone operations outside that backend can still log generic object paths; treat those log lines as sensitive when sharing. `api.content_unavailable` names the file on purpose, so that you know what to upload again.
 
 ## Profiler endpoint
 
@@ -194,6 +194,16 @@ telegram:
 ```
 
 Tune parallelism only after ruling out client/proxy/host bottlenecks. Add bots only after normal downloads work.
+
+## A film does not play and the log says `content_unavailable`
+
+```text
+WARN  api.content_unavailable  file_id=…  name=…  reason="the content of this file is gone from Telegram"  consequence="it cannot be played or downloaded; upload the file again"  repeated=0
+```
+
+Teldrive still lists the file, but the Telegram message with its content, or with a part of it, no longer exists. A retry or a restart does not help: upload the file again. For a list of all such files run `teldrive diagnose-content`, which only reads.
+
+The line returns at most every 10 minutes for the same file. `repeated` is the number of failed reads since the last line.
 
 ## Proxy/MTProxy config rejected
 

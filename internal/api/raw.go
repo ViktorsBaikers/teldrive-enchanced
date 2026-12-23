@@ -22,7 +22,6 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
-	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
 
@@ -31,6 +30,7 @@ import (
 // writes successful streaming responses directly to the ResponseWriter.
 type RawHandler struct {
 	handler *Handler
+	lost    lostContent
 }
 
 func NewRawHandler(handler *Handler) *RawHandler {
@@ -47,7 +47,11 @@ func (h *RawHandler) DownloadFile(ctx context.Context, params gen.DownloadFilePa
 		return mapServiceError(err)
 	}
 	if params.W.IsSet() || params.H.IsSet() || params.Q.IsSet() {
-		return h.resizeImage(ctx, w, fileID, file, params)
+		err := h.resizeImage(ctx, w, fileID, file, params)
+		if isContentLost(err) {
+			h.lost.report(ctx, time.Now(), fileID, file.Name, err)
+		}
+		return err
 	}
 	return h.streamFile(ctx, w, file.UserID, fileID, file, params.Range, params.IfNoneMatch, params.IfRange, params.Download.IsSet() || params.D.IsSet())
 }
@@ -160,7 +164,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	if err != nil {
 		if isTelegramPartGone(err) || ctx.Err() == nil && errors.Is(err, context.Canceled) {
 			// Opening asks Telegram for part sizes older uploads didn't record.
-			slog.WarnContext(ctx, "api.stream_unreadable", "file_id", fileID, "offset", rangeSpec.Offset, "length", rangeSpec.Length, "error_kind", ErrorKind(err), "error_types", ErrorTypes(err))
+			h.noteUnread(ctx, fileID, file.Name, rangeSpec, err)
 			return mapStreamError(err)
 		}
 		return mapServiceError(err)
@@ -180,12 +184,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
 			}
-			slog.WarnContext(ctx, "api.content_unavailable",
-				"request_id", middleware.GetReqID(ctx),
-				"file_id", fileID.String(),
-				"offset", rangeSpec.Offset,
-				"expected_bytes", rangeSpec.Length,
-				"error_kind", ErrorKind(err), "error_types", ErrorTypes(err))
+			h.noteUnread(ctx, fileID, file.Name, rangeSpec, err)
 			metrics.ObserveStreamFailure("preflight", ErrorKind(err))
 			return mapStreamError(err)
 		}
@@ -205,6 +204,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	w.Header().Set("X-Accel-Buffering", "no")
 	idle := idleWriter(ctx, w, h.handler.StreamReadIdle, h.handler.StreamWriteIdle)
 	w = idle
+	NoteFirstByte(ctx)
 	w.WriteHeader(status)
 	n, err := w.Write(first[:firstN])
 	written := int64(n)
@@ -230,8 +230,11 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 		level := slog.LevelError
 		if completion == CompletionClientCancel || completion == CompletionShutdown {
 			level = slog.LevelWarn
+		} else if isContentLost(err) {
+			h.lost.report(ctx, time.Now(), fileID, file.Name, err)
+			level = slog.LevelDebug
 		}
-		slog.LogAttrs(ctx, level, "api.stream_failed",
+		slog.LogAttrs(ctx, level, "api.stream_failed", append([]slog.Attr{
 			slog.String("stage", "stream"),
 			slog.String("request_id", middleware.GetReqID(ctx)),
 			slog.String("file_id", fileID.String()),
@@ -239,11 +242,19 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 			slog.Int64("bytes", written),
 			slog.Int64("expected_bytes", rangeSpec.Length),
 			slog.String("completion", completion),
-			slog.String("error_kind", ErrorKind(err)),
-			slog.String("error_types", ErrorTypes(err)),
-		)
+		}, failureAttrs(err)...)...)
 	}
 	return nil
+}
+
+// noteUnread tells the access log which read failed before its first byte, or reports lost content.
+func (h *RawHandler) noteUnread(ctx context.Context, fileID uuid.UUID, name string, read byteRange, err error) {
+	if notes := requestNotes(ctx); notes != nil {
+		notes.Attrs = append(notes.Attrs, slog.Any("file_id", fileID), slog.Int64("offset", read.Offset), slog.Int64("length", read.Length))
+	}
+	if isContentLost(err) {
+		h.lost.report(ctx, time.Now(), fileID, name, err)
+	}
 }
 
 // streamFirstRead is how much of a stream is read before the response status is sent.
@@ -268,7 +279,7 @@ func (r sourceReader) Read(p []byte) (int, error) {
 // their own status and database errors keep it, anything else is Telegram (the storage behind the request) failing.
 // The details, which name Telegram messages, stay in the log.
 func mapStreamError(err error) error {
-	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) {
+	if isContentLost(err) {
 		// Missing content is terminal: 410 content_unavailable tells clients not to retry.
 		return mapServiceError(err)
 	}
@@ -293,7 +304,7 @@ func mapStreamError(err error) error {
 // gone, or -503 "Timeout" (the file DC couldn't read it), also when that was still being retried
 // as the deadline ran out.
 func isTelegramPartGone(err error) bool {
-	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) {
+	if isContentLost(err) {
 		return true
 	}
 	var rpc *tgerr.Error

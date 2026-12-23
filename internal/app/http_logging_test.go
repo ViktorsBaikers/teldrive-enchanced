@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
 
@@ -104,6 +106,45 @@ func TestHTTPRequestLoggerLevelsAndAttributes(t *testing.T) {
 	}
 }
 
+func TestHTTPRequestLoggerKeepsRoutineReadsForDebug(t *testing.T) {
+	routes := newTestRouteResolver(t)
+	const content = "/api/v1/files/0193b1a2-0000-7000-8000-000000000001/content"
+	for _, test := range []struct {
+		name          string
+		method, path  string
+		status        int
+		wait, playing time.Duration
+		level         slog.Level
+	}{
+		{"read at the pace of a player", http.MethodGet, content, http.StatusPartialContent, time.Second, time.Hour, slog.LevelDebug},
+		{"read that begins late", http.MethodGet, content, http.StatusPartialContent, slowRequest, 0, slog.LevelInfo},
+		{"failed read", http.MethodGet, content, http.StatusBadGateway, 0, 0, slog.LevelError},
+		{"content headers", http.MethodHead, content, http.StatusOK, 0, 0, slog.LevelDebug},
+		{"content headers that come late", http.MethodHead, content, http.StatusOK, slowRequest, 0, slog.LevelInfo},
+		{"health", http.MethodGet, "/health/ready", http.StatusOK, 0, 0, slog.LevelDebug},
+		{"failed health", http.MethodGet, "/health/ready", http.StatusServiceUnavailable, 0, 0, slog.LevelError},
+		{"deletion", http.MethodDelete, "/api/v1/files/0193b1a2-0000-7000-8000-000000000001", http.StatusNoContent, 0, 0, slog.LevelInfo},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				handler := &recordHandler{}
+				wrapped := httpRequestLogger(slog.New(handler), nil, routes)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					time.Sleep(test.wait)
+					if test.playing > 0 {
+						api.NoteFirstByte(r.Context())
+						time.Sleep(test.playing)
+					}
+					w.WriteHeader(test.status)
+				}))
+				wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(test.method, test.path, nil))
+				if len(handler.records) != 1 || handler.records[0].Level != test.level {
+					t.Fatalf("records = %v, want one at %s", handler.records, test.level)
+				}
+			})
+		})
+	}
+}
+
 func TestHTTPRequestLoggerSkipsUIRequests(t *testing.T) {
 	t.Parallel()
 
@@ -138,7 +179,7 @@ func TestHTTPRequestLoggerRedactsHostileInput(t *testing.T) {
 
 	t.Run("json", func(t *testing.T) {
 		var out bytes.Buffer
-		logger := slog.New(slog.NewJSONHandler(&out, nil))
+		logger := slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		wrapped := middleware.RequestID(httpRequestLogger(logger, nil, routes)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		})))
@@ -160,7 +201,7 @@ func TestHTTPRequestLoggerRedactsHostileInput(t *testing.T) {
 
 	t.Run("text", func(t *testing.T) {
 		var out bytes.Buffer
-		logger, err := logging.NewLogger(&out, "info", "text")
+		logger, err := logging.NewLogger(&out, "debug", "text")
 		if err != nil {
 			t.Fatalf("NewLogger() error = %v", err)
 		}

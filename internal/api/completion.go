@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
+
+	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
@@ -43,6 +47,34 @@ func NoteIdleTimeout(ctx context.Context) {
 	if timeout, ok := ctx.Value(idleTimeoutKey{}).(*atomic.Bool); ok {
 		timeout.Store(true)
 	}
+}
+
+// RequestNotes is what a handler adds to the access log line of its request, so that one event
+// makes one line. Only the goroutine of the request uses it.
+type RequestNotes struct {
+	FirstByte time.Time // when the answer of a content read began
+	Logged    bool      // another line tells the event
+	Attrs     []slog.Attr
+}
+
+type requestNotesKey struct{}
+
+func WithRequestNotes(ctx context.Context) (context.Context, *RequestNotes) {
+	notes := new(RequestNotes)
+	return context.WithValue(ctx, requestNotesKey{}, notes), notes
+}
+
+// NoteFirstByte records that the answer of a content read begins now.
+func NoteFirstByte(ctx context.Context) {
+	if notes := requestNotes(ctx); notes != nil {
+		notes.FirstByte = time.Now()
+	}
+}
+
+// requestNotes returns nil without an access log.
+func requestNotes(ctx context.Context) *RequestNotes {
+	notes, _ := ctx.Value(requestNotesKey{}).(*RequestNotes)
+	return notes
 }
 
 func canceledCompletion(ctx context.Context) string {
@@ -123,6 +155,19 @@ func ErrorTypes(err error) string {
 		names += " > (" + strings.Join(causes, ", ") + ")"
 	}
 	return names
+}
+
+// failureAttrs says why a request failed. telegram_error is the name of the answer, such as
+// FLOOD_WAIT or Timeout, without its text and number.
+func failureAttrs(err error) []slog.Attr {
+	attrs := []slog.Attr{slog.String("error_kind", ErrorKind(err)), slog.String("error_types", ErrorTypes(err))}
+	if state := sqlState(err); state != "" {
+		attrs = append(attrs, slog.String("sqlstate", state))
+	}
+	if answer, ok := tgerr.As(err); ok {
+		attrs = append(attrs, slog.String("telegram_error", answer.Type))
+	}
+	return attrs
 }
 
 // ErrorKind maps err into a closed set without exposing its message.

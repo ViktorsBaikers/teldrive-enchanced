@@ -13,6 +13,7 @@ type RouteInfo struct {
 	Pattern   string
 	Operation string
 	Stream    bool // sends content or events for as long as the client reads
+	Routine   bool // reads content or health: players and probes send it all the time
 }
 
 // RouteResolver maps a request to the generated route template and operation.
@@ -43,10 +44,17 @@ func (s *Server) Route(method string, u *url.URL) (RouteInfo, bool) {
 	}
 	info := RouteInfo{Pattern: route.PathPattern(), Operation: route.Name()}
 	switch info.Operation {
-	case gen.StreamEventsOperation, gen.DownloadFileOperation, gen.DownloadFileLegacyOperation,
+	case gen.StreamEventsOperation:
+		info.Stream = true
+	case gen.DownloadFileOperation, gen.DownloadFileLegacyOperation,
 		gen.DownloadPublicShareOperation, gen.DownloadPublicShareLegacyOperation,
 		gen.DownloadPublicShareFileOperation, gen.DownloadPublicShareFileLegacyOperation:
-		info.Stream = true
+		info.Stream, info.Routine = true, true
+	case gen.HeadFileOperation, gen.HeadFileLegacyOperation,
+		gen.HeadPublicShareOperation, gen.HeadPublicShareLegacyOperation,
+		gen.HeadPublicShareFileOperation, gen.HeadPublicShareFileLegacyOperation,
+		gen.HealthLiveOperation, gen.HealthReadyOperation:
+		info.Routine = true
 	}
 	return info, true
 }

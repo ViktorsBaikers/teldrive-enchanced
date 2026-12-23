@@ -70,6 +70,18 @@ Console output is always enabled. For systemd or containers, collect it with the
 
 To also append logs to a file, add `logging.log-file`. See [File logging](/operations/troubleshooting#file-logging) for permissions, container mounts, and rotation limitations.
 
+At `info` one event makes one line, and successful routine requests make none:
+
+| Line | Meaning |
+| --- | --- |
+| `http.request` | A finished request. A failed one is `WARN` or `ERROR` and names its `code`, `error_kind` and, for an upload part, the `reason`. Successful content reads and health checks appear only if the first byte took 5 seconds or more. |
+| `api.content_unavailable` | The content of this file is gone from Telegram. Written once per file and 10 minutes; `repeated` counts the failed reads since the last line. See [Troubleshooting](/operations/troubleshooting#a-film-does-not-play-and-the-log-says-content_unavailable). |
+| `api.stream_failed` | A download ended early. `completion=client_cancel` is a player that skipped or closed the file; `backend_error` and `idle_timeout` are failed reads from Telegram. |
+| `telegram.flood_wait` | Telegram told an account to wait. Written once per wait, with the first `wait_seconds`. |
+| `telegram.media_only_failed` | The connections for downloads failed or stalled. Downloads use the regular connections until the next attempt, and `telegram.media_only_restored` tells that they work again. |
+
+At `debug` every request has a line. Metrics (`metrics.enabled`) count all of them at any level.
+
 Monitor CPU, memory, PostgreSQL connections, transfer throughput, Telegram errors, and failed jobs.
 
 ## Upgrade

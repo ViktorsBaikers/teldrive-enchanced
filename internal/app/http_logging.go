@@ -21,6 +21,10 @@ func safeQueryKey(key string) bool {
 	return strings.Contains(safeQueryKeys, " "+key+" ")
 }
 
+// slowRequest is the wait that puts a successful read or health check into the log at info.
+// The wait of a read ends with its first byte: a player takes the rest at its own pace.
+const slowRequest = 5 * time.Second
+
 func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes api.RouteResolver) func(http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
@@ -36,7 +40,8 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 			}
 			started := time.Now()
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
-			r = r.WithContext(api.WithIdleTimeout(r.Context()))
+			ctx, notes := api.WithRequestNotes(api.WithIdleTimeout(r.Context()))
+			r = r.WithContext(ctx)
 
 			defer func() {
 				status := ww.Status()
@@ -50,11 +55,19 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 					level = slog.LevelWarn
 				}
 
-				route, operation := "unmatched", ""
+				route, operation, routine := "unmatched", "", false
 				if routes != nil {
 					if info, ok := routes.Route(r.Method, r.URL); ok {
-						route, operation = info.Pattern, info.Operation
+						route, operation, routine = info.Pattern, info.Operation, info.Routine
 					}
+				}
+				latency := time.Since(started)
+				wait := latency
+				if !notes.FirstByte.IsZero() {
+					wait = notes.FirstByte.Sub(started)
+				}
+				if notes.Logged || routine && status < http.StatusBadRequest && wait < slowRequest {
+					level = slog.LevelDebug
 				}
 
 				attrs := []slog.Attr{
@@ -64,7 +77,7 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 					slog.String("operation", operation),
 					slog.String("stage", "request"),
 					slog.Int64("bytes", int64(ww.BytesWritten())),
-					slog.Duration("latency", time.Since(started)),
+					slog.Duration("latency", latency),
 					slog.String("request_id", middleware.GetReqID(r.Context())),
 					slog.String("ip", security.clientIP(r)),
 					slog.String("user_agent", r.UserAgent()),
@@ -73,6 +86,10 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 				if hasExpected {
 					attrs = append(attrs, slog.Int64("expected_bytes", expected))
 				}
+				if !notes.FirstByte.IsZero() {
+					attrs = append(attrs, slog.Duration("first_byte", wait))
+				}
+				attrs = append(attrs, notes.Attrs...)
 				redacted := 0
 				for key, values := range r.URL.Query() {
 					if safeQueryKey(key) {
@@ -87,7 +104,7 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 				if completion == api.CompletionClientCancel && status >= http.StatusInternalServerError {
 					status = 0 // nobody received it, so it must not count as a server error
 				}
-				metrics.ObserveHTTP(r.Method, route, status, time.Since(started))
+				metrics.ObserveHTTP(r.Method, route, status, latency)
 				logger.LogAttrs(r.Context(), level, "http.request", attrs...)
 			}()
 

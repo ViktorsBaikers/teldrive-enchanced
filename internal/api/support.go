@@ -296,16 +296,25 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	} else if wait := floodWait(err); wait > 0 && status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)))
 	}
+	notes := requestNotes(ctx)
+	if notes != nil {
+		notes.Attrs = append(notes.Attrs, slog.String("code", code))
+		if part, ok := errors.AsType[*transfer.PartError](err); ok {
+			notes.Attrs = append(notes.Attrs, slog.Any("upload_id", part.UploadID), slog.Any("part", part.PartNo), slog.String("reason", part.Reason),
+				slog.String("consequence", "this part is not stored; the client has to send it again"))
+		}
+	}
 	if status >= http.StatusInternalServerError && (failed || !canceled) {
-		attrs := []any{"status", status, "code", code, "request_id", requestID, "error_kind", ErrorKind(err), "error_types", ErrorTypes(err)}
-		if state := sqlState(err); state != "" {
-			attrs = append(attrs, "sqlstate", state)
+		attrs := failureAttrs(err)
+		if notes != nil {
+			notes.Attrs = append(notes.Attrs, attrs...)
+		} else {
+			level := slog.LevelError
+			if canceled {
+				level = slog.LevelWarn
+			}
+			slog.LogAttrs(ctx, level, "api.request_failed", append(attrs, slog.Int("status", status), slog.String("code", code), slog.String("request_id", requestID))...)
 		}
-		level := slog.LevelError
-		if canceled {
-			level = slog.LevelWarn
-		}
-		slog.Log(ctx, level, "api.request_failed", attrs...)
 	}
 	if status == http.StatusUnauthorized {
 		reason := authFailureReason(err)
