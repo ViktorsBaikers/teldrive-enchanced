@@ -22,14 +22,17 @@ every hour, for up to 48 hours.
 
 ### Upgrade checklist
 
+Follow this order. The backup comes last, so that nothing is missing from it if you have to roll back.
+
 1. Read release notes.
-2. Record the current version.
-3. Back up PostgreSQL.
-4. Verify you still have `security.data-key` and content-encryption keys.
-5. Keep the previous image/binary available.
-6. Remove unknown keys from the configuration file. Versions up to 2.0.19 ignored a misspelled or obsolete key; now `run` and `check` refuse to start with `unknown configuration key "..."`. The [configuration reference](/configuration/reference) lists the valid keys. Environment variables are not checked.
-7. Coming from 2.0.19 or earlier: open **Tasks** and let running and queued imports finish, or cancel them. The new version cannot continue them; they fail with `upload not found`, also after **Retry**. The source files are not touched. Start these imports again after the upgrade.
-8. Stop every instance of the old version completely.
+2. Record the current version, and keep its image/binary available.
+3. Verify you still have `security.data-key` and content-encryption keys.
+4. Remove unknown keys from the configuration file. Versions up to 2.0.19 ignored a misspelled or obsolete key; now `run` and `check` refuse to start with `unknown configuration key "..."`. The [configuration reference](/configuration/reference) lists the valid keys. Environment variables are not checked.
+5. Turn off everything that updates or starts Teldrive by itself, such as Watchtower, until the upgrade is verified. It could start one version while the other still runs.
+6. Open **Tasks** and let running and queued imports finish, or cancel them, whatever version you come from. The new version cannot continue imports of 2.0.19 or earlier; they fail with `upload not found`, also after **Retry**. The source files are not touched. Start cancelled and failed imports again after the upgrade.
+7. Stop all uploads and let rclone send its files, as described in [Before a backup that you want to restore](/deployment/backup-and-restore#before-a-backup-that-you-want-to-restore). Write nothing to the mounts until the upgrade is verified.
+8. Stop every instance of the old version completely. PostgreSQL keeps running.
+9. Back up PostgreSQL. With the [backup service](/deployment/backup-and-restore#systemd-service) run `sudo systemctl start teldrive-backup.service`, then write down the ID of the new snapshot. The service keeps only the last snapshot of a day, and daily ones for a week: do not run it again on the same day.
 
 **Two versions must never run on the same database, not even with workers off.** Stop the old version before you start anything of the new one, including `check`. The purge of 2.0.19 and earlier can delete the Telegram messages of a file that the new version has just restored, and no setting of the new version prevents that. For a rollback it is the other way round: stop the new version completely before the old one starts.
 
@@ -82,14 +85,13 @@ An older binary may not work against a newer migrated schema, and passing `teldr
 
 **Restoring the pre-upgrade backup loses every upload made after it.** The files are missing from the restored catalog, but their Telegram messages still exist. Versions up to 2.0.19 run an *Orphaned Telegram-part cleanup* that deletes every older document the database does not know, so with workers on these uploads become unrecoverable. Set `jobs.run-workers: false` before you start the older version ([how to do this with Compose](/deployment/backup-and-restore#turn-the-workers-off)), and keep it off until nothing uploaded after the backup is needed any more. Imports, purges and other background tasks do not run in the meantime.
 
-A full rollback:
+For a full rollback follow the steps of [Restore](/deployment/backup-and-restore#restore), with these differences:
 
-1. stop new uploads and let the running ones finish. Let rclone mounts write back their pending files, and never delete a VFS cache that still holds unsent files;
-2. back up the current database as well, with its keys and configuration;
-3. stop the rclone mounts and every instance of the new version completely;
-4. restore the pre-upgrade PostgreSQL backup;
-5. restore the previous binary/image and matching configuration, with `jobs.run-workers: false`;
-6. run `teldrive check`, then verify listing, a download and an upload before serving traffic.
+1. Steps 1 to 4: do them while the new version still runs. Do not wait for rclone to send its files. In step 2 choose the snapshot made just before the upgrade. Step 3 saves every file uploaded since then, and step 4 stops the mounts and the new version. Stop every instance.
+2. Before step 5, put the previous image or binary and its configuration back, with `jobs.run-workers: false`. From here on nothing may start the new version.
+3. Steps 5 to 9: restore the database and start the previous version. Versions up to 2.0.19 have no `diagnose-content` command; leave it out. Also verify an upload.
+4. Step 10: turn the workers on only when all files saved in step 3 are complete on the other disk, then upload them again.
+5. Turn an automatic updater on again only after you have pinned the previous version. Otherwise it installs the new one again.
 
 For multi-instance deployments, stop all instances of one version before the first instance of the other starts. A rolling upgrade is not supported.
 
