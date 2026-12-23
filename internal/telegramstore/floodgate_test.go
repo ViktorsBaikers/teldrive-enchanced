@@ -3,6 +3,7 @@ package telegramstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -164,6 +165,40 @@ func TestFloodGateRecordsWaitAboveMaxWait(t *testing.T) {
 		}
 		if len(records.records) != int(step.account) {
 			t.Fatalf("account %d telegram.flood_wait records = %d, want %d", step.account, len(records.records), step.account)
+		}
+	}
+}
+
+// load-3 wrote 148 lines for 38 waits: parallel requests are each told a slightly later end.
+func TestFloodGateLogsAWaitOnce(t *testing.T) {
+	records := &floodRecords{}
+	clock := newFakeFloodClock()
+	gate := newFloodGate(1, clock.clock(), 0)
+	answer := func(input bin.Encoder, seconds int) {
+		_ = gate.noteAnswer(t.Context(), input, tgerr.New(420, fmt.Sprintf("FLOOD_WAIT_%d", seconds)), slog.New(records))
+	}
+	for _, step := range []struct {
+		name    string
+		after   time.Duration
+		input   bin.Encoder
+		seconds int
+		lines   int
+		left    time.Duration
+	}{
+		{"new wait", 0, &tg.UploadSaveBigFilePartRequest{}, 2, 1, 2 * time.Second},
+		{"later answer of the same wait", 300 * time.Millisecond, &tg.UploadSaveBigFilePartRequest{}, 2, 1, 2 * time.Second},
+		{"last answer after the first end", 1900 * time.Millisecond, &tg.UploadSaveBigFilePartRequest{}, 1, 1, time.Second},
+		{"another method", 0, &tg.UploadGetFileRequest{}, 2, 2, 2 * time.Second},
+		{"a much longer wait", 0, &tg.UploadSaveBigFilePartRequest{}, 600, 3, 600 * time.Second},
+		{"next wait", 601 * time.Second, &tg.UploadSaveBigFilePartRequest{}, 1, 4, time.Second},
+	} {
+		_ = clock.sleep(t.Context(), step.after)
+		answer(step.input, step.seconds)
+		if left, _ := gate.remaining(rpcKey(step.input)); left != step.left {
+			t.Errorf("%s: %v left, want %v", step.name, left, step.left)
+		}
+		if got := len(records.records); got != step.lines {
+			t.Errorf("%s: %d lines, want %d", step.name, got, step.lines)
 		}
 	}
 }

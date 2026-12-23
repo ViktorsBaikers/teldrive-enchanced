@@ -47,8 +47,9 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 }
 
 type floodDeadline struct {
-	until time.Time
-	cause error // the FLOOD_WAIT that set until
+	until  time.Time
+	cause  error         // the FLOOD_WAIT that set until
+	logged time.Duration // the longest answer of this wait
 }
 
 // floodGate holds one Telegram account's FLOOD_WAIT deadlines, one per RPC
@@ -114,11 +115,13 @@ func (g *floodGate) Wait(ctx context.Context, key uint32) error {
 	}
 }
 
-// Note records a FLOOD_WAIT of d and reports whether it moved the deadline.
-func (g *floodGate) Note(key uint32, d time.Duration) (extended bool) {
-	return g.note(key, d, tgerr.New(420, fmt.Sprintf("FLOOD_WAIT_%d", d/time.Second)))
+// Note records a FLOOD_WAIT of d.
+func (g *floodGate) Note(key uint32, d time.Duration) {
+	g.note(key, d, tgerr.New(420, fmt.Sprintf("FLOOD_WAIT_%d", d/time.Second)))
 }
 
+// note reports whether a wait began or got longer than Telegram had said. The other requests
+// that were on their way are told a slightly later end each: they belong to the same wait.
 func (g *floodGate) note(key uint32, d time.Duration, cause error) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -128,12 +131,12 @@ func (g *floodGate) note(key uint32, d time.Duration, cause error) bool {
 			delete(g.deadlines, k)
 		}
 	}
-	until := now.Add(d)
-	if !until.After(g.deadlines[key].until) {
-		return false
+	entry := g.deadlines[key]
+	longer := d > entry.logged
+	if until := now.Add(d); until.After(entry.until) {
+		g.deadlines[key] = floodDeadline{until: until, cause: cause, logged: max(d, entry.logged)}
 	}
-	g.deadlines[key] = floodDeadline{until: until, cause: cause}
-	return true
+	return longer
 }
 
 // Middleware waits on the gate before each send and notes every FLOOD_WAIT.
@@ -180,7 +183,7 @@ type notedFlood struct{ error }
 
 func (e *notedFlood) Unwrap() error { return e.error }
 
-// noteAnswer records and logs err if it is a new FLOOD_WAIT, and returns it marked.
+// noteAnswer records err if it is a new FLOOD_WAIT, logs each wait once, and returns err marked.
 func (g *floodGate) noteAnswer(ctx context.Context, input bin.Encoder, err error, log *slog.Logger) error {
 	d, ok := tgerr.AsFloodWait(err)
 	if _, noted := errors.AsType[*notedFlood](err); !ok || noted {
