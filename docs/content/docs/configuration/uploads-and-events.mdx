@@ -61,12 +61,17 @@ Disabling `hashing-enabled` does not authorize an unverified replay. Clients tha
 part checksums, including the updated rclone backend, fail closed when proof is unavailable.
 The server refuses a stored part without a checksum when it is sent again. The browser and an
 interrupted import job therefore keep such parts and send only the missing ones, without comparing
-bytes. The import job compares size, modification time and, for HTTP, the strong `ETag` or
-`Last-Modified` with what it saw at the start, and stops if they differ.
+bytes. The import job compares the size, the modification time if there is one, and for HTTP the
+`ETag` (without one, `Last-Modified`) with what it saw when the import was queued, and stops if
+they differ. A change that keeps the size and the modification time of a local file is not noticed.
+If an HTTP source sends neither header, or a weak `ETag`, nothing proves that it is unchanged: the
+interrupted job stops and asks for a new import, which sends the file from the beginning. The same
+happens when `hashing-enabled` was changed between two attempts, because a file cannot be completed
+from parts with and without checksums.
 
 HTTP imports consume one full response for MIME detection, part replay, and publication.
-Queued metadata, matching validators, or matching destination metadata cannot replace
-current-byte verification. Local imports also compare actual source bytes before skipping a file.
+With hashing enabled, queued metadata, matching validators, or matching destination metadata
+cannot replace current-byte verification. Local imports also compare actual source bytes before skipping a file.
 Deferred local jobs recheck the current allowed-root policy and use root-anchored opens
 for transfer and skip verification. A queued path replaced by an escaping symlink is rejected.
 A matching plaintext destination cannot satisfy an explicitly encrypted import or required
@@ -312,6 +317,8 @@ events:
 The UI uses Server-Sent Events. Reverse proxies must allow long-lived, unbuffered responses.
 
 Without `mode=ordered`, events arrive in the order of their commit and their ids can go down. Resume with the id of the last event that you processed, not with the highest one.
+
+An open stream of the browser ends when its user is disabled or deleted. Signing out or revoking the user's sessions and API keys does not end it; it only prevents a new one.
 
 `max-connections-per-user` is per API instance. `retention` controls how long replayable events remain in PostgreSQL.
 
