@@ -44,6 +44,9 @@ const (
 	// delays the answers further; with two that did not end at 2 MiB/s. More
 	// requests wait for their turn.
 	mediaSecondRequests = 1
+	// mediaTurnLimit is how long a second request keeps its turn at least; more on
+	// a slow link. With 1 s, steady 2 MiB/s did not always get rid of them.
+	mediaTurnLimit = 1200 * time.Millisecond
 	// mediaSilentRequests in a row without an answer in time end the route.
 	mediaSilentRequests = 3
 )
@@ -314,7 +317,7 @@ type mediaRoute struct {
 	dc  int
 	api tg.Invoker // the route with the middleware of the account
 
-	seconds chan struct{} // holds the running second requests
+	seconds chan struct{} // holds the second requests until their answer is late
 
 	mu      sync.Mutex
 	current *mediaAttempt
@@ -381,7 +384,7 @@ type mediaAnswer struct {
 }
 
 // race sends the request over the media-only addresses, and once more over the
-// regular ones when there is no answer within mediaAnswerLimit. It does not wait
+// regular ones when there is no answer within answerLimit. It does not wait
 // for the request that lost: gotd ends one on a silent connection only after 15 s.
 func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, input bin.Encoder, output bin.Decoder) error {
 	var request bin.Buffer // Encode of a request writes to it, so that two must not share it
@@ -431,6 +434,9 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 				// The second request may still get the chunk.
 			case errors.Is(mediaErr, errMediaRouteEnded):
 				return r.invokeRegular(ctx, input, output)
+			case turn != nil && !answered && ctx.Err() == nil:
+				lost()
+				return r.invokeRegular(ctx, input, output) // now it is the only request
 			default:
 				lost()
 				return mediaErr
@@ -468,8 +474,14 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 				<-r.seconds
 				continue
 			}
+			// On a silent connection it can last a minute, even after the race.
+			giveBack := time.AfterFunc(r.answerLimit(attempt, mediaTurnLimit, latest), func() { <-r.seconds })
 			second = r.send(raceCtx, func(box *tg.UploadFileBox) error {
-				defer func() { <-r.seconds }()
+				defer func() {
+					if giveBack.Stop() {
+						<-r.seconds
+					}
+				}()
 				return r.invokeRegular(raceCtx, encodedRequest(request.Buf), box)
 			})
 		case <-ctx.Done():
@@ -575,7 +587,8 @@ func (r *mediaRoute) invokeRegular(ctx context.Context, input bin.Encoder, outpu
 }
 
 // attempt returns the attempt to use, with the number of its answers so far,
-// or nil for the regular addresses.
+// or nil for the regular addresses. Before the first connection is ready the
+// number is -1.
 func (r *mediaRoute) attempt() (*mediaAttempt, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -592,6 +605,9 @@ func (r *mediaRoute) attempt() (*mediaAttempt, int) {
 		default:
 			return nil, 0
 		}
+	}
+	if !attempt.ready.Load() {
+		return attempt, -1
 	}
 	return attempt, attempt.answers
 }
@@ -646,11 +662,12 @@ func (r *mediaRoute) answerLimit(attempt *mediaAttempt, shortest, latest time.Du
 }
 
 // unanswered counts a request that got no answer in time, unless others got one
-// since it started: then it may have waited for a busy connection. Before the
-// first connection is ready, the watch decides, and for every account.
+// since it started: then it may have waited for a busy connection. One from
+// before the first ready connection does not count: until then the watch decides,
+// and for every account.
 func (r *mediaRoute) unanswered(attempt *mediaAttempt, seen int) {
 	r.mu.Lock()
-	if attempt.answers != seen || !attempt.ready.Load() {
+	if attempt.answers != seen {
 		r.mu.Unlock()
 		return
 	}

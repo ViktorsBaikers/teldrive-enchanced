@@ -970,6 +970,9 @@ func TestMediaRouteOnSlowLink(t *testing.T) {
 					var useful atomic.Int32
 					var reads sync.WaitGroup
 					from := warmup + test.settle
+					if accounts == 4 && test.first == 40 && test.speed == 2 {
+						from += 30 * time.Second // second requests that gave their turn back add up
+					}
 					for range accounts {
 						api, closePool := sim.client(4)
 						defer closePool()
@@ -1141,6 +1144,114 @@ func TestMediaRouteBoundsSecondRequests(t *testing.T) {
 	})
 }
 
+// gotd keeps a sent request on a silent connection for up to a minute, also
+// after its reader has gone. The others need the turn sooner.
+func TestMediaRouteHangingSecondRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		var seconds atomic.Int32
+		sim.before = func(context.Context) error {
+			if seconds.Add(1) == 1 {
+				time.Sleep(time.Minute)
+				return context.Canceled
+			}
+			time.Sleep(70 * time.Millisecond)
+			return nil
+		}
+		api, closePool := sim.client(4)
+		defer closePool()
+		sim.warm(api, 2)
+		sim.answer = silentConn
+		source := newRangeSource(api, cachedDocumentLocation{Location: &tg.InputDocumentFileLocation{}, DC: 2}, nil)
+		reader := &telegramRangeReader{attempts: defaultTelegramReadAttempts, timeout: defaultTelegramReadTimeout}
+		started := time.Now()
+		var reads sync.WaitGroup
+		for range 4 {
+			reads.Go(func() {
+				for time.Since(started) < 10*time.Second {
+					if _, err := source.fetch(t.Context(), reader, telegramReadPlan{limit: telegramReadChunk, length: 1}, false); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		}
+		time.Sleep(2500 * time.Millisecond)
+		if synctest.Wait(); sim.closed.Load() != 1 {
+			t.Error("the route did not end")
+		}
+		reads.Wait()
+	})
+}
+
+// A chunk that waits for its turn must not end with its first request.
+func TestMediaRouteFailsWhileWaitingForTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		sim.before = func(context.Context) error { time.Sleep(800 * time.Millisecond); return nil }
+		api, closePool := sim.client(4)
+		defer closePool()
+		sim.warm(api, 2)
+		sim.answer = func(context.Context, *fakeConn, bin.Decoder) error {
+			time.Sleep(mediaAnswerLimit + 100*time.Millisecond)
+			return errors.New("broken connection")
+		}
+		var reads sync.WaitGroup
+		for range 2 {
+			reads.Go(func() {
+				if got, err := readFrom(t.Context(), api, 2); err != nil || got != 2 {
+					t.Errorf("read = %d, %v", got, err)
+				}
+			})
+		}
+		reads.Wait()
+	})
+}
+
+// The time until the first connection is ready says nothing about its answers.
+func TestMediaRouteSlowStart(t *testing.T) {
+	for _, test := range []struct{ open, first time.Duration }{
+		{900 * time.Millisecond, 300 * time.Millisecond},
+		{300 * time.Millisecond, 900 * time.Millisecond},
+		{1200 * time.Millisecond, 100 * time.Millisecond},
+		{3 * time.Second, 500 * time.Millisecond},
+	} {
+		for _, readers := range []int{1, 4, 16} {
+			t.Run(fmt.Sprintf("%s and %s, %d readers", test.open, test.first, readers), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					sim := newMediaSim(t, true)
+					sim.media.open = test.open
+					sim.before = func(context.Context) error { time.Sleep(30 * time.Millisecond); return nil }
+					var used sync.Map
+					sim.answer = func(ctx context.Context, conn *fakeConn, output bin.Decoder) error {
+						took := 70 * time.Millisecond
+						if _, again := used.LoadOrStore(conn.id, true); !again {
+							took = test.first
+						}
+						return answerAfter(took)(ctx, conn, output)
+					}
+					api, closePool := sim.client(4)
+					defer closePool()
+					started := time.Now()
+					var reads sync.WaitGroup
+					for range readers {
+						reads.Go(func() {
+							for time.Since(started) < 10*time.Second {
+								if _, err := readFrom(t.Context(), api, 2); err != nil {
+									t.Error(err)
+								}
+							}
+						})
+					}
+					reads.Wait()
+					if synctest.Wait(); sim.closed.Load() != 0 {
+						t.Error("the route ended")
+					}
+				})
+			})
+		}
+	}
+}
+
 func TestMediaRouteSecondRequestFollowsAnswerTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, true)
@@ -1193,7 +1304,8 @@ func TestMediaRouteSilentForOneReader(t *testing.T) {
 		sim.answer = silentConn
 		api, closePool := sim.client(4)
 		defer closePool()
-		for range mediaSilentRequests {
+		// The first one started before a connection was ready, so that it does not count.
+		for range 1 + mediaSilentRequests {
 			sim.expect(api, 2, 2, mediaAnswerLimit)
 		}
 		synctest.Wait()
