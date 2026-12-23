@@ -1141,7 +1141,7 @@ func parseUploadSize(value string) (int64, error) {
 		return 0, fmt.Errorf("%w: invalid size %q", errInvalidUploadSource, value)
 	}
 	result := number * math.Pow(base, float64(power))
-	if result > math.MaxInt64 || math.Trunc(result) != result {
+	if result >= math.MaxInt64 || math.Trunc(result) != result {
 		return 0, fmt.Errorf("%w: invalid size %q", errInvalidUploadSource, value)
 	}
 	return int64(result), nil

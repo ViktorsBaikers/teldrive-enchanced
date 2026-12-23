@@ -30,6 +30,11 @@ func TestParseUploadSize(t *testing.T) {
 			t.Fatalf("parseUploadSize(%q) = %d, want %d", input, got, want)
 		}
 	}
+	for _, input := range []string{"8EiB", "9223372036854775807", "100EB"} { // 2^63 and more
+		if got, err := parseUploadSize(input); err == nil {
+			t.Fatalf("parseUploadSize(%q) = %d, want an error", input, got)
+		}
+	}
 }
 
 type uploadRoundTripper func(*http.Request) (*http.Response, error)
