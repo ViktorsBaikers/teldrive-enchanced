@@ -1523,49 +1523,28 @@ func (q *Queries) InsertImportBatchAdmission(ctx context.Context, arg InsertImpo
 	return &i, err
 }
 
-const insertImportChild = `-- name: InsertImportChild :one
+const insertImportChildren = `-- name: InsertImportChildren :execrows
 INSERT INTO /* TEMPLATE: schema */import_job_attempts
  (attempt_id,user_id,batch_id,source_index,job_id,parent_id)
-SELECT $1,b.user_id,b.batch_id,$2,$3,$4
-FROM /* TEMPLATE: schema */import_batches b
-WHERE b.user_id=$5::bigint AND b.batch_id=$6::uuid
-  AND NOT b.dispatched AND b.terminal_failure_code IS NULL RETURNING attempt_id, user_id, batch_id, source_index, job_id, parent_id, upload_id, selected_create, session_materialized, result_file_id, terminal_failure_code, created_at
+SELECT child.attempt_id,b.user_id,b.batch_id,child.source_index,child.job_id,child.parent_id
+FROM /* TEMPLATE: schema */import_batches b,
+     jsonb_to_recordset($1::jsonb) AS child(attempt_id uuid,source_index integer,job_id bigint,parent_id uuid)
+WHERE b.user_id=$2::bigint AND b.batch_id=$3::uuid
+  AND NOT b.dispatched AND b.terminal_failure_code IS NULL
 `
 
-type InsertImportChildParams struct {
-	AttemptID   pgtype.UUID `json:"attempt_id"`
-	SourceIndex int32       `json:"source_index"`
-	JobID       int64       `json:"job_id"`
-	ParentID    pgtype.UUID `json:"parent_id"`
-	UserID      int64       `json:"user_id"`
-	BatchID     pgtype.UUID `json:"batch_id"`
+type InsertImportChildrenParams struct {
+	Children []byte      `json:"children"`
+	UserID   int64       `json:"user_id"`
+	BatchID  pgtype.UUID `json:"batch_id"`
 }
 
-func (q *Queries) InsertImportChild(ctx context.Context, arg InsertImportChildParams) (*ImportJobAttempt, error) {
-	row := q.db.QueryRow(ctx, insertImportChild,
-		arg.AttemptID,
-		arg.SourceIndex,
-		arg.JobID,
-		arg.ParentID,
-		arg.UserID,
-		arg.BatchID,
-	)
-	var i ImportJobAttempt
-	err := row.Scan(
-		&i.AttemptID,
-		&i.UserID,
-		&i.BatchID,
-		&i.SourceIndex,
-		&i.JobID,
-		&i.ParentID,
-		&i.UploadID,
-		&i.SelectedCreate,
-		&i.SessionMaterialized,
-		&i.ResultFileID,
-		&i.TerminalFailureCode,
-		&i.CreatedAt,
-	)
-	return &i, err
+func (q *Queries) InsertImportChildren(ctx context.Context, arg InsertImportChildrenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertImportChildren, arg.Children, arg.UserID, arg.BatchID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertImportDestinationPin = `-- name: InsertImportDestinationPin :exec

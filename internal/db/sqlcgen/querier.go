@@ -140,6 +140,8 @@ type Querier interface {
 	HasPhysicalDeletionFence(ctx context.Context, arg HasPhysicalDeletionFenceParams) (bool, error)
 	HasShareDownloadSession(ctx context.Context, arg HasShareDownloadSessionParams) (bool, error)
 	IncrementShareDownloadCount(ctx context.Context, id pgtype.UUID) (*FileShare, error)
+	// One statement for all messages: a query per message overran the event transaction budget.
+	// LATERAL with LIMIT keeps the index lookup; a join may read the whole receipt table.
 	InsertAuditEvent(ctx context.Context, arg InsertAuditEventParams) (*AuditEvent, error)
 	InsertChannelDeletionIntent(ctx context.Context, arg InsertChannelDeletionIntentParams) (*ChannelDeletionIntent, error)
 	// The receipt is looked up per part: the planner takes the rows of a join for one and may
@@ -151,7 +153,7 @@ type Querier interface {
 	InsertGuardedUploadBinding(ctx context.Context, arg InsertGuardedUploadBindingParams) (*GuardedUploadBinding, error)
 	InsertGuardedUploadResult(ctx context.Context, arg InsertGuardedUploadResultParams) (*GuardedUploadResult, error)
 	InsertImportBatchAdmission(ctx context.Context, arg InsertImportBatchAdmissionParams) (*ImportBatch, error)
-	InsertImportChild(ctx context.Context, arg InsertImportChildParams) (*ImportJobAttempt, error)
+	InsertImportChildren(ctx context.Context, arg InsertImportChildrenParams) (int64, error)
 	InsertImportDestinationPin(ctx context.Context, arg InsertImportDestinationPinParams) error
 	InsertPendingBots(ctx context.Context, arg InsertPendingBotsParams) ([]*Bot, error)
 	InsertRequestAdmission(ctx context.Context, arg InsertRequestAdmissionParams) (*RequestAdmission, error)

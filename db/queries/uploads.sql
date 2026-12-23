@@ -758,13 +758,14 @@ SET dispatched=true,parent_id=sqlc.narg(parent_id),destination_is_root=sqlc.arg(
 WHERE user_id=sqlc.arg(user_id)::bigint AND batch_id=sqlc.arg(batch_id)::uuid
   AND origin_job_id=sqlc.arg(origin_job_id)::bigint AND NOT dispatched AND terminal_failure_code IS NULL;
 
--- name: InsertImportChild :one
+-- name: InsertImportChildren :execrows
 INSERT INTO /* TEMPLATE: schema */import_job_attempts
  (attempt_id,user_id,batch_id,source_index,job_id,parent_id)
-SELECT sqlc.arg(attempt_id),b.user_id,b.batch_id,sqlc.arg(source_index),sqlc.arg(job_id),sqlc.narg(parent_id)
-FROM /* TEMPLATE: schema */import_batches b
+SELECT child.attempt_id,b.user_id,b.batch_id,child.source_index,child.job_id,child.parent_id
+FROM /* TEMPLATE: schema */import_batches b,
+     jsonb_to_recordset(sqlc.arg(children)::jsonb) AS child(attempt_id uuid,source_index integer,job_id bigint,parent_id uuid)
 WHERE b.user_id=sqlc.arg(user_id)::bigint AND b.batch_id=sqlc.arg(batch_id)::uuid
-  AND NOT b.dispatched AND b.terminal_failure_code IS NULL RETURNING *;
+  AND NOT b.dispatched AND b.terminal_failure_code IS NULL;
 
 -- name: SelectImportUpload :one
 UPDATE /* TEMPLATE: schema */import_job_attempts

@@ -464,7 +464,7 @@ func TestCompletionLooksRowsUpByIndex(t *testing.T) {
 	for _, name := range []string{
 		"ResolveActiveChild", "LockUploadDestinationConflict", "InsertFilePartsFromUpload", "ListHierarchyUploadIDs",
 		"ListHierarchyReceiptHints", "LockHierarchyCopyOperations", "LockHierarchyAdmissions", "ListUploadPublicationReceipts",
-		"CaptureCompletedUploadPartOrigins", "RetireCompletedUploadPartAliases",
+		"CaptureCompletedUploadPartOrigins", "RetireCompletedUploadPartAliases", "HasPhysicalDeletionFence",
 	} {
 		statement, ok := tracer.statements[name]
 		if !ok {

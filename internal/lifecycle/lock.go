@@ -71,25 +71,22 @@ func LockChannelWritesTx(ctx context.Context, tx pgx.Tx, channelIDs []int64) err
 // RequireBindableMessagesTx also protects legacy binds that have no receipt.
 // It grants no ownership; new writes additionally require BindTx's matching row.
 func RequireBindableMessagesTx(ctx context.Context, tx pgx.Tx, messages []PhysicalMessage) error {
-	channels := make([]int64, 0, len(messages))
+	channels, ids := make([]int64, 0, len(messages)), make([]int64, 0, len(messages))
 	for _, p := range messages {
 		if p.MessageID <= 0 {
 			return ErrInvalidInput
 		}
-		channels = append(channels, p.ChannelID)
+		channels, ids = append(channels, p.ChannelID), append(ids, p.MessageID)
 	}
 	if err := RequireWritableChannelsTx(ctx, tx, channels); err != nil {
 		return err
 	}
-	q := sqlcgen.New(tx)
-	for _, p := range messages {
-		fenced, err := q.HasPhysicalDeletionFence(ctx, sqlcgen.HasPhysicalDeletionFenceParams{ChannelID: p.ChannelID, MessageID: p.MessageID})
-		if err != nil {
-			return fmt.Errorf("read lifecycle message fence: %w", err)
-		}
-		if fenced {
-			return ErrDeletionFenced
-		}
+	fenced, err := sqlcgen.New(tx).HasPhysicalDeletionFence(ctx, sqlcgen.HasPhysicalDeletionFenceParams{ChannelIds: channels, MessageIds: ids})
+	if err != nil {
+		return fmt.Errorf("read lifecycle message fence: %w", err)
+	}
+	if fenced {
+		return ErrDeletionFenced
 	}
 	return nil
 }

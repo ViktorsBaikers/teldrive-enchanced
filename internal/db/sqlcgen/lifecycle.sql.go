@@ -394,19 +394,27 @@ func (q *Queries) GetRequestAdmissionForShare(ctx context.Context, arg GetReques
 }
 
 const hasPhysicalDeletionFence = `-- name: HasPhysicalDeletionFence :one
-SELECT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts
-    WHERE row_kind = 'message_attempt'
-      AND channel_id = $1::bigint AND message_id = $2::bigint
-      AND state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved')) AS fenced
+SELECT EXISTS (SELECT 1 FROM (
+      SELECT unnest($1::bigint[]) AS channel_id, unnest($2::bigint[]) AS message_id
+    ) AS message
+    CROSS JOIN LATERAL (
+      SELECT 1 FROM /* TEMPLATE: schema */remote_write_receipts r
+      WHERE r.row_kind = 'message_attempt'
+        AND r.channel_id = message.channel_id AND r.message_id = message.message_id
+        AND r.state IN ('cleanup_pending','deleting','deleted','exhausted','unresolved')
+      LIMIT 1
+    ) AS receipt) AS fenced
 `
 
 type HasPhysicalDeletionFenceParams struct {
-	ChannelID int64 `json:"channel_id"`
-	MessageID int64 `json:"message_id"`
+	ChannelIds []int64 `json:"channel_ids"`
+	MessageIds []int64 `json:"message_ids"`
 }
 
+// One statement for all messages: a query per message overran the event transaction budget.
+// LATERAL with LIMIT keeps the index lookup; a join may read the whole receipt table.
 func (q *Queries) HasPhysicalDeletionFence(ctx context.Context, arg HasPhysicalDeletionFenceParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasPhysicalDeletionFence, arg.ChannelID, arg.MessageID)
+	row := q.db.QueryRow(ctx, hasPhysicalDeletionFence, arg.ChannelIds, arg.MessageIds)
 	var fenced bool
 	err := row.Scan(&fenced)
 	return fenced, err
