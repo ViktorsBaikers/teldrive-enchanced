@@ -111,19 +111,24 @@ func findBrokenFiles(seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferen
 	return files
 }
 
+type referencedPart struct {
+	file    pgtype.UUID
+	message int64
+}
+
+func referencedParts(rows []*sqlcgen.ListChannelReferencedPartsRow) map[referencedPart]struct{} {
+	parts := make(map[referencedPart]struct{}, len(rows))
+	for _, row := range rows {
+		parts[referencedPart{row.FileID, row.MessageID}] = struct{}{}
+	}
+	return parts
+}
+
 // referencedThroughout returns the rows of after that were there before the listing as well. A file
 // completed in between has messages that the listing had already passed.
-func referencedThroughout(before, after []*sqlcgen.ListChannelReferencedPartsRow) []*sqlcgen.ListChannelReferencedPartsRow {
-	type part struct {
-		file    pgtype.UUID
-		message int64
-	}
-	known := make(map[part]struct{}, len(before))
-	for _, row := range before {
-		known[part{row.FileID, row.MessageID}] = struct{}{}
-	}
+func referencedThroughout(before map[referencedPart]struct{}, after []*sqlcgen.ListChannelReferencedPartsRow) []*sqlcgen.ListChannelReferencedPartsRow {
 	return slices.DeleteFunc(after, func(row *sqlcgen.ListChannelReferencedPartsRow) bool {
-		_, ok := known[part{row.FileID, row.MessageID}]
+		_, ok := before[referencedPart{row.FileID, row.MessageID}]
 		return !ok
 	})
 }
@@ -163,11 +168,12 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 			return brokenFiles, errors.Join(append(failures, err)...)
 		}
 		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
-		before, queryErr := queries.ListChannelReferencedParts(ctx, parts)
+		rows, queryErr := queries.ListChannelReferencedParts(ctx, parts)
 		if queryErr != nil {
 			failures = append(failures, fmt.Errorf("list channel %d referenced parts: %w", channel.ChannelID, queryErr))
 			continue
 		}
+		before := referencedParts(rows) // the names are not kept during a long listing
 		seen := make(map[int64]struct{})
 		beforeID := int64(0)
 		complete := false
@@ -259,11 +265,12 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 			return errors.Join(errors.Join(failures...), err)
 		}
 		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
-		before, e := w.queries.ListChannelReferencedParts(ctx, parts)
+		rows, e := w.queries.ListChannelReferencedParts(ctx, parts)
 		if e != nil {
 			output.FailedChannels++
 			return errors.Join(errors.Join(failures...), fmt.Errorf("list cleanup referenced parts: %w", e))
 		}
+		before := referencedParts(rows)
 		seen := make(map[int64]struct{})
 		beforeID := int64(0)
 		complete := false

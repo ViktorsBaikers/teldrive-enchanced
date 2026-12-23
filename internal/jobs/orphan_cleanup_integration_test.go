@@ -74,6 +74,24 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,$
 	if err != nil || len(files) != 1 || files[0].FileID != broken {
 		t.Fatalf("DiagnoseBrokenContent() = %+v, %v; want only %s", files, err, broken)
 	}
+
+	// The cleanup worker: the files added so far are in its listing, the ones added during it are not.
+	var listed []telegramstore.DocumentMessage
+	for id := next; id > 100; id-- {
+		listed = append(listed, telegramstore.DocumentMessage{ID: id, CreatedAt: time.Now()})
+	}
+	f.storage.pages[9001] = []telegramstore.DocumentMessagePage{{Messages: listed, Exhausted: true}}
+	raw, err := recordedCleanup(t, f.pool, jobs.NewOrphanedTelegramPartsCleanupWorker(f.pool, f.policy, f.storage, 7*24*time.Hour), jobs.OrphanCleanupArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output jobs.OrphanCleanupOutput
+	if err := json.Unmarshal(raw, &output); err != nil {
+		t.Fatal(err)
+	}
+	if output.BrokenTotal != 1 {
+		t.Fatalf("cleanup worker counts %d broken files, want 1", output.BrokenTotal)
+	}
 }
 
 func TestOrphanCleanupDeletesOnlyExpiredUnreferencedDocuments(t *testing.T) {

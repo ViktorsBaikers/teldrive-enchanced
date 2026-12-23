@@ -74,7 +74,7 @@ func TestReferencedBeforeAndAfterTheListing(t *testing.T) {
 	const kept, completed, purged = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
 	before := []*sqlcgen.ListChannelReferencedPartsRow{row(kept, 10), row(purged, 11)}
 	after := []*sqlcgen.ListChannelReferencedPartsRow{row(kept, 10), row(completed, 11), row(completed, 12)}
-	broken := findBrokenFiles(nil, referencedThroughout(before, after), 9001)
+	broken := findBrokenFiles(nil, referencedThroughout(referencedParts(before), after), 9001)
 	if len(broken) != 1 || broken[0].FileID != kept || !slices.Equal(broken[0].MissingMessageIDs, []int64{10}) {
 		t.Fatalf("broken = %+v, want only %s", broken, kept)
 	}
