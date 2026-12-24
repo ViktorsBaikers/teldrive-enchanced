@@ -26,7 +26,8 @@ func newWebUIHandler() (http.Handler, error) {
 	page := webUIHandler{files: files}
 	compressed := middleware.Compress(5, "text/*", "application/javascript", "application/wasm", "image/svg+xml")(page)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Range") != "" { // Compress would compress the part, whose Content-Range counts plain bytes
+		// Compress would compress the part of a Range, whose Content-Range counts plain bytes, and the empty body of a HEAD.
+		if r.Method == http.MethodHead || r.Header.Get("Range") != "" {
 			page.ServeHTTP(w, r)
 			return
 		}

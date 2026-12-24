@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -145,6 +146,13 @@ func TestWebUIIsCompressedAndNothingElse(t *testing.T) {
 	response, content = get("/files", "bytes=1-4")
 	if response.StatusCode != http.StatusPartialContent || response.Header.Get("Content-Encoding") != "" || content != string(index[1:5]) {
 		t.Errorf("range of the page = %d %v %q", response.StatusCode, response.Header, content)
+	}
+	request := httptest.NewRequest(http.MethodHead, "/files", nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	head := httptest.NewRecorder()
+	router.ServeHTTP(head, request)
+	if got := head.Header(); got.Get("Content-Encoding") != "" || got.Get("Content-Length") != strconv.Itoa(len(index)) || head.Body.Len() != 0 {
+		t.Errorf("HEAD of the page = %v", got)
 	}
 	for _, path := range []string{"/api/v1/files/1/content", "/v1/files/1/content", "/v1/events", "/health/ready"} {
 		if response, content := get(path, ""); response.Header.Get("Content-Encoding") != "" || content != "film bytes" {
