@@ -670,6 +670,7 @@ WHERE file.id = input.file_id
   AND file.user_id = sqlc.arg(user_id)
   AND file.status = 'active'
   AND (sqlc.narg(expected_generation)::bigint IS NULL OR file.generation = sqlc.narg(expected_generation)::bigint)
+  AND file.id = ANY(sqlc.arg(file_ids)::uuid[])
 RETURNING file.*;
 
 -- name: LoadFileSubtree :many

@@ -2336,6 +2336,7 @@ WHERE file.id = input.file_id
   AND file.user_id = $2
   AND file.status = 'active'
   AND ($3::bigint IS NULL OR file.generation = $3::bigint)
+  AND file.id = ANY($4::uuid[])
 RETURNING file.id, file.user_id, file.parent_id, file.name, file.kind, file.mime_type, file.size, file.hash_algorithm, file.hash_value, file.encryption, file.encryption_key_version, file.status, file.mod_time, file.generation, file.created_at, file.updated_at, file.deleted_at
 `
 
