@@ -235,10 +235,11 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 	if err != nil {
 		return nil, fmt.Errorf("select %s bot: %w", operation, err)
 	}
-	return r.load.acquire(bots, selection, connections), nil
+	return r.load.acquire(bots, selection, connections, operation == telegramstore.OperationUpload), nil
 }
 
 func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, fn func(context.Context, *tg.Client) error) error {
+	defer r.load.running(bot.BotID)()
 	if r.runBotFunc != nil {
 		return r.runBotFunc(ctx, userID, bot, connections, fn)
 	}
@@ -352,18 +353,46 @@ func (r *UploadAwareRunner) runFallback(ctx context.Context, userID int64, opera
 
 // botLoad counts the Telegram connections of active work on each bot in this
 // process: running calls and leased download sessions. Idle warm clients are
-// not counted. Counts are keyed by bot ID, so a bot registered by several users
-// is one load.
+// not counted there, only in clients. Counts are keyed by bot ID, so a bot
+// registered by several users is one load.
 type botLoad struct {
 	mu          sync.Mutex
 	connections map[int64]int
+	clients     map[int64]int
+}
+
+// running counts a client of the bot until the returned function is called.
+func (l *botLoad) running(botID int64) (ended func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.clients == nil {
+		l.clients = make(map[int64]int)
+	}
+	l.clients[botID]++
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.clients[botID]--; l.clients[botID] == 0 {
+			delete(l.clients, botID)
+		}
+	}
 }
 
 // acquire reserves connections on the least-loaded bot. The scan starts at the
-// rotation offset, so equally loaded bots are chosen in round-robin order.
-func (l *botLoad) acquire(bots []*sqlcgen.Bot, rotation uint64, connections int) *sqlcgen.Bot {
+// rotation offset, so equally loaded bots are chosen in round-robin order. With
+// preferUnused, bots without a client come first: two clients of a bot open more
+// sessions of one login key at a time.
+func (l *botLoad) acquire(bots []*sqlcgen.Bot, rotation uint64, connections int, preferUnused bool) *sqlcgen.Bot {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if preferUnused {
+		unused := slices.DeleteFunc(slices.Clone(bots), func(bot *sqlcgen.Bot) bool {
+			return l.clients[bot.BotID] > 0 || l.connections[bot.BotID] > 0
+		})
+		if len(unused) > 0 {
+			bots = unused
+		}
+	}
 	if l.connections == nil {
 		l.connections = make(map[int64]int)
 	}
