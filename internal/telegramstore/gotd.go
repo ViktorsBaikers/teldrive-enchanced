@@ -681,9 +681,11 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 
 // planTelegramStart plans the first request of a stream small, so its first bytes do not wait for
 // a large answer, and a second one for the rest of what planTelegramRead would ask for.
+// A stream from a later block is one of the parallel ranges of a client that reads on, and nobody
+// waits for its first bytes.
 func planTelegramStart(offset, remaining int64, precise bool) []telegramReadPlan {
 	full := planTelegramRead(offset, remaining, precise)
-	if full.limit <= telegramFirstRead {
+	if full.limit <= telegramFirstRead || offset > 0 && offset%telegramReadChunk == 0 {
 		return []telegramReadPlan{full}
 	}
 	first := telegramReadPlan{offset: full.offset, limit: telegramFirstRead, skip: full.skip, length: telegramFirstRead - full.skip}
