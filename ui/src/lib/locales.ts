@@ -893,7 +893,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Broken files",
     "taskDetail.brokenDesc":
-      "Files with messages missing from Telegram — re-upload the originals to repair them.",
+      "Telegram no longer has a part of the content of these files. They stop at that place or do not open, and the server cannot repair them. Get each file again from where it came from, delete it here, then upload it. A file leaves this list once it is deleted or replaced.",
     "taskDetail.brokenTruncated": "Showing the first {shown} of {total}.",
     "taskDetail.downloadList": "Download list",
     "taskDetail.missingOne": "{count} missing part",
@@ -2175,7 +2175,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Traza",
     "taskDetail.broken": "Archivos dañados",
     "taskDetail.brokenDesc":
-      "Archivos con mensajes ausentes en Telegram; vuelve a subir los originales para repararlos.",
+      "Telegram ya no tiene una parte del contenido de estos archivos. Se detienen en ese punto o no se abren, y el servidor no puede repararlos. Consigue de nuevo cada archivo donde lo obtuviste, elimínalo aquí y luego súbelo. Un archivo sale de esta lista en cuanto se elimina o se reemplaza.",
     "taskDetail.brokenTruncated": "Se muestran los primeros {shown} de {total}.",
     "taskDetail.downloadList": "Descargar lista",
     "taskDetail.missingOne": "{count} parte ausente",
@@ -3452,7 +3452,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Rastreamento",
     "taskDetail.broken": "Arquivos quebrados",
     "taskDetail.brokenDesc":
-      "Arquivos com mensagens ausentes no Telegram; reenvie os originais para repará-los.",
+      "O Telegram não tem mais uma parte do conteúdo destes arquivos. Eles param nesse ponto ou não abrem, e o servidor não consegue repará-los. Obtenha cada arquivo de novo onde você o conseguiu, exclua-o aqui e depois envie-o. Um arquivo sai desta lista assim que é excluído ou substituído.",
     "taskDetail.brokenTruncated": "Mostrando os primeiros {shown} de {total}.",
     "taskDetail.downloadList": "Baixar lista",
     "taskDetail.missingOne": "{count} parte ausente",
@@ -4725,7 +4725,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Трассировка",
     "taskDetail.broken": "Повреждённые файлы",
     "taskDetail.brokenDesc":
-      "Файлы с отсутствующими сообщениями в Telegram — загрузите оригиналы повторно.",
+      "В Telegram больше нет части содержимого этих файлов. Они останавливаются на этом месте или не открываются, и сервер не может их восстановить. Скачайте каждый файл заново там, где вы его брали, удалите его здесь и загрузите снова. Файл исчезнет из списка, как только он удалён или заменён.",
     "taskDetail.brokenTruncated": "Показаны первые {shown} из {total}.",
     "taskDetail.downloadList": "Скачать список",
     "taskDetail.missingOne": "Отсутствует частей: {count}",
@@ -6008,7 +6008,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Fichiers endommagés",
     "taskDetail.brokenDesc":
-      "Fichiers dont des messages manquent sur Telegram — téléversez de nouveau les originaux pour les réparer.",
+      "Telegram n’a plus une partie du contenu de ces fichiers. Ils s’arrêtent à cet endroit ou ne s’ouvrent pas, et le serveur ne peut pas les réparer. Récupérez chaque fichier là où vous l’aviez obtenu, supprimez-le ici, puis envoyez-le de nouveau. Un fichier quitte cette liste dès qu’il est supprimé ou remplacé.",
     "taskDetail.brokenTruncated": "Affichage des {shown} premiers sur {total}.",
     "taskDetail.downloadList": "Télécharger la liste",
     "taskDetail.missingOne": "{count} partie manquante",
@@ -7297,7 +7297,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Defekte Dateien",
     "taskDetail.brokenDesc":
-      "Dateien mit fehlenden Nachrichten in Telegram — lade die Originale erneut hoch, um sie zu reparieren.",
+      "Telegram hat einen Teil des Inhalts dieser Dateien nicht mehr. Sie brechen an dieser Stelle ab oder lassen sich nicht öffnen, und der Server kann sie nicht reparieren. Besorge jede Datei erneut dort, woher du sie hattest, lösche sie hier und lade sie dann hoch. Eine Datei verschwindet aus der Liste, sobald sie gelöscht oder ersetzt ist.",
     "taskDetail.brokenTruncated": "Angezeigt werden die ersten {shown} von {total}.",
     "taskDetail.downloadList": "Liste herunterladen",
     "taskDetail.missingOne": "{count} fehlender Teil",
@@ -8539,7 +8539,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.attemptWord": "第 {n} 次",
     "taskDetail.trace": "堆栈",
     "taskDetail.broken": "损坏的文件",
-    "taskDetail.brokenDesc": "Telegram 中缺少消息的文件——重新上传原始文件以修复。",
+    "taskDetail.brokenDesc":
+      "Telegram 中已没有这些文件的部分内容。它们会在该处中断或无法打开，服务器无法修复。请从原来的来源重新获取每个文件，在此处删除它，然后重新上传。文件被删除或替换后即从此列表中消失。",
     "taskDetail.brokenTruncated": "显示前 {shown} 个，共 {total} 个。",
     "taskDetail.downloadList": "下载列表",
     "taskDetail.missingOne": "{count} 个缺失分片",
