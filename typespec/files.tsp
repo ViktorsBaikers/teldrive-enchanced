@@ -158,8 +158,8 @@ model FileListQuery {
   @query
   order?: SortOrder = SortOrder.ascending;
 
-  /** Restrict results to the authenticated user's bookmarked files and folders. */
   @query
+  /** Restrict results to the authenticated user's bookmarked files and folders. */
   bookmarked?: boolean = false;
 
   /** Restrict results by encryption: true for encrypted items only, false for non-encrypted items only. Absent returns both. */
