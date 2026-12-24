@@ -586,6 +586,10 @@ func TestStreamBotsKeepTheOthersWhenNoneCanConnect(t *testing.T) {
 		if got := cooling(); got != unreachableLimit {
 			t.Errorf("bots out of use = %d, want %d", got, unreachableLimit)
 		}
+		time.Sleep(unreachablePause)
+		if pool.networkGone() || !pool.networkGone() {
+			t.Error("after the pause not exactly one search may start")
+		}
 		for _, bot := range sim.bots[1:] {
 			bot.connectErr = nil
 		}
@@ -594,6 +598,45 @@ func TestStreamBotsKeepTheOthersWhenNoneCanConnect(t *testing.T) {
 			t.Errorf("read after the network is back: %v", err)
 		}
 	})
+}
+
+// Some bots that cannot connect are not the network: a stream finds a healthy bot as soon as Telegram has answered.
+func TestStreamBotsFindABotBesideUnreachableOnes(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		err   error
+		reads int // healthy ones before
+	}{
+		{"the failure is an answer of Telegram", tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 0},
+		{"another stream got a chunk", errors.New("engine was closed"), 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inSim(t, 4*telegramReadChunk, 5, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+				for _, used := range [][]int64{nil, {101}} { // both healthy ones are warm
+					session, err := pool.leaseSession(t.Context(), 7, used...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_ = session.Close()
+				}
+				for _, bot := range sim.bots[2:] {
+					bot.connectErr = errors.New("no route")
+					if _, err := pool.leaseSession(t.Context(), 7, 101, 102); err == nil {
+						t.Fatal("leased a bot that cannot connect")
+					}
+				}
+				for range tt.reads {
+					if _, err := readSim(t, sim, pool, 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				sim.bots[0].fileErr = tt.err
+				if _, err := readSim(t, sim, pool, 0); err != nil || sim.bots[0].sent == 0 {
+					t.Errorf("read = %v after %d requests to the failing bot", err, sim.bots[0].sent)
+				}
+			})
+		})
+	}
 }
 
 // ReadParallel is 1, as time in a synctest bubble stands still while a chunk waits for the mutex of a refresh.

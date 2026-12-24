@@ -62,7 +62,8 @@ type DownloadClientPoolConfig struct {
 }
 
 // Accounts that cannot connect are out of use for a while, also for uploads. When unreachableLimit
-// of them fail in a row, the network is at fault: streams look for no further one for unreachablePause.
+// of them fail and no account gets an answer in between, the network is at fault: then streams look
+// for no further one for unreachablePause.
 const (
 	unreachableLimit = 3
 	unreachablePause = 30 * time.Second
@@ -84,7 +85,7 @@ type DownloadClientPool struct {
 	closed  bool
 	done    chan struct{}
 
-	unreachable   int // accounts in a row that got no answer from Telegram
+	unreachable   int // accounts that could not connect since the last answer of Telegram
 	unreachableAt time.Time
 }
 
@@ -149,14 +150,29 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 			}
 			return p.leaseSession(ctx, userID, used...)
 		})
+		session.accounts.answered = p.answered
 	}
 	return session, nil
 }
 
+func (p *DownloadClientPool) answered() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.unreachable = 0
+}
+
+// networkGone lets one search for all streams pass after each pause.
 func (p *DownloadClientPool) networkGone() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.unreachable >= unreachableLimit && time.Since(p.unreachableAt) < unreachablePause
+	if p.unreachable < unreachableLimit {
+		return false
+	}
+	if time.Since(p.unreachableAt) < unreachablePause {
+		return true
+	}
+	p.unreachableAt = time.Now()
+	return false
 }
 
 func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
