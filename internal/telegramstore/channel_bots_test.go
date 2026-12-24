@@ -112,8 +112,8 @@ func TestFinishChannelAddsTheBotsToAChannelThatExists(t *testing.T) {
 		{name: "deleted by the owner", lookup: tgerr.New(400, "CHANNEL_INVALID")},
 		{name: "not visible any more", lookup: tgerr.New(400, "CHANNEL_PRIVATE")},
 		{name: "given away", answer: tgerr.New(403, "CHAT_ADMIN_REQUIRED")},
-		{name: "deleted meanwhile", answer: tgerr.New(400, "CHANNEL_INVALID")},
-		{name: "left meanwhile", answer: tgerr.New(406, "CHANNEL_PRIVATE")},
+		{name: "deleted meanwhile", answer: tgerr.New(400, "CHANNEL_INVALID"), id: 202},
+		{name: "left meanwhile", answer: tgerr.New(406, "CHANNEL_PRIVATE"), id: 202},
 		// A new channel would get the same answer, and every attempt would leave one more.
 		{name: "the creator is not let", answer: tgerr.New(403, "CHAT_ADMIN_REQUIRED"), owner: true, id: 202},
 	} {

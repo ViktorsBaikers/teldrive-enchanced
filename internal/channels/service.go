@@ -644,7 +644,7 @@ func (s *Service) retainAllocation(conn *pgxpool.Conn, userID, channelID int64, 
 			attrs = append(attrs, slog.Int("refused_bots", refused.Refused), slog.Int("bots", refused.Total),
 				slog.String("consequence", "no bot was switched off; the next attempt goes on with this channel"))
 			if refused.AdminLimit() {
-				attrs = append(attrs, slog.String("action", "the channel takes no more administrators: remove bots or switch them off"))
+				attrs = append(attrs, slog.String("action", "the channel takes no more administrators: remove bots"))
 			}
 		} else if bot, ok := errors.AsType[*telegramstore.ChannelBotError](cause); ok {
 			attrs = append(attrs, slog.Int64("bot_id", bot.BotID))

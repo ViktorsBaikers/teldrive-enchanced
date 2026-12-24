@@ -82,8 +82,9 @@ func TestLateBotProvisionLeavesADeletedBotAlone(t *testing.T) {
 		"ListChannels": &sqlcgen.Channel{UserID: 1001, ChannelID: 9001}, "ActivateBot": &sqlcgen.Bot{UserID: 1001, BotID: 777},
 	})
 	job := &river.Job[BotProvisionArgs]{JobRow: &rivertype.JobRow{}, Args: BotProvisionArgs{UserID: 1001, BotIDs: []int64{777}}}
-	if err := worker.Work(t.Context(), job); err != nil || slices.Contains(inviter.ids, 9001) {
-		t.Fatalf("Work() = %v after inviting to %v; want the job to end without doing anything", err, inviter.ids)
+	var ended *river.JobCancelError
+	if err := worker.Work(t.Context(), job); !errors.As(err, &ended) || slices.Contains(inviter.ids, 9001) {
+		t.Fatalf("Work() = %v after inviting to %v; want no further attempt and no invitation", err, inviter.ids)
 	}
 }
 

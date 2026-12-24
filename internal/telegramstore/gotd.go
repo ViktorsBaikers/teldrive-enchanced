@@ -1121,14 +1121,18 @@ func (s *GotdStorage) FinishChannel(ctx context.Context, userID, channelID int64
 		return Channel{}, ErrInvalidRequest
 	}
 	found := Channel{ID: channelID}
-	creator := false
+	creator := true // until the lookup says otherwise
 	err := s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
 		channel, err := fullChannel(runCtx, api, channelID)
-		if err != nil {
-			return err
+		if err == nil && !isBroadcastChannel(channel) {
+			err = ErrInvalidChannel
 		}
-		if !isBroadcastChannel(channel) {
-			return ErrInvalidChannel
+		if err != nil {
+			// Only this answer says that the channel is gone. From a later request it must not cost one more channel.
+			if errors.Is(err, ErrInvalidChannel) || tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE") {
+				found = Channel{}
+			}
+			return err
 		}
 		found.Name, creator = channel.Title, channel.Creator
 		var admins []int64
@@ -1140,7 +1144,7 @@ func (s *GotdStorage) FinishChannel(ctx context.Context, userID, channelID int64
 		return s.addChannelBots(runCtx, userID, api, channel, admins, &found)
 	})
 	// Whoever made the channel gets CHAT_ADMIN_REQUIRED for a new one too, so that one is kept.
-	if errors.Is(err, ErrInvalidChannel) || tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE") || !creator && tgerr.Is(err, "CHAT_ADMIN_REQUIRED") {
+	if !creator && tgerr.Is(err, "CHAT_ADMIN_REQUIRED") {
 		found = Channel{}
 	}
 	return channelResult(userID, found, err)

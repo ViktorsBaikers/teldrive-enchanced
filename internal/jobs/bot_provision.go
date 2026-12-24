@@ -67,6 +67,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		return fmt.Errorf("list channels for bot provisioning: %w", err)
 	}
 	var failures []error
+	var gone error
 	waiting := false
 	for _, botID := range botIDs {
 		verify := w.bots.VerifyForProvision
@@ -75,7 +76,8 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		}
 		row, verifyErr := verify(ctx, job.Args.UserID, botID)
 		if errors.Is(verifyErr, bots.ErrNotFound) {
-			continue // the owner deleted it since then
+			gone = verifyErr // the owner deleted it since then
+			continue
 		}
 		if verifyErr != nil {
 			failures = append(failures, fmt.Errorf("verify pending bot %d: %w", botID, verifyErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, verifyErr, bots.TokenRejected(verifyErr)))
@@ -133,6 +135,9 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 	}
 	if err := errors.Join(failures...); err != nil {
 		return provisionFailure{err}
+	}
+	if gone != nil {
+		return river.JobCancel(gone)
 	}
 	return nil
 }

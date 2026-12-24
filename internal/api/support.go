@@ -157,7 +157,7 @@ func mapServiceError(err error) error {
 	case errors.As(err, new(*telegramstore.BotsRefusedError)):
 		message := "Telegram refused too many bots in the new storage channel; the server log names the reason"
 		if refused, _ := errors.AsType[*telegramstore.BotsRefusedError](err); refused.AdminLimit() {
-			message = "the new storage channel takes no more administrators; remove bots or switch them off, then try again"
+			message = "the new storage channel takes no more administrators; remove bots, then try again"
 		}
 		return problem(http.StatusConflict, "channel_bots_refused", message, err)
 	case errors.Is(err, fileops.ErrCopyReplacesSource):

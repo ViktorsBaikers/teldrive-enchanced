@@ -191,7 +191,7 @@ func NewBotsRefusedError(refused map[int64]error, total int) *BotsRefusedError {
 func (e *BotsRefusedError) Error() string {
 	text := fmt.Sprintf("%d of %d bots were refused in the new channel, for example: %v", e.Refused, e.Total, e.Err)
 	if e.AdminLimit() {
-		text += "; the channel takes no more administrators: remove bots or switch them off"
+		text += "; the channel takes no more administrators: remove bots"
 	}
 	return text
 }

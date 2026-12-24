@@ -62,7 +62,7 @@ Check logs for `database.legacy_migration.completed` and the reported row counts
 
 ## Verify
 
-After starting v2, verify users, channels, bots, folder structure, files, and known downloads. Keep the legacy backup schema until you also have a separate tested PostgreSQL backup.
+After starting v2, verify users, channels, bots, folder structure, files, and known downloads. Provision every bot once on the bots page: v1 did not store the bot usernames, and without them a new storage channel cannot take the bots until the next health check (every 12 hours). Keep the legacy backup schema until you also have a separate tested PostgreSQL backup.
 
 ## Disable automatic migration
 
