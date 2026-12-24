@@ -14,7 +14,7 @@ buildGoModule {
         "test-results"
       ]);
   };
-  vendorHash = "sha256-whMFahFjrVUztFOQPiryLwuZlNV+x9dcuFKo0QgTxPY=";
+  vendorHash = "sha256-hWmsMxI8oP9NqRe89ZqWtw5gm+BDfCcDj+CC/MHod5g=";
   subPackages = [ "cmd/teldrive" ];
   env.CGO_ENABLED = "0";
   ldflags = [

@@ -4,7 +4,6 @@ go 1.26.4
 
 require (
 	github.com/cenkalti/backoff/v4 v4.3.0
-	github.com/dgraph-io/ristretto/v2 v2.4.2
 	github.com/divyam234/gimg v0.0.0-20261107135025-44488fe2b899
 	github.com/divyam234/riverpro v0.0.0-20261120052308-12d9cba31642
 	github.com/gen2brain/vpx v0.2.1
@@ -52,7 +51,6 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dlclark/regexp2 v1.12.0 // indirect
-	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/gen2brain/h265 v0.2.4 // indirect

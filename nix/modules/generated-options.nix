@@ -454,7 +454,7 @@
       "size" = lib.mkOption {
         type = lib.types.nullOr (lib.types.str);
         default = null;
-        description = "Global Ristretto memory cache size (e.g., 5MB, 10MB) (Default: 5MB) [validate: gt=0]";
+        description = "Size of the global memory cache (e.g., 5MB, 10MB) (Default: 5MB) [validate: gt=0]";
       };
     };
     "disk" = {
