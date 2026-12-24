@@ -232,7 +232,14 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
       });
     }
     if (path === "/v1/files" && method === "GET") {
-      const parentId = url.searchParams.get("parentId") ?? undefined;
+      let parentId = url.searchParams.get("parentId") ?? undefined;
+      for (const part of url.searchParams.get("path")?.split("/").filter(Boolean) ?? []) {
+        const inFolder = parentId;
+        parentId = [...files.values()].find(
+          (entry) => entry.parentId === inFolder && entry.name === part,
+        )?.id;
+      }
+      const name = url.searchParams.get("name");
       const search = url.searchParams.get("search");
       const searchType = url.searchParams.get("searchType");
       const bookmarked = url.searchParams.get("bookmarked") === "true";
@@ -240,6 +247,7 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
         (entry) =>
           entry.status === "active" &&
           entry.parentId === parentId &&
+          (!name || entry.name === name) &&
           (!bookmarked || bookmarks.has(entry.id)) &&
           (!search ||
             (searchType === "regex"
@@ -1583,6 +1591,52 @@ for (const policy of ["replace", "skip"] as const) {
     );
   });
 }
+
+test("an action after going up stays in the open folder", async ({ page, isMobile }) => {
+  await installFileApi(page);
+  await page.goto("/files");
+  const openFolder = async (name: string) => {
+    const row = page.getByRole("row", { name });
+    if (isMobile) await row.tap();
+    else await row.dblclick();
+    await expect(page.getByRole("navigation", { name: "Current folder" })).toContainText(name);
+  };
+  const createFolder = async (name: string) => {
+    await page.getByRole("button", { name: "New folder" }).click();
+    const request = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/v1/folders"),
+    );
+    await page.getByRole("textbox", { name: "Folder name" }).fill(name);
+    await page.keyboard.press("Enter");
+    const body = (await request).postDataJSON();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    return body;
+  };
+
+  await openFolder("Destination");
+  expect(await createFolder("Inner")).toMatchObject({ parentId: rootId });
+  await openFolder("Inner");
+  await page.getByRole("button", { name: "Up one folder" }).click();
+  await expect(page.getByRole("row", { name: "Inner" })).toBeVisible();
+  expect(await createFolder("After up")).toMatchObject({ parentId: rootId });
+  await expect(page.getByRole("row", { name: "After up" })).toBeVisible();
+
+  const upload = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().endsWith("/v1/uploads"),
+  );
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "up.txt", mimeType: "text/plain", buffer: Buffer.from("up") });
+  expect((await upload).postDataJSON()).toMatchObject({ parentId: rootId });
+
+  await page.goto("/files?path=%2FGone");
+  await page.getByRole("button", { name: "New folder" }).click();
+  await page.getByRole("textbox", { name: "Folder name" }).fill("Nowhere");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Folder could not be created")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
 
 test("split view keeps pane navigation independent and uses browser history", async ({
   page,
