@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -212,7 +214,7 @@ func (w *UploadBatchWorker) Work(ctx context.Context, job *river.Job[UploadBatch
 	for ordinal, source := range args.Sources {
 		files, expandErr := w.expand(ctx, source, args.Headers, filter)
 		if expandErr != nil {
-			return expandErr
+			return fmt.Errorf("source %d of %d: %w", ordinal+1, len(args.Sources), expandErr)
 		}
 		for _, file := range files {
 			directory, name := path.Split(file.DestinationPath)
@@ -1282,7 +1284,7 @@ func inspectHTTPSource(ctx context.Context, client *http.Client, source UploadSo
 	request.Header.Set("Range", "bytes=0-0")
 	response, err := client.Do(request)
 	if err != nil {
-		return UploadFileSource{}, errors.New("inspect HTTP upload source request failed")
+		return UploadFileSource{}, sourceRequestError(err)
 	}
 	_ = response.Body.Close()
 	size := response.ContentLength
@@ -1418,6 +1420,28 @@ func uploadSkipReason(batch, source uploadFilter, name string, size int64) strin
 		return reason
 	}
 	return source.skipReason(name, size)
+}
+
+// sourceRequestError names the kind of a failed request, without the URL, which can hold a token.
+func sourceRequestError(err error) error {
+	const prefix = "inspect HTTP upload source request failed"
+	if urlErr, ok := errors.AsType[*url.Error](err); ok && errors.Is(err, errInvalidUploadSource) {
+		return urlErr.Err
+	}
+	_, unknownHost := errors.AsType[*net.DNSError](err)
+	_, badCertificate := errors.AsType[*tls.CertificateVerificationError](err)
+	netErr, isNet := errors.AsType[net.Error](err)
+	switch {
+	case isNet && netErr.Timeout():
+		return errors.New(prefix + ": the server did not answer in time")
+	case unknownHost:
+		return errors.New(prefix + ": the host name was not found")
+	case badCertificate:
+		return errors.New(prefix + ": the certificate of the server is not valid")
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return errors.New(prefix + ": the server refused the connection")
+	}
+	return errors.New(prefix)
 }
 
 func NewUploadHTTPClient() *http.Client {

@@ -122,6 +122,27 @@ func TestOpenSourceRefusesAChangedSize(t *testing.T) {
 	}
 }
 
+func TestInspectHTTPSourceNamesTheFailure(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	secure := httptest.NewTLSServer(http.NotFoundHandler())
+	defer secure.Close()
+	for name, test := range map[string]struct {
+		client *http.Client
+		url    string
+		want   string
+	}{
+		"private address": {NewUploadHTTPClient(), closed.URL, "HTTP target has no public address"},
+		"refused":         {http.DefaultClient, closed.URL, "refused the connection"},
+		"certificate":     {http.DefaultClient, secure.URL, "certificate"},
+	} {
+		_, err := inspectHTTPSource(t.Context(), test.client, UploadSource{Type: "http", URL: test.url + "/film?token=secret"}, nil)
+		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: inspectHTTPSource() error = %v, want %q without the URL", name, err, test.want)
+		}
+	}
+}
+
 func TestInspectHTTPSourceStripsConditionalHeaders(t *testing.T) {
 	var got http.Header
 	client := &http.Client{Transport: uploadRoundTripper(func(r *http.Request) (*http.Response, error) {
