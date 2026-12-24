@@ -343,7 +343,11 @@ WITH RECURSIVE page AS MATERIALIZED (
   SELECT page.id AS event_id, f.id, f.parent_id, f.name, f.status
   FROM page
   JOIN /* TEMPLATE: schema */files f ON f.parent_id = page.resource_id::uuid
-  WHERE page.event_type <> 'file.updated' AND f.user_id = $1::bigint AND f.kind = 'folder'
+  WHERE page.payload->>'kind' = 'folder' AND f.kind = 'folder'
+    AND (page.event_type <> 'file.updated'
+      OR page.location->'old'->'parentId' IS DISTINCT FROM page.location->'new'->'parentId'
+      OR page.location->'old'->'name' IS DISTINCT FROM page.location->'new'->'name')
+    AND f.user_id = $1::bigint
   UNION ALL
   SELECT below.event_id, f.id, f.parent_id, f.name, f.status
   FROM below
@@ -375,7 +379,8 @@ type ListUserEventCompanionsRow struct {
 // A client of the stream without mode=ordered drops only the list of the folder that an event
 // names and that of its parent, and an event names only the new place of a moved entry. This
 // lists what such a client has to be told besides: the folders below a folder that went to the
-// trash or came back, and the old place of an entry that got another parent.
+// trash, came back, or got another parent or name, and the old place of an entry that got
+// another parent.
 func (q *Queries) ListUserEventCompanions(ctx context.Context, arg ListUserEventCompanionsParams) ([]*ListUserEventCompanionsRow, error) {
 	rows, err := q.db.Query(ctx, listUserEventCompanions, arg.UserID, arg.EventIds)
 	if err != nil {

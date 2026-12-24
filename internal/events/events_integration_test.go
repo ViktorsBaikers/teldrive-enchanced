@@ -253,10 +253,15 @@ func TestListAfterAddsWhatAClientOfPathsNeeds(t *testing.T) {
 			t.Errorf("events %q, want %q", text, want)
 		}
 	}
-	step("file.updated folder top/season,file.updated folder other/season", "UPDATE files SET parent_id = $1 WHERE id = $2", ids["other"], ids["season"])
+	step("file.updated folder season/deep,file.updated folder top/season,file.updated folder other/season", "UPDATE files SET parent_id = $1 WHERE id = $2", ids["other"], ids["season"])
+	ids["renamed"] = ids["season"]
+	delete(ids, "season")
+	step("file.updated folder renamed/deep,file.updated folder other/renamed", "UPDATE files SET name = 'renamed' WHERE id = $1", ids["renamed"])
+	step("file.updated folder other/renamed", "UPDATE files SET mod_time = now() + interval '1 hour' WHERE id = $1", ids["renamed"])
 	step("file.updated file deep/film", "UPDATE files SET size = 5 WHERE id = $1", ids["film"])
-	step("file.trashed folder other/season,file.trashed folder season/deep,file.trashed folder other",
-		"UPDATE files SET status = 'trashed', deleted_at = now() WHERE id = ANY($1::uuid[])", []string{ids["other"], ids["season"], ids["deep"], ids["film"]})
+	tree := []string{ids["other"], ids["renamed"], ids["deep"], ids["film"]}
+	step("file.trashed folder other/renamed,file.trashed folder renamed/deep,file.trashed folder other",
+		"UPDATE files SET status = 'trashed', deleted_at = now() WHERE id = ANY($1::uuid[])", tree)
 }
 
 func waitWake(t *testing.T, wake <-chan struct{}, name string) {
