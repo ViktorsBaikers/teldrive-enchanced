@@ -61,6 +61,8 @@ func TestMapServiceErrorUploadConflicts(t *testing.T) {
 		{uploads.ErrInvalidState, "upload_invalid_state"},
 		{uploads.ErrNameConflict, "upload_name_conflict"},
 		{channels.ErrChannelDeleting, "channel_deleting"},
+		{channels.ErrNoSelected, "channel_not_selected"},
+		{channels.ErrAutoCreateOff, "channel_full"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			t.Parallel()

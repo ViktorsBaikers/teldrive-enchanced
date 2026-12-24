@@ -150,6 +150,10 @@ func mapServiceError(err error) error {
 		return problem(http.StatusConflict, "upload_name_conflict", "destination name already exists", err)
 	case errors.Is(err, channels.ErrChannelDeleting):
 		return problem(http.StatusConflict, "channel_deleting", "channel is already being deleted; try again in two minutes if it is still listed", err)
+	case errors.Is(err, channels.ErrNoSelected):
+		return problem(http.StatusConflict, "channel_not_selected", "no storage channel is selected and automatic channel creation is off; select a channel in the settings", err)
+	case errors.Is(err, channels.ErrAutoCreateOff):
+		return problem(http.StatusConflict, "channel_full", "the selected storage channel is full or unavailable and automatic channel creation is off; select another channel in the settings", err)
 	case errors.Is(err, fileops.ErrCopyReplacesSource):
 		return problem(http.StatusConflict, "conflict", "a copy cannot replace its source, a folder that contains it or an entry of another kind; choose another name", err)
 	case errors.Is(err, catalog.ErrConflict), errors.Is(err, catalog.ErrCycle), errors.Is(err, channels.ErrSelectedChannel), errors.Is(err, channels.ErrChannelInUse), errors.Is(err, channels.ErrChannelFull), errors.Is(err, channels.ErrChannelUnhealthy), errors.Is(err, fileops.ErrNotTrashed):
