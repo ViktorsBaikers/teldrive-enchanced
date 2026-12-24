@@ -2464,7 +2464,7 @@ func (q *Queries) ResolveActiveChildFolder(ctx context.Context, arg ResolveActiv
 
 const restoreFileSubtree = `-- name: RestoreFileSubtree :many
 WITH RECURSIVE target AS (
-  SELECT root.id, 1::bigint AS copy
+  SELECT root.id, root.kind, 1::bigint AS copy
   FROM /* TEMPLATE: schema */files root
   WHERE root.id = $2
     AND root.user_id = $1
@@ -2480,15 +2480,15 @@ WITH RECURSIVE target AS (
       )
     )
   UNION ALL
-  SELECT child.id, child.copy
+  SELECT child.id, child.kind, child.copy
   FROM target parent
   JOIN LATERAL (
-    SELECT f.id, row_number() OVER (PARTITION BY f.name ORDER BY f.deleted_at DESC, f.created_at DESC, f.id DESC) AS copy
+    SELECT f.id, f.kind, row_number() OVER (PARTITION BY f.name ORDER BY f.deleted_at DESC, f.created_at DESC, f.id DESC) AS copy
     FROM /* TEMPLATE: schema */files f
     WHERE f.parent_id = parent.id
       AND f.user_id = $1
       AND f.status = 'trashed'
-  ) child ON parent.copy = 1
+  ) child ON parent.kind = 'folder' AND parent.copy = 1
 )
 UPDATE /* TEMPLATE: schema */files AS target_file
 SET status = CASE WHEN target.copy = 1 THEN 'active' ELSE target_file.status END,
