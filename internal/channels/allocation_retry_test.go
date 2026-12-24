@@ -55,10 +55,10 @@ func (c *retryCreator) Finish(_ context.Context, _, channelID int64) (RemoteChan
 
 func (*retryCreator) Delete(context.Context, int64, int64) error { return errors.New("never deletes") }
 
-type requeuedBots struct{ ids []int64 }
+type requeuedBots struct{ ids, known []int64 }
 
-func (r *requeuedBots) InsertBotProvision(_ context.Context, _ int64, ids []int64) ([]string, error) {
-	r.ids = append(r.ids, ids...)
+func (r *requeuedBots) InsertLeftOutBotProvision(_ context.Context, _ int64, ids, known []int64) ([]string, error) {
+	r.ids, r.known = append(r.ids, ids...), known
 	return nil, nil
 }
 
@@ -151,6 +151,7 @@ func TestABotOutsideTheNewChannelIsSwitchedOffNamedAndTriedAgain(t *testing.T) {
 			pool := onepool.New(t, map[string]any{
 				"ReleaseAdvisoryLock": &unlocked{true}, "ListEnabledBots": &sqlcgen.Bot{UserID: 1001, BotID: 12, Enabled: true},
 				"CreateChannel": channel, "SelectChannel": channel,
+				"ListChannels": []any{&sqlcgen.Channel{ChannelID: 9001}, &sqlcgen.Channel{ChannelID: 8001}, &sqlcgen.Channel{ChannelID: 8002}},
 			})
 			service := NewService(pool, &retryCreator{refused: refused}, Config{AutoCreate: true})
 			requeued := &requeuedBots{}
@@ -165,8 +166,8 @@ func TestABotOutsideTheNewChannelIsSwitchedOffNamedAndTriedAgain(t *testing.T) {
 			if refused != nil && lines[0]["telegram_error"] != "ADMINS_TOO_MUCH" {
 				t.Fatalf("line without the reason: %v", lines[0])
 			}
-			if !slices.Equal(requeued.ids, []int64{12}) {
-				t.Fatalf("bots to try again = %v, want 12", requeued.ids)
+			if !slices.Equal(requeued.ids, []int64{12}) || !slices.Equal(requeued.known, []int64{8001, 8002}) {
+				t.Fatalf("bots to try again = %+v, want 12 in all but its old channels", requeued)
 			}
 		})
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
@@ -83,5 +84,36 @@ func TestLateBotProvisionLeavesADeletedBotAlone(t *testing.T) {
 	job := &river.Job[BotProvisionArgs]{JobRow: &rivertype.JobRow{}, Args: BotProvisionArgs{UserID: 1001, BotIDs: []int64{777}}}
 	if err := worker.Work(t.Context(), job); err != nil || slices.Contains(inviter.ids, 9001) {
 		t.Fatalf("Work() = %v after inviting to %v; want the job to end without doing anything", err, inviter.ids)
+	}
+}
+
+// A bot that only a new channel refused was in use for all others, even for one that is gone by now.
+func TestBotThatWasOnNeedsOnlyTheChannelsItMissed(t *testing.T) {
+	queued := time.Now()
+	for _, tc := range []struct {
+		name    string
+		known   []int64
+		created time.Time
+		invited []int64
+		fails   bool
+	}{
+		{"left out", []int64{9001}, queued.Add(-time.Hour), []int64{9002}, false},
+		{"added by the owner", nil, queued.Add(-time.Hour), []int64{9001, 9002}, true},
+		{"deleted and added again", []int64{9001}, queued.Add(time.Hour), []int64{9001, 9002}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inviter := &invitedChannels{gone: 9001}
+			bot := &sqlcgen.Bot{UserID: 1001, BotID: 777, CreatedAt: pgtype.Timestamptz{Time: tc.created, Valid: true}}
+			worker := provisionWorker(t, inviter, map[string]any{
+				"ListChannels": []any{&sqlcgen.Channel{UserID: 1001, ChannelID: 9002}, &sqlcgen.Channel{UserID: 1001, ChannelID: 9001}},
+				"GetBot":       bot, "ActivateBot": bot,
+			})
+			job := &river.Job[BotProvisionArgs]{JobRow: &rivertype.JobRow{CreatedAt: queued}, Args: BotProvisionArgs{UserID: 1001, BotIDs: []int64{777}, Known: tc.known}}
+			err := worker.Work(t.Context(), job)
+			slices.Sort(inviter.ids)
+			if (err != nil) != tc.fails || !slices.Equal(inviter.ids, tc.invited) {
+				t.Fatalf("Work() = %v after inviting to %v, want %v", err, inviter.ids, tc.invited)
+			}
+		})
 	}
 }

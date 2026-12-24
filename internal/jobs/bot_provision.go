@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,9 +24,11 @@ const BotProvisionKind = "teldrive_provision_bots"
 var ErrBotProvisionNotConfigured = errors.New("bot provisioning worker is not configured")
 
 type BotProvisionArgs struct {
-	UserID int64   `json:"user_id"`
-	BotIDs []int64 `json:"bot_ids"`
-	Force  bool    `json:"force,omitempty"`
+	UserID int64   `json:"user_id" river:"unique"`
+	BotIDs []int64 `json:"bot_ids" river:"unique"`
+	Force  bool    `json:"force,omitempty" river:"unique"`
+	// Known are the channels that the bots were in use for when a new channel refused them.
+	Known []int64 `json:"known,omitempty"`
 }
 
 func (BotProvisionArgs) Kind() string { return BotProvisionKind }
@@ -87,7 +90,14 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		freshAdminRestriction := false
 		var inviteMu sync.Mutex
 		sem := make(chan struct{}, 3)
+		known := job.Args.Known
+		if row.CreatedAt.Time.After(job.CreatedAt) {
+			known = nil // the owner deleted it and added it again
+		}
 		for _, channel := range channels {
+			if slices.Contains(known, channel.ChannelID) {
+				continue
+			}
 			wg.Go(func() {
 				sem <- struct{}{}
 				defer func() { <-sem }()

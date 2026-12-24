@@ -59,10 +59,14 @@ type Finisher interface {
 	Finish(ctx context.Context, userID, channelID int64) (RemoteChannel, error)
 }
 
-// BotProvisioner adds bots to all channels in the background and enables them after that.
+// BotProvisioner adds bots to all channels but the known ones in the background, and enables
+// them after that.
 type BotProvisioner interface {
-	InsertBotProvision(ctx context.Context, userID int64, botIDs []int64) ([]string, error)
+	InsertLeftOutBotProvision(ctx context.Context, userID int64, botIDs, known []int64) ([]string, error)
 }
+
+// leftOut are the bots that a new channel was made without, and the channels they were in use for.
+type leftOut struct{ bots, known []int64 }
 
 type Config struct {
 	PartLimit  int64
@@ -192,8 +196,8 @@ func (s *Service) ResolveMany(ctx context.Context, userID int64, count int) (cha
 	defer release()
 
 	channelIDs = make([]int64, 0, count)
-	var missing []int64
-	defer func() { s.provisionLater(ctx, userID, missing) }()
+	var missing []leftOut
+	defer func() { s.provisionLater(ctx, userID, missing...) }()
 	// The advisory lock must span Telegram channel creation and persistence so
 	// two replicas cannot allocate duplicate channels for the same user.
 	if err := s.withChannelLock(ctx, userID, func(conn *pgxpool.Conn, queries *sqlcgen.Queries) error {
@@ -234,7 +238,7 @@ func (s *Service) ResolveMany(ctx context.Context, userID int64, count int) (cha
 				return ErrAutoCreateOff
 			}
 			_, left, err := s.allocateChannel(ctx, conn, queries, userID, selected)
-			missing = append(missing, left...)
+			missing = append(missing, left)
 			if err != nil {
 				return err
 			}
@@ -246,10 +250,10 @@ func (s *Service) ResolveMany(ctx context.Context, userID int64, count int) (cha
 	return channelIDs, nil
 }
 
-func (s *Service) allocateChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64, previous *sqlcgen.Channel) (*sqlcgen.Channel, []int64, error) {
+func (s *Service) allocateChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64, previous *sqlcgen.Channel) (*sqlcgen.Channel, leftOut, error) {
 	remote, err := s.createRemoteChannel(ctx, conn, queries, unfinishedKey{userID: userID})
 	if err != nil {
-		return nil, nil, err
+		return nil, leftOut{}, err
 	}
 	selected, missing, err := s.persistSelectedChannel(ctx, conn, queries, userID, previous.ChannelID, remote)
 	if err == nil || errors.Is(err, lifecycle.ErrChannelWriteUnavailable) {
@@ -271,32 +275,44 @@ func (s *Service) allocateChannel(ctx context.Context, conn *pgxpool.Conn, queri
 // disableMissingBots switches off every bot that is not known to be a member of the new
 // channel: any enabled bot may get an upload or a download of it. Caller holds the owner lock
 // and registers the channel in the same transaction.
-func disableMissingBots(ctx context.Context, q *sqlcgen.Queries, userID int64, remote RemoteChannel) ([]int64, error) {
+func disableMissingBots(ctx context.Context, q *sqlcgen.Queries, userID int64, remote RemoteChannel) (leftOut, error) {
 	if remote.Bots == nil {
-		return nil, nil
+		return leftOut{}, nil
 	}
 	enabled, err := q.ListEnabledBots(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("list bots for the new channel: %w", err)
+		return leftOut{}, fmt.Errorf("list bots for the new channel: %w", err)
 	}
-	var missing []int64
+	var missing leftOut
 	reasons := make(map[int64]error)
 	for _, bot := range enabled {
 		if !slices.Contains(remote.Bots.Members, bot.BotID) {
-			missing = append(missing, bot.BotID)
+			missing.bots = append(missing.bots, bot.BotID)
 			reasons[bot.BotID] = missingReason(remote, bot.BotID)
 		}
 	}
-	if telegramstore.TooManyRefused(len(missing), len(enabled)) {
-		return nil, telegramstore.NewBotsRefusedError(reasons, len(enabled))
+	if telegramstore.TooManyRefused(len(missing.bots), len(enabled)) {
+		return leftOut{}, telegramstore.NewBotsRefusedError(reasons, len(enabled))
 	}
-	for _, botID := range missing {
+	if len(missing.bots) == 0 {
+		return missing, nil
+	}
+	registered, err := q.ListChannels(ctx, sqlcgen.ListChannelsParams{UserID: userID, PageSize: bots.ProvisionChannels})
+	if err != nil {
+		return leftOut{}, fmt.Errorf("list the channels of the bots: %w", err)
+	}
+	for _, channel := range registered {
+		if channel.ChannelID != remote.ID { // a discovery can have registered the new one
+			missing.known = append(missing.known, channel.ChannelID)
+		}
+	}
+	for _, botID := range missing.bots {
 		cause := reasons[botID].Error()
 		if _, err := q.MarkBotProvisionFailure(ctx, sqlcgen.MarkBotProvisionFailureParams{
 			TokenRejected: true, // the only way to switch it off here
 			LastError:     dbtypes.OptionalText(&cause), UserID: userID, BotID: botID,
 		}); err != nil {
-			return nil, fmt.Errorf("disable a bot outside the new channel: %w", err)
+			return leftOut{}, fmt.Errorf("disable a bot outside the new channel: %w", err)
 		}
 	}
 	return missing, nil
@@ -309,23 +325,28 @@ func missingReason(remote RemoteChannel, botID int64) error {
 	return logging.Reason("enabled_while_the_channel_was_created")
 }
 
-func logMissingBots(ctx context.Context, userID int64, remote RemoteChannel, missing []int64) {
-	for _, botID := range missing {
+func logMissingBots(ctx context.Context, userID int64, remote RemoteChannel, missing leftOut) {
+	for _, botID := range missing.bots {
 		bots.LogDisabled(ctx, userID, botID, missingReason(remote, botID), slog.Int64("channel_id", remote.ID))
 	}
 }
 
 // provisionLater runs without a connection held: it needs one of its own.
-func (s *Service) provisionLater(ctx context.Context, userID int64, botIDs []int64) {
-	if len(botIDs) == 0 || s.bots == nil {
+func (s *Service) provisionLater(ctx context.Context, userID int64, missing ...leftOut) {
+	if s.bots == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if _, err := s.bots.InsertBotProvision(ctx, userID, botIDs); err != nil {
-		slog.LogAttrs(ctx, slog.LevelWarn, "channels.bot_provision_not_queued", append([]slog.Attr{
-			slog.Int64("user_id", userID), slog.Any("bot_ids", botIDs),
-		}, logging.ErrorAttrs(err)...)...)
+	for _, left := range missing {
+		if len(left.bots) == 0 {
+			continue
+		}
+		if _, err := s.bots.InsertLeftOutBotProvision(ctx, userID, left.bots, left.known); err != nil {
+			slog.LogAttrs(ctx, slog.LevelWarn, "channels.bot_provision_not_queued", append([]slog.Attr{
+				slog.Int64("user_id", userID), slog.Any("bot_ids", left.bots),
+			}, logging.ErrorAttrs(err)...)...)
+		}
 	}
 }
 
@@ -373,40 +394,40 @@ func (s *Service) createRemoteChannel(ctx context.Context, conn *pgxpool.Conn, q
 	return remote, nil
 }
 
-func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID, previousID int64, remote RemoteChannel) (*sqlcgen.Channel, []int64, error) {
+func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID, previousID int64, remote RemoteChannel) (*sqlcgen.Channel, leftOut, error) {
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return nil, nil, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("begin channel allocation: %w", err))
+		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("begin channel allocation: %w", err))
 	}
 	defer tx.Rollback(ctx)
 	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
-		return nil, nil, s.retainAllocation(conn, userID, remote.ID, tx, err)
+		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, err)
 	}
 	if err := lifecycle.RequireWritableChannelsTx(ctx, tx, []int64{remote.ID}); err != nil {
-		return nil, nil, s.retainAllocation(conn, userID, remote.ID, tx, err)
+		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, err)
 	}
 	q := queries.WithTx(tx)
 	missing, err := disableMissingBots(ctx, q, userID, remote)
 	if err != nil {
-		return nil, nil, s.retainAllocation(conn, userID, remote.ID, tx, err)
+		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, err)
 	}
 	chosen, err := s.chosenMeanwhile(ctx, q, userID, previousID)
 	if err != nil {
-		return nil, nil, s.retainAllocation(conn, userID, remote.ID, tx, err)
+		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, err)
 	}
 	if err := q.ClearSelectedChannel(ctx, userID); err != nil {
-		return nil, nil, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("clear selected channel: %w", err))
+		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("clear selected channel: %w", err))
 	}
 	_, err = registerChannel(ctx, q, userID, remote)
 	if err != nil {
-		return nil, nil, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("create channel record: %w", err))
+		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("create channel record: %w", err))
 	}
 	selected, err := q.SelectChannel(ctx, sqlcgen.SelectChannelParams{UserID: userID, ChannelID: cmp.Or(chosen, remote.ID)})
 	if err != nil {
-		return nil, nil, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("select channel record: %w", err))
+		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("select channel record: %w", err))
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, nil, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("commit channel allocation: %w", err))
+		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("commit channel allocation: %w", err))
 	}
 	logMissingBots(ctx, userID, remote, missing)
 	return selected, missing, nil
@@ -526,7 +547,7 @@ func (s *Service) rollover(ctx context.Context, userID int64) (channelID int64, 
 	defer release()
 
 	var existing int64
-	var missing []int64
+	var missing leftOut
 	defer func() { s.provisionLater(ctx, userID, missing) }()
 	// Keep the advisory lock across Telegram creation to serialize replicas.
 	if err := s.withChannelLock(ctx, userID, func(conn *pgxpool.Conn, queries *sqlcgen.Queries) error {

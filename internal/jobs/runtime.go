@@ -511,12 +511,17 @@ func (r *Runtime) InsertPurge(ctx context.Context) error {
 
 // InsertBotProvision queues one independent task per bot in a single transaction.
 func (r *Runtime) InsertBotProvision(ctx context.Context, userID int64, botIDs []int64) ([]string, error) {
-	return r.insertBotProvision(ctx, userID, botIDs, false)
+	return r.insertBotProvision(ctx, userID, botIDs, false, nil)
+}
+
+// InsertLeftOutBotProvision adds bots that were in use for the known channels to all others.
+func (r *Runtime) InsertLeftOutBotProvision(ctx context.Context, userID int64, botIDs, known []int64) ([]string, error) {
+	return r.insertBotProvision(ctx, userID, botIDs, false, known)
 }
 
 // InsertBotReprovision repairs channel access even when the bot is already enabled.
 func (r *Runtime) InsertBotReprovision(ctx context.Context, userID, botID int64) (string, error) {
-	ids, err := r.insertBotProvision(ctx, userID, []int64{botID}, true)
+	ids, err := r.insertBotProvision(ctx, userID, []int64{botID}, true, nil)
 	if err != nil || len(ids) == 0 {
 		return "", err
 	}
@@ -524,10 +529,10 @@ func (r *Runtime) InsertBotReprovision(ctx context.Context, userID, botID int64)
 }
 
 func (r *Runtime) InsertBotsReprovision(ctx context.Context, userID int64, botIDs []int64) ([]string, error) {
-	return r.insertBotProvision(ctx, userID, botIDs, true)
+	return r.insertBotProvision(ctx, userID, botIDs, true, nil)
 }
 
-func (r *Runtime) insertBotProvision(ctx context.Context, userID int64, botIDs []int64, force bool) ([]string, error) {
+func (r *Runtime) insertBotProvision(ctx context.Context, userID int64, botIDs []int64, force bool, known []int64) ([]string, error) {
 	if r == nil || r.client == nil || !r.botProvisionEnabled || userID <= 0 {
 		return nil, ErrRuntimeNotConfigured
 	}
@@ -538,7 +543,7 @@ func (r *Runtime) insertBotProvision(ctx context.Context, userID int64, botIDs [
 	params := make([]river.InsertManyParams, 0, len(botIDs))
 	for _, botID := range botIDs {
 		params = append(params, river.InsertManyParams{
-			Args: BotProvisionArgs{UserID: userID, BotIDs: []int64{botID}, Force: force},
+			Args: BotProvisionArgs{UserID: userID, BotIDs: []int64{botID}, Force: force, Known: known},
 			// Arguments are encrypted; retain server-controlled ownership for task views.
 			InsertOpts: &river.InsertOpts{Metadata: []byte(fmt.Sprintf(`{"user_id":%d}`, userID))},
 		})
