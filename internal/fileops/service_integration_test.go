@@ -308,6 +308,44 @@ VALUES ($1,1,9001,30,4,4,repeat('c',64),decode(repeat('cd',32),'hex'))`, childID
 	}
 }
 
+func TestCopyLeavesTrashedEntriesBehind(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	catalogService := catalog.NewService(db.Pool, nil)
+	service, err := NewService(db.Pool, catalogService, channels.NewService(db.Pool, nil, channels.Config{PartLimit: 100}), &fileStorage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	composeFileopsFixture(t, service)
+	folder := func(name string, parent *uuid.UUID) uuid.UUID {
+		file, err := catalogService.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, ParentID: parent, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return uuid.UUID(file.ID.Bytes)
+	}
+	source := folder("source", nil)
+	folder("kept", &source)
+	trashed := folder("trashed", &source)
+	folder("inside", &trashed)
+	if _, err := catalogService.Trash(ctx, 1001, trashed); err != nil {
+		t.Fatal(err)
+	}
+	name := "copy"
+	copied, err := service.Copy(ctx, CopyInput{UserID: 1001, FileID: source, Name: &name})
+	if err != nil {
+		t.Fatalf("Copy() error = %v", err)
+	}
+	copiedID := uuid.UUID(copied.ID.Bytes)
+	entries, err := catalogService.List(ctx, catalog.ListInput{UserID: 1001, Scope: "recursive", ScopeFolderID: &copiedID, Limit: 10})
+	if err != nil || len(entries) != 1 || entries[0].Name != "kept" {
+		t.Fatalf("copied entries = %#v, %v, want only the active one", entries, err)
+	}
+}
+
 func TestPurgeManyGroupsTelegramMessagesByChannel(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
