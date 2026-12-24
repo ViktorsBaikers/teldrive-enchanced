@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -100,6 +101,10 @@ func TestLeaseFurtherAccount(t *testing.T) {
 	if id, err := lease(); err != nil || id == 1001 {
 		t.Fatalf("first lease while every bot waits = %d, %v, want a bot", id, err)
 	}
+	flooded = 0
+	runner.logins.bots = map[userBot]*botLogin{{1001, 102}: {until: time.Now().Add(time.Minute)}, {7, 103}: {until: time.Now().Add(time.Minute)}}
+	want(103, 101, 104) // 102 must not log in yet, and 103 only for another user
+	none(101, 103, 104)
 	runner.downloadBots = 0
 	none(1001) // the user's own account reads; bots are not allowed
 	want(1001)

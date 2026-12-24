@@ -942,10 +942,11 @@ func channelRefused(err error) bool {
 
 // deletionUndecided reports a delete that ended without an answer about the messages:
 // a flood wait, a timeout here or at Telegram, a client that is being closed, or a session
-// that is not authorized (401), for which Telegram runs no request.
+// that is not authorized (401) or was dropped, for which Telegram runs no request. Other
+// 406 answers are about the channel.
 func deletionUndecided(ctx context.Context, err error) bool {
 	_, flood := tgerr.AsFloodWait(err)
-	return flood || ctx.Err() != nil || tgerr.IsCode(err, -503, 401) ||
+	return flood || ctx.Err() != nil || tgerr.IsCode(err, -503, 401) || tgerr.Is(err, "AUTH_KEY_DUPLICATED") ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, rpc.ErrEngineClosed) || errors.Is(err, pool.ErrConnDead)
 }

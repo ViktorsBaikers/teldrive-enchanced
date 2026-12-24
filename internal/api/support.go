@@ -33,6 +33,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
+	"github.com/tgdrive/teldrive/v2/internal/principal"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
@@ -109,6 +110,8 @@ func mapServiceError(err error) error {
 		return problem(http.StatusGatewayTimeout, "request_timeout", "request timed out", err)
 	case floodWait(err) > 0:
 		return problem(http.StatusServiceUnavailable, "service_unavailable", "Telegram asked to wait before the next request", err)
+	case errors.As(err, new(*telegramstore.LoginLostError)):
+		return problem(http.StatusServiceUnavailable, "telegram_login_lost", "the Telegram sign-in has expired; sign in again", err)
 	case errors.Is(err, authn.ErrPasswordInvalid):
 		return problem(http.StatusUnauthorized, "telegram_password_invalid", "Telegram two-step password is invalid", err)
 	case errors.Is(err, ErrUnauthenticated), errors.Is(err, authn.ErrInvalidCredential), errors.Is(err, authn.ErrUserNotAllowed):
@@ -255,6 +258,11 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 		}
 		if p.Message != "" {
 			message = p.Message
+		}
+	}
+	if lost, ok := errors.AsType[*telegramstore.LoginLostError](err); ok {
+		if identity, _ := principal.FromContext(ctx); identity.UserID != lost.UserID {
+			code, message = "service_unavailable", "operation is not available" // a visitor cannot sign in for the owner
 		}
 	}
 	if interrupted || status == http.StatusGatewayTimeout || (status == http.StatusServiceUnavailable && dbUnavailable(err)) {

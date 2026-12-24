@@ -49,6 +49,10 @@ type redialPacer struct {
 	started  func()               // ends the wait of start
 }
 
+// bytesSentKey holds a function that a connection calls whenever the system has taken
+// bytes to send from it.
+type bytesSentKey struct{}
+
 type failedDial struct {
 	failures int // in a row
 	dialed   time.Time
@@ -156,6 +160,9 @@ func (p *redialPacer) MediaOnly(ctx context.Context, dc int, list dcs.List) (tra
 	var dial *mediaDial
 	if watch != nil {
 		dial = watch.dialing()
+	}
+	if watch != nil {
+		ctx = context.WithValue(ctx, bytesSentKey{}, watch.bytesSent)
 	}
 	conn, err := p.dial(ctx, -dc, list, func(ctx context.Context, _ int, list dcs.List) (transport.Conn, error) {
 		return p.resolver.MediaOnly(ctx, dc, list)

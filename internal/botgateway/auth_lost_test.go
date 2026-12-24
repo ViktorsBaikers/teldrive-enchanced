@@ -1,0 +1,635 @@
+package botgateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/binary"
+	"errors"
+	"io"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/crypto"
+	"github.com/gotd/td/exchange"
+	"github.com/gotd/td/mt"
+	"github.com/gotd/td/proto"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+	"github.com/gotd/td/transport"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/secureblob"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
+)
+
+const lostBotID = 101
+
+// storedSession keeps the session of the bot like its row in the database.
+type storedSession struct {
+	sqlcgen.DBTX
+	mu      sync.Mutex
+	session []byte
+}
+
+func (d *storedSession) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.session = args[0].([]byte)
+	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+func (d *storedSession) bot(token []byte) *sqlcgen.Bot {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return &sqlcgen.Bot{UserID: 1001, BotID: lostBotID, TokenCiphertext: token, Session: d.session}
+}
+
+// loginServer is a small MTProto server that knows bots by their login key.
+type loginServer struct {
+	private exchange.PrivateKey
+	cipher  crypto.Cipher
+	ids     *proto.MessageIDGen
+
+	mu       sync.Mutex
+	keys     map[[8]byte]crypto.AuthKey
+	dcs      map[[8]byte]int
+	loggedIn map[[8]byte]bool
+	logins   int
+	// lost is the answer to a request of a logged-in key, if any.
+	lost func(method uint32, key [8]byte) *tgerr.Error
+}
+
+func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int) error {
+	defer conn.Close()
+	for created := false; ; {
+		var b bin.Buffer
+		if err := conn.Recv(ctx, &b); err != nil {
+			return err
+		}
+		var id [8]byte
+		if err := b.PeekN(id[:], len(id)); err != nil {
+			return err
+		}
+		if id == [8]byte{} {
+			result, err := exchange.NewExchanger(&replayConn{Conn: conn, first: b.Copy()}, dc).Server(s.private).Run(ctx)
+			if err != nil {
+				return err
+			}
+			s.mu.Lock()
+			s.keys[result.Key.ID], s.dcs[result.Key.ID] = result.Key, dc
+			s.mu.Unlock()
+			continue
+		}
+		s.mu.Lock()
+		key := s.keys[id]
+		s.mu.Unlock()
+		var encrypted crypto.EncryptedMessage
+		if err := encrypted.DecodeWithoutCopy(&b); err != nil {
+			return err
+		}
+		message, err := s.cipher.Decrypt(key, &encrypted)
+		if err != nil {
+			return err
+		}
+		time.Sleep(5 * time.Millisecond) // gotd closes a connection whose answer overtakes the return of the write
+		reply := func(answer bin.Encoder) error {
+			var plain, out bin.Buffer
+			if err := answer.Encode(&plain); err != nil {
+				return err
+			}
+			if err := s.cipher.Encrypt(key, crypto.EncryptedMessageData{
+				SessionID: message.SessionID, MessageID: s.ids.New(proto.MessageServerResponse),
+				MessageDataLen: int32(plain.Len()), MessageDataWithPadding: plain.Copy(),
+			}, &out); err != nil {
+				return err
+			}
+			return conn.Send(ctx, &out)
+		}
+		if !created {
+			created = true
+			if err := reply(&mt.NewSessionCreated{FirstMsgID: message.MessageID}); err != nil {
+				return err
+			}
+		}
+		if err := s.message(reply, key.ID, message.MessageID, message.Data()); err != nil {
+			return err
+		}
+	}
+}
+
+// replayConn gives back the first message of the key exchange.
+type replayConn struct {
+	transport.Conn
+	first []byte
+}
+
+func (c *replayConn) Recv(ctx context.Context, b *bin.Buffer) error {
+	if c.first == nil {
+		return c.Conn.Recv(ctx, b)
+	}
+	b.ResetTo(c.first)
+	c.first = nil
+	return nil
+}
+
+func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, messageID int64, body []byte) error {
+	b := &bin.Buffer{Buf: body}
+	id, err := b.PeekID()
+	if err != nil {
+		return err
+	}
+	switch id {
+	case proto.MessageContainerTypeID:
+		var container proto.MessageContainer
+		if err := container.Decode(b); err != nil {
+			return err
+		}
+		for _, message := range container.Messages {
+			if err := s.message(reply, key, message.ID, message.Body); err != nil {
+				return err
+			}
+		}
+		return nil
+	case proto.GZIPTypeID:
+		var content proto.GZIP
+		if err := content.Decode(b); err != nil {
+			return err
+		}
+		return s.message(reply, key, messageID, content.Data)
+	case mt.PingDelayDisconnectRequestTypeID:
+		var ping mt.PingDelayDisconnectRequest
+		if err := ping.Decode(b); err != nil {
+			return err
+		}
+		return reply(&mt.Pong{MsgID: messageID, PingID: ping.PingID})
+	case mt.MsgsAckTypeID:
+		return nil
+	}
+	var result bin.Buffer
+	if err := s.answer(key, method(body)).Encode(&result); err != nil {
+		return err
+	}
+	return reply(&proto.Result{RequestMessageID: messageID, Result: result.Raw()})
+}
+
+// method finds the request inside of its wrappers.
+func method(body []byte) uint32 {
+	for _, id := range []uint32{tg.AuthImportAuthorizationRequestTypeID, tg.HelpGetConfigRequestTypeID, tg.AuthImportBotAuthorizationRequestTypeID,
+		tg.UsersGetUsersRequestTypeID, tg.UploadGetFileRequestTypeID, tg.AuthExportAuthorizationRequestTypeID} {
+		if bytes.Contains(body, binary.LittleEndian.AppendUint32(nil, id)) {
+			return id
+		}
+	}
+	return 0
+}
+
+func (s *loginServer) answer(key [8]byte, method uint32) bin.Encoder {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lost != nil && s.loggedIn[key] {
+		if failure := s.lost(method, key); failure != nil {
+			return &mt.RPCError{ErrorCode: failure.Code, ErrorMessage: failure.Message}
+		}
+	}
+	bot := &tg.User{ID: lostBotID, Bot: true, Self: true}
+	switch method {
+	case tg.HelpGetConfigRequestTypeID:
+		return &tg.Config{ThisDC: s.dcs[key], DCOptions: []tg.DCOption{{ID: 2, IPAddress: "192.0.2.1", Port: 443}, {ID: 4, IPAddress: "192.0.2.4", Port: 443}}}
+	case tg.AuthImportBotAuthorizationRequestTypeID:
+		s.logins++
+		s.loggedIn[key] = true
+		return &tg.AuthAuthorization{User: bot}
+	case tg.AuthExportAuthorizationRequestTypeID:
+		return &tg.AuthExportedAuthorization{ID: 1, Bytes: []byte{1}}
+	case tg.AuthImportAuthorizationRequestTypeID:
+		return &tg.AuthAuthorization{User: bot}
+	case tg.UploadGetFileRequestTypeID: // DC 4 has it, but has dropped the key there
+		if s.loggedIn[key] {
+			return &mt.RPCError{ErrorCode: 303, ErrorMessage: "FILE_MIGRATE_4"}
+		}
+		return &mt.RPCError{ErrorCode: 406, ErrorMessage: "AUTH_KEY_DUPLICATED"}
+	case tg.UsersGetUsersRequestTypeID:
+		if !s.loggedIn[key] {
+			return &mt.RPCError{ErrorCode: 401, ErrorMessage: "AUTH_KEY_UNREGISTERED"}
+		}
+		return &tg.UserClassVector{Elems: []tg.UserClass{bot}}
+	}
+	return &mt.RPCError{ErrorCode: 400, ErrorMessage: "METHOD_INVALID"}
+}
+
+// loseKeys lets the server refuse every key that is logged in now.
+func (s *loginServer) loseKeys(answer *tgerr.Error, methods ...uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dead := maps.Clone(s.loggedIn)
+	s.lost = func(method uint32, key [8]byte) *tgerr.Error {
+		if dead[key] && slices.Contains(methods, method) {
+			return answer
+		}
+		return nil
+	}
+}
+
+func (s *loginServer) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.logins
+}
+
+// startLoginServer returns a runner whose clients reach only server: a local
+// proxy leads every address to it.
+func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *sqlcgen.Bot) {
+	t.Helper()
+	private, err := rsa.GenerateKey(rand.Reader, crypto.RSAKeyBits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &loginServer{
+		private: exchange.PrivateKey{RSA: private}, cipher: crypto.NewServerCipher(rand.Reader),
+		ids: proto.NewMessageIDGen(time.Now), keys: make(map[[8]byte]crypto.AuthKey), dcs: make(map[[8]byte]int), loggedIn: make(map[[8]byte]bool),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var served sync.WaitGroup
+	listeners := make(map[string]net.Listener)
+	for address, dc := range map[string]int{"192.0.2.1:443": 2, "192.0.2.4:443": 4} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		listeners[address] = listener
+		served.Go(func() {
+			for accept := transport.Listen(listener); ; {
+				conn, err := accept.Accept()
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
+				if err == nil {
+					served.Go(func() { _ = server.serve(ctx, conn, dc) })
+				}
+			}
+		})
+	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		listener := listeners[r.Host]
+		if listener == nil {
+			listener = listeners["192.0.2.1:443"] // the first addresses of gotd
+		}
+		remote, err := net.Dial("tcp", listener.Addr().String())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer remote.Close()
+		local, buffered, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer local.Close()
+		_, _ = io.WriteString(local, "HTTP/1.1 200 OK\r\n\r\n")
+		go func() { _, _ = io.Copy(remote, buffered); _ = remote.Close() }()
+		_, _ = io.Copy(local, remote)
+	}))
+	t.Cleanup(func() {
+		cancel()
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
+		proxy.CloseClientConnections()
+		proxy.Close()
+		served.Wait()
+	})
+
+	factory, err := telegramstore.NewFactory(telegramstore.FactoryConfig{
+		AppID: 1, AppHash: "test", Proxy: proxy.URL, PublicKeys: []telegram.PublicKey{server.private.Public()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secureblob.NewWithKey(make([]byte, 32), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := cipher.Seal("bot-token", []byte("101:test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &storedSession{}
+	return server, &UploadAwareRunner{queries: sqlcgen.New(db), cipher: cipher, factory: factory}, func() *sqlcgen.Bot { return db.bot(token) }
+}
+
+// Telegram answers AUTH_KEY_DUPLICATED (406) and drops the login key. Only a login
+// with a new key helps.
+func TestBotWithLostLoginKeyLogsInAgain(t *testing.T) {
+	duplicated := tgerr.New(406, "AUTH_KEY_DUPLICATED")
+	getSelf := func(ctx context.Context, api *tg.Client) error {
+		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+		return err
+	}
+	for _, test := range []struct {
+		name     string
+		failFast bool // downloads
+		methods  []uint32
+	}{
+		{"upload, connection refused", false, []uint32{tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID}},
+		{"upload, request refused", false, []uint32{tg.UsersGetUsersRequestTypeID}},
+		{"download, connection refused", true, []uint32{tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID}},
+		{"download, request refused", true, []uint32{tg.UsersGetUsersRequestTypeID}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			server, runner, bot := startLoginServer(t)
+			for range 2 {
+				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, getSelf); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if logins := server.count(); logins != 1 {
+				t.Fatalf("%d logins, want the stored one used again", logins)
+			}
+
+			server.loseKeys(duplicated, test.methods...)
+			for run := range 2 {
+				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, getSelf); err != nil {
+					t.Fatalf("run %d with the lost key: %v", run, err)
+				}
+			}
+			if logins := server.count(); logins != 2 {
+				t.Fatalf("%d logins, want one more", logins)
+			}
+		})
+	}
+}
+
+// A warm client that loses its key while it runs must end: nobody else ends it as
+// long as it is used, and every request on it fails.
+func TestBotClientEndsWhenItsLoginKeyIsLost(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	server, runner, bot := startLoginServer(t)
+	err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.UsersGetUsersRequestTypeID)
+		if _, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}}); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+			t.Errorf("request: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Error("the client goes on with a lost key")
+		}
+		return ctx.Err()
+	})
+	if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+		t.Fatalf("err = %v, want the reason", err)
+	}
+}
+
+// An upload has read its source, and may have sent its message: it must not run again.
+func TestBotWorkRunsOnceWhenItsLoginKeyIsLost(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	server, runner, bot := startLoginServer(t)
+	runs := 0
+	err := runner.runBot(ctx, 1001, bot(), 2, false, func(ctx context.Context, api *tg.Client) error {
+		runs++
+		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.UsersGetUsersRequestTypeID)
+		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+		return err
+	})
+	if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || runs != 1 {
+		t.Fatalf("%d runs, err = %v; want one and the reason", runs, err)
+	}
+}
+
+// Telegram may refuse the new key as well: one attempt per run, and the reason.
+func TestBotWhoseNewLoginKeyIsLostToo(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	server, runner, bot := startLoginServer(t)
+	nothing := func(context.Context, *tg.Client) error { return nil }
+	if err := runner.runBot(ctx, 1001, bot(), 2, true, nothing); err != nil {
+		t.Fatal(err)
+	}
+	server.mu.Lock()
+	server.lost = func(uint32, [8]byte) *tgerr.Error { return tgerr.New(406, "AUTH_KEY_DUPLICATED") }
+	server.mu.Unlock()
+	err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+		return err
+	})
+	if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || errors.Is(err, errBotUnreachable) {
+		t.Fatalf("err = %v, want the reason", err)
+	}
+	if logins := server.count(); logins != 2 {
+		t.Fatalf("%d logins, want one more", logins)
+	}
+}
+
+// Nobody but the user can repair the lost login of a user account, so its failures say it.
+func TestUserWithLostLogin(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	server, bots, bot := startLoginServer(t)
+	runner := telegramstore.ClientRunner{Factory: bots.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
+		return bots.factory.NewForAccount(&botSessionStorage{queries: bots.queries, cipher: bots.cipher, userID: 1001, botID: lostBotID, stored: bot().Session}, 1001, nil, nil)
+	})}
+	run := func(want bool) {
+		t.Helper()
+		err := runner.Run(ctx, 1001, telegramstore.OperationDownload, func(context.Context, *tg.Client) error { return nil })
+		lost, ok := errors.AsType[*telegramstore.LoginLostError](err)
+		if ok != want || ok && lost.UserID != 1001 || !want && err != nil {
+			t.Fatalf("err = %v, want a lost login: %t", err, want)
+		}
+	}
+	run(true) // never logged in
+	if err := bots.runBot(ctx, 1001, bot(), 1, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	run(false)
+	server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID)
+	run(true)
+}
+
+// Without a pause a bot whose every new login is dropped would log in at each start.
+func TestBotWaitsWhenItsNewLoginIsLostToo(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for _, lost := range []*tgerr.Error{tgerr.New(406, "AUTH_KEY_DUPLICATED"), tgerr.New(401, "AUTH_KEY_UNREGISTERED")} {
+		out.Reset()
+		server, runner, bot := startLoginServer(t)
+		id := userBot{1001, lostBotID}
+		start := func(want int) error {
+			t.Helper()
+			err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+				_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+				return err
+			})
+			if logins := server.count(); logins != want {
+				t.Fatalf("%s: %d logins, want %d; err = %v", lost.Type, logins, want, err)
+			}
+			return err
+		}
+		drop := func() {
+			if lost.Code == 406 {
+				server.loseKeys(lost, tg.UsersGetUsersRequestTypeID)
+				return
+			}
+			server.mu.Lock() // the bot is logged out, and may log in with the same key
+			defer server.mu.Unlock()
+			clear(server.loggedIn)
+		}
+		if err := start(1); err != nil {
+			t.Fatal(err)
+		}
+		drop()
+		if err := start(2); err != nil {
+			t.Fatal(err)
+		}
+		for _, wait := range []time.Duration{time.Minute, 2 * time.Minute} {
+			drop()
+			before := strings.Count(out.String(), "telegram.bot_login_dropped_again")
+			logins := server.count()
+			for range 3 {
+				if err := start(logins); !errors.Is(err, errLoginWait) || lost.Code == 406 && !tgerr.Is(err, lost.Type) {
+					t.Fatalf("%s: err = %v, want the wait and its reason", lost.Type, err)
+				}
+			}
+			if left := time.Until(runner.logins.bots[id].until); left > wait || left < wait/2 || !runner.logins.waiting(id) {
+				t.Fatalf("%s: the bot logs in after %s, want %s", lost.Type, left, wait)
+			}
+			if lines := strings.Count(out.String(), "telegram.bot_login_dropped_again") - before; lines != 1 {
+				t.Fatalf("%s: %d lines, want one:\n%s", lost.Type, lines, out.String())
+			}
+			runner.logins.bots[id].until = time.Now()
+			if err := start(logins + 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestLoginWaitGrowsAndEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logins botLogins
+		client := func() *loginUse { return &loginUse{bot: userBot{1, 2}, since: time.Now()} }
+		lose := func(login *loginUse, want time.Duration, first bool) {
+			t.Helper()
+			if wait, _, isNew := logins.lost(login); wait != want || isNew != first {
+				t.Fatalf("wait = %s, new: %t; want %s, %t", wait, isNew, want, first)
+			}
+		}
+		lose(client(), 0, false)
+		logins.loggedIn(client(), false, nil)
+		lose(client(), 0, false) // the first loss: the bot logs in at once
+		early := client()
+		time.Sleep(time.Second)
+		logins.loggedIn(client(), true, nil)
+		lose(early, 0, false) // it had the old login
+		for _, want := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
+			time.Sleep(time.Second)
+			lose(client(), want*time.Minute, true)
+			time.Sleep(time.Second)
+			lose(client(), want*time.Minute-time.Second, false)
+			lose(early, want*time.Minute-time.Second, false) // it does not end the wait
+			if !logins.waiting(userBot{1, 2}) || logins.waiting(userBot{3, 2}) {
+				t.Fatal("the wait is not that of the bot of one user")
+			}
+			time.Sleep(want * time.Minute)
+			if logins.waiting(userBot{1, 2}) {
+				t.Fatal("still waiting")
+			}
+			login := client()
+			lose(login, 0, false)
+			logins.loggedIn(login, true, nil)
+		}
+		time.Sleep(loginKept)
+		login := client()
+		lose(login, 0, false)
+		logins.loggedIn(login, true, nil)
+		lose(login, time.Minute, true) // also while the client that logged in still runs
+	})
+}
+
+// Clients that lose one key together need one new login between them.
+func TestBotClientsLogInOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	server, runner, bot := startLoginServer(t)
+	round := func(want int) {
+		t.Helper()
+		row := bot() // all of them have read it before the login
+		var clients sync.WaitGroup
+		for range 8 {
+			clients.Go(func() {
+				if err := runner.runBot(ctx, 1001, row, 2, false, func(ctx context.Context, api *tg.Client) error {
+					_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+					return err
+				}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		clients.Wait()
+		if logins := server.count(); logins != want {
+			t.Fatalf("%d logins, want %d", logins, want)
+		}
+	}
+	round(1) // the first ones
+	server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID)
+	round(2)
+	round(2)
+}
+
+// A client has another key for each further DC, and makes a new one when it is lost.
+// The login of the account is as good as before.
+func TestKeyLostAtAnotherDCIsNoLostLogin(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	server, runner, bot := startLoginServer(t)
+	read := func(ctx context.Context, api *tg.Client) error {
+		_, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}, Limit: 4096})
+		return err
+	}
+	for range 3 {
+		if err := runner.runBot(ctx, 1001, bot(), 2, true, read); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+			t.Fatalf("err = %v, want the answer of DC 4", err)
+		}
+	}
+	if logins := server.count(); logins != 1 || runner.logins.waiting(userBot{1001, lostBotID}) || strings.Contains(out.String(), "bot_login") {
+		t.Fatalf("%d logins, want 1 and no rest; log:\n%s", logins, &out)
+	}
+	user := telegramstore.ClientRunner{Factory: runner.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
+		return runner.factory.NewForAccount(&botSessionStorage{queries: runner.queries, cipher: runner.cipher, userID: 1001, botID: lostBotID, stored: bot().Session}, 1001, nil, nil)
+	})}
+	err := user.RunPooled(ctx, 1001, telegramstore.OperationDownload, 2, read)
+	if _, lost := errors.AsType[*telegramstore.LoginLostError](err); lost || !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+		t.Fatalf("err = %v, want the answer of DC 4 and no lost login", err)
+	}
+}
