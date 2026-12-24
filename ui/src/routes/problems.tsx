@@ -20,40 +20,82 @@ type Target = { label: string; link: LinkOptions };
 
 export const Route = createFileRoute("/problems")({ component: ProblemsPage });
 
-/** The names of the server log in groups that need the same words. */
-const LOG_EVENTS: Record<string, string> = {
-  "http.request": "request",
-  "api.request_failed": "request",
-  "api.stream_failed": "stream",
-  "telegram.flood_wait": "flood",
-  "telegram.bot_login_lost": "botLogin",
-  "telegram.bot_login_dropped_again": "botLogin",
-  "orphan_cleanup.signed_out": "signedOut",
-  "events.listener_disconnected": "database",
-};
-
-function eventOf(problem: Problem) {
-  if (problem.source !== "server") return problem.event;
-  if (problem.code === "channel_full" || problem.code === "channel_not_selected")
-    return problem.code;
-  if (problem.code === "telegram_login_lost") return "signedOut";
-  if (problem.reason?.startsWith("database_")) return "database";
-  return (
-    LOG_EVENTS[problem.event] ?? (problem.event.startsWith("telegram.") ? "telegram" : "other")
-  );
-}
-
 const CHANNELS: Target = { label: "channels", link: linkOptions({ to: "/settings/channels" }) };
 const SESSIONS: Target = { label: "sessions", link: linkOptions({ to: "/settings/sessions" }) };
 const STORAGE: Target = { label: "storage", link: linkOptions({ to: "/storage" }) };
 const BOTS: Target = { label: "bots", link: linkOptions({ to: "/settings/bots" }) };
 
-/** What helps, and where: only what the event proves. */
-function nextStep(problem: Problem, event: string): { step?: string; target?: Target } {
+type Advice = { event: string; step?: string; target?: Target };
+
+const SIGNED_OUT: Advice = { event: "signedOut", step: "signedOut", target: SESSIONS };
+const TELEGRAM_AUTO: Advice = { event: "telegram", step: "auto" };
+const DATABASE_AUTO: Advice = { event: "database", step: "auto" };
+
+/**
+ * What a warning or error of the server log means, and the step that helps. "auto" promises that the
+ * server goes on alone: only for a line whose code does so. A name that is not here gets no promise.
+ */
+const LOG_EVENTS: Record<string, Advice> = {
+  "http.request": { event: "request", step: "request" },
+  "api.request_failed": { event: "request", step: "request" },
+  "api.stream_failed": { event: "stream", step: "request" },
+  "api.image_write_failed": { event: "stream", step: "again" },
+  "api.event_list_failed": DATABASE_AUTO,
+  "api.lost_content_not_recorded": { event: "lostNotListed", step: "auto" },
+  "bots.provision_not_recorded": { event: "botAnswersLost", step: "botAnswers", target: BOTS },
+  "channels.allocation_retained": {
+    event: "channelNotReady",
+    step: "channelNotReady",
+    target: CHANNELS,
+  },
+  "channels.bot_provision_not_queued": { event: "botsNotQueued", step: "runBots", target: BOTS },
+  "events.listener_disconnected": DATABASE_AUTO,
+  "jobs.purge_not_queued": { event: "deletionLate", step: "auto" },
+  "orphan_cleanup.listing_interrupted": TELEGRAM_AUTO,
+  "orphan_cleanup.signed_out": SIGNED_OUT,
+  "telegram.bot_check_inconclusive": { event: "botCheck", step: "auto" },
+  "telegram.bot_login_dropped_again": { event: "botLogin", step: "auto" },
+  "telegram.bot_login_lost": { event: "botLogin", step: "auto" },
+  "telegram.default_application_credentials": {
+    event: "defaultApplication",
+    step: "defaultApplication",
+  },
+  "telegram.download_stream_account_dropped": TELEGRAM_AUTO,
+  "telegram.flood_wait": { event: "flood", step: "flood" },
+  "telegram.media_only_failed": TELEGRAM_AUTO,
+  "telegram.pool_panic": { event: "serverFault", step: "log" },
+  "telegram.precise_limit_rejected": TELEGRAM_AUTO,
+  "telegram.rpc_retry_exhausted": { event: "telegram", step: "again" },
+  "telegram.short_answer": TELEGRAM_AUTO,
+  "upload.lease_renew_failed": { event: "database", step: "lease" },
+};
+
+function logLine(problem: Problem): Advice {
+  switch (problem.code) {
+    case "channel_full":
+    case "channel_not_selected":
+      return { event: problem.code, step: problem.code, target: CHANNELS };
+    case "channel_bots_refused":
+      return { event: "request", step: "bot", target: BOTS };
+    case "telegram_login_lost":
+      return SIGNED_OUT;
+  }
+  const line = LOG_EVENTS[problem.event] ?? { event: "other", step: "log" };
+  return problem.reason?.startsWith("database_") &&
+    ["request", "stream", "other"].includes(line.event)
+    ? { ...line, event: "database" }
+    : line;
+}
+
+/** What happened, what helps, and where: only what the event proves. */
+function explain(problem: Problem): Advice {
+  const { event } = problem;
+  if (problem.source === "server") return logLine(problem);
   switch (event) {
     case "task_failed":
     case "task_retrying":
       return {
+        event,
         step: event,
         target:
           problem.count === 1 && problem.jobId
@@ -74,33 +116,27 @@ function nextStep(problem: Problem, event: string): { step?: string; target?: Ta
       };
     case "files_lost":
     case "channel_unreadable":
-      return { step: event, target: STORAGE };
+      return { event, step: event, target: STORAGE };
     case "upload_failed":
     case "upload_expired":
     case "upload_idle":
-      return { step: event };
+      return { event, step: event };
     case "bot_off":
     case "bot_failing":
       // A known reason without an advice says itself what helps.
       return {
+        event,
         step: problem.advice === "new_token" ? "new_token" : problem.reason ? undefined : "bot",
         target: problem.reason === "owner_account" ? SESSIONS : BOTS,
       };
     case "channel_full":
     case "channel_not_selected":
-      return { step: event, target: CHANNELS };
+      return { event, step: event, target: CHANNELS };
     case "login_ending":
     case "login_ended":
-    case "signedOut":
-      return { step: event === "login_ending" ? event : "login_ended", target: SESSIONS };
-    case "request":
-      return problem.code === "channel_bots_refused"
-        ? { step: "bot", target: BOTS }
-        : { step: "request" };
-    case "flood":
-      return { step: "flood" };
+      return { event, step: event, target: SESSIONS };
     default:
-      return { step: "auto" };
+      return { event: "other", step: "log" };
   }
 }
 
@@ -109,8 +145,7 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
   const formatDateTime = useDateTimeFormatter();
   const formatCount = useCountFormatter();
   const date = (value: string) => formatDateTime.format(new Date(value));
-  const event = eventOf(problem);
-  const { step, target } = nextStep(problem, event);
+  const { event, step, target } = explain(problem);
   const until = problem.until ? date(problem.until) : "";
   const ofBot = problem.source === "bot" || problem.source === "task";
   const names = [

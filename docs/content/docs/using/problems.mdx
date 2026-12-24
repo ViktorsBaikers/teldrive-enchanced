@@ -31,4 +31,6 @@ Everyone sees the problems of their own files, uploads, bots, channels, and logi
 
 The server keeps the lines for this page in memory only: up to 1,000 different faults, gone after a restart. The end of the page says since when it knows them. With several server processes, the page knows the lines of the process that answers.
 
-Only the names of events, codes, and operations, and IDs reach the page. Error texts, addresses, tokens, and file names of a log line do not. For the full line, search the request ID or the event in the [server log](/operations/troubleshooting).
+Only the names of events, codes, and operations, and IDs reach the page. Error texts, addresses, tokens, and file names of a log line do not. For the full line, look in the [server log](/operations/troubleshooting) at the time of the line, or search the request ID.
+
+The page says that the server continues by itself only where it does. For an event that the page does not know, it shows the name and makes no promise.
