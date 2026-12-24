@@ -145,6 +145,44 @@ func TestWarmClientRunsOneWorkAfterTheOther(t *testing.T) {
 	clients(0)
 }
 
+func TestWarmClientWorksWithTheValuesOfItsCaller(t *testing.T) {
+	_, runner, bot := startLoginServer(t)
+	type key string
+	var client *tg.Client
+	for _, caller := range []struct {
+		operation telegramstore.Operation
+		key       key
+	}{{telegramstore.OperationUpload, "first"}, {telegramstore.OperationUpload, "second"}, {telegramstore.OperationDownload, "third"}} {
+		ctx, cancel := context.WithTimeoutCause(context.WithValue(telegramstore.WithClientID(t.Context(), 7), caller.key, true), 20*time.Second, errors.New("too late"))
+		err := runner.runOnBot(ctx, 1001, caller.operation, bot(), 2, func(ctx context.Context, api *tg.Client) error {
+			if client != nil && client != api {
+				t.Errorf("the %s caller got another client", caller.key)
+			}
+			client = api
+			for _, key := range []key{"first", "second", "third"} {
+				if got := ctx.Value(key) != nil; got != (key == caller.key) {
+					t.Errorf("the work of the %s caller has the value of the %s: %t", caller.key, key, got)
+				}
+			}
+			if id, _ := telegramstore.ClientID(ctx); id != lostBotID {
+				t.Errorf("client ID %d", id)
+			}
+			if caller.operation == telegramstore.OperationUpload {
+				return nil
+			}
+			cancel()
+			derived, stop := context.WithCancel(ctx)
+			defer stop()
+			<-derived.Done()
+			return context.Cause(derived)
+		})
+		if caller.operation == telegramstore.OperationUpload && err != nil || caller.operation == telegramstore.OperationDownload && !errors.Is(err, context.Canceled) {
+			t.Errorf("the %s caller got %v", caller.key, err)
+		}
+		cancel()
+	}
+}
+
 func TestIdleClient(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		load := &botLoad{}
@@ -167,7 +205,7 @@ func TestIdleClient(t *testing.T) {
 			return ended
 		}
 		upload := func() *warmWork {
-			work := &warmWork{upload: true, release: func() bool { return true }, succeeded: make(chan struct{}), fn: func(ctx context.Context, _ *tg.Client) error {
+			work := &warmWork{caller: t.Context(), upload: true, release: func() bool { return true }, succeeded: make(chan struct{}), fn: func(ctx context.Context, _ *tg.Client) error {
 				if ctx.Err() != nil {
 					t.Error("the work ran on a client that was ending")
 				}
@@ -244,7 +282,7 @@ func TestCanceledCallerLeavesTheClientToTheNext(t *testing.T) {
 		upload := func(fn func(context.Context, context.CancelFunc) error) (succeeded chan struct{}, stop context.CancelFunc) {
 			ctx, stop := context.WithCancel(t.Context())
 			succeeded = make(chan struct{})
-			client.works <- &warmWork{upload: true, release: context.AfterFunc(ctx, func() { client.cancel(context.Cause(ctx)) }), succeeded: succeeded,
+			client.works <- &warmWork{caller: ctx, upload: true, release: context.AfterFunc(ctx, func() { client.cancel(context.Cause(ctx)) }), succeeded: succeeded,
 				fn: func(ctx context.Context, _ *tg.Client) error { return fn(ctx, stop) }}
 			synctest.Wait()
 			return succeeded, stop

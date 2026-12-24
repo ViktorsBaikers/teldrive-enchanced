@@ -39,11 +39,26 @@ type warmClient struct {
 }
 
 type warmWork struct {
+	caller    context.Context
 	fn        func(context.Context, *tg.Client) error
 	upload    bool
 	release   func() bool   // the caller cannot end the client any more; false if it has ended it
 	started   bool          // read it only after the client has ended
 	succeeded chan struct{} // closed, unless the client ended before
+}
+
+// workContext is the context of the client, which ends the work, with the values of
+// the caller. The client itself never sees it, so nothing stays for the next caller.
+type workContext struct {
+	context.Context
+	caller context.Context
+}
+
+func (c workContext) Value(key any) any {
+	if value := c.Context.Value(key); value != nil {
+		return value
+	}
+	return c.caller.Value(key)
 }
 
 // runWarm runs fn on client, which is no longer idle, or on a new one if it is nil.
@@ -68,7 +83,7 @@ func (r *UploadAwareRunner) runWarm(ctx context.Context, client *warmClient, use
 	}
 	release := context.AfterFunc(ctx, func() { client.cancel(context.Cause(ctx)) })
 	defer release()
-	work := &warmWork{fn: fn, upload: operation == telegramstore.OperationUpload, release: release, succeeded: make(chan struct{})}
+	work := &warmWork{caller: ctx, fn: fn, upload: operation == telegramstore.OperationUpload, release: release, succeeded: make(chan struct{})}
 	client.works <- work
 	select {
 	case <-work.succeeded:
@@ -105,7 +120,7 @@ func (c *warmClient) serve(ctx context.Context, api *tg.Client, load *botLoad, b
 				}
 			}
 			work.started = true
-			if err := work.fn(ctx, api); err != nil {
+			if err := work.fn(workContext{ctx, work.caller}, api); err != nil {
 				return err
 			}
 			idle := work.upload && work.release() && load.setIdle(botID, c)
