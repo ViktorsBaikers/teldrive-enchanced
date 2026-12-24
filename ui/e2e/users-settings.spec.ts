@@ -270,7 +270,7 @@ test("bulk bot provisioning replaces single actions and can retry queue errors",
     .getByRole("button", { name: "Provision all bots", exact: true })
     .click();
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("including bots not shown on this page");
+  await expect(dialog).toContainText("Verify every configured bot");
   expect(bulkRequests).toBe(0);
   await dialog.getByRole("button", { name: "Provision all bots", exact: true }).click();
   await expect(

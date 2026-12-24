@@ -52,13 +52,14 @@ async function installBots(page: Page) {
     job: { status: "running", attempt: 1, scheduledAt: createdAt },
     channels: [] as BotChannel[],
     channelRequests: 0,
+    repeatedCursor: undefined as string | undefined,
   };
   await signIn(page, (request, route, url) => {
     if (state.failure) return failRequest(route, state.failure);
     if (request === "GET /v1/bots") {
       const start = Number(url.searchParams.get("cursor") ?? 0);
       const end = start + Number(url.searchParams.get("limit"));
-      const nextCursor = end < state.bots.length ? `${end}` : undefined;
+      const nextCursor = state.repeatedCursor ?? (end < state.bots.length ? `${end}` : undefined);
       return route.fulfill({ json: { items: state.bots.slice(start, end), nextCursor } });
     }
     if (/^GET \/v1\/bots\/\d+\/channels$/.test(request)) {
@@ -143,6 +144,13 @@ test("stopped bots and bots with a problem come first, also from a later page", 
   await page.reload();
   await expect(page.getByText("249 work, 0 stopped", { exact: true })).toBeVisible();
   expect((await order()).slice(0, 3)).toEqual([first[1], first[2], first[3]]);
+});
+
+test("the list ends when the server repeats a cursor", async ({ page }) => {
+  const state = await installBots(page);
+  state.repeatedCursor = "200";
+  await page.goto("/settings/bots");
+  await expect(page.getByText("40 work, 12 stopped", { exact: true })).toBeVisible();
 });
 
 test("Retry shows how the check goes and how it ends", async ({ page }) => {

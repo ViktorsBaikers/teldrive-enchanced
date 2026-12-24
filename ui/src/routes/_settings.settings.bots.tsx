@@ -43,7 +43,7 @@ async function loadBots(signal: AbortSignal) {
       fetchClient.GET("/v1/bots", { params: { query: { limit: 200, cursor } }, signal }),
     );
     bots.push(...page.items);
-    cursor = page.nextCursor;
+    cursor = page.nextCursor === cursor ? undefined : page.nextCursor;
   } while (cursor);
   return bots;
 }

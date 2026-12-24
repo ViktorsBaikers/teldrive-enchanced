@@ -1061,7 +1061,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "No Telegram bots are configured.",
     "bots.allTitle": "Provision all Telegram bots?",
     "bots.allMsg":
-      "Verify every configured bot and repair its admin access to your registered Telegram channels using your logged-in account. Each bot runs in its own background task, including bots not shown on this page. Track progress in Tasks.",
+      "Verify every configured bot and repair its admin access to your registered Telegram channels using your logged-in account. Each bot runs in its own background task. Track progress in Tasks.",
     "bots.allConfirm": "Provision all bots",
     "bots.oneTitle": "Provision Telegram bot?",
     "bots.oneMsg":
@@ -2344,7 +2344,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "No hay bots de Telegram configurados.",
     "bots.allTitle": "¿Aprovisionar todos los bots de Telegram?",
     "bots.allMsg":
-      "Verifica cada bot configurado y repara su acceso de admin a tus canales registrados con tu cuenta. Cada bot corre en su propia tarea, incluidos los no mostrados aquí. Revisa el progreso en Tareas.",
+      "Verifica cada bot configurado y repara su acceso de admin a tus canales registrados con tu cuenta. Cada bot corre en su propia tarea. Revisa el progreso en Tareas.",
     "bots.allConfirm": "Aprovisionar todos los bots",
     "bots.oneTitle": "¿Aprovisionar bot de Telegram?",
     "bots.oneMsg":
@@ -3620,7 +3620,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "Nenhum bot do Telegram configurado.",
     "bots.allTitle": "Provisionar todos os bots do Telegram?",
     "bots.allMsg":
-      "Verifica cada bot configurado e repara seu acesso de admin aos seus canais registrados usando sua conta. Cada bot roda em sua própria tarefa, incluindo bots não mostrados aqui. Acompanhe em Tarefas.",
+      "Verifica cada bot configurado e repara seu acesso de admin aos seus canais registrados usando sua conta. Cada bot roda em sua própria tarefa. Acompanhe em Tarefas.",
     "bots.allConfirm": "Provisionar todos os bots",
     "bots.oneTitle": "Provisionar bot do Telegram?",
     "bots.oneMsg":
@@ -6176,7 +6176,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "Aucun bot Telegram configuré.",
     "bots.allTitle": "Provisionner tous les bots Telegram ?",
     "bots.allMsg":
-      "Vérifie chaque bot configuré et répare son accès admin à vos canaux enregistrés avec votre compte. Chaque bot tourne dans sa propre tâche, y compris ceux non affichés ici. Suivez la progression dans Tâches.",
+      "Vérifie chaque bot configuré et répare son accès admin à vos canaux enregistrés avec votre compte. Chaque bot tourne dans sa propre tâche. Suivez la progression dans Tâches.",
     "bots.allConfirm": "Provisionner tous les bots",
     "bots.oneTitle": "Provisionner le bot Telegram ?",
     "bots.oneMsg":
@@ -7465,7 +7465,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "Keine Telegram-Bots konfiguriert.",
     "bots.allTitle": "Alle Telegram-Bots bereitstellen?",
     "bots.allMsg":
-      "Verifiziert jeden Bot und repariert seinen Admin-Zugriff auf deine Kanäle mit deinem Konto. Jeder Bot läuft in seiner eigenen Aufgabe, auch nicht angezeigte. Fortschritt unter Aufgaben.",
+      "Verifiziert jeden Bot und repariert seinen Admin-Zugriff auf deine Kanäle mit deinem Konto. Jeder Bot läuft in seiner eigenen Aufgabe. Fortschritt unter Aufgaben.",
     "bots.allConfirm": "Alle Bots bereitstellen",
     "bots.oneTitle": "Telegram-Bot bereitstellen?",
     "bots.oneMsg":
@@ -8702,7 +8702,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "尚未配置 Telegram 机器人。",
     "bots.allTitle": "预配所有 Telegram 机器人？",
     "bots.allMsg":
-      "使用您的登录账户验证每个已配置的机器人，并修复其对已注册 Telegram 频道的管理权限。每个机器人都在自己的后台任务中运行，包括未在此页显示的机器人。在任务中跟踪进度。",
+      "使用您的登录账户验证每个已配置的机器人，并修复其对已注册 Telegram 频道的管理权限。每个机器人都在自己的后台任务中运行。在任务中跟踪进度。",
     "bots.allConfirm": "预配所有机器人",
     "bots.oneTitle": "预配 Telegram 机器人？",
     "bots.oneMsg":
