@@ -530,7 +530,7 @@ func TestMediaRouteUsesDCOfDocument(t *testing.T) {
 		api, closePool := sim.client(4)
 		defer closePool()
 		source := newRangeSource(api, cachedDocumentLocation{Location: &tg.InputDocumentFileLocation{}, DC: 4}, nil)
-		got, err := source.fetch(t.Context(), &telegramRangeReader{attempts: 1, timeout: time.Minute}, telegramReadPlan{limit: 1, length: 1}, false)
+		got, err := source.fetch(t.Context(), &telegramRangeReader{attempts: 1, timeout: time.Minute}, telegramReadPlan{limit: 1, length: 1}, nil)
 		if err != nil || len(got) != 1 || got[0] != 40 || sim.asked.Load() != 1 {
 			t.Errorf("fetch = %v, %v after opening %d DCs", got, err, sim.asked.Load())
 		}
@@ -1501,7 +1501,7 @@ func TestMediaRouteHangingSecondRequest(t *testing.T) {
 		for range 4 {
 			reads.Go(func() {
 				for time.Since(started) < 10*time.Second {
-					if _, err := source.fetch(t.Context(), reader, telegramReadPlan{limit: telegramReadChunk, length: 1}, false); err != nil {
+					if _, err := source.fetch(t.Context(), reader, telegramReadPlan{limit: telegramReadChunk, length: 1}, nil); err != nil {
 						t.Error(err)
 					}
 				}

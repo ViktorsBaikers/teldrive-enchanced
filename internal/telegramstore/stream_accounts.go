@@ -88,6 +88,13 @@ func (a *streamAccounts) first() (account *streamAccount, shared bool) {
 	return a.live[0], len(a.live) > 1
 }
 
+// others reports whether the stream has another account than this one, which may be dropped already.
+func (a *streamAccounts) others(account *streamAccount) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.live) > 1 || a.live[0] != account
+}
+
 func (a *streamAccounts) startsWith(session *gotdDownloadSession) bool {
 	account, _ := a.first()
 	return account.session == session
@@ -386,7 +393,7 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 			err = errDocumentReplaced
 		}
 		if err == nil {
-			payload, err = located.source.fetch(callCtx, r.reader, plan, shared)
+			payload, err = located.source.fetch(callCtx, r.reader, plan, func() bool { return r.accounts.others(account) })
 		}
 		cancel()
 		r.accounts.done(account, err == nil)
@@ -437,9 +444,9 @@ func (s *rangeSource) current() *tg.InputDocumentFileLocation {
 	return s.location
 }
 
-// fetch returns a timeout after the first attempt when moveOn is set, as another
-// account can then take the chunk.
-func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan telegramReadPlan, moveOn bool) ([]byte, error) {
+// fetch returns a timeout after the first attempt when moveOn reports another
+// account, which can then take the chunk. It may have joined during the attempt.
+func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan telegramReadPlan, moveOn func() bool) ([]byte, error) {
 	ctx = withDocumentDC(context.WithValue(ctx, floodGateSlotKey{}, s.slot), s.dc)
 	usedLocation := s.current()
 	download := func(callCtx context.Context, loc *tg.InputDocumentFileLocation) (tg.UploadFileClass, error) {
@@ -501,7 +508,7 @@ func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan te
 			err = ctx.Err()
 			break
 		}
-		if moveOn && errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) && moveOn != nil && moveOn() {
 			break
 		}
 		if !errors.Is(err, context.DeadlineExceeded) && !isTransientTelegramError(err) {

@@ -713,6 +713,17 @@ func TestStreamBotsMoveOnAfterOneTimeout(t *testing.T) {
 	})
 }
 
+// The chunk starts on the only account; the further one joins during its first attempt.
+func TestStreamBotsMoveOnToAnAccountThatJoinedMeanwhile(t *testing.T) {
+	inSim(t, 40*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].fileErr, sim.bots[0].fileErrAt, sim.bots[0].fileErrDelay = errors.New("late"), 15, time.Hour
+		sim.bots[1].connectDelay = 3 * time.Second // the flood wait before that request is shorter
+		if gap, err := longestGap(t, sim, pool); err != nil || gap < 19*time.Second || gap > 25*time.Second {
+			t.Fatalf("longest gap %s, error %v, want one attempt on the first account", gap, err)
+		}
+	})
+}
+
 func TestStreamAccountsLateChunkPrefersATrustedAccount(t *testing.T) {
 	for _, tt := range []struct {
 		wait    time.Duration

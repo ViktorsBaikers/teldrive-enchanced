@@ -664,7 +664,7 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 
 func (r *telegramRangeReader) fetchFrom(source *rangeSource) rangeFetch {
 	return func(ctx context.Context, plan telegramReadPlan) ([]byte, error) {
-		return source.fetch(ctx, r, plan, false)
+		return source.fetch(ctx, r, plan, nil)
 	}
 }
 
