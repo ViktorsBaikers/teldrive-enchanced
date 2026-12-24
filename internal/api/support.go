@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/gotd/td/tgerr"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/ogen-go/ogen/ogenerrors"
 
@@ -178,6 +179,8 @@ func mapServiceError(err error) error {
 		return problem(http.StatusUnprocessableEntity, "hash_mismatch", "content hash does not match", err)
 	case errors.Is(err, catalog.ErrInvalidName), errors.Is(err, catalog.ErrInvalidParent), errors.Is(err, catalog.ErrInvalidOwner), errors.Is(err, uploads.ErrInvalidInput), errors.Is(err, uploads.ErrInvalidParent), errors.Is(err, uploads.ErrInvalidChannel), errors.Is(err, uploads.ErrUnsupportedConflictPolicy), errors.Is(err, transfer.ErrInvalidUpload), errors.Is(err, transfer.ErrInvalidDownload), errors.Is(err, authn.ErrInvalidInput), errors.Is(err, authn.ErrCodeInvalid), errors.Is(err, bots.ErrInvalidInput), errors.Is(err, bots.ErrNotBot), errors.Is(err, shares.ErrInvalidInput), errors.Is(err, fileops.ErrInvalidInput):
 		return problem(http.StatusUnprocessableEntity, "invalid_request", "request is invalid", err)
+	case refusedText(err):
+		return problem(http.StatusUnprocessableEntity, "invalid_request", "a name is blank or has a character that cannot be stored", err)
 	case dbUnavailable(err):
 		return problem(http.StatusServiceUnavailable, "service_unavailable", "database is temporarily unavailable", err)
 	default:
@@ -192,6 +195,12 @@ func floodWait(err error) time.Duration {
 }
 
 func dbUnavailable(err error) bool { return logging.DatabaseErrorKind(err) != "" }
+
+// refusedText reports a NUL character or a name that the ..._not_blank checks of the tables refuse.
+func refusedText(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && (pgErr.Code == "22021" || pgErr.Code == "23514" && strings.HasSuffix(pgErr.ConstraintName, "_not_blank"))
+}
 
 // isPgxError recognises server errors and pgconn's unexported ones, which share only the SafeToRetry method.
 func isPgxError(err error) bool {
