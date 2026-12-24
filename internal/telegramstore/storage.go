@@ -5,7 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"time"
+
+	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
@@ -156,6 +160,47 @@ func (e *ChannelBotError) Error() string {
 	return fmt.Sprintf("add Telegram bot %d as channel admin: %v", e.BotID, e.Err)
 }
 func (e *ChannelBotError) Unwrap() error { return e.Err }
+
+// TooManyRefused tells whether a new channel must not be used without the refused bots. A bot
+// that is left out goes off for every channel, so that is right for single bots only.
+func TooManyRefused(refused, total int) bool { return refused > max(1, total/4) }
+
+// BotsRefusedError ends the creation of a channel without leaving a bot out.
+type BotsRefusedError struct {
+	Refused, Total int
+	Err            error // the most frequent reason
+}
+
+// NewBotsRefusedError takes the reason of each refused bot.
+func NewBotsRefusedError(refused map[int64]error, total int) *BotsRefusedError {
+	counts := make(map[string]int)
+	name := func(botID int64) string { return fmt.Sprint(logging.ErrorAttrs(refused[botID])) }
+	for botID := range refused {
+		counts[name(botID)]++
+	}
+	var reason error
+	most := 0
+	for _, botID := range slices.Sorted(maps.Keys(refused)) {
+		if count := counts[name(botID)]; count > most {
+			most, reason = count, refused[botID]
+		}
+	}
+	return &BotsRefusedError{Refused: len(refused), Total: total, Err: reason}
+}
+
+func (e *BotsRefusedError) Error() string {
+	text := fmt.Sprintf("%d of %d bots were refused in the new channel, for example: %v", e.Refused, e.Total, e.Err)
+	if e.AdminLimit() {
+		text += "; the channel takes no more administrators: remove bots or switch them off"
+	}
+	return text
+}
+func (e *BotsRefusedError) Unwrap() error { return e.Err }
+
+// AdminLimit says that only the owner can help, by using fewer bots.
+func (e *BotsRefusedError) AdminLimit() bool {
+	return tgerr.Is(e.Err, "ADMINS_TOO_MUCH", "BOTS_TOO_MUCH")
+}
 
 // Storage is the Telegram object boundary used by upload, download, cleanup,
 // and rollover services. Tests use deterministic in-memory implementations;

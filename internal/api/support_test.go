@@ -63,6 +63,7 @@ func TestMapServiceErrorUploadConflicts(t *testing.T) {
 		{channels.ErrChannelDeleting, "channel_deleting"},
 		{channels.ErrNoSelected, "channel_not_selected"},
 		{channels.ErrAutoCreateOff, "channel_full"},
+		{&telegramstore.BotsRefusedError{Refused: 13, Total: 48, Err: tgerr.New(400, "ADMINS_TOO_MUCH")}, "channel_bots_refused"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			t.Parallel()

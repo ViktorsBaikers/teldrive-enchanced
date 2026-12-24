@@ -70,6 +70,12 @@ type Config struct {
 	NamePrefix string
 }
 
+// unfinishedKey keeps a channel that the owner named apart from those of the uploads, without name.
+type unfinishedKey struct {
+	userID int64
+	name   string
+}
+
 type allocationGate struct {
 	token chan struct{}
 	refs  int
@@ -85,8 +91,8 @@ type Service struct {
 
 	allocationMu    sync.Mutex
 	allocationLocks map[int64]*allocationGate
-	// unfinished holds the channel of a user that exists in Telegram but is not registered yet,
-	// so that the next attempt does not create one more. shortcut: in memory only, one channel
+	// unfinished holds by unfinishedKey a channel that exists in Telegram but is not registered
+	// yet, so that the next attempt does not create one more. shortcut: in memory only, one channel
 	// per restart can be left over; a failed allocation must not change the database.
 	unfinished sync.Map
 	// retained holds the last logged cause per user: every waiting upload fails for the same one.
@@ -241,13 +247,13 @@ func (s *Service) ResolveMany(ctx context.Context, userID int64, count int) (cha
 }
 
 func (s *Service) allocateChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64, previous *sqlcgen.Channel) (*sqlcgen.Channel, []int64, error) {
-	remote, err := s.createRemoteChannel(ctx, conn, queries, userID)
+	remote, err := s.createRemoteChannel(ctx, conn, queries, unfinishedKey{userID: userID})
 	if err != nil {
 		return nil, nil, err
 	}
 	selected, missing, err := s.persistSelectedChannel(ctx, conn, queries, userID, previous.ChannelID, remote)
 	if err == nil || errors.Is(err, lifecycle.ErrChannelWriteUnavailable) {
-		s.unfinished.Delete(userID)
+		s.unfinished.Delete(unfinishedKey{userID: userID})
 	}
 	if err == nil {
 		s.retained.Delete(userID)
@@ -274,32 +280,38 @@ func disableMissingBots(ctx context.Context, q *sqlcgen.Queries, userID int64, r
 		return nil, fmt.Errorf("list bots for the new channel: %w", err)
 	}
 	var missing []int64
+	reasons := make(map[int64]error)
 	for _, bot := range enabled {
-		if slices.Contains(remote.Bots.Members, bot.BotID) {
-			continue
+		if !slices.Contains(remote.Bots.Members, bot.BotID) {
+			missing = append(missing, bot.BotID)
+			reasons[bot.BotID] = missingReason(remote, bot.BotID)
 		}
-		cause := "enabled while the channel was created"
-		if refused := remote.Bots.Refused[bot.BotID]; refused != nil {
-			cause = refused.Error()
-		}
+	}
+	if telegramstore.TooManyRefused(len(missing), len(enabled)) {
+		return nil, telegramstore.NewBotsRefusedError(reasons, len(enabled))
+	}
+	for _, botID := range missing {
+		cause := reasons[botID].Error()
 		if _, err := q.MarkBotProvisionFailure(ctx, sqlcgen.MarkBotProvisionFailureParams{
 			TokenRejected: true, // the only way to switch it off here
-			LastError:     dbtypes.OptionalText(&cause), UserID: userID, BotID: bot.BotID,
+			LastError:     dbtypes.OptionalText(&cause), UserID: userID, BotID: botID,
 		}); err != nil {
 			return nil, fmt.Errorf("disable a bot outside the new channel: %w", err)
 		}
-		missing = append(missing, bot.BotID)
 	}
 	return missing, nil
 }
 
+func missingReason(remote RemoteChannel, botID int64) error {
+	if refused := remote.Bots.Refused[botID]; refused != nil {
+		return refused
+	}
+	return logging.Reason("enabled_while_the_channel_was_created")
+}
+
 func logMissingBots(ctx context.Context, userID int64, remote RemoteChannel, missing []int64) {
 	for _, botID := range missing {
-		cause := remote.Bots.Refused[botID]
-		if cause == nil {
-			cause = logging.Reason("enabled_while_the_channel_was_created")
-		}
-		bots.LogDisabled(ctx, userID, botID, cause, slog.Int64("channel_id", remote.ID))
+		bots.LogDisabled(ctx, userID, botID, missingReason(remote, botID), slog.Int64("channel_id", remote.ID))
 	}
 }
 
@@ -319,8 +331,8 @@ func (s *Service) provisionLater(ctx context.Context, userID int64, botIDs []int
 
 // finishChannel goes on with the channel that an earlier attempt left. The owner can have
 // deleted it, or selected it by hand and filled it, since then.
-func (s *Service) finishChannel(ctx context.Context, queries *sqlcgen.Queries, userID int64) (RemoteChannel, error) {
-	left, ok := s.unfinished.Load(userID)
+func (s *Service) finishChannel(ctx context.Context, queries *sqlcgen.Queries, key unfinishedKey) (RemoteChannel, error) {
+	left, ok := s.unfinished.Load(key)
 	finisher, can := s.creator.(Finisher)
 	if !ok || !can {
 		return RemoteChannel{}, nil
@@ -332,25 +344,25 @@ func (s *Service) finishChannel(ctx context.Context, queries *sqlcgen.Queries, u
 	if used > 0 {
 		return RemoteChannel{}, nil
 	}
-	remote, err := finisher.Finish(ctx, userID, left.(int64))
+	remote, err := finisher.Finish(ctx, key.userID, left.(int64))
 	remote.finished = true
 	return remote, err
 }
 
-func (s *Service) createRemoteChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64) (RemoteChannel, error) {
+func (s *Service) createRemoteChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, key unfinishedKey) (RemoteChannel, error) {
 	if s.creator == nil {
 		return RemoteChannel{}, errors.New("Telegram channel creator is not configured")
 	}
-	name := fmt.Sprintf("%s_%s", strings.TrimSpace(s.config.NamePrefix), s.now().UTC().Format("20060102_150405"))
-	remote, err := s.finishChannel(ctx, queries, userID)
+	name := cmp.Or(key.name, fmt.Sprintf("%s_%s", strings.TrimSpace(s.config.NamePrefix), s.now().UTC().Format("20060102_150405")))
+	remote, err := s.finishChannel(ctx, queries, key)
 	if remote.ID == 0 {
-		remote, err = s.creator.Create(ctx, userID, name)
+		remote, err = s.creator.Create(ctx, key.userID, name)
 	}
 	if remote.ID != 0 {
-		s.unfinished.Store(userID, remote.ID)
+		s.unfinished.Store(key, remote.ID)
 	}
 	if err != nil {
-		return remote, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("create Telegram channel: %w", err))
+		return remote, s.retainAllocation(conn, key.userID, remote.ID, nil, fmt.Errorf("create Telegram channel: %w", err))
 	}
 	if remote.ID == 0 {
 		return remote, errors.New("Telegram returned an empty channel id")
@@ -385,13 +397,7 @@ func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn
 	if err := q.ClearSelectedChannel(ctx, userID); err != nil {
 		return nil, nil, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("clear selected channel: %w", err))
 	}
-	err = pgx.ErrNoRows
-	if remote.finished { // a discovery by the owner can have registered it since then
-		_, err = q.GetChannelForUser(ctx, sqlcgen.GetChannelForUserParams{UserID: userID, ChannelID: remote.ID})
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		_, err = q.CreateChannel(ctx, sqlcgen.CreateChannelParams{ChannelID: remote.ID, UserID: userID, Name: remote.Name})
-	}
+	_, err = registerChannel(ctx, q, userID, remote)
 	if err != nil {
 		return nil, nil, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("create channel record: %w", err))
 	}
@@ -404,6 +410,16 @@ func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn
 	}
 	logMissingBots(ctx, userID, remote, missing)
 	return selected, missing, nil
+}
+
+func registerChannel(ctx context.Context, q *sqlcgen.Queries, userID int64, remote RemoteChannel) (*sqlcgen.Channel, error) {
+	if remote.finished { // a discovery by the owner can have registered it since then
+		row, err := q.GetChannelForUser(ctx, sqlcgen.GetChannelForUserParams{UserID: userID, ChannelID: remote.ID})
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return row, err
+		}
+	}
+	return q.CreateChannel(ctx, sqlcgen.CreateChannelParams{ChannelID: remote.ID, UserID: userID, Name: remote.Name})
 }
 
 // chosenMeanwhile returns the channel that the owner selected while a new one was being made,
@@ -580,7 +596,13 @@ func (s *Service) retainAllocation(conn *pgxpool.Conn, userID, channelID int64, 
 		attrs := []slog.Attr{slog.Int64("user_id", userID), slog.Int64("channel_id", channelID),
 			slog.String("disposition", report.Disposition), slog.String("state", report.State),
 			slog.String("primary_code", "channel_allocation_failed"), slog.String("secondary_code", secondaryCode)}
-		if bot, ok := errors.AsType[*telegramstore.ChannelBotError](cause); ok {
+		if refused, ok := errors.AsType[*telegramstore.BotsRefusedError](cause); ok {
+			attrs = append(attrs, slog.Int("refused_bots", refused.Refused), slog.Int("bots", refused.Total),
+				slog.String("consequence", "no bot was switched off; the next attempt goes on with this channel"))
+			if refused.AdminLimit() {
+				attrs = append(attrs, slog.String("action", "the channel takes no more administrators: remove bots or switch them off"))
+			}
+		} else if bot, ok := errors.AsType[*telegramstore.ChannelBotError](cause); ok {
 			attrs = append(attrs, slog.Int64("bot_id", bot.BotID))
 		}
 		attrs = append(attrs, logging.ErrorAttrs(cause)...)

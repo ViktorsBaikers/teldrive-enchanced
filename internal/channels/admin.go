@@ -61,19 +61,15 @@ func (s *Service) Create(ctx context.Context, userID int64, name string, selecte
 	if userID <= 0 || s.creator == nil {
 		return nil, ErrInvalidOwner
 	}
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = fmt.Sprintf("%s_%s", strings.TrimSpace(s.config.NamePrefix), s.now().UTC().Format("20060102_150405"))
-	}
-	remote, err := s.creator.Create(ctx, userID, name)
+	release, err := s.acquireAllocationLock(ctx, userID)
 	if err != nil {
-		return nil, s.retainAllocation(nil, userID, remote.ID, nil, fmt.Errorf("create Telegram channel: %w", err))
+		return nil, err
 	}
-	if remote.ID == 0 {
-		return nil, errors.New("Telegram returned an empty channel id")
-	}
-	if strings.TrimSpace(remote.Name) == "" {
-		remote.Name = name
+	defer release()
+	key := unfinishedKey{userID: userID, name: strings.TrimSpace(name)}
+	remote, err := s.createRemoteChannel(ctx, nil, s.queries, key)
+	if err != nil {
+		return nil, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -84,6 +80,9 @@ func (s *Service) Create(ctx context.Context, userID int64, name string, selecte
 		return nil, s.retainAllocation(nil, userID, remote.ID, tx, err)
 	}
 	if err := lifecycle.RequireWritableChannelsTx(ctx, tx, []int64{remote.ID}); err != nil {
+		if errors.Is(err, lifecycle.ErrChannelWriteUnavailable) {
+			s.unfinished.Delete(key)
+		}
 		return nil, s.retainAllocation(nil, userID, remote.ID, tx, err)
 	}
 	q := s.queries.WithTx(tx)
@@ -96,7 +95,7 @@ func (s *Service) Create(ctx context.Context, userID int64, name string, selecte
 			return nil, s.retainAllocation(nil, userID, remote.ID, tx, fmt.Errorf("clear selected channel: %w", err))
 		}
 	}
-	row, err := q.CreateChannel(ctx, sqlcgen.CreateChannelParams{ChannelID: remote.ID, UserID: userID, Name: remote.Name})
+	row, err := registerChannel(ctx, q, userID, remote)
 	if err != nil {
 		return nil, s.retainAllocation(nil, userID, remote.ID, tx, fmt.Errorf("create channel record: %w", err))
 	}
@@ -109,6 +108,7 @@ func (s *Service) Create(ctx context.Context, userID int64, name string, selecte
 	if err := tx.Commit(ctx); err != nil {
 		return nil, s.retainAllocation(nil, userID, remote.ID, nil, fmt.Errorf("commit created channel: %w", err))
 	}
+	s.unfinished.Delete(key)
 	logMissingBots(ctx, userID, remote, missing)
 	s.provisionLater(ctx, userID, missing)
 	return row, nil

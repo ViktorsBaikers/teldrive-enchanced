@@ -154,6 +154,12 @@ func mapServiceError(err error) error {
 		return problem(http.StatusConflict, "channel_not_selected", "no storage channel is selected and automatic channel creation is off; select a channel in the settings", err)
 	case errors.Is(err, channels.ErrAutoCreateOff):
 		return problem(http.StatusConflict, "channel_full", "the selected storage channel is full or unavailable and automatic channel creation is off; select another channel in the settings", err)
+	case errors.As(err, new(*telegramstore.BotsRefusedError)):
+		message := "Telegram refused too many bots in the new storage channel; the server log names the reason"
+		if refused, _ := errors.AsType[*telegramstore.BotsRefusedError](err); refused.AdminLimit() {
+			message = "the new storage channel takes no more administrators; remove bots or switch them off, then try again"
+		}
+		return problem(http.StatusConflict, "channel_bots_refused", message, err)
 	case errors.Is(err, fileops.ErrCopyReplacesSource):
 		return problem(http.StatusConflict, "conflict", "a copy cannot replace its source, a folder that contains it or an entry of another kind; choose another name", err)
 	case errors.Is(err, catalog.ErrConflict), errors.Is(err, catalog.ErrCycle), errors.Is(err, channels.ErrSelectedChannel), errors.Is(err, channels.ErrChannelInUse), errors.Is(err, channels.ErrChannelFull), errors.Is(err, channels.ErrChannelUnhealthy), errors.Is(err, fileops.ErrNotTrashed):

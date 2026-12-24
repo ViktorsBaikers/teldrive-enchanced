@@ -81,6 +81,15 @@ func serve(conn net.Conn, answers map[string]any) {
 			if status == 'T' {
 				status = 'E'
 			}
+		case []any:
+			for i, item := range answer {
+				fields, row := encode(item)
+				if i == 0 {
+					backend.Send(fields)
+				}
+				backend.Send(row)
+			}
+			backend.Send(&pgproto3.CommandComplete{CommandTag: fmt.Appendf(nil, "SELECT %d", len(answer))})
 		default:
 			fields, row := encode(answer)
 			backend.Send(fields)

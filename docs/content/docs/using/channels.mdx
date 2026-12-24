@@ -16,7 +16,7 @@ telegram:
 
 Teldrive creates another channel when the active channel reaches the configured part limit.
 
-If Telegram refuses one bot in the new channel, for example because the channel has too many administrators, Teldrive uses the channel without that bot. The bot is switched off, because an enabled bot can get a file of any channel. The log names it in a `telegram.bot_disabled` line, **Settings → Telegram bots** shows the reason, and a background job tries it again. If the reason concerns your own account, or Telegram accepts no bot at all, uploads fail until it has passed, and the next attempt goes on with the same channel. A channel that you select while a new one is being created stays selected if it has room.
+If Telegram refuses one bot in the new channel, for example because the channel has too many administrators, Teldrive uses the channel without that bot. The bot is switched off, because an enabled bot can get a file of any channel. The log names it in a `telegram.bot_disabled` line, **Settings → Telegram bots** shows the reason, and a background job tries it again. If Telegram refuses more than a quarter of the bots (one bot is always allowed), or the reason concerns your own account, no bot is switched off: the attempt fails, the log names the numbers and the most frequent reason, and the next attempt goes on with the same channel. For `ADMINS_TOO_MUCH`, remove bots. A channel that you select while a new one is being created stays selected if it has room.
 
 ## UI
 

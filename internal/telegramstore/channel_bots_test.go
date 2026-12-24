@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gotd/td/bin"
@@ -112,6 +113,66 @@ func TestFinishChannelAddsTheBotsToAChannelThatExists(t *testing.T) {
 			channel, err := storage.FinishChannel(t.Context(), 1, 202)
 			if channel.ID != tc.id || (err == nil) != (tc.lookup == nil && tc.answer == nil) {
 				t.Fatalf("FinishChannel() = %+v, %v; want channel %d", channel, err, tc.id)
+			}
+		})
+	}
+}
+
+// A bot that is left out goes off for all channels, so only few may be.
+func TestNewChannelFailsWhenManyBotsAreRefused(t *testing.T) {
+	for _, tc := range []struct {
+		total, admins, names int // refused as an administrator and by name
+		fails                bool
+	}{
+		{total: 48, admins: 1}, {total: 48, names: 1}, {total: 48, admins: 12}, {total: 48, admins: 6, names: 6},
+		{total: 48, admins: 13, fails: true}, {total: 48, names: 13, fails: true}, {total: 48, admins: 7, names: 6, fails: true},
+		{total: 48, admins: 47, fails: true}, {total: 48, names: 47, fails: true}, {total: 48, admins: 48, fails: true}, {total: 48, names: 48, fails: true},
+		{total: 2, admins: 1}, {total: 3, admins: 1}, {total: 3, names: 1}, {total: 3, admins: 1, names: 1, fails: true}, {total: 1, admins: 1, fails: true}, {total: 1, names: 1, fails: true},
+	} {
+		t.Run(fmt.Sprintf("%d and %d of %d", tc.admins, tc.names, tc.total), func(t *testing.T) {
+			provider := channelBots{refused: map[int64]error{}}
+			for id := int64(1); id <= int64(tc.total); id++ {
+				if id > int64(tc.total-tc.names) {
+					provider.refused[id] = &ChannelBotError{BotID: id, Err: tgerr.New(400, "USERNAME_NOT_OCCUPIED")}
+				} else {
+					provider.ids = append(provider.ids, id)
+				}
+			}
+			storage := b2Storage(t, func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+				switch request := in.(type) {
+				case *tg.ChannelsCreateChannelRequest:
+					return b2Reply(out, &tg.Updates{Chats: []tg.ChatClass{b2Channel(202)}})
+				case *tg.ChannelsEditAdminRequest:
+					if last := int64(tc.total - tc.names); request.UserID.(*tg.InputUser).UserID > last-int64(tc.admins) {
+						return tgerr.New(400, "ADMINS_TOO_MUCH")
+					}
+					return b2Reply(out, &tg.Updates{})
+				}
+				return fmt.Errorf("unexpected %T", in)
+			}, nil, WithBotProvider(provider))
+			channel, err := storage.CreateChannel(t.Context(), 1, "storage")
+			if channel.ID != 202 {
+				t.Fatalf("CreateChannel() = %+v, %v; the channel is lost", channel, err)
+			}
+			if !tc.fails {
+				if err != nil || len(channel.Bots.Refused) != tc.admins+tc.names || len(channel.Bots.Members) != tc.total-tc.admins-tc.names {
+					t.Fatalf("CreateChannel() = %+v, %v; want %d bots left out", channel.Bots, err, tc.admins+tc.names)
+				}
+				return
+			}
+			refused, ok := errors.AsType[*BotsRefusedError](err)
+			if !ok || channel.Bots != nil || refused.Total != tc.total || !TooManyRefused(refused.Refused, tc.total) && refused.Refused != tc.total {
+				t.Fatalf("CreateChannel() = %+v, %v; want an error with the numbers and no bot left out", channel.Bots, err)
+			}
+			want := "USERNAME_NOT_OCCUPIED"
+			if tc.admins > tc.names {
+				want = "ADMINS_TOO_MUCH"
+			}
+			if tc.admins != tc.names && !tgerr.Is(err, want) {
+				t.Fatalf("CreateChannel() error = %v, want the most frequent reason %s", err, want)
+			}
+			if tgerr.Is(err, "ADMINS_TOO_MUCH") != strings.Contains(err.Error(), "takes no more administrators") {
+				t.Fatalf("CreateChannel() error = %v; the limit needs a hint, other reasons do not", err)
 			}
 		})
 	}

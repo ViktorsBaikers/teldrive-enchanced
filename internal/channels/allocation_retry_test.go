@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -23,6 +24,7 @@ type retryCreator struct {
 	refusals          int
 	gone              int64
 	refused           map[int64]error
+	members           []int64
 }
 
 func (c *retryCreator) bots(id int64) (RemoteChannel, error) {
@@ -30,7 +32,11 @@ func (c *retryCreator) bots(id int64) (RemoteChannel, error) {
 		c.refusals--
 		return RemoteChannel{ID: id, Name: "storage"}, &telegramstore.ChannelBotError{BotID: 12, Err: tgerr.New(406, "FRESH_CHANGE_ADMINS_FORBIDDEN")}
 	}
-	return RemoteChannel{ID: id, Name: "storage", Bots: &telegramstore.ChannelBots{Members: []int64{11}, Refused: c.refused}}, nil
+	members := c.members
+	if members == nil {
+		members = []int64{11}
+	}
+	return RemoteChannel{ID: id, Name: "storage", Bots: &telegramstore.ChannelBots{Members: members, Refused: c.refused}}, nil
 }
 
 func (c *retryCreator) Create(context.Context, int64, string) (RemoteChannel, error) {
@@ -117,7 +123,7 @@ func TestFailedAllocationGoesOnWithTheSameChannel(t *testing.T) {
 			if !slices.Equal(creator.created, tc.created) || !slices.Equal(creator.finished, tc.finished) {
 				t.Fatalf("created %v and finished %v, want %v and %v", creator.created, creator.finished, tc.created, tc.finished)
 			}
-			if _, left := service.unfinished.Load(int64(1001)); left {
+			if _, left := service.unfinished.Load(unfinishedKey{userID: 1001}); left {
 				t.Fatal("a registered channel is still noted as unfinished")
 			}
 			lines := logged(t, out, "channel allocation retained")
@@ -163,5 +169,66 @@ func TestABotOutsideTheNewChannelIsSwitchedOffNamedAndTriedAgain(t *testing.T) {
 				t.Fatalf("bots to try again = %v, want 12", requeued.ids)
 			}
 		})
+	}
+}
+
+// The storage counts the bots that it was asked to add; others can be enabled by then.
+func TestManyBotsOutsideTheNewChannelFailTheAttemptAndStayOn(t *testing.T) {
+	for _, tc := range []struct {
+		total, missing int
+		fails          bool
+	}{{48, 1, false}, {48, 12, false}, {48, 13, true}, {48, 47, true}, {2, 1, false}, {3, 1, false}, {3, 2, true}} {
+		for _, byHand := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d of %d/by hand=%v", tc.missing, tc.total, byHand), func(t *testing.T) {
+				out := captureLog(t)
+				creator := &retryCreator{refused: map[int64]error{}, members: []int64{}}
+				var enabled []any
+				for id := int64(1); id <= int64(tc.total); id++ {
+					enabled = append(enabled, &sqlcgen.Bot{UserID: 1001, BotID: id, Enabled: true})
+					if id > int64(tc.missing) {
+						creator.members = append(creator.members, id)
+					} else {
+						creator.refused[id] = &telegramstore.ChannelBotError{BotID: id, Err: tgerr.New(400, "ADMINS_TOO_MUCH")}
+					}
+				}
+				channel := &sqlcgen.Channel{ChannelID: 9001, UserID: 1001, Name: "storage"}
+				service := NewService(onepool.New(t, map[string]any{
+					"ReleaseAdvisoryLock": &unlocked{true}, "CountChannelReferences": &references{}, "ListEnabledBots": enabled, "CreateChannel": channel, "SelectChannel": channel,
+				}), creator, Config{AutoCreate: true})
+				requeued := &requeuedBots{}
+				service.SetBotProvisioner(requeued)
+				attempt := func() error {
+					if byHand {
+						_, err := service.Create(t.Context(), 1001, "by hand", false)
+						return err
+					}
+					_, err := service.Resolve(t.Context(), 1001, 0)
+					return err
+				}
+				err := attempt()
+				off := logged(t, out, "telegram.bot_disabled")
+				if !tc.fails {
+					if err != nil || len(off) != tc.missing || len(requeued.ids) != tc.missing {
+						t.Fatalf("%v; %d bots off and %d tried again, want %d", err, len(off), len(requeued.ids), tc.missing)
+					}
+					return
+				}
+				if _, ok := errors.AsType[*telegramstore.BotsRefusedError](err); !ok || len(off) != 0 || len(requeued.ids) != 0 {
+					t.Fatalf("%v; %d bots off, want an error and none", err, len(off))
+				}
+				creator.refused, creator.members = nil, nil
+				for id := range int64(tc.total) {
+					creator.members = append(creator.members, id+1)
+				}
+				if err := attempt(); err != nil || !slices.Equal(creator.created, []int64{9001}) || !slices.Equal(creator.finished, []int64{9001}) {
+					t.Fatalf("%v; created %v, finished %v, want one channel", err, creator.created, creator.finished)
+				}
+				lines := logged(t, out, "channel allocation retained")
+				if len(lines) != 1 || lines[0]["level"] != "WARN" || lines[0]["refused_bots"] != float64(tc.missing) || lines[0]["bots"] != float64(tc.total) ||
+					lines[0]["telegram_error"] != "ADMINS_TOO_MUCH" || !strings.Contains(fmt.Sprint(lines[0]["action"]), "no more administrators") {
+					t.Fatalf("lines about the refusal: %v", lines)
+				}
+			})
+		}
 	}
 }

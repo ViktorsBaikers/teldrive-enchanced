@@ -1,7 +1,6 @@
 package telegramstore
 
 import (
-	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/binary"
@@ -1147,9 +1146,15 @@ func (s *GotdStorage) addChannelBots(ctx context.Context, userID int64, api *tg.
 	if err != nil {
 		return fmt.Errorf("resolve Telegram upload bots: %w", err)
 	}
+	if refused == nil {
+		refused = make(map[int64]error)
+	}
+	total := len(bots) + len(refused)
 	members := make([]int64, 0, len(bots))
-	var first error
 	for _, bot := range bots {
+		if TooManyRefused(len(refused), total) {
+			break // the attempt fails, so spare the other requests
+		}
 		err := setBotAdmin(ctx, api, channel.AsInput(), bot)
 		if err == nil {
 			members = append(members, bot.UserID)
@@ -1159,17 +1164,10 @@ func (s *GotdStorage) addChannelBots(ctx context.Context, userID int64, api *tg.
 		if !tgerr.Is(err, refusedBotErrors...) {
 			return err
 		}
-		if refused == nil {
-			refused = make(map[int64]error)
-		}
 		refused[bot.UserID] = err
-		first = cmp.Or(first, err)
 	}
-	if len(members) == 0 && len(refused) > 0 {
-		for _, err := range refused {
-			first = cmp.Or(first, err)
-		}
-		return first
+	if TooManyRefused(len(refused), total) || len(members) == 0 && len(refused) > 0 {
+		return NewBotsRefusedError(refused, total)
 	}
 	result.Bots = &ChannelBots{Members: members, Refused: refused}
 	return nil
