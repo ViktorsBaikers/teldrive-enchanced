@@ -257,7 +257,8 @@ func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operatio
 //
 // Telegram drops the login key of a bot after AUTH_KEY_DUPLICATED: every client
 // with the stored session would fail from then on, so the bot logs in once more
-// by its token, with a new key, unless it has to wait before (see botLogins).
+// by its token, with a new key, unless it has to wait before (see botLogins) or
+// another client has done it.
 func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
 	storage := &botSessionStorage{
 		queries: r.queries, cipher: r.cipher, userID: userID, botID: bot.BotID,
@@ -271,22 +272,28 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			return fn(runCtx, api)
 		})
 	}
-	err := run()
-	if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || !telegramstore.IsLoginLost(err) {
-		return err
+	for loggedOut := false; ; loggedOut = true {
+		err := run()
+		if session := r.logins.newer(login, storage); session != nil && !started && (telegramstore.IsLoginLost(err) || errors.Is(err, errOtherLogin)) {
+			storage.setSession(session)
+			login.since = time.Now()
+			continue
+		}
+		if loggedOut || !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || !telegramstore.IsLoginLost(err) {
+			return err
+		}
+		if waitErr := r.mayLogIn(ctx, login, err); waitErr != nil {
+			return waitErr
+		}
+		slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_login_lost", append([]slog.Attr{
+			slog.Int64("client_id", bot.BotID), slog.Bool("in_use", started),
+			slog.String("consequence", "the bot logs in again by its token"),
+		}, logging.ErrorAttrs(err)...)...)
+		if started {
+			return err // the next run logs in: fn may have changed something already
+		}
+		storage.setSession(nil)
 	}
-	if waitErr := r.mayLogIn(ctx, login, err); waitErr != nil {
-		return waitErr
-	}
-	slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_login_lost", append([]slog.Attr{
-		slog.Int64("client_id", bot.BotID), slog.Bool("in_use", started),
-		slog.String("consequence", "the bot logs in again by its token"),
-	}, logging.ErrorAttrs(err)...)...)
-	if started {
-		return err // the next run logs in: fn may have changed something already
-	}
-	storage.stored = nil
-	return run()
 }
 
 // runBotClient runs one client of runBot. The client ends when Telegram answers on
@@ -320,6 +327,14 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			return fmt.Errorf("check authorization: %w", err)
 		}
 		if !status.Authorized {
+			release, err := r.logins.turn(runCtx, login.bot)
+			if err != nil {
+				return err
+			}
+			defer release()
+			if r.logins.newer(login, storage) != nil {
+				return errOtherLogin
+			}
 			if err := r.mayLogIn(ctx, login, nil); err != nil {
 				return err
 			}
@@ -330,7 +345,7 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			if _, err := client.Auth().Bot(runCtx, string(token)); err != nil {
 				return fmt.Errorf("authenticate: %w", err)
 			}
-			r.logins.loggedIn(login, len(bot.Session) > 0)
+			r.logins.loggedIn(login, len(bot.Session) > 0, storage)
 		}
 		api := client.API()
 		if connections > 1 {

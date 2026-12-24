@@ -1,6 +1,8 @@
 package botgateway
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -13,6 +15,10 @@ const (
 	loginWaitMax = time.Hour
 )
 
+// errOtherLogin reports that another client of the bot has logged in since this one
+// started, so that its login key can be used.
+var errOtherLogin = errors.New("another client of this bot has logged in")
+
 // errLoginWait reports a bot that must not log in yet.
 var errLoginWait = errors.New("Telegram dropped the last login of this bot soon after it")
 
@@ -22,15 +28,17 @@ type userBot struct{ userID, botID int64 }
 // one soon. Otherwise it would log in at every start, and Telegram limits logins.
 // It knows only the logins of this process.
 type botLogins struct {
-	mu   sync.Mutex
-	bots map[userBot]*botLogin
+	mu    sync.Mutex
+	bots  map[userBot]*botLogin
+	turns map[userBot]chan struct{}
 }
 
 type botLogin struct {
-	at    time.Time
-	again bool          // it replaced a lost one
-	wait  time.Duration // the last one; the next is twice as long
-	until time.Time     // set when the loss of this login was noticed
+	storage *botSessionStorage // of the client that logged in
+	at      time.Time
+	again   bool          // it replaced a lost one
+	wait    time.Duration // the last one; the next is twice as long
+	until   time.Time     // set when the loss of this login was noticed
 }
 
 // loginUse is one client of a bot and since when it uses the login.
@@ -45,11 +53,14 @@ func (l *botLogins) lost(login *loginUse) (wait, lasted time.Duration, first boo
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	last := l.bots[login.bot]
+	if last != nil && time.Now().Before(last.until) {
+		return time.Until(last.until), 0, false
+	}
 	if last == nil || !last.again || login.since.Before(last.at) { // then another client logged in meanwhile
 		return 0, 0, false
 	}
 	if !last.until.IsZero() {
-		return max(time.Until(last.until), 0), 0, false
+		return 0, 0, false
 	}
 	lasted = time.Since(last.at)
 	if lasted >= loginKept {
@@ -61,11 +72,44 @@ func (l *botLogins) lost(login *loginUse) (wait, lasted time.Duration, first boo
 	return last.wait, lasted, true
 }
 
-// loggedIn notes a new login; again says that the bot had one before.
-func (l *botLogins) loggedIn(login *loginUse, again bool) {
+// turn waits until no other client of the bot logs in. The caller must call release.
+func (l *botLogins) turn(ctx context.Context, bot userBot) (release func(), err error) {
+	l.mu.Lock()
+	if l.turns == nil {
+		l.turns = make(map[userBot]chan struct{})
+	}
+	turn := l.turns[bot]
+	if turn == nil {
+		turn = make(chan struct{}, 1)
+		l.turns[bot] = turn
+	}
+	l.mu.Unlock()
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// newer returns the session of a login that another client made since this one
+// started, unless that one is lost too, or storage has it already.
+func (l *botLogins) newer(login *loginUse, storage *botSessionStorage) []byte {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	next := &botLogin{at: time.Now(), again: again}
+	if last := l.bots[login.bot]; last != nil && last.until.IsZero() && login.since.Before(last.at) {
+		if session := last.storage.session(); !bytes.Equal(session, storage.session()) {
+			return session
+		}
+	}
+	return nil
+}
+
+// loggedIn notes a new login; again says that the bot had one before.
+func (l *botLogins) loggedIn(login *loginUse, again bool, storage *botSessionStorage) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	next := &botLogin{storage: storage, at: time.Now(), again: again}
 	if last := l.bots[login.bot]; last != nil {
 		next.wait = last.wait
 	}

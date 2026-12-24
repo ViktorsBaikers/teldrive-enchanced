@@ -542,11 +542,11 @@ func TestLoginWaitGrowsAndEnds(t *testing.T) {
 			}
 		}
 		lose(client(), 0, false)
-		logins.loggedIn(client(), false)
+		logins.loggedIn(client(), false, nil)
 		lose(client(), 0, false) // the first loss: the bot logs in at once
 		early := client()
 		time.Sleep(time.Second)
-		logins.loggedIn(client(), true)
+		logins.loggedIn(client(), true, nil)
 		lose(early, 0, false) // it had the old login
 		for _, want := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
 			time.Sleep(time.Second)
@@ -562,14 +562,44 @@ func TestLoginWaitGrowsAndEnds(t *testing.T) {
 			}
 			login := client()
 			lose(login, 0, false)
-			logins.loggedIn(login, true)
+			logins.loggedIn(login, true, nil)
 		}
 		time.Sleep(loginKept)
 		login := client()
 		lose(login, 0, false)
-		logins.loggedIn(login, true)
+		logins.loggedIn(login, true, nil)
 		lose(login, time.Minute, true) // also while the client that logged in still runs
 	})
+}
+
+// Clients that lose one key together need one new login between them.
+func TestBotClientsLogInOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	server, runner, bot := startLoginServer(t)
+	round := func(want int) {
+		t.Helper()
+		row := bot() // all of them have read it before the login
+		var clients sync.WaitGroup
+		for range 8 {
+			clients.Go(func() {
+				if err := runner.runBot(ctx, 1001, row, 2, false, func(ctx context.Context, api *tg.Client) error {
+					_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+					return err
+				}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		clients.Wait()
+		if logins := server.count(); logins != want {
+			t.Fatalf("%d logins, want %d", logins, want)
+		}
+	}
+	round(1) // the first ones
+	server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID)
+	round(2)
+	round(2)
 }
 
 // A client has another key for each further DC, and makes a new one when it is lost.
