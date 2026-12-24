@@ -40,6 +40,10 @@ type PartSizeBatchBackfiller interface {
 	UpdatePartSizesMany(context.Context, uuid.UUID, map[int32][2]int64) error
 }
 
+type LostPartRecorder interface {
+	MarkPartLost(ctx context.Context, channelID, messageID int64) error
+}
+
 type Downloader struct {
 	catalog FileCatalog
 	storage telegramstore.Storage
@@ -190,8 +194,9 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 	}, nil
 }
 
-// StoredPartError names the stored part whose message could not be opened.
+// StoredPartError names the stored part that could not be read.
 type StoredPartError struct {
+	UserID    int64
 	ChannelID int64
 	MessageID int64
 	err       error
@@ -199,6 +204,39 @@ type StoredPartError struct {
 
 func (e *StoredPartError) Error() string { return e.err.Error() }
 func (e *StoredPartError) Unwrap() error { return e.err }
+
+// RecordLostPart marks a part that a read did not find, after the owner's account has asked
+// Telegram for it once more: a single answer to one bot is no proof.
+func (d *Downloader) RecordLostPart(ctx context.Context, part *StoredPartError) error {
+	recorder, ok := d.catalog.(LostPartRecorder)
+	lister, listerOK := d.storage.(telegramstore.DocumentMessageLister)
+	if !ok || !listerOK {
+		return nil
+	}
+	exist, err := lister.DocumentsExist(ctx, part.UserID, part.ChannelID, []int64{part.MessageID})
+	if err != nil {
+		return err
+	}
+	if exists, answered := exist[part.MessageID]; exists || !answered {
+		return nil
+	}
+	return recorder.MarkPartLost(ctx, part.ChannelID, part.MessageID)
+}
+
+// partReader names the part in the error of a read: the Telegram reader looks its message up only then.
+type partReader struct {
+	io.ReadCloser
+	userID int64
+	part   *sqlcgen.FilePart
+}
+
+func (r partReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) {
+		err = &StoredPartError{r.userID, r.part.ChannelID, r.part.MessageID, fmt.Errorf("read Telegram part %d (message %d): %w", r.part.PartNo, r.part.MessageID, err)}
+	}
+	return n, err
+}
 
 func (d *Downloader) resolveMissingPartSizes(ctx context.Context, session telegramstore.DownloadSession, userID int64, fileID uuid.UUID, file *sqlcgen.File, parts []*sqlcgen.FilePart) error {
 	backfiller, _ := d.catalog.(PartSizeBackfiller)
@@ -212,7 +250,7 @@ func (d *Downloader) resolveMissingPartSizes(ctx context.Context, session telegr
 			UserID: userID, ChannelID: part.ChannelID, MessageID: part.MessageID,
 		})
 		if err != nil {
-			return &StoredPartError{part.ChannelID, part.MessageID, fmt.Errorf("resolve Telegram part %d (message %d) metadata: %w", part.PartNo, part.MessageID, err)}
+			return &StoredPartError{userID, part.ChannelID, part.MessageID, fmt.Errorf("resolve Telegram part %d (message %d) metadata: %w", part.PartNo, part.MessageID, err)}
 		}
 		plainSize := stored.Size
 		if file.Encryption {
@@ -520,9 +558,9 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 		})
 	}
 	if err != nil {
-		return nil, &StoredPartError{segment.part.ChannelID, segment.part.MessageID, fmt.Errorf("open Telegram part %d (message %d): %w", segment.part.PartNo, segment.part.MessageID, err)}
+		return nil, &StoredPartError{r.userID, segment.part.ChannelID, segment.part.MessageID, fmt.Errorf("open Telegram part %d (message %d): %w", segment.part.PartNo, segment.part.MessageID, err)}
 	}
-	return reader, nil
+	return partReader{reader, r.userID, segment.part}, nil
 }
 
 // openEncryptedPart reads the header of a part once and keeps it for later seeks. A wrong header

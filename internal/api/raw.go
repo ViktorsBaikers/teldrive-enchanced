@@ -35,8 +35,8 @@ type RawHandler struct {
 
 func NewRawHandler(handler *Handler) *RawHandler {
 	raw := &RawHandler{handler: handler}
-	if handler != nil && handler.Catalog != nil {
-		raw.lost.mark = handler.Catalog.MarkPartLost
+	if handler != nil && handler.Downloader != nil {
+		raw.lost.mark = handler.Downloader.RecordLostPart
 	}
 	return raw
 }

@@ -47,12 +47,12 @@ func TestLostContentIsMarkedOncePerFileAndInterval(t *testing.T) {
 		PartNo: 1, ChannelID: 10, MessageID: 20,
 		PlainSize: pgtype.Int8{Int64: 100, Valid: true}, StoredSize: pgtype.Int8{Int64: 100, Valid: true},
 	}}}, missingStorage{}, nil)})
-	handler.lost.mark = func(ctx context.Context, channelID, messageID int64) error {
+	handler.lost.mark = func(ctx context.Context, part *transfer.StoredPartError) error {
 		<-release // the reader does not wait for the database
 		if ctx.Err() != nil {
 			t.Errorf("the mark ended with its request: %v", ctx.Err())
 		}
-		marked <- [2]int64{channelID, messageID}
+		marked <- [2]int64{part.ChannelID, part.MessageID}
 		return nil
 	}
 	film := uuid.New()

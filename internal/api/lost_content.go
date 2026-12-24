@@ -17,7 +17,7 @@ import (
 const (
 	lostContentInterval = 10 * time.Minute
 	lostContentFiles    = 1000
-	lostContentMark     = 5 * time.Second
+	lostContentMark     = 30 * time.Second // Telegram is asked once more
 )
 
 func isContentLost(err error) bool {
@@ -32,7 +32,7 @@ type lostFile struct {
 // lostContent logs a file whose content is gone from Telegram once in lostContentInterval:
 // players and mounts ask for such a file again and again.
 type lostContent struct {
-	mark  func(ctx context.Context, channelID, messageID int64) error // puts the file on its owner's list
+	mark  func(context.Context, *transfer.StoredPartError) error // puts the file on its owner's list
 	mu    sync.Mutex
 	files map[uuid.UUID]lostFile // at most lostContentFiles
 }
@@ -60,7 +60,7 @@ func (l *lostContent) report(ctx context.Context, now time.Time, fileID uuid.UUI
 	go func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lostContentMark)
 		defer cancel()
-		if err := l.mark(ctx, part.ChannelID, part.MessageID); err != nil {
+		if err := l.mark(ctx, part); err != nil {
 			slog.WarnContext(ctx, "api.lost_content_not_recorded", "file_id", fileID, "error_kind", ErrorKind(err))
 		}
 	}()

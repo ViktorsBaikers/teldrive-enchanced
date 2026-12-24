@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/google/uuid"
@@ -669,3 +671,75 @@ func (failingCache) Set(context.Context, string, any, time.Duration) error {
 	return errors.New("cache is down")
 }
 func (failingCache) Delete(context.Context, ...string) error { return errors.New("cache is down") }
+
+// lateLossStorage finds out during the read that the message is gone, as the Telegram reader does.
+type lateLossStorage struct{ telegramstore.Storage }
+
+func (lateLossStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
+	return io.NopCloser(iotest.ErrReader(telegramstore.ErrMessageNotFound)), nil
+}
+
+func TestLostPartIsNamedByTheReadError(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		catalog, _, request := cachedDownloadFixture()
+		downloader := NewDownloader(catalog, lateLossStorage{}, nil)
+		if cached {
+			downloader.WithCache(newTestDownloadCache(t, t.TempDir()))
+		}
+		request.Offset = 5
+		download, err := downloader.Open(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, readErr := io.ReadAll(download.Reader)
+		_, readAtErr := download.Reader.ReadAt(make([]byte, 1), 0)
+		_ = download.Reader.Close()
+		for name, err := range map[string]error{"Read": readErr, "ReadAt": readAtErr} {
+			var part *StoredPartError
+			if !errors.As(err, &part) || part.UserID != 7 || part.ChannelID != 11 || part.MessageID != 102 || !errors.Is(err, telegramstore.ErrMessageNotFound) {
+				t.Errorf("cached %t, %s: %v does not name the part", cached, name, err)
+			}
+		}
+	}
+}
+
+type lossCatalog struct {
+	*cachedFileCatalog
+	marked []int64
+}
+
+func (c *lossCatalog) MarkPartLost(_ context.Context, channelID, messageID int64) error {
+	c.marked = append(c.marked, channelID, messageID)
+	return nil
+}
+
+type answeringStorage struct {
+	telegramstore.Storage
+	telegramstore.DocumentMessageLister
+	answer map[int64]bool
+	err    error
+}
+
+func (s answeringStorage) DocumentsExist(context.Context, int64, int64, []int64) (map[int64]bool, error) {
+	return s.answer, s.err
+}
+
+func TestLostPartIsRecordedOnlyIfTelegramConfirmsIt(t *testing.T) {
+	failed := errors.New("flood wait")
+	for name, test := range map[string]struct {
+		storage answeringStorage
+		marked  []int64
+		err     error
+	}{
+		"gone":        {answeringStorage{answer: map[int64]bool{102: false}}, []int64{11, 102}, nil},
+		"there again": {answeringStorage{answer: map[int64]bool{102: true}}, nil, nil},
+		"no answer":   {answeringStorage{answer: map[int64]bool{}}, nil, nil},
+		"failed":      {answeringStorage{err: failed}, nil, failed},
+	} {
+		catalog := &lossCatalog{}
+		err := NewDownloader(catalog, test.storage, nil).RecordLostPart(t.Context(), &StoredPartError{UserID: 7, ChannelID: 11, MessageID: 102})
+		if !errors.Is(err, test.err) || !slices.Equal(catalog.marked, test.marked) {
+			t.Errorf("%s: marked %v, %v; want %v, %v", name, catalog.marked, err, test.marked, test.err)
+		}
+	}
+}
