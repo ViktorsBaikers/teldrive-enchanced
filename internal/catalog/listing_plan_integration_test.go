@@ -34,6 +34,20 @@ func (s *lastStatement) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data p
 
 func (*lastStatement) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// plan explains the last statement for its values.
+func (s *lastStatement) plan(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), "EXPLAIN "+s.sql, s.args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // seedTree gives the user 400 folders with ten files each; one folder and all below it is in the trash.
 func seedTree(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
@@ -121,15 +135,7 @@ func TestFolderLookupsDoNotScanAllFiles(t *testing.T) {
 			if err != nil || got != want {
 				t.Fatalf("%s: got %d entries of %v, want %d: %v", tc.name, got, parent, want, err)
 			}
-			rows, err := db.Pool.Query(ctx, "EXPLAIN "+last.sql, last.args...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			if err != nil {
-				t.Fatal(err)
-			}
-			if text := strings.Join(plan, "\n"); strings.Contains(text, "Seq Scan on files") {
+			if text := last.plan(t, db.Pool); strings.Contains(text, "Seq Scan on files") {
 				t.Errorf("%s of %v reads all files:\n%s", tc.name, parent, text)
 			}
 		}
@@ -151,6 +157,47 @@ func TestFolderLookupsDoNotScanAllFiles(t *testing.T) {
 		}
 		if strings.Contains(plan.String(), "Seq Scan on files") {
 			t.Errorf("%s reads all files with a generic plan:\n%s", tc.name, plan.String())
+		}
+	}
+}
+
+// With many folders in the listed one PostgreSQL must not take the walk for so large
+// that it compares every file of the drive with every row of it.
+func TestRecursiveListingOfAWideFolder(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedTree(t, db.Pool)
+	for _, sql := range []string{
+		`INSERT INTO files (id, user_id, parent_id, name, kind, status, mod_time)
+SELECT md5('wide' || i)::uuid, 1001, CASE WHEN i > 0 THEN md5('wide0')::uuid END, 'wide ' || i, 'folder', 'active', now() FROM generate_series(0, 300) i ORDER BY i`,
+		`INSERT INTO files (id, user_id, parent_id, name, kind, size, status, mod_time)
+SELECT gen_random_uuid(), 1001, md5('wide' || i % 300 + 1)::uuid, 'in wide ' || i, 'file', 1, 'active', now() FROM generate_series(1, 500) i`,
+		"VACUUM ANALYZE files",
+	} {
+		if _, err := db.Pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wide, narrow uuid.UUID
+	if err := db.Pool.QueryRow(ctx, "SELECT md5('wide0')::uuid, md5('folder100')::uuid").Scan(&wide, &narrow); err != nil {
+		t.Fatal(err)
+	}
+	last := &lastStatement{}
+	config := db.Pool.Config()
+	config.ConnConfig.Tracer = last
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	svc := catalog.NewService(pool, nil)
+	for folder, want := range map[uuid.UUID]int{wide: 800, narrow: 10} {
+		items, err := svc.List(ctx, catalog.ListInput{UserID: 1001, Scope: "recursive", ScopeFolderID: &folder, Limit: 1000})
+		if err != nil || len(items) != want {
+			t.Fatalf("got %d entries, want %d: %v", len(items), want, err)
+		}
+		if plan := last.plan(t, db.Pool); !strings.Contains(plan, "hashed SubPlan") {
+			t.Errorf("the walk is not hashed:\n%s", plan)
 		}
 	}
 }
@@ -185,15 +232,7 @@ SELECT user_id, id FROM files WHERE id = $1 OR parent_id = $1 OR name IN ('folde
 			t.Fatalf("got %d bookmarks, want the folder and its ten files: %v", len(items), err)
 		}
 	}
-	rows, err := db.Pool.Query(ctx, "EXPLAIN "+last.sql, last.args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text := strings.Join(plan, "\n"); !strings.Contains(text, "Index Cond: (id = ANY") {
+	if text := last.plan(t, db.Pool); !strings.Contains(text, "Index Cond: (id = ANY") {
 		t.Errorf("the bookmarks are not looked up by id:\n%s", text)
 	}
 	for range 10 {

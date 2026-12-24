@@ -1065,19 +1065,19 @@ func (q *Queries) ListFiles(ctx context.Context, arg ListFilesParams) ([]*File, 
 }
 
 const listFilesAdvanced = `-- name: ListFilesAdvanced :many
-WITH RECURSIVE scope_files AS (
-  SELECT child.id
-  FROM /* TEMPLATE: schema */files child
-  JOIN /* TEMPLATE: schema */files selected ON selected.id = $4::uuid
+WITH RECURSIVE scope_folders AS (
+  -- One row to start from: PostgreSQL guesses the size of the walk from it, and with a guess
+  -- too large for its hash memory it compares every file with every row of the walk.
+  SELECT selected.id
+  FROM /* TEMPLATE: schema */files selected
   WHERE $2::text = 'recursive'
-    AND selected.user_id = $1
+    AND selected.id = $4::uuid AND selected.user_id = $1
     AND selected.kind = 'folder' AND selected.status = 'active'
-    AND child.parent_id = selected.id AND child.user_id = $1
   UNION ALL
   SELECT child.id
   FROM /* TEMPLATE: schema */files child
-  JOIN scope_files parent ON child.parent_id = parent.id
-  WHERE child.user_id = $1
+  JOIN scope_folders parent ON child.parent_id = parent.id
+  WHERE child.user_id = $1 AND child.kind = 'folder'
 )
 SELECT f.id, f.user_id, f.parent_id, f.name, f.kind, f.mime_type, f.size, f.hash_algorithm, f.hash_value, f.encryption, f.encryption_key_version, f.status, f.mod_time, f.generation, f.created_at, f.updated_at, f.deleted_at
 FROM /* TEMPLATE: schema */files f
@@ -1085,7 +1085,7 @@ WHERE f.user_id = $1
   AND (
     ($2::text = 'folder' AND (f.parent_id = $3::uuid OR (f.parent_id IS NULL AND $3::uuid IS NULL)))
     OR ($2::text IN ('drive', 'recursive') AND $4::uuid IS NULL)
-    OR ($2::text = 'recursive' AND f.id IN (SELECT id FROM scope_files))
+    OR ($2::text = 'recursive' AND f.parent_id IN (SELECT id FROM scope_folders))
     OR (
       $5::/* TEMPLATE: schema */file_status = 'trashed'
       AND $3::uuid IS NULL

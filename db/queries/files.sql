@@ -272,19 +272,19 @@ WHERE user_id = sqlc.arg(user_id)
 -- Without a scope folder every row of the user is in scope: the foreign key gives each row a
 -- parent of the same user, and no operation puts a folder below itself.
 -- name: ListFilesAdvanced :many
-WITH RECURSIVE scope_files AS (
-  SELECT child.id
-  FROM /* TEMPLATE: schema */files child
-  JOIN /* TEMPLATE: schema */files selected ON selected.id = sqlc.narg(scope_folder)::uuid
+WITH RECURSIVE scope_folders AS (
+  -- One row to start from: PostgreSQL guesses the size of the walk from it, and with a guess
+  -- too large for its hash memory it compares every file with every row of the walk.
+  SELECT selected.id
+  FROM /* TEMPLATE: schema */files selected
   WHERE sqlc.arg(scope)::text = 'recursive'
-    AND selected.user_id = sqlc.arg(user_id)
+    AND selected.id = sqlc.narg(scope_folder)::uuid AND selected.user_id = sqlc.arg(user_id)
     AND selected.kind = 'folder' AND selected.status = 'active'
-    AND child.parent_id = selected.id AND child.user_id = sqlc.arg(user_id)
   UNION ALL
   SELECT child.id
   FROM /* TEMPLATE: schema */files child
-  JOIN scope_files parent ON child.parent_id = parent.id
-  WHERE child.user_id = sqlc.arg(user_id)
+  JOIN scope_folders parent ON child.parent_id = parent.id
+  WHERE child.user_id = sqlc.arg(user_id) AND child.kind = 'folder'
 )
 SELECT f.*
 FROM /* TEMPLATE: schema */files f
@@ -292,7 +292,7 @@ WHERE f.user_id = sqlc.arg(user_id)
   AND (
     (sqlc.arg(scope)::text = 'folder' AND (f.parent_id = sqlc.narg(parent_id)::uuid OR (f.parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL)))
     OR (sqlc.arg(scope)::text IN ('drive', 'recursive') AND sqlc.narg(scope_folder)::uuid IS NULL)
-    OR (sqlc.arg(scope)::text = 'recursive' AND f.id IN (SELECT id FROM scope_files))
+    OR (sqlc.arg(scope)::text = 'recursive' AND f.parent_id IN (SELECT id FROM scope_folders))
     OR (
       sqlc.arg(status)::/* TEMPLATE: schema */file_status = 'trashed'
       AND sqlc.narg(parent_id)::uuid IS NULL
