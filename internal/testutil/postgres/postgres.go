@@ -28,6 +28,7 @@ type Database struct {
 }
 
 // New creates only a fresh run-owned database under exact private B2 authority.
+// It is a copy of a migrated one, because the tests ask for hundreds.
 // Cleanup retains the database if approval, instance or recorded ownership changes.
 func New(t testing.TB) *Database {
 	t.Helper()
@@ -95,24 +96,12 @@ func New(t testing.TB) *Database {
 			t.Errorf("B2 cleanup could not retire private owned-resource evidence")
 		}
 	})
-	// Write intent exclusively before CREATE, then replace it with observed DB OID.
-	// An ambiguous CREATE/readback leaves intent and DB retained, never guessed owned.
-	if err := writeOwned(recordPath, record, true); err != nil {
-		t.Fatal("B2 owned-resource intent could not be recorded")
+	template, err := migratedTemplate(ctx, admin, approvalPath, approval, baseURL)
+	if err != nil {
+		t.Fatal("B2 guarded database migration failed")
 	}
-	if err := guardMutation(ctx, admin, approvalPath, approval, baseURL, databaseName, func() error {
-		created = true
-		_, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{databaseName}.Sanitize())
-		return err
-	}); err != nil {
+	if err := createOwned(ctx, admin, approvalPath, approval, baseURL, recordPath, &record, template, &created); err != nil {
 		t.Fatal("B2 guarded database creation failed")
-	}
-	var owner string
-	if err := admin.QueryRow(ctx, "SELECT oid::bigint, pg_get_userbyid(datdba) FROM pg_database WHERE datname=$1", databaseName).Scan(&record.OID, &owner); err != nil || owner != approval.Role {
-		t.Fatal("B2 created database identity could not be established")
-	}
-	if err := writeOwned(recordPath, record, false); err != nil {
-		t.Fatal("B2 owned-resource identity could not be recorded")
 	}
 	targetURL, err := withDatabase(baseURL, databaseName)
 	if err != nil {
@@ -122,13 +111,10 @@ func New(t testing.TB) *Database {
 		if err := verifyOwned(ctx, admin, recordPath, record); err != nil {
 			return err
 		}
-		if err := database.Migrate(ctx, database.Config{URL: targetURL}); err != nil {
-			return err
-		}
 		_, err := admin.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{databaseName}.Sanitize()+" SET search_path TO "+pgx.Identifier{database.DefaultSchema}.Sanitize()+", public")
 		return err
 	}); err != nil {
-		t.Fatal("B2 guarded database migration failed")
+		t.Fatal("B2 guarded database setting failed")
 	}
 	pool, err = database.Open(ctx, database.Config{
 		URL: targetURL, ApplicationName: "teldrive-integration-test",
@@ -138,6 +124,68 @@ func New(t testing.TB) *Database {
 		t.Fatal("B2 test database connection failed")
 	}
 	return &Database{Pool: pool, URL: targetURL}
+}
+
+// migratedTemplate returns the database of this run that the others are copied from. All test
+// processes share it, and it goes with the disposable cluster. It takes no connections once its
+// migrations are done, so no test can change it, and one that still takes them is unfinished.
+func migratedTemplate(ctx context.Context, admin *pgx.Conn, approvalPath string, approval *Approval, baseURL string) (string, error) {
+	name := approval.Namespace + approval.RunID
+	record := ownedDatabase{Version: 1, RunID: approval.RunID, Database: name,
+		SystemIdentifier: approval.SystemIdentifier, Role: approval.Role}
+	recordPath := filepath.Join(filepath.Dir(approvalPath), name+".owned.json")
+	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock(hashtext($1))", name); err != nil {
+		return "", err
+	}
+	defer admin.Exec(ctx, "SELECT pg_advisory_unlock(hashtext($1))", name)
+	var unfinished bool
+	err := admin.QueryRow(ctx, "SELECT oid::bigint, datallowconn FROM pg_database WHERE datname=$1", name).Scan(&record.OID, &unfinished)
+	if err == nil {
+		if unfinished {
+			return "", errIsolation
+		}
+		return name, verifyOwned(ctx, admin, recordPath, record)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	if err := createOwned(ctx, admin, approvalPath, approval, baseURL, recordPath, &record, "template1", new(bool)); err != nil {
+		return "", err
+	}
+	targetURL, err := withDatabase(baseURL, name)
+	if err != nil {
+		return "", err
+	}
+	return name, guardMutation(ctx, admin, approvalPath, approval, targetURL, name, func() error {
+		if err := verifyOwned(ctx, admin, recordPath, record); err != nil {
+			return err
+		}
+		if err := database.Migrate(ctx, database.Config{URL: targetURL}); err != nil {
+			return err
+		}
+		_, err := admin.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH ALLOW_CONNECTIONS false")
+		return err
+	})
+}
+
+// createOwned writes intent exclusively before CREATE, then replaces it with observed DB OID.
+// An ambiguous CREATE/readback leaves intent and DB retained, never guessed owned.
+func createOwned(ctx context.Context, admin *pgx.Conn, approvalPath string, approval *Approval, baseURL, recordPath string, record *ownedDatabase, template string, created *bool) error {
+	if err := writeOwned(recordPath, *record, true); err != nil {
+		return err
+	}
+	if err := guardMutation(ctx, admin, approvalPath, approval, baseURL, record.Database, func() error {
+		*created = true
+		_, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{record.Database}.Sanitize()+" TEMPLATE "+pgx.Identifier{template}.Sanitize())
+		return err
+	}); err != nil {
+		return err
+	}
+	var owner string
+	if err := admin.QueryRow(ctx, "SELECT oid::bigint, pg_get_userbyid(datdba) FROM pg_database WHERE datname=$1", record.Database).Scan(&record.OID, &owner); err != nil || owner != approval.Role {
+		return errIsolation
+	}
+	return writeOwned(recordPath, *record, false)
 }
 
 type ownedDatabase struct {

@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
@@ -13,6 +16,8 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
+	"github.com/tgdrive/teldrive/v2/internal/principal"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
 
@@ -109,6 +114,55 @@ func TestFewLostFilesAreAskedForAtATime(t *testing.T) {
 	if asked.Load() != before+1 || most.Load() > lostContentMarks {
 		t.Errorf("after the first ones %d more questions, want 1; at most %d at a time", asked.Load()-before, most.Load())
 	}
+}
+
+// A lost file that is on no list has its line in the journal, for its owner and not for the reader.
+func TestLostContentThatIsNotListedIsToldToItsOwner(t *testing.T) {
+	logger, journal := logging.WithJournal(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	previous := slog.Default()
+	slog.SetDefault(logger)
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	var answer error
+	release := make(chan struct{})
+	lost := lostContent{mark: func(context.Context, *transfer.StoredPartError) error {
+		<-release
+		return answer
+	}}
+	const owner, reader = 7, 8
+	ctx := principal.WithIdentity(t.Context(), principal.Identity{UserID: reader})
+	read := func() uuid.UUID {
+		file := uuid.New()
+		lost.report(ctx, time.Now(), file, "lost.mkv", &transfer.StoredPartError{UserID: owner})
+		return file
+	}
+	settle := func() {
+		for deadline := time.Now().Add(5 * time.Second); lost.marking.Load() > 0 && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	told := func(event string, file uuid.UUID) {
+		t.Helper()
+		faults := journal.List(func(user, _ int64) bool { return user == owner })
+		if len(faults) == 0 || faults[0].Event != event || faults[0].FileID != file.String() {
+			t.Fatalf("the owner sees %+v, want %s for %s", faults, event, file)
+		}
+		if faults := journal.List(func(user, _ int64) bool { return user != owner }); len(faults) != 0 {
+			t.Fatalf("others see %+v", faults)
+		}
+	}
+	for range lostContentMarks {
+		read()
+	}
+	if faults := journal.List(nil); len(faults) != 0 {
+		t.Fatalf("files that go on the list have lines of their own: %+v", faults)
+	}
+	told("api.content_unavailable", read()) // Telegram is asked about too many already
+	close(release)
+	settle()
+	answer = errors.New("flood wait")
+	file := read()
+	settle()
+	told("api.lost_content_not_recorded", file)
 }
 
 func TestLostContentIsMarkedOncePerFileAndInterval(t *testing.T) {

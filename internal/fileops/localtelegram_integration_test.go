@@ -5,6 +5,7 @@ package fileops
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -90,10 +91,29 @@ INSERT INTO upload_sessions (
 		}()
 	}
 	close(start)
+	// A purge that finds the claim of the other one reports the pending work, and its job tries again.
+	incomplete := 0
 	for range 2 {
-		if err := <-errs; err != nil {
+		err := <-errs
+		if err == nil {
+			continue
+		}
+		joined, ok := err.(interface{ Unwrap() []error })
+		if !ok || len(joined.Unwrap()) != 1 || !errors.Is(err, ErrPurgeIncomplete) {
 			t.Fatalf("concurrent Purge() error = %v", err)
 		}
+		incomplete++
+	}
+	if incomplete > 1 {
+		t.Fatal("no Purge() finished")
+	}
+	var rows int
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM files WHERE id = $1", fileID).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("rows of the purged file = %d, %v; want 0", rows, err)
+	}
+	exist, err := storage.DocumentsExist(ctx, 1001, stored.ChannelID, []int64{stored.MessageID})
+	if there, answered := exist[stored.MessageID]; err != nil || there || !answered {
+		t.Fatalf("messages of the purged file = %v, %v; want none", exist, err)
 	}
 	var state string
 	var retainedFileID *uuid.UUID

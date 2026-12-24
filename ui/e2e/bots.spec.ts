@@ -52,10 +52,16 @@ async function installBots(page: Page) {
     job: { status: "running", attempt: 1, scheduledAt: createdAt },
     channels: [] as BotChannel[],
     channelRequests: 0,
+    repeatedCursor: undefined as string | undefined,
   };
-  await signIn(page, (request, route) => {
+  await signIn(page, (request, route, url) => {
     if (state.failure) return failRequest(route, state.failure);
-    if (request === "GET /v1/bots") return route.fulfill({ json: { items: state.bots } });
+    if (request === "GET /v1/bots") {
+      const start = Number(url.searchParams.get("cursor") ?? 0);
+      const end = start + Number(url.searchParams.get("limit"));
+      const nextCursor = state.repeatedCursor ?? (end < state.bots.length ? `${end}` : undefined);
+      return route.fulfill({ json: { items: state.bots.slice(start, end), nextCursor } });
+    }
     if (/^GET \/v1\/bots\/\d+\/channels$/.test(request)) {
       state.channelRequests++;
       return route.fulfill({ json: { items: state.channels } });
@@ -97,6 +103,54 @@ test("each stopped bot shows its reason, and Retry queues only that bot", async 
   await page.keyboard.press("Enter");
   expect(state.provisions).toEqual(["POST /v1/bots/8002/provision"]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("stopped bots and bots with a problem come first, also from a later page", async ({
+  page,
+}) => {
+  const state = await installBots(page);
+  const [stopped, ...rest] = state.bots;
+  const working = rest.slice(last).concat(
+    Array.from({ length: 208 }, (_, index) => ({
+      ...rest[last],
+      id: 9001 + index,
+      username: `more_${index + 1}`,
+    })),
+  );
+  state.bots = [...working, stopped]; // 249: the stopped one is on the second page
+  state.bots[30] = { ...state.bots[30], failedChannels: 2 };
+  state.bots[240] = { ...state.bots[240], lastFailureReason: "rate_limited" };
+  await page.goto("/settings/bots");
+  await expect(page.getByText("248 work, 1 stopped", { exact: true })).toBeVisible();
+  const order = () =>
+    page
+      .getByRole("button", { name: /^(Provision|Retry) bot / })
+      .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+  const first = [
+    "Retry bot stopped_token_rejected",
+    "Provision bot pool_31",
+    "Provision bot more_201",
+    "Provision bot pool_1",
+    "Provision bot pool_2",
+  ];
+  expect((await order()).slice(0, 5)).toEqual(first);
+
+  // The repaired bot stays where the owner looks at it; the next visit sorts again.
+  state.job = { status: "completed", attempt: 1, scheduledAt: createdAt };
+  Object.assign(stopped, { enabled: true, lastFailureReason: undefined, consecutiveFailures: 0 });
+  await page.getByRole("button", { name: first[0] }).click();
+  await expect(page.getByText("249 work, 0 stopped", { exact: true })).toBeVisible();
+  expect((await order())[0]).toBe("Provision bot stopped_token_rejected");
+  await page.reload();
+  await expect(page.getByText("249 work, 0 stopped", { exact: true })).toBeVisible();
+  expect((await order()).slice(0, 3)).toEqual([first[1], first[2], first[3]]);
+});
+
+test("the list ends when the server repeats a cursor", async ({ page }) => {
+  const state = await installBots(page);
+  state.repeatedCursor = "200";
+  await page.goto("/settings/bots");
+  await expect(page.getByText("40 work, 12 stopped", { exact: true })).toBeVisible();
 });
 
 test("Retry shows how the check goes and how it ends", async ({ page }) => {

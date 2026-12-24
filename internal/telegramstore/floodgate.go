@@ -210,6 +210,7 @@ func (g *floodGate) admit(ctx context.Context, key uint32) error {
 		if left, cause := g.remaining(key); left > 0 {
 			return &floodedError{cause: &notedFlood{cause}}
 		}
+		return ctx.Err() // Wait would block if a flood has been noted since
 	}
 	return g.Wait(ctx, key)
 }

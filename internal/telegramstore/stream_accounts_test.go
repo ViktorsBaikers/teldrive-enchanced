@@ -61,6 +61,7 @@ type simBot struct {
 	maxRetries      int
 	fileErrDelay    time.Duration
 	locateDelay     time.Duration
+	connectDelay    time.Duration
 	hang            string // the step that never answers: connect, locate or file
 	generation      int    // of the file reference
 	expireAt        int    // the file reference expires at this getFile
@@ -125,7 +126,7 @@ func (l *simLease) RunPooled(ctx context.Context, _ int, fn func(context.Context
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	if err := sleepContext(ctx, simLatency); err != nil {
+	if err := sleepContext(ctx, simLatency+l.bot.connectDelay); err != nil {
 		return err
 	}
 	if l.bot.connectErr != nil {
@@ -448,6 +449,19 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 		{"first account fails after widening", func(s *simTelegram) {
 			s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 15
 		}},
+		{"first account fails while a further one opens", func(s *simTelegram) {
+			s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 15
+			s.bots[1].connectDelay = 3 * time.Second // longer than the flood wait before that request
+		}},
+		{"only account is revoked", func(s *simTelegram) {
+			s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 3
+		}},
+		{"only account loses its connection", func(s *simTelegram) { s.bots[0].fileErr, s.bots[0].fileErrAt = errors.New("engine was closed"), 3 }},
+		{"only account loses the channel", func(s *simTelegram) { s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(400, "CHANNEL_PRIVATE"), 3 }},
+		{"only account was never in the channel", func(s *simTelegram) { s.bots[0].channelErr = refused }},
+		{"only account does not answer", func(s *simTelegram) {
+			s.bots[0].fileErr, s.bots[0].fileErrAt, s.bots[0].fileErrDelay = errors.New("late"), 3, time.Hour
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			log := captureLog(t)
@@ -455,6 +469,13 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 				cannotJoin := tt.name == "second account cannot connect"
 				if got := strings.Count(log.String(), "telegram.download_stream_account_dropped"); got != 1 && !cannotJoin {
 					t.Errorf("dropped accounts in the log = %d, want 1", got)
+				}
+				bot := "bot_id=102"
+				if strings.HasPrefix(tt.name, "first") || strings.HasPrefix(tt.name, "only") {
+					bot = "bot_id=101"
+				}
+				if !strings.Contains(log.String(), bot) && !cannotJoin {
+					t.Errorf("log = %s, want %s", log, bot)
 				}
 			}()
 			inSim(t, 40*telegramReadChunk, 3, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
@@ -470,6 +491,148 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 				}
 				if sim.bots[1].served+sim.bots[2].served == 0 {
 					t.Fatal("no further account served the stream")
+				}
+			})
+		})
+	}
+}
+
+// Without a further account the failure of the first one is that of the stream, after one search at most.
+func TestStreamBotsFailWhenTheSearchFindsNone(t *testing.T) {
+	inSim(t, 40*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].fileErr, sim.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 15
+		sim.bots[1].connectErr, sim.bots[1].connectDelay = errors.New("no route"), 3*time.Second
+		start := time.Now()
+		if _, err := readSim(t, sim, pool, 0); !tgerr.Is(err, "AUTH_KEY_UNREGISTERED") || time.Since(start) > 5*time.Second || sim.bots[1].sent != 0 {
+			t.Fatalf("read = %v after %s", err, time.Since(start))
+		}
+	})
+}
+
+// A failing document must not go through all the accounts, and failing accounts not through more than allowed.
+func TestStreamBotsLimitTheAccountsAfterFailures(t *testing.T) {
+	for _, tt := range []struct {
+		err    error
+		leased int
+	}{{ErrMessageNotFound, 1}, {tgerr.New(400, "CHANNEL_INVALID"), 3}} {
+		inSim(t, 4*telegramReadChunk, 8, DownloadClientPoolConfig{StreamBots: 3}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			for _, bot := range sim.bots {
+				bot.messageErr = tt.err
+			}
+			if _, err := readSim(t, sim, pool, 0); !errors.Is(err, tt.err) || len(sim.leased) != tt.leased {
+				t.Errorf("read = %v, accounts asked = %v, want %d", err, sim.leased, tt.leased)
+			}
+		})
+	}
+}
+
+// In a fault of Telegram itself every account fails. The option may allow many more accounts than a stream then tries.
+func TestStreamBotsStopEarlyWhenAllAccountsFail(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		fail     func(*simBot)
+		accounts int
+		sent     int // at most
+		within   time.Duration
+	}{
+		{"no answer", func(b *simBot) { b.hang = "file" }, 2, 20, 81 * time.Second},
+		{"answer 500", func(b *simBot) { b.fileErr = tgerr.New(500, "RPC_CALL_FAIL") }, 2, 20, 2 * time.Second},
+		{"answer 503", func(b *simBot) { b.fileErr = tgerr.New(-503, "Timeout") }, 2, 20, 2 * time.Second},
+		{"revoked", func(b *simBot) { b.fileErr = tgerr.New(401, "AUTH_KEY_UNREGISTERED") }, 4, 40, 4 * time.Second},
+		{"no channel", func(b *simBot) { b.channelErr = tgerr.New(400, "CHANNEL_PRIVATE") }, 4, 0, 4 * time.Second},
+		{"dead connection", func(b *simBot) { b.fileErr = errors.New("engine was closed") }, 4, 40, 4 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inSim(t, 40*telegramReadChunk, 48, DownloadClientPoolConfig{StreamBots: 32}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+				for _, bot := range sim.bots {
+					tt.fail(bot)
+				}
+				start := time.Now()
+				_, err := readSim(t, sim, pool, 0)
+				took := time.Since(start)
+				t.Logf("%d accounts, %d requests, %s, %v", len(sim.leased), len(sim.sequence), took, err)
+				if err == nil || len(sim.leased) != tt.accounts || len(sim.sequence) > tt.sent || took > tt.within {
+					t.Errorf("read = %v on %d accounts with %d requests in %s, want %d, at most %d in %s", err, len(sim.leased), len(sim.sequence), took, tt.accounts, tt.sent, tt.within)
+				}
+			})
+		})
+	}
+}
+
+// When the network is gone, no bot can connect: each one that tries is out of use for a while, also for uploads.
+func TestStreamBotsKeepTheOthersWhenNoneCanConnect(t *testing.T) {
+	inSim(t, 40*telegramReadChunk, 48, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].fileErr = errors.New("engine was closed")
+		for _, bot := range sim.bots[1:] {
+			bot.connectErr = errors.New("no route")
+		}
+		read := func() error {
+			_, err := readSim(t, sim, pool, 0)
+			return err
+		}
+		for range 40 {
+			if read() == nil {
+				t.Fatal("read without a bot")
+			}
+		}
+		cooling := func() (n int) {
+			for _, bot := range sim.bots {
+				if bot.coolingDown {
+					n++
+				}
+			}
+			return n
+		}
+		if got := cooling(); got != unreachableLimit {
+			t.Errorf("bots out of use = %d, want %d", got, unreachableLimit)
+		}
+		time.Sleep(unreachablePause)
+		if pool.networkGone() || !pool.networkGone() {
+			t.Error("after the pause not exactly one search may start")
+		}
+		for _, bot := range sim.bots[1:] {
+			bot.connectErr = nil
+		}
+		time.Sleep(unreachablePause)
+		if err := read(); err != nil {
+			t.Errorf("read after the network is back: %v", err)
+		}
+	})
+}
+
+// Some bots that cannot connect are not the network: a stream finds a healthy bot as soon as Telegram has answered.
+func TestStreamBotsFindABotBesideUnreachableOnes(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		err   error
+		reads int // healthy ones before
+	}{
+		{"the failure is an answer of Telegram", tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 0},
+		{"another stream got a chunk", errors.New("engine was closed"), 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inSim(t, 4*telegramReadChunk, 5, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+				for _, used := range [][]int64{nil, {101}} { // both healthy ones are warm
+					session, err := pool.leaseSession(t.Context(), 7, used...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_ = session.Close()
+				}
+				for _, bot := range sim.bots[2:] {
+					bot.connectErr = errors.New("no route")
+					if _, err := pool.leaseSession(t.Context(), 7, 101, 102); err == nil {
+						t.Fatal("leased a bot that cannot connect")
+					}
+				}
+				for range tt.reads {
+					if _, err := readSim(t, sim, pool, 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				sim.bots[0].fileErr = tt.err
+				if _, err := readSim(t, sim, pool, 0); err != nil || sim.bots[0].sent == 0 {
+					t.Errorf("read = %v after %d requests to the failing bot", err, sim.bots[0].sent)
 				}
 			})
 		})
@@ -664,6 +827,17 @@ func TestStreamBotsMoveOnAfterOneTimeout(t *testing.T) {
 			sim.bots[0].hang = "file"
 			sim.mu.Unlock()
 		})
+		if gap, err := longestGap(t, sim, pool); err != nil || gap < 19*time.Second || gap > 25*time.Second {
+			t.Fatalf("longest gap %s, error %v, want one attempt on the first account", gap, err)
+		}
+	})
+}
+
+// The chunk starts on the only account; the further one joins during its first attempt.
+func TestStreamBotsMoveOnToAnAccountThatJoinedMeanwhile(t *testing.T) {
+	inSim(t, 40*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].fileErr, sim.bots[0].fileErrAt, sim.bots[0].fileErrDelay = errors.New("late"), 15, time.Hour
+		sim.bots[1].connectDelay = 3 * time.Second // the flood wait before that request is shorter
 		if gap, err := longestGap(t, sim, pool); err != nil || gap < 19*time.Second || gap > 25*time.Second {
 			t.Fatalf("longest gap %s, error %v, want one attempt on the first account", gap, err)
 		}

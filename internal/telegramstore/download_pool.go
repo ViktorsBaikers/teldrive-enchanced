@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 )
@@ -60,6 +61,14 @@ type DownloadClientPoolConfig struct {
 	IdleTimeout time.Duration
 }
 
+// Accounts that cannot connect are out of use for a while, also for uploads. When unreachableLimit
+// of them fail and no account gets an answer in between, the network is at fault: then streams look
+// for no further one for unreachablePause.
+const (
+	unreachableLimit = 3
+	unreachablePause = 30 * time.Second
+)
+
 // DownloadClientPool keeps one authenticated download client warm per user and
 // Telegram account. Each download session leases an account from the
 // AccountLeaser, so account selection happens per session, and reuses the warm
@@ -75,6 +84,9 @@ type DownloadClientPool struct {
 	entries map[downloadClientKey]*downloadClientEntry
 	closed  bool
 	done    chan struct{}
+
+	unreachable   int // accounts that could not connect since the last answer of Telegram
+	unreachableAt time.Time
 }
 
 type downloadClientKey struct {
@@ -133,10 +145,34 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 	}
 	if p.config.StreamBots > 1 {
 		session.accounts = newStreamAccounts(ctx, session, p.config.StreamBots, func(ctx context.Context, used []int64) (*gotdDownloadSession, error) {
+			if p.networkGone() {
+				return nil, ErrNoFurtherAccount
+			}
 			return p.leaseSession(ctx, userID, used...)
 		})
+		session.accounts.answered = p.answered
 	}
 	return session, nil
+}
+
+func (p *DownloadClientPool) answered() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.unreachable = 0
+}
+
+// networkGone lets one search for all streams pass after each pause.
+func (p *DownloadClientPool) networkGone() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.unreachable < unreachableLimit {
+		return false
+	}
+	if time.Since(p.unreachableAt) < unreachablePause {
+		return true
+	}
+	p.unreachableAt = time.Now()
+	return false
 }
 
 func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
@@ -180,6 +216,7 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 		return &gotdDownloadSession{
 			clientID:             entry.clientID,
 			accountID:            entry.key.accountID,
+			userID:               entry.key.userID,
 			clientFn:             func() (*tg.Client, error) { return p.client(entry, api) },
 			closeFn:              func() error { release(); return nil },
 			downloadReadBuffers:  p.config.ReadBuffers,
@@ -230,8 +267,11 @@ func (p *DownloadClientPool) lease(key downloadClientKey) (*downloadClientEntry,
 func (p *DownloadClientPool) start(entry *downloadClientEntry, lease AccountLease) {
 	go func() {
 		ready := sync.Once{}
+		connected := false
 		err := lease.RunPooled(entry.ctx, p.config.PoolConnections, func(runCtx context.Context, api *tg.Client) error {
 			p.mu.Lock()
+			p.unreachable = 0
+			connected = true
 			entry.api = api
 			entry.clientID, _ = ClientID(runCtx)
 			p.mu.Unlock()
@@ -239,7 +279,12 @@ func (p *DownloadClientPool) start(entry *downloadClientEntry, lease AccountLeas
 			<-runCtx.Done()
 			return runCtx.Err()
 		})
+		_, answered := tgerr.As(err)
 		p.mu.Lock()
+		if !connected && !answered {
+			p.unreachable++
+			p.unreachableAt = time.Now()
+		}
 		entry.api = nil
 		entry.err = fmt.Errorf("run pooled Telegram download client: %w", err)
 		if p.entries[entry.key] == entry {

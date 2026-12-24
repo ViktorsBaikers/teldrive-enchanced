@@ -232,13 +232,15 @@ test("bulk bot provisioning replaces single actions and can retry queue errors",
     }
     if (url.pathname === "/api/v1/bots") {
       return route.fulfill({
-        json: {
-          items: [
-            { id: 777, enabled: true, createdAt: "2026-07-22T12:00:00Z" },
-            { id: 778, enabled: false, createdAt: "2026-07-22T12:00:00Z" },
-          ],
-          nextCursor: "more-bots",
-        },
+        json: url.searchParams.has("cursor")
+          ? { items: [{ id: 779, enabled: true, createdAt: "2026-07-22T12:00:00Z" }] }
+          : {
+              items: [
+                { id: 777, enabled: true, createdAt: "2026-07-22T12:00:00Z" },
+                { id: 778, enabled: false, createdAt: "2026-07-22T12:00:00Z" },
+              ],
+              nextCursor: "more-bots",
+            },
       });
     }
     if (url.pathname === "/api/v1/bots/provision") {
@@ -268,7 +270,7 @@ test("bulk bot provisioning replaces single actions and can retry queue errors",
     .getByRole("button", { name: "Provision all bots", exact: true })
     .click();
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("including bots not shown on this page");
+  await expect(dialog).toContainText("Verify every configured bot");
   expect(bulkRequests).toBe(0);
   await dialog.getByRole("button", { name: "Provision all bots", exact: true }).click();
   await expect(

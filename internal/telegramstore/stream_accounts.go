@@ -35,6 +35,8 @@ type streamAccounts struct {
 	cancel context.CancelFunc
 	max    int
 	lease  func(ctx context.Context, used []int64) (*gotdDownloadSession, error)
+	// answered is called when Telegram answered an account of the stream, so the network works.
+	answered func()
 
 	mu      sync.Mutex
 	live    []*streamAccount // never empty: the last one is not dropped
@@ -54,7 +56,7 @@ type streamAccount struct {
 
 func newStreamAccounts(ctx context.Context, first *gotdDownloadSession, limit int, lease func(context.Context, []int64) (*gotdDownloadSession, error)) *streamAccounts {
 	ctx, cancel := context.WithCancel(ctx)
-	a := &streamAccounts{ctx: ctx, cancel: cancel, max: limit, lease: lease}
+	a := &streamAccounts{ctx: ctx, cancel: cancel, max: limit, lease: lease, answered: func() {}}
 	a.join(first)
 	return a
 }
@@ -88,16 +90,37 @@ func (a *streamAccounts) first() (account *streamAccount, shared bool) {
 	return a.live[0], len(a.live) > 1
 }
 
+// others reports whether the stream has another account than this one, which may be dropped already.
+func (a *streamAccounts) others(account *streamAccount) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.live) > 1 || a.live[0] != account
+}
+
 func (a *streamAccounts) startsWith(session *gotdDownloadSession) bool {
 	account, _ := a.first()
 	return account.session == session
 }
 
-// drop takes a failed account out of the stream. It reports false for the last
-// one, whose failure is the failure of the stream.
-func (a *streamAccounts) drop(account *streamAccount, cause error) bool {
+// drop takes a failed account out of the stream. For the last one it looks for
+// another first, up to max accounts per stream and searchLimit. It reports false when there is
+// none: then the failure is that of the stream.
+func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause error) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if len(a.live) == 1 && a.live[0] == account && !aboutDocument(cause) {
+		if _, answer := tgerr.As(cause); answer {
+			a.answered()
+		}
+		if len(a.used) < min(a.max, searchLimit(cause)) {
+			a.widen()
+		}
+		if opening := a.opening; opening != nil {
+			a.mu.Unlock()
+			waitEither(ctx, opening)
+			a.mu.Lock()
+		}
+	}
 	index := slices.Index(a.live, account)
 	if index < 0 {
 		return true
@@ -107,11 +130,36 @@ func (a *streamAccounts) drop(account *streamAccount, cause error) bool {
 	}
 	a.live = slices.Delete(a.live, index, index+1)
 	a.leave(account)
-	slog.LogAttrs(a.ctx, slog.LevelWarn, "telegram.download_stream_account_dropped", append([]slog.Attr{slog.Int("accounts_left", len(a.live))}, logging.ErrorAttrs(cause)...)...)
+	kind := "bot_id"
+	if account.session.accountID == account.session.userID {
+		kind = "account_id"
+	}
+	slog.LogAttrs(a.ctx, slog.LevelWarn, "telegram.download_stream_account_dropped", append([]slog.Attr{
+		slog.Int64(kind, account.session.accountID), slog.Int("accounts_left", len(a.live)),
+	}, logging.ErrorAttrs(cause)...)...)
 	return true
 }
 
+// searchLimit is how many accounts a stream may have used before it stops to look for one after
+// cause. A second account without an answer shows that Telegram or the network is at fault.
+func searchLimit(cause error) int {
+	failure, answered := tgerr.As(cause)
+	if errors.Is(cause, context.DeadlineExceeded) || answered && (failure.Code >= 500 || failure.Code <= -500) {
+		return 2
+	}
+	return 4
+}
+
+// aboutDocument reports a failure that every account would answer with.
+func aboutDocument(err error) bool {
+	return errors.Is(err, ErrMessageNotFound) || errors.Is(err, ErrDocumentNotFound) ||
+		errors.Is(err, ErrSizeMismatch) || errors.Is(err, errDocumentReplaced)
+}
+
 func (a *streamAccounts) done(account *streamAccount, served bool) {
+	if served {
+		a.answered()
+	}
 	a.mu.Lock()
 	account.active--
 	account.trusted = account.trusted || served
@@ -280,7 +328,7 @@ func (a *streamAccounts) fillRange(ctx context.Context, request RangeRequest, re
 			r.size, r.document = located.document.Size, located.document.Location.ID
 			return fillRangeWithLocation(ctx, request, reader, located.document, r.fetch)
 		}
-		if ctx.Err() != nil || !a.drop(account, located.err) && !(located.limited && r.forget(account, located.err)) {
+		if ctx.Err() != nil || !a.drop(ctx, account, located.err) && !(located.limited && r.forget(account, located.err)) {
 			return located.err
 		}
 	}
@@ -369,7 +417,7 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 			err = errDocumentReplaced
 		}
 		if err == nil {
-			payload, err = located.source.fetch(callCtx, r.reader, plan, shared)
+			payload, err = located.source.fetch(callCtx, r.reader, plan, func() bool { return r.accounts.others(account) })
 		}
 		cancel()
 		r.accounts.done(account, err == nil)
@@ -384,7 +432,7 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 			last = flood.cause
 		case tgerr.Is(err, "LIMIT_INVALID", "OFFSET_INVALID"):
 			return nil, err // about the plan, not the account
-		case !r.accounts.drop(account, err) && !((shared || located.limited && located.err != nil) && r.forget(account, err)):
+		case !r.accounts.drop(ctx, account, err) && !((shared || located.limited && located.err != nil) && r.forget(account, err)):
 			return nil, err
 		default:
 			late = late || errors.Is(err, context.DeadlineExceeded)
@@ -420,9 +468,9 @@ func (s *rangeSource) current() *tg.InputDocumentFileLocation {
 	return s.location
 }
 
-// fetch returns a timeout after the first attempt when moveOn is set, as another
-// account can then take the chunk.
-func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan telegramReadPlan, moveOn bool) ([]byte, error) {
+// fetch returns a timeout after the first attempt when moveOn reports another
+// account, which can then take the chunk. It may have joined during the attempt.
+func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan telegramReadPlan, moveOn func() bool) ([]byte, error) {
 	ctx = withDocumentDC(context.WithValue(ctx, floodGateSlotKey{}, s.slot), s.dc)
 	usedLocation := s.current()
 	download := func(callCtx context.Context, loc *tg.InputDocumentFileLocation) (tg.UploadFileClass, error) {
@@ -484,7 +532,7 @@ func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan te
 			err = ctx.Err()
 			break
 		}
-		if moveOn && errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) && moveOn != nil && moveOn() {
 			break
 		}
 		if !errors.Is(err, context.DeadlineExceeded) && !isTransientTelegramError(err) {

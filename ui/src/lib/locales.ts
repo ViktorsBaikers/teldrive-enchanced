@@ -96,16 +96,32 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ended": "Your Telegram login has ended.",
     "problems.event.request": "The server could not carry out a request.",
     "problems.event.stream": "A download or another transfer broke off.",
-    "problems.event.flood": "Telegram makes this account wait.",
+    "problems.event.flood": "Telegram makes an account or a bot wait.",
     "problems.event.telegram": "Telegram did not answer a request as expected.",
     "problems.event.botLogin":
       "Telegram no longer accepted the login of a bot. The server signs it in again.",
-    "problems.event.signedOut": "Telegram no longer accepts your login.",
+    "problems.event.signedOut":
+      "Telegram no longer accepts the login of an account on this server.",
     "problems.event.database": "The database did not answer in time or was not available.",
+    "problems.event.defaultApplication":
+      "The server uses the sample application of Telegram, not one of its own.",
+    "problems.event.serverFault":
+      "An error in the program of the server ended a request to Telegram.",
+    "problems.event.botCheck": "The check of a bot gave no clear result. The bot stays as it is.",
+    "problems.event.lostNotListed":
+      "The content of a file seems to be gone from Telegram, but the file could not be put on the list of lost files.",
+    "problems.event.botAnswersLost": "What Telegram answered for a bot could not be saved.",
+    "problems.event.botsNotQueued":
+      "Bots are missing in a new channel, and the task that adds them could not be created.",
+    "problems.event.channelNotReady": "The server could not finish a new upload channel.",
+    "problems.event.deletionLate":
+      "The content of a deleted file could not be cleared away at once.",
     "problems.event.other": "The server reported a problem.",
     "problems.next.task_failed": "Look at the error of the task, then start it again.",
     "problems.next.task_retrying": "You need to do nothing. Next try: {date}",
     "problems.next.files_lost": "Upload these files again. The Storage page names them.",
+    "problems.next.lostNotListed":
+      "Open the file again. If it does not open, upload it again. The server also looks for lost files by itself, by default every two weeks.",
     "problems.next.upload_failed": "Upload the file again.",
     "problems.next.upload_expired":
       "Upload the file again. The server deletes the parts that had arrived.",
@@ -124,8 +140,22 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.request":
       "Try it again. If it happens again, look for the request ID in the log of the server.",
     "problems.next.flood": "The server continues by itself after {date}.",
+    "problems.next.log": "Look in the log of the server at the time of this line.",
+    "problems.next.again":
+      "If something broke off at this time, start it again. If this happens again, look in the log of the server at the time of this line.",
+    "problems.next.signedOut":
+      "If it is your account, sign out and sign in again. For another account its owner has to do this.",
+    "problems.next.defaultApplication":
+      "Telegram limits this sample. Create your own application at my.telegram.org, set telegram.app-id and telegram.app-hash in the configuration of the server to its values, and restart the server. Some logins may be needed again after that.",
+    "problems.next.lease":
+      "The server tries again. If the database does not answer in time, a part of an upload fails, and the program that uploads has to send it again.",
+    "problems.next.botAnswers":
+      "If answers are missing on the Bots page, run that bot alone there.",
+    "problems.next.runBots": "Run all bots on the Bots page.",
+    "problems.next.channelNotReady":
+      "The next upload tries again. A channel that you create yourself needs another try on the Channels page.",
     "problems.next.auto":
-      "The server continues by itself. If the counter grows, look for this name in the log of the server.",
+      "The server continues by itself. If the counter grows, look in the log of the server at the time of this line.",
     "app.tagline": "Cloud drive",
     "title.app": "Teldrive",
     "title.recent": "Recent",
@@ -1031,7 +1061,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "No Telegram bots are configured.",
     "bots.allTitle": "Provision all Telegram bots?",
     "bots.allMsg":
-      "Verify every configured bot and repair its admin access to your registered Telegram channels using your logged-in account. Each bot runs in its own background task, including bots not shown on this page. Track progress in Tasks.",
+      "Verify every configured bot and repair its admin access to your registered Telegram channels using your logged-in account. Each bot runs in its own background task. Track progress in Tasks.",
     "bots.allConfirm": "Provision all bots",
     "bots.oneTitle": "Provision Telegram bot?",
     "bots.oneMsg":
@@ -1341,17 +1371,33 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ended": "Tu sesión de Telegram ha terminado.",
     "problems.event.request": "El servidor no pudo realizar una solicitud.",
     "problems.event.stream": "Se interrumpió una descarga u otra transferencia.",
-    "problems.event.flood": "Telegram hace esperar a esta cuenta.",
+    "problems.event.flood": "Telegram hace esperar a una cuenta o a un bot.",
     "problems.event.telegram": "Telegram no respondió a una solicitud como se esperaba.",
     "problems.event.botLogin":
       "Telegram dejó de aceptar la sesión de un bot. El servidor la inicia de nuevo.",
-    "problems.event.signedOut": "Telegram ya no acepta tu sesión.",
+    "problems.event.signedOut": "Telegram ya no acepta la sesión de una cuenta de este servidor.",
     "problems.event.database": "La base de datos no respondió a tiempo o no estaba disponible.",
+    "problems.event.defaultApplication":
+      "El servidor usa la aplicación de ejemplo de Telegram, no una propia.",
+    "problems.event.serverFault":
+      "Un error en el programa del servidor interrumpió una solicitud a Telegram.",
+    "problems.event.botCheck":
+      "La comprobación de un bot no dio un resultado claro. El bot queda como está.",
+    "problems.event.lostNotListed":
+      "Parece que el contenido de un archivo ya no está en Telegram, pero no se pudo añadir el archivo a la lista de archivos perdidos.",
+    "problems.event.botAnswersLost": "No se pudo guardar lo que Telegram respondió sobre un bot.",
+    "problems.event.botsNotQueued":
+      "Faltan bots en un canal nuevo y no se pudo crear la tarea que los añade.",
+    "problems.event.channelNotReady": "El servidor no pudo terminar un canal de subida nuevo.",
+    "problems.event.deletionLate":
+      "El contenido de un archivo eliminado no se pudo borrar de inmediato.",
     "problems.event.other": "El servidor informó de un problema.",
     "problems.next.task_failed": "Mira el error de la tarea y vuelve a iniciarla.",
     "problems.next.task_retrying": "No tienes que hacer nada. Próximo intento: {date}",
     "problems.next.files_lost":
       "Vuelve a subir estos archivos. La página Almacenamiento los nombra.",
+    "problems.next.lostNotListed":
+      "Abre el archivo de nuevo. Si no se abre, vuelve a subirlo. El servidor también busca por sí mismo los archivos perdidos, por defecto cada dos semanas.",
     "problems.next.upload_failed": "Vuelve a subir el archivo.",
     "problems.next.upload_expired":
       "Vuelve a subir el archivo. El servidor elimina las partes que habían llegado.",
@@ -1370,8 +1416,22 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.request":
       "Inténtalo de nuevo. Si se repite, busca el ID de solicitud en el registro del servidor.",
     "problems.next.flood": "El servidor continúa por sí solo después del {date}.",
+    "problems.next.log": "Mira el registro del servidor a la hora de esta línea.",
+    "problems.next.again":
+      "Si algo se interrumpió a esa hora, inícialo de nuevo. Si se repite, mira el registro del servidor a la hora de esta línea.",
+    "problems.next.signedOut":
+      "Si es tu cuenta, cierra la sesión y vuelve a iniciarla. Si es otra cuenta, debe hacerlo su dueño.",
+    "problems.next.defaultApplication":
+      "Telegram limita esta aplicación de ejemplo. Crea la tuya en my.telegram.org, pon sus valores en telegram.app-id y telegram.app-hash en la configuración del servidor y reinicia el servidor. Puede que después haya que iniciar sesión de nuevo.",
+    "problems.next.lease":
+      "El servidor lo intenta de nuevo. Si la base de datos no responde a tiempo, falla una parte de una subida y el programa que sube tiene que enviarla otra vez.",
+    "problems.next.botAnswers":
+      "Si faltan respuestas en la página Bots, ejecuta allí solo ese bot.",
+    "problems.next.runBots": "Ejecuta todos los bots en la página Bots.",
+    "problems.next.channelNotReady":
+      "La próxima subida lo intenta de nuevo. Un canal que creas tú mismo necesita otro intento en la página Canales.",
     "problems.next.auto":
-      "El servidor continúa por sí solo. Si el contador aumenta, busca este nombre en el registro del servidor.",
+      "El servidor continúa por sí solo. Si el contador aumenta, mira el registro del servidor a la hora de esta línea.",
     "app.tagline": "Unidad en la nube",
     "title.app": "Teldrive",
     "title.recent": "Recientes",
@@ -2284,7 +2344,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "No hay bots de Telegram configurados.",
     "bots.allTitle": "¿Aprovisionar todos los bots de Telegram?",
     "bots.allMsg":
-      "Verifica cada bot configurado y repara su acceso de admin a tus canales registrados con tu cuenta. Cada bot corre en su propia tarea, incluidos los no mostrados aquí. Revisa el progreso en Tareas.",
+      "Verifica cada bot configurado y repara su acceso de admin a tus canales registrados con tu cuenta. Cada bot corre en su propia tarea. Revisa el progreso en Tareas.",
     "bots.allConfirm": "Aprovisionar todos los bots",
     "bots.oneTitle": "¿Aprovisionar bot de Telegram?",
     "bots.oneMsg":
@@ -2591,17 +2651,34 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ended": "Seu login do Telegram terminou.",
     "problems.event.request": "O servidor não conseguiu executar uma solicitação.",
     "problems.event.stream": "Um download ou outra transferência foi interrompido.",
-    "problems.event.flood": "O Telegram faz esta conta esperar.",
+    "problems.event.flood": "O Telegram faz uma conta ou um bot esperar.",
     "problems.event.telegram": "O Telegram não respondeu a uma solicitação como esperado.",
     "problems.event.botLogin":
       "O Telegram deixou de aceitar o login de um bot. O servidor entra novamente.",
-    "problems.event.signedOut": "O Telegram não aceita mais o seu login.",
+    "problems.event.signedOut": "O Telegram não aceita mais o login de uma conta deste servidor.",
     "problems.event.database": "O banco de dados não respondeu a tempo ou não estava disponível.",
+    "problems.event.defaultApplication":
+      "O servidor usa o aplicativo de exemplo do Telegram, não um próprio.",
+    "problems.event.serverFault":
+      "Um erro no programa do servidor encerrou uma solicitação ao Telegram.",
+    "problems.event.botCheck":
+      "A verificação de um bot não deu um resultado claro. O bot fica como está.",
+    "problems.event.lostNotListed":
+      "O conteúdo de um arquivo parece ter sumido do Telegram, mas não foi possível colocá-lo na lista de arquivos perdidos.",
+    "problems.event.botAnswersLost":
+      "Não foi possível salvar o que o Telegram respondeu sobre um bot.",
+    "problems.event.botsNotQueued":
+      "Faltam bots em um canal novo, e não foi possível criar a tarefa que os adiciona.",
+    "problems.event.channelNotReady": "O servidor não conseguiu concluir um novo canal de envio.",
+    "problems.event.deletionLate":
+      "O conteúdo de um arquivo excluído não pôde ser removido na hora.",
     "problems.event.other": "O servidor informou um problema.",
     "problems.next.task_failed": "Veja o erro da tarefa e inicie-a de novo.",
     "problems.next.task_retrying": "Você não precisa fazer nada. Próxima tentativa: {date}",
     "problems.next.files_lost":
       "Envie estes arquivos de novo. A página Armazenamento mostra os nomes.",
+    "problems.next.lostNotListed":
+      "Abra o arquivo de novo. Se ele não abrir, envie-o de novo. O servidor também procura sozinho os arquivos perdidos, por padrão a cada duas semanas.",
     "problems.next.upload_failed": "Envie o arquivo de novo.",
     "problems.next.upload_expired":
       "Envie o arquivo de novo. O servidor exclui as partes que tinham chegado.",
@@ -2620,8 +2697,21 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.request":
       "Tente de novo. Se acontecer outra vez, procure o ID da solicitação no log do servidor.",
     "problems.next.flood": "O servidor continua sozinho depois de {date}.",
+    "problems.next.log": "Veja o log do servidor no horário desta linha.",
+    "problems.next.again":
+      "Se algo foi interrompido nesse horário, inicie de novo. Se acontecer outra vez, veja o log do servidor no horário desta linha.",
+    "problems.next.signedOut":
+      "Se for a sua conta, saia e entre de novo. Se for outra conta, o dono dela precisa fazer isso.",
+    "problems.next.defaultApplication":
+      "O Telegram limita esse exemplo. Crie o seu aplicativo em my.telegram.org, coloque os valores dele em telegram.app-id e telegram.app-hash na configuração do servidor e reinicie o servidor. Depois disso, talvez seja preciso entrar de novo.",
+    "problems.next.lease":
+      "O servidor tenta de novo. Se o banco de dados não responder a tempo, uma parte de um envio falha, e o programa que envia precisa mandá-la outra vez.",
+    "problems.next.botAnswers": "Se faltarem respostas na página Bots, execute lá só esse bot.",
+    "problems.next.runBots": "Execute todos os bots na página Bots.",
+    "problems.next.channelNotReady":
+      "O próximo envio tenta de novo. Um canal que você mesmo cria precisa de outra tentativa na página Canais.",
     "problems.next.auto":
-      "O servidor continua sozinho. Se o contador crescer, procure este nome no log do servidor.",
+      "O servidor continua sozinho. Se o contador crescer, veja o log do servidor no horário desta linha.",
     "app.tagline": "Disco em nuvem",
     "title.app": "Teldrive",
     "title.recent": "Recentes",
@@ -3530,7 +3620,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "Nenhum bot do Telegram configurado.",
     "bots.allTitle": "Provisionar todos os bots do Telegram?",
     "bots.allMsg":
-      "Verifica cada bot configurado e repara seu acesso de admin aos seus canais registrados usando sua conta. Cada bot roda em sua própria tarefa, incluindo bots não mostrados aqui. Acompanhe em Tarefas.",
+      "Verifica cada bot configurado e repara seu acesso de admin aos seus canais registrados usando sua conta. Cada bot roda em sua própria tarefa. Acompanhe em Tarefas.",
     "bots.allConfirm": "Provisionar todos os bots",
     "bots.oneTitle": "Provisionar bot do Telegram?",
     "bots.oneMsg":
@@ -3836,16 +3926,30 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ended": "Ваш вход в Telegram закончился.",
     "problems.event.request": "Сервер не смог выполнить запрос.",
     "problems.event.stream": "Скачивание или другая передача прервалась.",
-    "problems.event.flood": "Telegram заставляет этот аккаунт ждать.",
+    "problems.event.flood": "Telegram заставляет ждать аккаунт или бота.",
     "problems.event.telegram": "Telegram ответил на запрос не так, как ожидалось.",
     "problems.event.botLogin": "Telegram перестал принимать вход бота. Сервер входит заново.",
-    "problems.event.signedOut": "Telegram больше не принимает ваш вход.",
+    "problems.event.signedOut":
+      "Telegram больше не принимает вход одного из аккаунтов этого сервера.",
     "problems.event.database": "База данных не ответила вовремя или была недоступна.",
+    "problems.event.defaultApplication":
+      "Сервер использует пример приложения Telegram, а не собственное приложение.",
+    "problems.event.serverFault": "Ошибка в программе сервера прервала запрос к Telegram.",
+    "problems.event.botCheck": "Проверка бота не дала ясного результата. Бот остаётся как есть.",
+    "problems.event.lostNotListed":
+      "Содержимое файла, похоже, пропало из Telegram, но файл не удалось внести в список потерянных.",
+    "problems.event.botAnswersLost": "Не удалось сохранить, что Telegram ответил по боту.",
+    "problems.event.botsNotQueued":
+      "В новом канале не хватает ботов, а задачу, которая их добавит, создать не удалось.",
+    "problems.event.channelNotReady": "Сервер не смог подготовить новый канал для загрузок.",
+    "problems.event.deletionLate": "Содержимое удалённого файла не удалось убрать сразу.",
     "problems.event.other": "Сервер сообщил о проблеме.",
     "problems.next.task_failed": "Посмотрите ошибку задачи и запустите её снова.",
     "problems.next.task_retrying": "Ничего делать не нужно. Следующая попытка: {date}",
     "problems.next.files_lost":
       "Загрузите эти файлы заново. Их имена есть на странице «Хранилище».",
+    "problems.next.lostNotListed":
+      "Откройте файл ещё раз. Если он не открывается, загрузите его заново. Сервер и сам ищет потерянные файлы, по умолчанию раз в две недели.",
     "problems.next.upload_failed": "Загрузите файл заново.",
     "problems.next.upload_expired":
       "Загрузите файл заново. Сервер удалит части, которые успели прийти.",
@@ -3864,8 +3968,22 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.request":
       "Попробуйте ещё раз. Если это повторится, найдите ID запроса в журнале сервера.",
     "problems.next.flood": "Сервер продолжит сам после {date}.",
+    "problems.next.log": "Посмотрите журнал сервера за время этой строки.",
+    "problems.next.again":
+      "Если в это время что-то прервалось, запустите это снова. Если это повторится, посмотрите журнал сервера за время этой строки.",
+    "problems.next.signedOut":
+      "Если это ваш аккаунт, выйдите и войдите снова. Если чужой, это должен сделать его владелец.",
+    "problems.next.defaultApplication":
+      "Telegram ограничивает этот пример. Создайте своё приложение на my.telegram.org, укажите его значения в telegram.app-id и telegram.app-hash в настройках сервера и перезапустите сервер. После этого может понадобиться войти заново.",
+    "problems.next.lease":
+      "Сервер пробует снова. Если база данных не ответит вовремя, часть загрузки не сохранится, и программа, которая загружает, должна отправить её ещё раз.",
+    "problems.next.botAnswers":
+      "Если на странице ботов не хватает ответов, запустите там только этого бота.",
+    "problems.next.runBots": "Запустите всех ботов на странице ботов.",
+    "problems.next.channelNotReady":
+      "Следующая загрузка попробует снова. Канал, который вы создаёте сами, нужно создать ещё раз на странице каналов.",
     "problems.next.auto":
-      "Сервер продолжает работу сам. Если счётчик растёт, найдите это имя в журнале сервера.",
+      "Сервер продолжает работу сам. Если счётчик растёт, посмотрите журнал сервера за время этой строки.",
     "app.tagline": "Облачный диск",
     "title.app": "Teldrive",
     "title.recent": "Недавние",
@@ -5081,18 +5199,35 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ended": "Votre connexion Telegram est terminée.",
     "problems.event.request": "Le serveur n’a pas pu exécuter une requête.",
     "problems.event.stream": "Un téléchargement ou un autre transfert s’est interrompu.",
-    "problems.event.flood": "Telegram fait attendre ce compte.",
+    "problems.event.flood": "Telegram fait attendre un compte ou un bot.",
     "problems.event.telegram": "Telegram n’a pas répondu à une requête comme prévu.",
     "problems.event.botLogin":
       "Telegram n’acceptait plus la connexion d’un bot. Le serveur le reconnecte.",
-    "problems.event.signedOut": "Telegram n’accepte plus votre connexion.",
+    "problems.event.signedOut": "Telegram n’accepte plus la connexion d’un compte de ce serveur.",
     "problems.event.database":
       "La base de données n’a pas répondu à temps ou n’était pas disponible.",
+    "problems.event.defaultApplication":
+      "Le serveur utilise l’application d’exemple de Telegram, pas la sienne.",
+    "problems.event.serverFault":
+      "Une erreur dans le programme du serveur a interrompu une requête à Telegram.",
+    "problems.event.botCheck":
+      "La vérification d’un bot n’a pas donné de résultat clair. Le bot reste tel quel.",
+    "problems.event.lostNotListed":
+      "Le contenu d’un fichier semble avoir disparu de Telegram, mais le fichier n’a pas pu être ajouté à la liste des fichiers perdus.",
+    "problems.event.botAnswersLost":
+      "La réponse de Telegram au sujet d’un bot n’a pas pu être enregistrée.",
+    "problems.event.botsNotQueued":
+      "Il manque des bots dans un nouveau canal, et la tâche qui les ajoute n’a pas pu être créée.",
+    "problems.event.channelNotReady": "Le serveur n’a pas pu terminer un nouveau canal d’envoi.",
+    "problems.event.deletionLate":
+      "Le contenu d’un fichier supprimé n’a pas pu être effacé tout de suite.",
     "problems.event.other": "Le serveur a signalé un problème.",
     "problems.next.task_failed": "Consultez l’erreur de la tâche, puis relancez-la.",
     "problems.next.task_retrying": "Vous n’avez rien à faire. Prochain essai : {date}",
     "problems.next.files_lost":
       "Envoyez de nouveau ces fichiers. La page Stockage donne leurs noms.",
+    "problems.next.lostNotListed":
+      "Ouvrez de nouveau le fichier. S’il ne s’ouvre pas, envoyez-le de nouveau. Le serveur recherche aussi lui-même les fichiers perdus, par défaut toutes les deux semaines.",
     "problems.next.upload_failed": "Envoyez de nouveau le fichier.",
     "problems.next.upload_expired":
       "Envoyez de nouveau le fichier. Le serveur supprime les parties déjà arrivées.",
@@ -5111,8 +5246,21 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.request":
       "Réessayez. Si cela se reproduit, cherchez l’ID de la requête dans le journal du serveur.",
     "problems.next.flood": "Le serveur continue de lui-même après le {date}.",
+    "problems.next.log": "Regardez le journal du serveur à l’heure de cette ligne.",
+    "problems.next.again":
+      "Si quelque chose s’est interrompu à cette heure, relancez-le. Si cela se reproduit, regardez le journal du serveur à l’heure de cette ligne.",
+    "problems.next.signedOut":
+      "Si c’est votre compte, déconnectez-vous et reconnectez-vous. Pour un autre compte, c’est à son propriétaire de le faire.",
+    "problems.next.defaultApplication":
+      "Telegram limite cet exemple. Créez votre application sur my.telegram.org, reportez ses valeurs dans telegram.app-id et telegram.app-hash dans la configuration du serveur, puis redémarrez le serveur. Il faudra peut-être se reconnecter ensuite.",
+    "problems.next.lease":
+      "Le serveur réessaie. Si la base de données ne répond pas à temps, une partie d’un envoi échoue et le programme qui envoie doit la renvoyer.",
+    "problems.next.botAnswers": "S’il manque des réponses sur la page Bots, lancez-y ce bot seul.",
+    "problems.next.runBots": "Lancez tous les bots sur la page Bots.",
+    "problems.next.channelNotReady":
+      "Le prochain envoi réessaie. Pour un canal que vous créez vous-même, réessayez sur la page Canaux.",
     "problems.next.auto":
-      "Le serveur continue de lui-même. Si le compteur augmente, cherchez ce nom dans le journal du serveur.",
+      "Le serveur continue de lui-même. Si le compteur augmente, regardez le journal du serveur à l’heure de cette ligne.",
     "app.tagline": "Disque cloud",
     "title.app": "Teldrive",
     "title.recent": "Récents",
@@ -6028,7 +6176,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "Aucun bot Telegram configuré.",
     "bots.allTitle": "Provisionner tous les bots Telegram ?",
     "bots.allMsg":
-      "Vérifie chaque bot configuré et répare son accès admin à vos canaux enregistrés avec votre compte. Chaque bot tourne dans sa propre tâche, y compris ceux non affichés ici. Suivez la progression dans Tâches.",
+      "Vérifie chaque bot configuré et répare son accès admin à vos canaux enregistrés avec votre compte. Chaque bot tourne dans sa propre tâche. Suivez la progression dans Tâches.",
     "bots.allConfirm": "Provisionner tous les bots",
     "bots.oneTitle": "Provisionner le bot Telegram ?",
     "bots.oneMsg":
@@ -6340,17 +6488,36 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ended": "Deine Telegram-Anmeldung ist beendet.",
     "problems.event.request": "Der Server konnte eine Anfrage nicht ausführen.",
     "problems.event.stream": "Ein Download oder eine andere Übertragung brach ab.",
-    "problems.event.flood": "Telegram lässt dieses Konto warten.",
+    "problems.event.flood": "Telegram lässt ein Konto oder einen Bot warten.",
     "problems.event.telegram": "Telegram hat auf eine Anfrage nicht wie erwartet geantwortet.",
     "problems.event.botLogin":
       "Telegram nahm die Anmeldung eines Bots nicht mehr an. Der Server meldet ihn neu an.",
-    "problems.event.signedOut": "Telegram nimmt deine Anmeldung nicht mehr an.",
+    "problems.event.signedOut":
+      "Telegram nimmt die Anmeldung eines Kontos auf diesem Server nicht mehr an.",
     "problems.event.database":
       "Die Datenbank hat nicht rechtzeitig geantwortet oder war nicht erreichbar.",
+    "problems.event.defaultApplication":
+      "Der Server benutzt die Beispielanwendung von Telegram, keine eigene.",
+    "problems.event.serverFault":
+      "Ein Fehler im Programm des Servers hat eine Anfrage an Telegram beendet.",
+    "problems.event.botCheck":
+      "Die Prüfung eines Bots ergab kein klares Ergebnis. Der Bot bleibt, wie er ist.",
+    "problems.event.lostNotListed":
+      "Der Inhalt einer Datei scheint aus Telegram verschwunden zu sein, aber die Datei kam nicht auf die Liste der verlorenen Dateien.",
+    "problems.event.botAnswersLost":
+      "Was Telegram zu einem Bot geantwortet hat, konnte nicht gespeichert werden.",
+    "problems.event.botsNotQueued":
+      "In einem neuen Kanal fehlen Bots, und die Aufgabe, die sie hinzufügt, konnte nicht erstellt werden.",
+    "problems.event.channelNotReady":
+      "Der Server konnte einen neuen Upload-Kanal nicht fertigstellen.",
+    "problems.event.deletionLate":
+      "Der Inhalt einer gelöschten Datei konnte nicht sofort entfernt werden.",
     "problems.event.other": "Der Server hat ein Problem gemeldet.",
     "problems.next.task_failed": "Sieh dir den Fehler der Aufgabe an und starte sie dann neu.",
     "problems.next.task_retrying": "Du musst nichts tun. Nächster Versuch: {date}",
     "problems.next.files_lost": "Lade diese Dateien erneut hoch. Die Seite „Speicher“ nennt sie.",
+    "problems.next.lostNotListed":
+      "Öffne die Datei noch einmal. Wenn sie sich nicht öffnen lässt, lade sie erneut hoch. Der Server sucht auch selbst nach verlorenen Dateien, standardmäßig alle zwei Wochen.",
     "problems.next.upload_failed": "Lade die Datei erneut hoch.",
     "problems.next.upload_expired":
       "Lade die Datei erneut hoch. Der Server löscht die schon angekommenen Teile.",
@@ -6369,8 +6536,22 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.request":
       "Versuche es erneut. Wenn es wieder passiert, suche die Anfrage-ID im Protokoll des Servers.",
     "problems.next.flood": "Der Server macht nach dem {date} von selbst weiter.",
+    "problems.next.log": "Sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
+    "problems.next.again":
+      "Wenn zu dieser Zeit etwas abgebrochen ist, starte es neu. Wenn es wieder passiert, sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
+    "problems.next.signedOut":
+      "Wenn es dein Konto ist, melde dich ab und wieder an. Bei einem anderen Konto muss das sein Besitzer tun.",
+    "problems.next.defaultApplication":
+      "Telegram beschränkt dieses Beispiel. Lege auf my.telegram.org eine eigene Anwendung an, trage ihre Werte in der Konfiguration des Servers bei telegram.app-id und telegram.app-hash ein und starte den Server neu. Danach kann eine neue Anmeldung nötig sein.",
+    "problems.next.lease":
+      "Der Server versucht es erneut. Antwortet die Datenbank nicht rechtzeitig, schlägt ein Teil eines Uploads fehl, und das hochladende Programm muss ihn neu senden.",
+    "problems.next.botAnswers":
+      "Wenn auf der Seite „Bots“ Antworten fehlen, führe diesen Bot dort einzeln aus.",
+    "problems.next.runBots": "Führe auf der Seite „Bots“ alle Bots aus.",
+    "problems.next.channelNotReady":
+      "Der nächste Upload versucht es erneut. Einen Kanal, den du selbst anlegst, musst du auf der Seite „Kanäle“ noch einmal anlegen.",
     "problems.next.auto":
-      "Der Server macht von selbst weiter. Wenn der Zähler steigt, suche diesen Namen im Protokoll des Servers.",
+      "Der Server macht von selbst weiter. Wenn der Zähler steigt, sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
     "app.tagline": "Cloud-Speicher",
     "title.app": "Teldrive",
     "title.recent": "Zuletzt verwendet",
@@ -7284,7 +7465,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "Keine Telegram-Bots konfiguriert.",
     "bots.allTitle": "Alle Telegram-Bots bereitstellen?",
     "bots.allMsg":
-      "Verifiziert jeden Bot und repariert seinen Admin-Zugriff auf deine Kanäle mit deinem Konto. Jeder Bot läuft in seiner eigenen Aufgabe, auch nicht angezeigte. Fortschritt unter Aufgaben.",
+      "Verifiziert jeden Bot und repariert seinen Admin-Zugriff auf deine Kanäle mit deinem Konto. Jeder Bot läuft in seiner eigenen Aufgabe. Fortschritt unter Aufgaben.",
     "bots.allConfirm": "Alle Bots bereitstellen",
     "bots.oneTitle": "Telegram-Bot bereitstellen?",
     "bots.oneMsg":
@@ -7592,15 +7773,26 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ended": "你的 Telegram 登录已结束。",
     "problems.event.request": "服务器无法执行请求。",
     "problems.event.stream": "下载或其他传输中断。",
-    "problems.event.flood": "Telegram 要求此账号等待。",
+    "problems.event.flood": "Telegram 要求某个账号或机器人等待。",
     "problems.event.telegram": "Telegram 未按预期响应请求。",
     "problems.event.botLogin": "Telegram 不再接受某个机器人的登录。服务器会重新登录。",
-    "problems.event.signedOut": "Telegram 不再接受你的登录。",
+    "problems.event.signedOut": "Telegram 不再接受此服务器上某个账号的登录。",
     "problems.event.database": "数据库未及时响应或不可用。",
+    "problems.event.defaultApplication": "服务器使用的是 Telegram 的示例应用，而不是自己的应用。",
+    "problems.event.serverFault": "服务器程序中的错误中断了对 Telegram 的请求。",
+    "problems.event.botCheck": "对某个机器人的检查没有得出明确结果。该机器人保持原状。",
+    "problems.event.lostNotListed":
+      "某个文件的内容似乎已从 Telegram 消失，但无法将该文件加入丢失文件列表。",
+    "problems.event.botAnswersLost": "无法保存 Telegram 对某个机器人的响应。",
+    "problems.event.botsNotQueued": "新频道中缺少机器人，并且无法创建添加它们的任务。",
+    "problems.event.channelNotReady": "服务器无法完成新的上传频道。",
+    "problems.event.deletionLate": "无法立即清除已删除文件的内容。",
     "problems.event.other": "服务器报告了一个问题。",
     "problems.next.task_failed": "查看任务的错误，然后重新启动任务。",
     "problems.next.task_retrying": "无需操作。下次尝试：{date}",
     "problems.next.files_lost": "请重新上传这些文件。“存储”页面列出了它们的名称。",
+    "problems.next.lostNotListed":
+      "请再次打开该文件。如果打不开，请重新上传。服务器也会自行查找丢失的文件，默认每两周一次。",
     "problems.next.upload_failed": "请重新上传文件。",
     "problems.next.upload_expired": "请重新上传文件。服务器会删除已收到的部分。",
     "problems.next.upload_idle": "使用开始上传的程序继续上传，或重新上传文件。",
@@ -7615,7 +7807,19 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "请退出并重新登录。",
     "problems.next.request": "请重试。如果再次发生，请在服务器日志中查找请求 ID。",
     "problems.next.flood": "服务器会在 {date} 之后自动继续。",
-    "problems.next.auto": "服务器会自动继续。如果计数增加，请在服务器日志中查找此名称。",
+    "problems.next.log": "请查看服务器日志中此行时间的内容。",
+    "problems.next.again":
+      "如果此时有操作中断，请重新开始。如果再次发生，请查看服务器日志中此行时间的内容。",
+    "problems.next.signedOut":
+      "如果是你的账号，请退出并重新登录。如果是其他账号，需由其所有者操作。",
+    "problems.next.defaultApplication":
+      "Telegram 会限制此示例应用。请在 my.telegram.org 创建自己的应用，在服务器配置中将 telegram.app-id 和 telegram.app-hash 设为其值，然后重启服务器。之后可能需要重新登录。",
+    "problems.next.lease":
+      "服务器会重试。如果数据库未及时响应，上传的某个分块会失败，上传程序需要重新发送该分块。",
+    "problems.next.botAnswers": "如果“机器人”页面缺少响应，请在那里单独运行该机器人。",
+    "problems.next.runBots": "请在“机器人”页面运行所有机器人。",
+    "problems.next.channelNotReady": "下一次上传会重试。你自己创建的频道需要在“频道”页面再试一次。",
+    "problems.next.auto": "服务器会自动继续。如果计数增加，请查看服务器日志中此行时间的内容。",
     "app.tagline": "云盘",
     "title.app": "Teldrive",
     "title.recent": "最近",
@@ -8498,7 +8702,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "尚未配置 Telegram 机器人。",
     "bots.allTitle": "预配所有 Telegram 机器人？",
     "bots.allMsg":
-      "使用您的登录账户验证每个已配置的机器人，并修复其对已注册 Telegram 频道的管理权限。每个机器人都在自己的后台任务中运行，包括未在此页显示的机器人。在任务中跟踪进度。",
+      "使用您的登录账户验证每个已配置的机器人，并修复其对已注册 Telegram 频道的管理权限。每个机器人都在自己的后台任务中运行。在任务中跟踪进度。",
     "bots.allConfirm": "预配所有机器人",
     "bots.oneTitle": "预配 Telegram 机器人？",
     "bots.oneMsg":

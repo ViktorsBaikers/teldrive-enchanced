@@ -302,6 +302,33 @@ func TestUploadFloodedByEachRequestOfAnUpload(t *testing.T) {
 	}
 }
 
+// notingContext notes a flood wait when somebody asks for its end, as another
+// request can do between two looks at the gate.
+type notingContext struct {
+	context.Context
+	note func()
+}
+
+func (c notingContext) Err() error { c.note(); return c.Context.Err() }
+
+func TestFailFastRequestNeverWaitsAtTheGate(t *testing.T) {
+	clock := newFakeFloodClock()
+	gate := newFloodGate(1, clock.clock(), time.Hour)
+	ctx := notingContext{
+		context.WithValue(t.Context(), floodGateSlotKey{}, &floodGateSlot{failFast: true}),
+		sync.OnceFunc(func() { gate.Note(tg.UploadGetFileRequestTypeID, 30*time.Second) }),
+	}
+	for _, flooded := range []bool{false, true} { // the first request passes before the flood wait is known
+		err := gate.admit(ctx, tg.UploadGetFileRequestTypeID)
+		if _, refused := errors.AsType[*floodedError](err); refused != flooded || !flooded && err != nil {
+			t.Errorf("admit() = %v, want it refused: %t", err, flooded)
+		}
+	}
+	if len(clock.sleeps) != 0 {
+		t.Errorf("waited %v", clock.sleeps)
+	}
+}
+
 // A request in the pause before its retry asks the gate again, which another request has closed meanwhile.
 func TestRetryAsksTheFloodGateAgain(t *testing.T) {
 	const wait = 30 * time.Second

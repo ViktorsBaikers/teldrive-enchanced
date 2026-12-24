@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { components } from "../src/api/schema";
 import { type Failure, failRequest, signIn } from "./fixtures/signed-in";
@@ -171,9 +173,156 @@ test("problems say what happened, how often, what it concerns and what helps", a
   await expect(flood).toContainText("The server continues by itself after");
   await expect(unknown).toContainText("The server reported a problem.");
   await expect(unknown).toContainText("something.new_in_the_server");
+  await expect(unknown).toContainText("Look in the log of the server at the time of this line.");
+  await expect(unknown).not.toContainText("continues by itself");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+});
+
+/** What each name of the server log says on the page. Only a server that really goes on says so. */
+const logLines: Record<string, { says: string; helps: string }> = {
+  "http.request": { says: "could not carry out a request", helps: "Try it again." },
+  "api.request_failed": { says: "could not carry out a request", helps: "Try it again." },
+  "api.stream_failed": { says: "transfer broke off", helps: "Try it again." },
+  "api.image_write_failed": { says: "transfer broke off", helps: "start it again" },
+  "api.event_list_failed": { says: "The database did not answer", helps: "continues by itself" },
+  "api.content_unavailable": {
+    says: "could not be put on the list of lost files",
+    helps: "If it does not open, upload it again.",
+  },
+  "api.lost_content_not_recorded": {
+    says: "could not be put on the list of lost files",
+    helps: "If it does not open, upload it again.",
+  },
+  "bots.provision_not_recorded": {
+    says: "answered for a bot could not be saved",
+    helps: "run that bot alone",
+  },
+  "channels.allocation_retained": {
+    says: "could not finish a new upload channel",
+    helps: "The next upload tries again.",
+  },
+  "channels.bot_provision_not_queued": {
+    says: "Bots are missing in a new channel",
+    helps: "Run all bots",
+  },
+  "events.listener_disconnected": {
+    says: "The database did not answer",
+    helps: "continues by itself",
+  },
+  "jobs.purge_not_queued": {
+    says: "could not be cleared away at once",
+    helps: "continues by itself",
+  },
+  "orphan_cleanup.listing_interrupted": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "continues by itself",
+  },
+  "orphan_cleanup.signed_out": {
+    says: "no longer accepts the login of an account",
+    helps: "If it is your account, sign out and sign in again.",
+  },
+  "telegram.bot_check_inconclusive": { says: "gave no clear result", helps: "continues by itself" },
+  "telegram.bot_login_dropped_again": { says: "login of a bot", helps: "continues by itself" },
+  "telegram.bot_login_lost": { says: "login of a bot", helps: "continues by itself" },
+  "telegram.default_application_credentials": {
+    says: "The server uses the sample application of Telegram, not one of its own.",
+    helps: "Create your own application at my.telegram.org",
+  },
+  "telegram.download_stream_account_dropped": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "continues by itself",
+  },
+  "telegram.flood_wait": { says: "makes an account or a bot wait", helps: "continues by itself" },
+  "telegram.media_only_failed": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "continues by itself",
+  },
+  "telegram.pool_panic": {
+    says: "An error in the program of the server",
+    helps: "Look in the log of the server",
+  },
+  "telegram.precise_limit_rejected": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "continues by itself",
+  },
+  "telegram.rpc_retry_exhausted": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "If something broke off at this time, start it again.",
+  },
+  "telegram.short_answer": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "continues by itself",
+  },
+  "upload.lease_renew_failed": {
+    says: "The database did not answer",
+    helps: "the program that uploads has to send it again",
+  },
+};
+
+/** Lines that this page never gets, and why. */
+const neverShown: Record<string, string> = {
+  "job.failed": "the task has a line of its own",
+  "job.panicked": "the task has a line of its own",
+  "telegram.bot_disabled": "the bot has a line of its own",
+  "orphan_cleanup.channel_not_readable": "the channel has a line of its own",
+  "channel.created": "nothing is wrong",
+  "api.auth_failed": "an answer below 500 is about the request of the client",
+  "http.connections_closed": "the server ends",
+  "application.stopped": "the server ends",
+  "backfill.session_failed": "a command of its own, without this page",
+  "backfill.batch_failed": "a command of its own, without this page",
+  "backfill.decrypt_size_failed": "a command of its own, without this page",
+  "backfill.update_db_failed": "a command of its own, without this page",
+};
+
+test("each warning and error of the server log says what is true and what helps", async ({
+  page,
+}) => {
+  const root = join(process.cwd(), "..");
+  const logged = ["internal", "cmd"]
+    .flatMap((folder) =>
+      readdirSync(join(root, folder), { recursive: true, encoding: "utf8" }).map((file) =>
+        join(root, folder, file),
+      ),
+    )
+    .filter((file) => file.endsWith(".go") && !file.endsWith("_test.go"))
+    .flatMap((file) => readFileSync(file, "utf8").split("\n"))
+    .filter((line) => /\b(Warn|Error)(Context)?\(|slog\.Level(Warn|Error)|, level, "/.test(line))
+    .flatMap((line) => line.match(/"[a-z0-9_]+(\.[a-z0-9_]+)+"/g) ?? [])
+    .map((name) => name.slice(1, -1));
+  expect(logged.length).toBeGreaterThan(20);
+  expect(logged.filter((name) => !(name in logLines) && !(name in neverShown))).toEqual([]);
+
+  const names = Object.keys(logLines);
+  await install(
+    page,
+    names.map((event, index) => ({
+      id: `log${index}`,
+      source: "server",
+      severity: "warning",
+      event,
+      count: 1,
+      firstAt: at(5),
+      lastAt: at(5),
+      until: event === "telegram.flood_wait" ? at(30) : undefined,
+      botId: event === "telegram.download_stream_account_dropped" ? 555 : undefined,
+    })),
+  );
+  await page.goto("/problems");
+  const rows = page.getByRole("list", { name: "Problems" }).locator(":scope > li");
+  await expect(rows).toHaveCount(names.length);
+  for (const [index, name] of names.entries()) {
+    const { says, helps } = logLines[name];
+    await expect(rows.nth(index)).toContainText(name);
+    await expect(rows.nth(index)).toContainText(says);
+    await expect(rows.nth(index)).toContainText(helps);
+    if (name === "telegram.download_stream_account_dropped")
+      await expect(rows.nth(index)).toContainText("Bot ID: 555");
+    if (helps !== "continues by itself")
+      await expect(rows.nth(index)).not.toContainText("continues by itself");
+  }
 });
 
 test("the navigation counts new problems until the page was open", async ({ page, isMobile }) => {

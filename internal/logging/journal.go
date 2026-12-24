@@ -30,7 +30,7 @@ type Fault struct {
 	Until       time.Time // end of the last flood wait
 
 	RequestID, FileID, UploadID string
-	JobID, ChannelID            int64
+	JobID, ChannelID, BotID     int64
 	User, Account               int64 // 0 is unknown; Account is a Telegram account, also of a bot
 }
 
@@ -163,7 +163,7 @@ func (h journalHandler) WithGroup(name string) slog.Handler {
 var toldElsewhere = map[string]bool{
 	"job.failed": true, "job.panicked": true, // tasks
 	"telegram.bot_disabled":               true, // bots
-	"api.content_unavailable":             true, // lost files
+	"api.content_unavailable":             true, // lost files, unless it says "not_listed"
 	"orphan_cleanup.channel_not_readable": true, // health of the channel
 	"channel.created":                     true, // nothing is wrong
 }
@@ -195,9 +195,7 @@ func (h journalHandler) fault(ctx context.Context, record slog.Record) (Fault, b
 	if !eventName.MatchString(fault.Event) {
 		fault.Event = cmp.Or(plainEvent[fault.Event], OtherEvent)
 	}
-	if toldElsewhere[fault.Event] {
-		return Fault{}, false
-	}
+	told := toldElsewhere[fault.Event]
 	for _, attr := range h.attrs {
 		fault.take(attr)
 	}
@@ -205,9 +203,13 @@ func (h journalHandler) fault(ctx context.Context, record slog.Record) (Fault, b
 	if !h.grouped {
 		record.Attrs(func(attr slog.Attr) bool {
 			fault.take(attr)
+			told = told && attr.Key != "not_listed"
 			interrupted = interrupted || attr.Key == "completion" && record.Level < slog.LevelError
 			return true
 		})
+	}
+	if told {
+		return Fault{}, false
 	}
 	if interrupted && fault.Status >= 500 {
 		return Fault{}, false
@@ -260,7 +262,10 @@ func (f *Fault) take(attr slog.Attr) {
 		setNumber(&f.ChannelID, attr.Value)
 	case "user_id":
 		setNumber(&f.User, attr.Value)
-	case "account_id", "client_id", "bot_id":
+	case "bot_id":
+		setNumber(&f.BotID, attr.Value)
+		setNumber(&f.Account, attr.Value)
+	case "account_id", "client_id":
 		setNumber(&f.Account, attr.Value)
 	case "wait_seconds":
 		var seconds int64

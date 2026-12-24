@@ -48,29 +48,36 @@ func (l *lostContent) report(ctx context.Context, now time.Time, fileID uuid.UUI
 	if !due {
 		return
 	}
-	slog.WarnContext(ctx, "api.content_unavailable",
+	var part *transfer.StoredPartError
+	asked := errors.As(err, &part) && l.mark != nil && ask
+	if asked && l.marking.Add(1) > lostContentMarks {
+		l.marking.Add(-1)
+		asked = false
+	}
+	attrs := []any{
 		"file_id", fileID,
 		"name", name,
 		"reason", "the content of this file is gone from Telegram",
 		"consequence", "it cannot be played or downloaded; upload the file again",
 		"repeated", repeated,
 		"error_kind", ErrorKind(err),
-		"request_id", middleware.GetReqID(ctx))
-	var part *transfer.StoredPartError
-	if l.mark == nil || !ask || !errors.As(err, &part) {
+		"request_id", middleware.GetReqID(ctx),
+	}
+	if part != nil {
+		attrs = append(attrs, "user_id", part.UserID) // the owner, who need not be the reader
+	}
+	if !asked {
+		// A later read or the orphan sweep makes up for it. Until then this line is all the owner gets.
+		slog.WarnContext(ctx, "api.content_unavailable", append(attrs, "not_listed", true)...)
 		return
 	}
-	// A question left out here is made up for by a later read or by the orphan sweep.
-	if l.marking.Add(1) > lostContentMarks {
-		l.marking.Add(-1)
-		return
-	}
+	slog.WarnContext(ctx, "api.content_unavailable", attrs...)
 	go func() {
 		defer l.marking.Add(-1)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lostContentMark)
 		defer cancel()
 		if err := l.mark(ctx, part); err != nil {
-			slog.WarnContext(ctx, "api.lost_content_not_recorded", "file_id", fileID, "error_kind", ErrorKind(err))
+			slog.WarnContext(ctx, "api.lost_content_not_recorded", "file_id", fileID, "user_id", part.UserID, "error_kind", ErrorKind(err))
 		}
 	}()
 }

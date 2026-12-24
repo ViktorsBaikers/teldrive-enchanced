@@ -291,6 +291,7 @@ type gotdDownloadSession struct {
 	downloadReadParallel int
 	clientID             int64
 	accountID            int64           // of a pooled session
+	userID               int64           // of a pooled session
 	accounts             *streamAccounts // nil when the session may use only its own account
 	documents            *documentLookup
 }
@@ -664,7 +665,7 @@ func (r *telegramRangeReader) fill(ctx context.Context, api *tg.Client, location
 
 func (r *telegramRangeReader) fetchFrom(source *rangeSource) rangeFetch {
 	return func(ctx context.Context, plan telegramReadPlan) ([]byte, error) {
-		return source.fetch(ctx, r, plan, false)
+		return source.fetch(ctx, r, plan, nil)
 	}
 }
 
