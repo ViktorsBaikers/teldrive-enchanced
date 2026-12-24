@@ -48,7 +48,7 @@ import {
   VolumeOffIcon,
 } from "@videojs/react/icons";
 import { usePlayer } from "@videojs/react/video";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import type { CaptionPreferences } from "@/api/types";
 import { useAppLocale } from "@/lib/locale";
 import type { EmbeddedTracks, TracksSnapshot } from "@/lib/media/embedded-tracks";
@@ -57,32 +57,55 @@ import { savePlaybackPreferences } from "@/lib/media/preferences";
 import { PlayerAudioMenu } from "./player-audio-menu";
 import { PlayerSubtitleMenu } from "./player-subtitle-menu";
 
-/** Asks the server why the player failed, because the player is not told the status of an answer. */
-function usePlaybackFailure(src: string, enabled: boolean) {
+/** Reads the first and the last byte: the index of a video can stand at either end. */
+async function probe(src: string, signal: AbortSignal): Promise<"readable" | "lost" | undefined> {
+  for (const range of ["bytes=0-0", "bytes=-1"]) {
+    const response = await fetch(src, { headers: { Range: range }, cache: "no-store", signal });
+    if (response.status === 410) {
+      const body = await response.json();
+      return body?.error?.code === "content_unavailable" ? "lost" : undefined;
+    }
+    await response.body?.cancel();
+    if (!response.ok) return undefined;
+  }
+  return "readable";
+}
+
+/**
+ * Looks for the cause of a failure, because the player reports a failed request like an unknown
+ * format. If the file can be read it is loaded once more, and only a second failure is final.
+ */
+function usePlaybackFailure(src: string, enabled: boolean, video: HTMLVideoElement | null) {
   const error = usePlayer((state) => state.error);
-  const [cause, setCause] = useState<"lost" | "format">();
+  const reloaded = useRef(false);
+  const [checked, setChecked] = useState<{ error: unknown; cause?: "lost" | "format" }>();
   useEffect(() => {
     if (!error || !enabled) return;
-    setCause(undefined);
     const abort = new AbortController();
-    void fetch(src, { headers: { Range: "bytes=0-0" }, cache: "no-store", signal: abort.signal })
-      .then(async (response) => {
-        if (response.status === 410) {
-          const body = await response.json();
-          if (body?.error?.code === "content_unavailable") setCause("lost");
-        } else {
-          await response.body?.cancel();
-          const unplayable =
-            error.code === MediaError.MEDIA_ERR_DECODE ||
-            error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
-          if (response.ok && unplayable) setCause("format");
+    void probe(src, AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]))
+      .catch(() => undefined)
+      .then((answer) => {
+        if (abort.signal.aborted) return;
+        // Audio tracks of the file play from a stream of our own, which has its own fallback.
+        const direct = video !== null && !video.currentSrc.startsWith("blob:");
+        if (answer === "readable" && direct && !reloaded.current) {
+          reloaded.current = true;
+          const position = video.currentTime;
+          if (position > 0 && video.paused) video.autoplay = false;
+          video.load();
+          if (position > 0) video.currentTime = position;
+          return;
         }
-      })
-      // Without an answer the text of the player stays.
-      .catch(() => undefined);
+        const unplayable =
+          (error.code === MediaError.MEDIA_ERR_DECODE ||
+            error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) &&
+          !error.message?.includes("PIPELINE_ERROR_READ");
+        const format = answer === "readable" && direct && unplayable;
+        setChecked({ error, cause: answer === "lost" ? "lost" : format ? "format" : undefined });
+      });
     return () => abort.abort();
-  }, [error, src, enabled]);
-  return cause;
+  }, [error, src, enabled, video]);
+  return { cause: checked?.cause, checking: enabled && !!error && checked?.error !== error };
 }
 
 // The default Video.js skin markup/classes, composed from public components so
@@ -108,7 +131,7 @@ export function VideoSkin({
   title: string;
 }) {
   const { locale, t } = useAppLocale();
-  const failure = usePlaybackFailure(src, downloadUrl !== undefined);
+  const failure = usePlaybackFailure(src, downloadUrl !== undefined, video);
   const labels = new I18n(locale).getPlayerLabels();
   const paused = usePlayer((state) => state.paused);
   const style = {
@@ -189,33 +212,35 @@ export function VideoSkin({
       <BufferingIndicator className="media-buffering-indicator">
         <SpinnerIcon className="media-buffering-indicator-spinner-icon" />
       </BufferingIndicator>
-      <ErrorDialog.Root>
-        <ErrorDialog.Backdrop className="media-dialog-backdrop" />
-        <ErrorDialog.Popup className="media-dialog-popup">
-          <div className="media-dialog-content">
-            <ErrorDialog.Title className="media-dialog-title" />
-            <ErrorDialog.Description className="media-dialog-description">
-              {failure === "lost"
-                ? t("player.lost")
-                : failure === "format"
-                  ? t("player.format")
-                  : undefined}
-            </ErrorDialog.Description>
-          </div>
-          <div className="media-dialog-actions">
-            {failure === "format" && (
-              <a
-                href={downloadUrl}
-                download={title}
-                className="media-button media-dialog-close no-underline"
-              >
-                {t("preview.download")}
-              </a>
-            )}
-            <ErrorDialog.Close className="media-button media-dialog-close" />
-          </div>
-        </ErrorDialog.Popup>
-      </ErrorDialog.Root>
+      {!failure.checking && (
+        <ErrorDialog.Root>
+          <ErrorDialog.Backdrop className="media-dialog-backdrop" />
+          <ErrorDialog.Popup className="media-dialog-popup">
+            <div className="media-dialog-content">
+              <ErrorDialog.Title className="media-dialog-title" />
+              <ErrorDialog.Description className="media-dialog-description">
+                {failure.cause === "lost"
+                  ? t("player.lost")
+                  : failure.cause === "format"
+                    ? t("player.format")
+                    : undefined}
+              </ErrorDialog.Description>
+            </div>
+            <div className="media-dialog-actions">
+              {failure.cause === "format" && (
+                <a
+                  href={downloadUrl}
+                  download={title}
+                  className="media-button media-dialog-close no-underline"
+                >
+                  {t("preview.download")}
+                </a>
+              )}
+              <ErrorDialog.Close className="media-button media-dialog-close" />
+            </div>
+          </ErrorDialog.Popup>
+        </ErrorDialog.Root>
+      )}
       <Title className="media-title" />
       <Controls.Root>
         <BufferingIndicator className="video-controls-center-buffering">

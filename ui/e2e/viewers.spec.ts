@@ -795,45 +795,61 @@ for (const [extension, mime] of [
   });
 }
 
-for (const { name, answer, text, download } of [
-  {
-    name: "a format that the browser cannot play",
-    answer: { status: 200, contentType: "video/x-msvideo", body: "RIFF----AVI LIST" },
-    text: "This browser cannot play the format of this video.",
-    download: true,
-  },
-  {
-    name: "content that is gone from Telegram",
-    answer: { status: 410, json: { error: { code: "content_unavailable", message: "gone" } } },
-    text: "The content of this video is no longer available in Telegram.",
-    download: false,
-  },
-  {
-    name: "a server that fails",
-    answer: { status: 502, json: { error: { code: "telegram_read_failed", message: "failed" } } },
-    text: "",
-    download: false,
-  },
+const clipOf = (name: string) =>
+  readFileSync(new URL(`./fixtures/viewers/${name}`, import.meta.url));
+const lost = { status: 410, json: { error: { code: "content_unavailable", message: "gone" } } };
+const failed = { status: 502, json: { error: { code: "telegram_read_failed", message: "failed" } } };
+const cannotPlay = "This browser cannot play the format of this video.";
+const gone = "The content of this video is no longer available in Telegram.";
+// `tail` answers each request that starts in the last 2 KB, where index-at-end.mp4 has its index.
+for (const { name, clip, first, tail, text } of [
+  { name: "HEVC, which this browser does not know", clip: clipOf("hevc.mp4"), text: cannotPlay },
+  { name: "a file that is no video", clip: Buffer.alloc(5000, "RIFF----AVI "), text: cannotPlay },
+  { name: "content that is gone", clip: clipOf("sample.webm"), first: [lost, lost], text: gone },
+  { name: "a lost index at the end", clip: clipOf("index-at-end.mp4"), tail: lost, text: gone },
+  { name: "an index that cannot be read now", clip: clipOf("index-at-end.mp4"), tail: failed },
+  { name: "a server that fails", clip: clipOf("sample.webm"), first: Array(9).fill(failed) },
+  { name: "one failed request", clip: clipOf("index-at-end.mp4"), first: [failed], text: "plays" },
 ]) {
   test(`the player names the cause: ${name}`, async ({ page }) => {
-    const film = file(pdfId, "holiday.webm", "video/webm", 16);
+    const film = file(pdfId, "holiday.mp4", "video/mp4", clip.length);
     await installViewerApi(page, []);
     await page.route("**/api/v1/files?**", (route) => route.fulfill({ json: { items: [film] } }));
-    const ranges: (string | undefined)[] = [];
+    const answers = [...(first ?? [])];
     await page.route(`**/files/${pdfId}/content/**`, (route) => {
-      if (route.request().resourceType() === "fetch") ranges.push(route.request().headers().range);
-      return route.fulfill(answer);
+      const answer = answers.shift();
+      if (answer) return route.fulfill(answer);
+      const [, from, to] = /bytes=(\d*)-(\d*)/.exec(route.request().headers().range) ?? [];
+      const start = from ? Number(from) : clip.length - Number(to);
+      const index = clip.length - 2000;
+      if (tail && start >= index) return route.fulfill(tail);
+      const end = Math.min(from && to ? Number(to) + 1 : clip.length, tail ? index : clip.length);
+      return route.fulfill({
+        status: 206,
+        contentType: "video/mp4",
+        headers: {
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes ${start}-${end - 1}/${clip.length}`,
+        },
+        body: clip.subarray(start, end),
+      });
     });
     await page.goto("/files?view=list");
     await openFile(page, film.name);
     const failure = page.getByRole("alertdialog");
+    if (text === "plays") {
+      const time = () => page.locator("video").evaluate((el: HTMLVideoElement) => el.currentTime);
+      await expect.poll(time, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect(failure).toHaveCount(0);
+      return;
+    }
     await expect(failure).toBeVisible({ timeout: 30_000 });
-    await expect.poll(() => ranges).toEqual(["bytes=0-0"]);
+    await page.waitForTimeout(500);
     if (text) await expect(failure).toContainText(text);
     else await expect(failure).not.toContainText(/browser cannot play|no longer available/);
     const link = failure.getByRole("link", { name: "Download", exact: true });
-    await expect(link).toHaveCount(download ? 1 : 0);
-    if (download) {
+    await expect(link).toHaveCount(text === cannotPlay ? 1 : 0);
+    if (text === cannotPlay) {
       await expect(link).toHaveAttribute("download", film.name);
       await expect(link).toHaveAttribute("href", /download=1/);
     }
