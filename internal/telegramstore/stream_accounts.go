@@ -94,10 +94,16 @@ func (a *streamAccounts) startsWith(session *gotdDownloadSession) bool {
 }
 
 // drop takes a failed account out of the stream. It reports false for the last
-// one, whose failure is the failure of the stream.
-func (a *streamAccounts) drop(account *streamAccount, cause error) bool {
+// one, whose failure is the failure of the stream unless a running search finds
+// another account.
+func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause error) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if opening := a.opening; opening != nil && len(a.live) == 1 && a.live[0] == account {
+		a.mu.Unlock()
+		waitEither(ctx, opening)
+		a.mu.Lock()
+	}
 	index := slices.Index(a.live, account)
 	if index < 0 {
 		return true
@@ -280,7 +286,7 @@ func (a *streamAccounts) fillRange(ctx context.Context, request RangeRequest, re
 			r.size, r.document = located.document.Size, located.document.Location.ID
 			return fillRangeWithLocation(ctx, request, reader, located.document, r.fetch)
 		}
-		if ctx.Err() != nil || !a.drop(account, located.err) && !(located.limited && r.forget(account, located.err)) {
+		if ctx.Err() != nil || !a.drop(ctx, account, located.err) && !(located.limited && r.forget(account, located.err)) {
 			return located.err
 		}
 	}
@@ -384,7 +390,7 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 			last = flood.cause
 		case tgerr.Is(err, "LIMIT_INVALID", "OFFSET_INVALID"):
 			return nil, err // about the plan, not the account
-		case !r.accounts.drop(account, err) && !((shared || located.limited && located.err != nil) && r.forget(account, err)):
+		case !r.accounts.drop(ctx, account, err) && !((shared || located.limited && located.err != nil) && r.forget(account, err)):
 			return nil, err
 		default:
 			late = late || errors.Is(err, context.DeadlineExceeded)

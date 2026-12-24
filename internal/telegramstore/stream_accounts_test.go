@@ -61,6 +61,7 @@ type simBot struct {
 	maxRetries      int
 	fileErrDelay    time.Duration
 	locateDelay     time.Duration
+	connectDelay    time.Duration
 	hang            string // the step that never answers: connect, locate or file
 	generation      int    // of the file reference
 	expireAt        int    // the file reference expires at this getFile
@@ -125,7 +126,7 @@ func (l *simLease) RunPooled(ctx context.Context, _ int, fn func(context.Context
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	if err := sleepContext(ctx, simLatency); err != nil {
+	if err := sleepContext(ctx, simLatency+l.bot.connectDelay); err != nil {
 		return err
 	}
 	if l.bot.connectErr != nil {
@@ -448,6 +449,10 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 		{"first account fails after widening", func(s *simTelegram) {
 			s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 15
 		}},
+		{"first account fails while a further one opens", func(s *simTelegram) {
+			s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 15
+			s.bots[1].connectDelay = 3 * time.Second // longer than the flood wait before that request
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			log := captureLog(t)
@@ -474,6 +479,18 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Without a further account the failure of the first one is that of the stream, after one search at most.
+func TestStreamBotsFailWhenTheSearchFindsNone(t *testing.T) {
+	inSim(t, 40*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].fileErr, sim.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 15
+		sim.bots[1].connectErr, sim.bots[1].connectDelay = errors.New("no route"), 3*time.Second
+		start := time.Now()
+		if _, err := readSim(t, sim, pool, 0); !tgerr.Is(err, "AUTH_KEY_UNREGISTERED") || time.Since(start) > 5*time.Second || sim.bots[1].sent != 0 {
+			t.Fatalf("read = %v after %s", err, time.Since(start))
+		}
+	})
 }
 
 // ReadParallel is 1, as time in a synctest bubble stands still while a chunk waits for the mutex of a refresh.
