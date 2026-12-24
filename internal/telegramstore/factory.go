@@ -672,7 +672,7 @@ func (p *DatabaseClientProvider) Client(ctx context.Context, userID int64, _ Ope
 		stored, err = p.queries.GetLatestActiveSessionForUser(ctx, userID)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = errors.Join(ErrSignedOut, err)
+		err = &LoginLostError{UserID: userID, Err: ErrSignedOut}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load active Telegram session: %w", err)

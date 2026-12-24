@@ -208,17 +208,6 @@ WHERE target_file.user_id = sqlc.arg(user_id)
   AND target_file.id = target.id
 RETURNING target_file.*;
 
--- name: MarkFileDeletionPending :one
-UPDATE /* TEMPLATE: schema */files
-SET status = 'deletion_pending',
-    deleted_at = COALESCE(deleted_at, now()),
-    generation = generation + 1,
-    updated_at = now()
-WHERE id = sqlc.arg(file_id)
-  AND user_id = sqlc.arg(user_id)
-  AND status = 'trashed'
-RETURNING *;
-
 -- The child has its parent's user by the foreign key; naming it lets files_list_idx find it.
 -- name: DeleteFileCatalogRowsByIDs :execrows
 DELETE FROM /* TEMPLATE: schema */files AS target
@@ -242,14 +231,6 @@ SELECT *
 FROM /* TEMPLATE: schema */file_parts
 WHERE file_id = ANY(sqlc.arg(file_ids)::uuid[])
 ORDER BY file_id, part_no;
-
--- name: SumFilePartSizes :one
-SELECT
-    COALESCE(sum(plain_size), 0)::bigint AS plain_size,
-    COALESCE(sum(stored_size), 0)::bigint AS stored_size,
-    count(*)::integer AS part_count
-FROM /* TEMPLATE: schema */file_parts
-WHERE file_id = sqlc.arg(file_id);
 
 -- name: ResolveActiveChildFolder :one
 -- The two arms use the two unique name indexes; IS NOT DISTINCT FROM uses neither.
@@ -521,15 +502,6 @@ WHERE user_id = sqlc.arg(user_id)
   AND status = 'active'
 FOR UPDATE;
 
--- name: LockActiveFolder :one
-SELECT *
-FROM /* TEMPLATE: schema */files
-WHERE id = sqlc.arg(folder_id)
-  AND user_id = sqlc.arg(user_id)
-  AND kind = 'folder'
-  AND status = 'active'
-FOR UPDATE;
-
 -- name: LockActiveDestinationEntries :many
 SELECT id, name
 FROM /* TEMPLATE: schema */files
@@ -608,28 +580,6 @@ SET status = 'deletion_pending',
     updated_at = now()
 WHERE target_file.user_id = sqlc.arg(user_id) AND target_file.id IN (SELECT target.id FROM target);
 
--- name: MarkFileSubtreesDeletionPending :exec
-WITH RECURSIVE target AS (
-  SELECT root.id
-  FROM /* TEMPLATE: schema */files AS root
-  WHERE root.id = ANY(sqlc.arg(file_ids)::uuid[])
-    AND root.user_id = sqlc.arg(user_id)
-    AND root.status = 'active'
-  UNION
-  SELECT child.id
-  FROM /* TEMPLATE: schema */files AS child
-  JOIN target AS parent ON child.parent_id = parent.id
-  WHERE child.user_id = sqlc.arg(user_id)
-    AND child.status = 'active'
-)
-UPDATE /* TEMPLATE: schema */files AS target_file
-SET status = 'deletion_pending',
-    deleted_at = COALESCE(target_file.deleted_at, now()),
-    generation = target_file.generation + 1,
-    updated_at = now()
-WHERE target_file.user_id = sqlc.arg(user_id)
-  AND target_file.id IN (SELECT target.id FROM target);
-
 -- name: RevokeSharesForFileSubtree :exec
 WITH RECURSIVE target AS (
   SELECT root.id FROM /* TEMPLATE: schema */files root WHERE root.id = sqlc.arg(file_id) AND root.user_id = sqlc.arg(user_id)
@@ -670,6 +620,7 @@ WHERE file.id = input.file_id
   AND file.user_id = sqlc.arg(user_id)
   AND file.status = 'active'
   AND (sqlc.narg(expected_generation)::bigint IS NULL OR file.generation = sqlc.narg(expected_generation)::bigint)
+  AND file.id = ANY(sqlc.arg(file_ids)::uuid[])
 RETURNING file.*;
 
 -- name: LoadFileSubtree :many

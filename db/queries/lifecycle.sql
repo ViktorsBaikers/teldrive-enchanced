@@ -196,9 +196,6 @@ SELECT EXISTS (SELECT 1 FROM (
       LIMIT 1
     ) AS receipt) AS fenced;
 
--- name: GetReceiptEligibility :one
-SELECT * FROM /* TEMPLATE: schema */lifecycle_receipt_status WHERE id = sqlc.arg(receipt_id)::uuid;
-
 -- One statement for the whole set: per-receipt round trips overran the event transaction budget.
 -- The correlated status lookup keeps the view keyed by r.id; a join over ANY(ids) rescans the whole view per row.
 -- name: StageReceiptCleanups :many

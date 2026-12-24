@@ -806,46 +806,6 @@ func (q *Queries) ListEnabledBots(ctx context.Context, userID int64) ([]*Bot, er
 	return items, nil
 }
 
-const listReferencedMessageIDs = `-- name: ListReferencedMessageIDs :many
-SELECT message_id
-FROM (
-    SELECT fp.message_id
-    FROM /* TEMPLATE: schema */file_parts fp
-    WHERE fp.channel_id = $1
-      AND fp.message_id = ANY($2::bigint[])
-    UNION
-    SELECT up.message_id
-    FROM /* TEMPLATE: schema */upload_parts up
-    WHERE up.channel_id = $1
-      AND up.message_id = ANY($2::bigint[])
-) AS referenced_messages
-`
-
-type ListReferencedMessageIDsParams struct {
-	TargetChannelID int64   `json:"target_channel_id"`
-	MessageIds      []int64 `json:"message_ids"`
-}
-
-func (q *Queries) ListReferencedMessageIDs(ctx context.Context, arg ListReferencedMessageIDsParams) ([]int64, error) {
-	rows, err := q.db.Query(ctx, listReferencedMessageIDs, arg.TargetChannelID, arg.MessageIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []int64{}
-	for rows.Next() {
-		var message_id int64
-		if err := rows.Scan(&message_id); err != nil {
-			return nil, err
-		}
-		items = append(items, message_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUploadEligibleBots = `-- name: ListUploadEligibleBots :many
 SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at
 FROM /* TEMPLATE: schema */bots

@@ -256,20 +256,6 @@ SELECT *
 FROM /* TEMPLATE: schema */channels
 ORDER BY user_id, channel_id;
 
--- name: ListReferencedMessageIDs :many
-SELECT message_id
-FROM (
-    SELECT fp.message_id
-    FROM /* TEMPLATE: schema */file_parts fp
-    WHERE fp.channel_id = sqlc.arg(target_channel_id)
-      AND fp.message_id = ANY(sqlc.arg(message_ids)::bigint[])
-    UNION
-    SELECT up.message_id
-    FROM /* TEMPLATE: schema */upload_parts up
-    WHERE up.channel_id = sqlc.arg(target_channel_id)
-      AND up.message_id = ANY(sqlc.arg(message_ids)::bigint[])
-) AS referenced_messages;
-
 -- name: ListChannelReferencedParts :many
 SELECT fp.message_id::bigint AS message_id, f.id AS file_id, f.name AS file_name, f.size AS file_size,
     (fp.lost_at IS NOT NULL)::boolean AS lost

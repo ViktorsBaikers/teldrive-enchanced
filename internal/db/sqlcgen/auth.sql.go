@@ -200,19 +200,6 @@ func (q *Queries) CreateTelegramLoginFlow(ctx context.Context, arg CreateTelegra
 	return &i, err
 }
 
-const deleteExpiredTelegramLoginFlows = `-- name: DeleteExpiredTelegramLoginFlows :execrows
-DELETE FROM /* TEMPLATE: schema */telegram_login_flows
-WHERE expires_at <= now()
-`
-
-func (q *Queries) DeleteExpiredTelegramLoginFlows(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteExpiredTelegramLoginFlows)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const getActiveAPIKeyByHash = `-- name: GetActiveAPIKeyByHash :one
 SELECT id, user_id, name, key_prefix, secret_hash, last_used_at, expires_at, revoked_at, created_at
 FROM /* TEMPLATE: schema */api_keys
@@ -384,31 +371,6 @@ WHERE id = $1
 
 func (q *Queries) GetTelegramLoginFlow(ctx context.Context, id pgtype.UUID) (*TelegramLoginFlow, error) {
 	row := q.db.QueryRow(ctx, getTelegramLoginFlow, id)
-	var i TelegramLoginFlow
-	err := row.Scan(
-		&i.ID,
-		&i.Method,
-		&i.PhoneNumberCiphertext,
-		&i.TelegramStateCiphertext,
-		&i.PasswordRequired,
-		&i.ExpiresAt,
-		&i.CompletedAt,
-		&i.CreatedAt,
-	)
-	return &i, err
-}
-
-const getTelegramLoginFlowForUpdate = `-- name: GetTelegramLoginFlowForUpdate :one
-SELECT id, method, phone_number_ciphertext, telegram_state_ciphertext, password_required, expires_at, completed_at, created_at
-FROM /* TEMPLATE: schema */telegram_login_flows
-WHERE id = $1
-  AND completed_at IS NULL
-  AND expires_at > now()
-FOR UPDATE
-`
-
-func (q *Queries) GetTelegramLoginFlowForUpdate(ctx context.Context, id pgtype.UUID) (*TelegramLoginFlow, error) {
-	row := q.db.QueryRow(ctx, getTelegramLoginFlowForUpdate, id)
 	var i TelegramLoginFlow
 	err := row.Scan(
 		&i.ID,

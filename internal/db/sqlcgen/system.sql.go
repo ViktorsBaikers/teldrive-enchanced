@@ -38,17 +38,6 @@ func (q *Queries) ReleaseAdvisoryLock(ctx context.Context, lockID int64) (bool, 
 	return pg_advisory_unlock, err
 }
 
-const tryAdvisoryLock = `-- name: TryAdvisoryLock :one
-SELECT pg_try_advisory_lock($1)
-`
-
-func (q *Queries) TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error) {
-	row := q.db.QueryRow(ctx, tryAdvisoryLock, lockID)
-	var pg_try_advisory_lock bool
-	err := row.Scan(&pg_try_advisory_lock)
-	return pg_try_advisory_lock, err
-}
-
 const tryAdvisoryLocks = `-- name: TryAdvisoryLocks :many
 SELECT candidate.lock_id::bigint AS lock_id, pg_try_advisory_lock(candidate.lock_id) AS locked
 FROM unnest($1::bigint[]) AS candidate(lock_id)

@@ -33,7 +33,6 @@ type Querier interface {
 	ClaimUploadPart(ctx context.Context, arg ClaimUploadPartParams) (*UploadPart, error)
 	ClearSelectedChannel(ctx context.Context, userID int64) error
 	ClearUploadSessionParentsByFileIDs(ctx context.Context, arg ClearUploadSessionParentsByFileIDsParams) error
-	CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempotencyKeyParams) (*IdempotencyKey, error)
 	CompleteTelegramLoginFlow(ctx context.Context, id pgtype.UUID) (*TelegramLoginFlow, error)
 	CompleteUploadSession(ctx context.Context, arg CompleteUploadSessionParams) (*UploadSession, error)
 	CountBookmarkableFiles(ctx context.Context, arg CountBookmarkableFilesParams) (int32, error)
@@ -62,8 +61,6 @@ type Querier interface {
 	DeleteChannelRegistrationsForIntent(ctx context.Context, arg DeleteChannelRegistrationsForIntentParams) (int64, error)
 	DeleteCompletedUploadSession(ctx context.Context, arg DeleteCompletedUploadSessionParams) error
 	DeleteExpiredEventStreamTickets(ctx context.Context) (int64, error)
-	DeleteExpiredIdempotencyKeys(ctx context.Context) (int64, error)
-	DeleteExpiredTelegramLoginFlows(ctx context.Context) (int64, error)
 	// The child has its parent's user by the foreign key; naming it lets files_list_idx find it.
 	DeleteFileCatalogRowsByIDs(ctx context.Context, arg DeleteFileCatalogRowsByIDsParams) (int64, error)
 	DeleteFileViewState(ctx context.Context, arg DeleteFileViewStateParams) (int64, error)
@@ -85,7 +82,6 @@ type Querier interface {
 	GetActiveAPIKeyWithUser(ctx context.Context, secretHash []byte) (*GetActiveAPIKeyWithUserRow, error)
 	// Plain equality (not IS NOT DISTINCT FROM) keeps files_unique_active_child_name_idx usable, also in generic plans.
 	GetActiveChildByParent(ctx context.Context, arg GetActiveChildByParentParams) (*File, error)
-	GetActiveFileAnyOwner(ctx context.Context, fileID pgtype.UUID) (*File, error)
 	GetActiveFolderForUser(ctx context.Context, arg GetActiveFolderForUserParams) (*File, error)
 	GetActiveRootChild(ctx context.Context, arg GetActiveRootChildParams) (*File, error)
 	GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (*Session, error)
@@ -100,7 +96,6 @@ type Querier interface {
 	GetDriveStatistics(ctx context.Context, userID int64) (*GetDriveStatisticsRow, error)
 	GetEventOwnerIncarnation(ctx context.Context, userID int64) (pgtype.UUID, error)
 	GetEventStreamTicketUser(ctx context.Context, tokenHash []byte) (int64, error)
-	GetFileAccessGrantForOwner(ctx context.Context, arg GetFileAccessGrantForOwnerParams) (*FileAccessGrant, error)
 	GetFileForUser(ctx context.Context, arg GetFileForUserParams) (*File, error)
 	GetFileShareForOwner(ctx context.Context, arg GetFileShareForOwnerParams) (*FileShare, error)
 	GetFileViewState(ctx context.Context, arg GetFileViewStateParams) (*FileViewState, error)
@@ -110,7 +105,6 @@ type Querier interface {
 	// byte); the completing request's own admission is never durable client state.
 	// The result row itself keeps the commit-time admission as publication evidence.
 	GetGuardedUploadResult(ctx context.Context, arg GetGuardedUploadResultParams) (*GetGuardedUploadResultRow, error)
-	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (*IdempotencyKey, error)
 	GetImportAttempt(ctx context.Context, arg GetImportAttemptParams) (*ImportJobAttempt, error)
 	GetImportAttemptForUpload(ctx context.Context, arg GetImportAttemptForUploadParams) (*ImportJobAttempt, error)
 	GetImportBatch(ctx context.Context, arg GetImportBatchParams) (*ImportBatch, error)
@@ -119,7 +113,6 @@ type Querier interface {
 	GetOrderedEventTicket(ctx context.Context, tokenHash []byte) (*GetOrderedEventTicketRow, error)
 	GetPublicFileByID(ctx context.Context, fileID pgtype.UUID) (*File, error)
 	GetPurgeRetentionSummary(ctx context.Context, arg GetPurgeRetentionSummaryParams) (*GetPurgeRetentionSummaryRow, error)
-	GetReceiptEligibility(ctx context.Context, receiptID pgtype.UUID) (*LifecycleReceiptStatus, error)
 	GetReceiptJobReport(ctx context.Context, arg GetReceiptJobReportParams) (*GetReceiptJobReportRow, error)
 	GetRecoveryIncarnation(ctx context.Context) (pgtype.UUID, error)
 	GetRemoteWriteReceipt(ctx context.Context, receiptID pgtype.UUID) (*RemoteWriteReceipt, error)
@@ -129,9 +122,7 @@ type Querier interface {
 	GetSessionByRefreshTokenHash(ctx context.Context, refreshTokenHash []byte) (*Session, error)
 	GetStorageCleanupStatistics(ctx context.Context, userID int64) (*GetStorageCleanupStatisticsRow, error)
 	GetStorageDashboardTotals(ctx context.Context, userID int64) (*GetStorageDashboardTotalsRow, error)
-	GetStoredUploadPartSummary(ctx context.Context, uploadID pgtype.UUID) (*GetStoredUploadPartSummaryRow, error)
 	GetTelegramLoginFlow(ctx context.Context, id pgtype.UUID) (*TelegramLoginFlow, error)
-	GetTelegramLoginFlowForUpdate(ctx context.Context, id pgtype.UUID) (*TelegramLoginFlow, error)
 	GetUploadCompletion(ctx context.Context, uploadID pgtype.UUID) (*GetUploadCompletionRow, error)
 	GetUploadCompletionReceipt(ctx context.Context, uploadID pgtype.UUID) (*UploadCompletionReceipt, error)
 	GetUploadPart(ctx context.Context, arg GetUploadPartParams) (*UploadPart, error)
@@ -149,7 +140,6 @@ type Querier interface {
 	HasPhysicalDeletionFence(ctx context.Context, arg HasPhysicalDeletionFenceParams) (bool, error)
 	HasShareDownloadSession(ctx context.Context, arg HasShareDownloadSessionParams) (bool, error)
 	IncrementShareDownloadCount(ctx context.Context, id pgtype.UUID) (*FileShare, error)
-	InsertAuditEvent(ctx context.Context, arg InsertAuditEventParams) (*AuditEvent, error)
 	InsertChannelDeletionIntent(ctx context.Context, arg InsertChannelDeletionIntentParams) (*ChannelDeletionIntent, error)
 	// The receipt is looked up per part: the planner takes the rows of a join for one and may
 	// compare every part with every receipt, which overruns the event transaction budget.
@@ -164,7 +154,6 @@ type Querier interface {
 	InsertImportDestinationPin(ctx context.Context, arg InsertImportDestinationPinParams) error
 	InsertPendingBots(ctx context.Context, arg InsertPendingBotsParams) ([]*Bot, error)
 	InsertRequestAdmission(ctx context.Context, arg InsertRequestAdmissionParams) (*RequestAdmission, error)
-	InsertUserEvent(ctx context.Context, arg InsertUserEventParams) (*InsertUserEventRow, error)
 	IsChannelRegistered(ctx context.Context, channelID int64) (bool, error)
 	IsLifecycleDestinationActive(ctx context.Context, arg IsLifecycleDestinationActiveParams) (bool, error)
 	LifecycleDatabaseTime(ctx context.Context) (pgtype.Timestamptz, error)
@@ -176,7 +165,6 @@ type Querier interface {
 	ListActiveFileIDsAnyOwner(ctx context.Context, fileIds []pgtype.UUID) ([]pgtype.UUID, error)
 	ListActiveFilesForLifecycle(ctx context.Context, arg ListActiveFilesForLifecycleParams) ([]*File, error)
 	ListActiveNames(ctx context.Context, arg ListActiveNamesParams) ([]string, error)
-	ListAuditEvents(ctx context.Context, arg ListAuditEventsParams) ([]*AuditEvent, error)
 	ListBotIDs(ctx context.Context, userID int64) ([]int64, error)
 	ListBotTokens(ctx context.Context) ([]*ListBotTokensRow, error)
 	ListBots(ctx context.Context, arg ListBotsParams) ([]*Bot, error)
@@ -226,7 +214,6 @@ type Querier interface {
 	ListPurgeReceiptIDs(ctx context.Context, arg ListPurgeReceiptIDsParams) ([]pgtype.UUID, error)
 	ListReceiptJobReports(ctx context.Context, arg ListReceiptJobReportsParams) ([]*ListReceiptJobReportsRow, error)
 	ListRecentStorageActivity(ctx context.Context, arg ListRecentStorageActivityParams) ([]*ListRecentStorageActivityRow, error)
-	ListReferencedMessageIDs(ctx context.Context, arg ListReferencedMessageIDsParams) ([]int64, error)
 	ListRemoteWriteReceipts(ctx context.Context, arg ListRemoteWriteReceiptsParams) ([]*RemoteWriteReceipt, error)
 	ListReopenableReceiptIDs(ctx context.Context, arg ListReopenableReceiptIDsParams) ([]pgtype.UUID, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]*Session, error)
@@ -261,7 +248,6 @@ type Querier interface {
 	LoadFileSubtrees(ctx context.Context, arg LoadFileSubtreesParams) ([]*LoadFileSubtreesRow, error)
 	LockActiveDestinationEntries(ctx context.Context, arg LockActiveDestinationEntriesParams) ([]*LockActiveDestinationEntriesRow, error)
 	LockActiveFiles(ctx context.Context, arg LockActiveFilesParams) ([]*File, error)
-	LockActiveFolder(ctx context.Context, arg LockActiveFolderParams) (*File, error)
 	LockCatalogRowsForLifecycle(ctx context.Context, arg LockCatalogRowsForLifecycleParams) error
 	LockCopyOperation(ctx context.Context, arg LockCopyOperationParams) (*RemoteWriteReceipt, error)
 	LockGuardedExpectedFile(ctx context.Context, arg LockGuardedExpectedFileParams) (*File, error)
@@ -296,10 +282,8 @@ type Querier interface {
 	// No row means that it was off already: of several uploads that meet the answer, one reports it.
 	MarkBotTokenRevoked(ctx context.Context, arg MarkBotTokenRevokedParams) (int64, error)
 	MarkBotUploadSuccess(ctx context.Context, arg MarkBotUploadSuccessParams) (int64, error)
-	MarkFileDeletionPending(ctx context.Context, arg MarkFileDeletionPendingParams) (*File, error)
 	MarkFileIDsDeletionPending(ctx context.Context, arg MarkFileIDsDeletionPendingParams) (int64, error)
 	MarkFileSubtreeDeletionPending(ctx context.Context, arg MarkFileSubtreeDeletionPendingParams) error
-	MarkFileSubtreesDeletionPending(ctx context.Context, arg MarkFileSubtreesDeletionPendingParams) error
 	MarkUploadCompleting(ctx context.Context, arg MarkUploadCompletingParams) (*UploadSession, error)
 	MarkUploadImportMaterialized(ctx context.Context, arg MarkUploadImportMaterializedParams) (int64, error)
 	MarkUploadPartFailed(ctx context.Context, arg MarkUploadPartFailedParams) (*UploadPart, error)
@@ -320,7 +304,6 @@ type Querier interface {
 	RenewUploadPartLease(ctx context.Context, arg RenewUploadPartLeaseParams) (*RenewUploadPartLeaseRow, error)
 	ReopenExhaustedReceipts(ctx context.Context, arg ReopenExhaustedReceiptsParams) (int64, error)
 	ReserveCopyOperation(ctx context.Context, arg ReserveCopyOperationParams) (*RemoteWriteReceipt, error)
-	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (*IdempotencyKey, error)
 	ReserveMessageReceipt(ctx context.Context, arg ReserveMessageReceiptParams) (*RemoteWriteReceipt, error)
 	ResolveActiveChild(ctx context.Context, arg ResolveActiveChildParams) (*File, error)
 	// The two arms use the two unique name indexes; IS NOT DISTINCT FROM uses neither.
@@ -341,7 +324,6 @@ type Querier interface {
 	RevokeActiveSharesForFile(ctx context.Context, arg RevokeActiveSharesForFileParams) error
 	RevokeAllAPIKeysForUser(ctx context.Context, userID int64) (int64, error)
 	RevokeAllSessionsForUser(ctx context.Context, userID int64) (int64, error)
-	RevokeExpiredShares(ctx context.Context) (int64, error)
 	RevokeFileAccessGrant(ctx context.Context, arg RevokeFileAccessGrantParams) (int64, error)
 	RevokeFileShare(ctx context.Context, arg RevokeFileShareParams) (int64, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) (int64, error)
@@ -361,7 +343,6 @@ type Querier interface {
 	// One statement for the whole set: per-receipt round trips overran the event transaction budget.
 	// The correlated status lookup keeps the view keyed by r.id; a join over ANY(ids) rescans the whole view per row.
 	StageReceiptCleanups(ctx context.Context, arg StageReceiptCleanupsParams) ([]*RemoteWriteReceipt, error)
-	SumFilePartSizes(ctx context.Context, fileID pgtype.UUID) (*SumFilePartSizesRow, error)
 	TerminalizeCopyOperation(ctx context.Context, arg TerminalizeCopyOperationParams) (int64, error)
 	TerminalizeDispatchedImportBatches(ctx context.Context, arg TerminalizeDispatchedImportBatchesParams) (int64, error)
 	TerminalizeImportDestinations(ctx context.Context, arg TerminalizeImportDestinationsParams) (int64, error)
@@ -371,7 +352,6 @@ type Querier interface {
 	TouchSession(ctx context.Context, sessionID pgtype.UUID) error
 	TrashFile(ctx context.Context, arg TrashFileParams) (*File, error)
 	TrashFileSubtrees(ctx context.Context, arg TrashFileSubtreesParams) ([]*File, error)
-	TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	TryAdvisoryLocks(ctx context.Context, lockIds []int64) ([]*TryAdvisoryLocksRow, error)
 	UpdateBotSession(ctx context.Context, arg UpdateBotSessionParams) (int64, error)
 	// A bot can be renamed, and one from a version 1 database has no name yet.

@@ -1021,39 +1021,6 @@ func (q *Queries) GetRecoveryIncarnation(ctx context.Context) (pgtype.UUID, erro
 	return incarnation, err
 }
 
-const getStoredUploadPartSummary = `-- name: GetStoredUploadPartSummary :one
-SELECT
-    count(*)::integer AS part_count,
-    COALESCE(sum(plain_size), 0)::bigint AS plain_size,
-    COALESCE(sum(stored_size), 0)::bigint AS stored_size,
-    COALESCE(min(part_no), 0)::integer AS min_part_no,
-    COALESCE(max(part_no), 0)::integer AS max_part_no
-FROM /* TEMPLATE: schema */upload_parts
-WHERE upload_id = $1
-  AND state = 'stored'
-`
-
-type GetStoredUploadPartSummaryRow struct {
-	PartCount  int32 `json:"part_count"`
-	PlainSize  int64 `json:"plain_size"`
-	StoredSize int64 `json:"stored_size"`
-	MinPartNo  int32 `json:"min_part_no"`
-	MaxPartNo  int32 `json:"max_part_no"`
-}
-
-func (q *Queries) GetStoredUploadPartSummary(ctx context.Context, uploadID pgtype.UUID) (*GetStoredUploadPartSummaryRow, error) {
-	row := q.db.QueryRow(ctx, getStoredUploadPartSummary, uploadID)
-	var i GetStoredUploadPartSummaryRow
-	err := row.Scan(
-		&i.PartCount,
-		&i.PlainSize,
-		&i.StoredSize,
-		&i.MinPartNo,
-		&i.MaxPartNo,
-	)
-	return &i, err
-}
-
 const getUploadCompletion = `-- name: GetUploadCompletion :one
 SELECT f.id, f.user_id, f.parent_id, f.name, f.kind, f.mime_type, f.size, f.hash_algorithm, f.hash_value, f.encryption, f.encryption_key_version, f.status, f.mod_time, f.generation, f.created_at, f.updated_at, f.deleted_at, r.upload_id, r.parent_id, r.part_size, r.expires_at
 FROM /* TEMPLATE: schema */upload_completion_receipts r

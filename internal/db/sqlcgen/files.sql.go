@@ -1979,46 +1979,6 @@ func (q *Queries) LockActiveFiles(ctx context.Context, arg LockActiveFilesParams
 	return items, nil
 }
 
-const lockActiveFolder = `-- name: LockActiveFolder :one
-SELECT id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash_value, encryption, encryption_key_version, status, mod_time, generation, created_at, updated_at, deleted_at
-FROM /* TEMPLATE: schema */files
-WHERE id = $1
-  AND user_id = $2
-  AND kind = 'folder'
-  AND status = 'active'
-FOR UPDATE
-`
-
-type LockActiveFolderParams struct {
-	FolderID pgtype.UUID `json:"folder_id"`
-	UserID   int64       `json:"user_id"`
-}
-
-func (q *Queries) LockActiveFolder(ctx context.Context, arg LockActiveFolderParams) (*File, error) {
-	row := q.db.QueryRow(ctx, lockActiveFolder, arg.FolderID, arg.UserID)
-	var i File
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.ParentID,
-		&i.Name,
-		&i.Kind,
-		&i.MimeType,
-		&i.Size,
-		&i.HashAlgorithm,
-		&i.HashValue,
-		&i.Encryption,
-		&i.EncryptionKeyVersion,
-		&i.Status,
-		&i.ModTime,
-		&i.Generation,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
-	)
-	return &i, err
-}
-
 const lockCatalogRowsForLifecycle = `-- name: LockCatalogRowsForLifecycle :exec
 SELECT id FROM /* TEMPLATE: schema */files
 WHERE user_id=$1::bigint AND id=ANY($2::uuid[])
@@ -2142,48 +2102,6 @@ func (q *Queries) LockImportDestinationPinsForLifecycle(ctx context.Context, arg
 	return err
 }
 
-const markFileDeletionPending = `-- name: MarkFileDeletionPending :one
-UPDATE /* TEMPLATE: schema */files
-SET status = 'deletion_pending',
-    deleted_at = COALESCE(deleted_at, now()),
-    generation = generation + 1,
-    updated_at = now()
-WHERE id = $1
-  AND user_id = $2
-  AND status = 'trashed'
-RETURNING id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash_value, encryption, encryption_key_version, status, mod_time, generation, created_at, updated_at, deleted_at
-`
-
-type MarkFileDeletionPendingParams struct {
-	FileID pgtype.UUID `json:"file_id"`
-	UserID int64       `json:"user_id"`
-}
-
-func (q *Queries) MarkFileDeletionPending(ctx context.Context, arg MarkFileDeletionPendingParams) (*File, error) {
-	row := q.db.QueryRow(ctx, markFileDeletionPending, arg.FileID, arg.UserID)
-	var i File
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.ParentID,
-		&i.Name,
-		&i.Kind,
-		&i.MimeType,
-		&i.Size,
-		&i.HashAlgorithm,
-		&i.HashValue,
-		&i.Encryption,
-		&i.EncryptionKeyVersion,
-		&i.Status,
-		&i.ModTime,
-		&i.Generation,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
-	)
-	return &i, err
-}
-
 const markFileIDsDeletionPending = `-- name: MarkFileIDsDeletionPending :execrows
 UPDATE /* TEMPLATE: schema */files
 SET status = 'deletion_pending',
@@ -2228,39 +2146,6 @@ type MarkFileSubtreeDeletionPendingParams struct {
 
 func (q *Queries) MarkFileSubtreeDeletionPending(ctx context.Context, arg MarkFileSubtreeDeletionPendingParams) error {
 	_, err := q.db.Exec(ctx, markFileSubtreeDeletionPending, arg.UserID, arg.FileID)
-	return err
-}
-
-const markFileSubtreesDeletionPending = `-- name: MarkFileSubtreesDeletionPending :exec
-WITH RECURSIVE target AS (
-  SELECT root.id
-  FROM /* TEMPLATE: schema */files AS root
-  WHERE root.id = ANY($2::uuid[])
-    AND root.user_id = $1
-    AND root.status = 'active'
-  UNION
-  SELECT child.id
-  FROM /* TEMPLATE: schema */files AS child
-  JOIN target AS parent ON child.parent_id = parent.id
-  WHERE child.user_id = $1
-    AND child.status = 'active'
-)
-UPDATE /* TEMPLATE: schema */files AS target_file
-SET status = 'deletion_pending',
-    deleted_at = COALESCE(target_file.deleted_at, now()),
-    generation = target_file.generation + 1,
-    updated_at = now()
-WHERE target_file.user_id = $1
-  AND target_file.id IN (SELECT target.id FROM target)
-`
-
-type MarkFileSubtreesDeletionPendingParams struct {
-	UserID  int64         `json:"user_id"`
-	FileIds []pgtype.UUID `json:"file_ids"`
-}
-
-func (q *Queries) MarkFileSubtreesDeletionPending(ctx context.Context, arg MarkFileSubtreesDeletionPendingParams) error {
-	_, err := q.db.Exec(ctx, markFileSubtreesDeletionPending, arg.UserID, arg.FileIds)
 	return err
 }
 
@@ -2336,6 +2221,7 @@ WHERE file.id = input.file_id
   AND file.user_id = $2
   AND file.status = 'active'
   AND ($3::bigint IS NULL OR file.generation = $3::bigint)
+  AND file.id = ANY($4::uuid[])
 RETURNING file.id, file.user_id, file.parent_id, file.name, file.kind, file.mime_type, file.size, file.hash_algorithm, file.hash_value, file.encryption, file.encryption_key_version, file.status, file.mod_time, file.generation, file.created_at, file.updated_at, file.deleted_at
 `
 
@@ -2659,28 +2545,6 @@ type SetEventRestoredRootParams struct {
 func (q *Queries) SetEventRestoredRoot(ctx context.Context, arg SetEventRestoredRootParams) error {
 	_, err := q.db.Exec(ctx, setEventRestoredRoot, arg.FileID, arg.UserID)
 	return err
-}
-
-const sumFilePartSizes = `-- name: SumFilePartSizes :one
-SELECT
-    COALESCE(sum(plain_size), 0)::bigint AS plain_size,
-    COALESCE(sum(stored_size), 0)::bigint AS stored_size,
-    count(*)::integer AS part_count
-FROM /* TEMPLATE: schema */file_parts
-WHERE file_id = $1
-`
-
-type SumFilePartSizesRow struct {
-	PlainSize  int64 `json:"plain_size"`
-	StoredSize int64 `json:"stored_size"`
-	PartCount  int32 `json:"part_count"`
-}
-
-func (q *Queries) SumFilePartSizes(ctx context.Context, fileID pgtype.UUID) (*SumFilePartSizesRow, error) {
-	row := q.db.QueryRow(ctx, sumFilePartSizes, fileID)
-	var i SumFilePartSizesRow
-	err := row.Scan(&i.PlainSize, &i.StoredSize, &i.PartCount)
-	return &i, err
 }
 
 const terminalizeDispatchedImportBatches = `-- name: TerminalizeDispatchedImportBatches :execrows
