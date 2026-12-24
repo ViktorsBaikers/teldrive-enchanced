@@ -327,25 +327,9 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			return fmt.Errorf("check authorization: %w", err)
 		}
 		if !status.Authorized {
-			release, err := r.logins.turn(runCtx, login.bot)
-			if err != nil {
+			if err := r.logIn(runCtx, client, bot, storage, login); err != nil {
 				return err
 			}
-			defer release()
-			if r.logins.newer(login, storage) != nil {
-				return errOtherLogin
-			}
-			if err := r.mayLogIn(ctx, login, nil); err != nil {
-				return err
-			}
-			token, err := r.cipher.Open("bot-token", bot.TokenCiphertext)
-			if err != nil {
-				return fmt.Errorf("decrypt token: %w", err)
-			}
-			if _, err := client.Auth().Bot(runCtx, string(token)); err != nil {
-				return fmt.Errorf("authenticate: %w", err)
-			}
-			r.logins.loggedIn(login, len(bot.Session) > 0, storage)
 		}
 		api := client.API()
 		if connections > 1 {
@@ -368,6 +352,31 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 		return cause
 	}
 	return err
+}
+
+// logIn logs the client in by the token of its bot, unless another client has done it.
+// The next client may log in when it returns.
+func (r *UploadAwareRunner) logIn(ctx context.Context, client *telegram.Client, bot *sqlcgen.Bot, storage *botSessionStorage, login *loginUse) error {
+	release, err := r.logins.turn(ctx, login.bot)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if r.logins.newer(login, storage) != nil {
+		return errOtherLogin
+	}
+	if err := r.mayLogIn(ctx, login, nil); err != nil {
+		return err
+	}
+	token, err := r.cipher.Open("bot-token", bot.TokenCiphertext)
+	if err != nil {
+		return fmt.Errorf("decrypt token: %w", err)
+	}
+	if _, err := client.Auth().Bot(ctx, string(token)); err != nil {
+		return fmt.Errorf("authenticate: %w", err)
+	}
+	r.logins.loggedIn(login, len(bot.Session) > 0, storage)
+	return nil
 }
 
 // mayLogIn returns an error while the bot must wait before its next login. cause is

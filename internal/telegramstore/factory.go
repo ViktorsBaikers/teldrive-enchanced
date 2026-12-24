@@ -205,7 +205,8 @@ func resolverFromConfig(config FactoryConfig) (dcs.Resolver, error) {
 	return ipv4Resolver{resolver: dcs.Plain(dcs.PlainOptions{Dial: tellSentBytes(dialer.DialContext)})}, nil
 }
 
-// tellSentBytes makes the connections of dial call the function of bytesSentKey, if any.
+// tellSentBytes makes the connections of dial call the function of bytesSentKey, if any,
+// for each piece of a file part. The codecs and proxies of gotd write a message at once.
 func tellSentBytes(dial dcs.DialFunc) dcs.DialFunc {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		conn, err := dial(ctx, network, address)
@@ -215,6 +216,10 @@ func tellSentBytes(dial dcs.DialFunc) dcs.DialFunc {
 		return conn, err
 	}
 }
+
+// tellingWrite is the smallest write that counts as part of a file. The pings of gotd
+// go on while Telegram stores nothing.
+const tellingWrite = 4 << 10
 
 type tellingConn struct {
 	net.Conn
@@ -229,7 +234,9 @@ func (c *tellingConn) Write(b []byte) (written int, err error) {
 		if err != nil {
 			return written, err
 		}
-		c.sent()
+		if len(b) >= tellingWrite {
+			c.sent()
+		}
 	}
 	return written, nil
 }
