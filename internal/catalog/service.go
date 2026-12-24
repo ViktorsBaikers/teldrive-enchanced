@@ -37,6 +37,7 @@ var (
 type Service struct {
 	pool         *pgxpool.Pool
 	queries      *sqlcgen.Queries
+	trashQueries *sqlcgen.Queries
 	now          func() time.Time
 	cache        cache.Cacher
 	cacheStripes [64]sync.RWMutex
@@ -44,7 +45,23 @@ type Service struct {
 }
 
 func NewService(pool *pgxpool.Pool, c cache.Cacher) *Service {
-	return &Service{pool: pool, queries: sqlcgen.New(pool), now: time.Now, cache: c}
+	return &Service{pool: pool, queries: sqlcgen.New(pool), trashQueries: sqlcgen.New(unnamedStatements{pool}), now: time.Now, cache: c}
+}
+
+// unnamedStatements has PostgreSQL plan each query on its own. A large trash is so expensive to list that
+// a connection would change the shared statement of the listings to its generic plan, which reads the whole
+// drive for every folder.
+type unnamedStatements struct{ sqlcgen.DBTX }
+
+func (db unnamedStatements) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	return db.DBTX.Query(ctx, query, append([]any{pgx.QueryExecModeDescribeExec}, args...)...)
+}
+
+func (s *Service) listQueries(status sqlcgen.FileStatus) *sqlcgen.Queries {
+	if status == sqlcgen.FileStatusTrashed {
+		return s.trashQueries
+	}
+	return s.queries
 }
 
 func (s *Service) BindLifecycle(policy *lifecycle.Service) error {
@@ -369,7 +386,7 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.File, erro
 		afterName = dbtypes.Text(in.AfterName)
 		afterID = dbtypes.UUID(*in.AfterID)
 	}
-	items, err := s.queries.ListFiles(ctx, sqlcgen.ListFilesParams{
+	items, err := s.listQueries(in.Status).ListFiles(ctx, sqlcgen.ListFilesParams{
 		UserID:    in.UserID,
 		ParentID:  dbtypes.OptionalUUID(in.ParentID),
 		Status:    in.Status,

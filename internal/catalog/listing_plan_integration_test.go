@@ -249,6 +249,58 @@ SELECT user_id, id FROM files WHERE id = $1 OR parent_id = $1 OR name IN ('folde
 	}
 }
 
+// A large trash is expensive to list. That may not move the connection to the generic plan for every other folder.
+func TestLargeTrashKeepsThePlansOfTheFolders(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedTree(t, db.Pool)
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for _, sql := range []string{"SET LOCAL teldrive.event_bulk = 'on'", "UPDATE files SET status = 'trashed', deleted_at = now() WHERE user_id = 1001 AND kind = 'file' AND status = 'active'"} {
+		if _, err := tx.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, "VACUUM ANALYZE files"); err != nil {
+		t.Fatal(err)
+	}
+	config := db.Pool.Config()
+	config.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	svc := catalog.NewService(pool, nil)
+	for _, sort := range []string{"name", "size"} {
+		for _, in := range []catalog.ListInput{{Status: sqlcgen.FileStatusTrashed}, {}} {
+			in.UserID, in.Sort, in.Limit = 1001, sort, 100
+			want := 100
+			if in.Status == "" {
+				want = 19
+			}
+			for range 10 {
+				if items, err := svc.List(ctx, in); err != nil || len(items) != want {
+					t.Fatalf("%+v: got %d entries, want %d: %v", in, len(items), want, err)
+				}
+			}
+		}
+	}
+	var generic, custom int64
+	if err := pool.QueryRow(ctx, "SELECT sum(generic_plans)::bigint, sum(custom_plans)::bigint FROM pg_prepared_statements WHERE statement LIKE '-- name: ListFiles%'").Scan(&generic, &custom); err != nil {
+		t.Fatal(err)
+	}
+	if generic != 0 || custom != 20 {
+		t.Errorf("%d generic and %d custom plans, want 0 and 20", generic, custom)
+	}
+}
+
 // The listing of the whole drive does not walk the tree: it has to name the same rows as a walk.
 func TestDriveListingEqualsAWalkFromTheRoot(t *testing.T) {
 	db := testpostgres.New(t)

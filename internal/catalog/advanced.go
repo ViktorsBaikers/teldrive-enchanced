@@ -201,7 +201,7 @@ func (s *Service) listAdvanced(ctx context.Context, in ListInput) ([]*sqlcgen.Fi
 		}
 	}
 
-	files, err := s.queries.ListFilesAdvanced(ctx, sqlcgen.ListFilesAdvancedParams{
+	files, err := s.listQueries(in.Status).ListFilesAdvanced(ctx, sqlcgen.ListFilesAdvancedParams{
 		UserID: in.UserID, Scope: in.Scope, ScopeFolder: dbtypes.OptionalUUID(in.ScopeFolderID), ParentID: dbtypes.OptionalUUID(in.ParentID), Status: in.Status,
 		Kind: kind, Search: dbtypes.OptionalText(search), SearchType: in.SearchType,
 		Categories: categories, UpdatedAfter: dbtypes.OptionalTime(in.UpdatedAfter),
