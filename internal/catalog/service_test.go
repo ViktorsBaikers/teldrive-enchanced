@@ -37,3 +37,26 @@ func TestServiceRejectsInvalidInputsBeforeDatabaseAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseWords(t *testing.T) {
+	t.Parallel()
+	for search, want := range map[string]string{
+		"The.Dark.River.S01E02.WEBDL-1080p": "The Dark River S01E02 WEBDL-1080p",
+		" The_Dark_River_.1950. ":           "The Dark River 1950",
+		"Тёмная.река.1950":                  "Тёмная река 1950",
+		"foo.bar.txt":                       "foo bar txt",
+		"The Dark.River.1950":               "",
+		"S01E02.mkv":                        "",
+		"river":                             "",
+		".hidden":                           "",
+		"...":                               "",
+		"":                                  "",
+	} {
+		if got := releaseWords(ListInput{Search: search}); got != want {
+			t.Errorf("words of %q = %q, want %q", search, got, want)
+		}
+	}
+	if got := releaseWords(ListInput{Search: "a.b.c", SearchType: "regex"}); got != "" {
+		t.Errorf("words of a regular expression = %q", got)
+	}
+}

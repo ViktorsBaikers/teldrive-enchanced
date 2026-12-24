@@ -8,10 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
 
@@ -149,5 +151,71 @@ FROM generate_series($1::int, $2::int) i`, batch*500+1, (batch+1)*500); err != n
 				})
 			}
 		})
+	}
+}
+
+// A release name is written with dots; the files have spaces and more words. What no file has all the
+// words of is found by resemblance, as before.
+func TestSearchByReleaseName(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	wanted := "The Dark River - S01E02 - Harbor [WEBDL-1080p]"
+	if _, err := db.Pool.Exec(ctx, `
+INSERT INTO files (id, user_id, name, kind, size, encryption, status, mod_time)
+SELECT gen_random_uuid(), 1001, name, 'file', 1, false, 'active', now()
+FROM unnest($1::text[] || ARRAY(SELECT 'The Dark Road - S01E0' || n || ' [WEBDL-1080p].mkv' FROM generate_series(1, 9) n)) name`,
+		[]string{wanted + ".mkv", wanted + ".srt", "foo.bar.txt", "foo bar.md", "S01E02.mkv", ".hidden", "wait...txt"}); err != nil {
+		t.Fatal(err)
+	}
+	svc := catalog.NewService(db.Pool, nil)
+	list := func(in catalog.ListInput) ([]string, *sqlcgen.File) {
+		t.Helper()
+		in.UserID = 1001
+		files, err := svc.List(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		var last *sqlcgen.File
+		for _, file := range files {
+			names, last = append(names, file.Name), file
+		}
+		return names, last
+	}
+	for _, scope := range []string{"folder", "drive"} {
+		for search, want := range map[string][]string{
+			"The.Dark.River.S01E02.WEBDL-1080p": {wanted + ".mkv", wanted + ".srt"},
+			"the_dark_river_s01e02_webdl-1080p": {wanted + ".mkv", wanted + ".srt"},
+			"foo.bar.txt":                       {"foo.bar.txt"},
+			".hidden":                           {".hidden"},
+			"...":                               {"wait...txt"},
+		} {
+			if got, _ := list(catalog.ListInput{Scope: scope, Search: search, Limit: 100}); !slices.Equal(got, want) {
+				t.Errorf("%s: search for %q found %q, want %q", scope, search, got, want)
+			}
+		}
+		for search, want := range map[string]string{"S01E02.mkv": "S01E02.mkv", "The.Drak.River.S01E02.WEBDL-1080p": wanted + ".mkv"} {
+			if got, _ := list(catalog.ListInput{Scope: scope, Search: search, Limit: 100}); !slices.Contains(got, want) {
+				t.Errorf("%s: search for %q found %q, want also %q", scope, search, got, want)
+			}
+		}
+		// A full last page: the next one is empty, and not the names that only resemble the search.
+		in := catalog.ListInput{Scope: scope, Search: "The.Dark.River.S01E02.WEBDL-1080p", Limit: 2}
+		_, last := list(in)
+		id := uuid.UUID(last.ID.Bytes)
+		in.AfterID, in.AfterName, in.AfterFolder = &id, last.Name, new(false)
+		if got, _ := list(in); len(got) > 0 {
+			t.Errorf("%s: page after the last one = %q", scope, got)
+		}
+		// The pages of a search by resemblance go on.
+		in = catalog.ListInput{Scope: scope, Search: "The.Drak.River.S01E02.WEBDL-1080p", Limit: 2}
+		all, _ := list(catalog.ListInput{Scope: scope, Search: in.Search, Limit: 100})
+		_, last = list(in)
+		id = uuid.UUID(last.ID.Bytes)
+		in.AfterID, in.AfterName, in.AfterFolder, in.Limit = &id, last.Name, new(false), 100
+		if got, _ := list(in); len(all) < 4 || !slices.Equal(got, all[2:]) {
+			t.Errorf("%s: second page = %q of %q", scope, got, all)
+		}
 	}
 }
