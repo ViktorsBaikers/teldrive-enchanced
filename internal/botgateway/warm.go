@@ -41,6 +41,7 @@ type warmClient struct {
 type warmWork struct {
 	fn        func(context.Context, *tg.Client) error
 	upload    bool
+	release   func() bool   // the caller cannot end the client any more; false if it has ended it
 	started   bool          // read it only after the client has ended
 	succeeded chan struct{} // closed, unless the client ended before
 }
@@ -65,8 +66,9 @@ func (r *UploadAwareRunner) runWarm(ctx context.Context, client *warmClient, use
 			})
 		}()
 	}
-	defer context.AfterFunc(ctx, func() { client.cancel(context.Cause(ctx)) })()
-	work := &warmWork{fn: fn, upload: operation == telegramstore.OperationUpload, succeeded: make(chan struct{})}
+	release := context.AfterFunc(ctx, func() { client.cancel(context.Cause(ctx)) })
+	defer release()
+	work := &warmWork{fn: fn, upload: operation == telegramstore.OperationUpload, release: release, succeeded: make(chan struct{})}
 	client.works <- work
 	select {
 	case <-work.succeeded:
@@ -106,7 +108,7 @@ func (c *warmClient) serve(ctx context.Context, api *tg.Client, load *botLoad, b
 			if err := work.fn(ctx, api); err != nil {
 				return err
 			}
-			idle := work.upload && load.setIdle(botID, c)
+			idle := work.upload && work.release() && load.setIdle(botID, c)
 			close(work.succeeded)
 			if !idle {
 				return nil

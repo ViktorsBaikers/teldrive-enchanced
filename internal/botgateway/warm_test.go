@@ -167,7 +167,7 @@ func TestIdleClient(t *testing.T) {
 			return ended
 		}
 		upload := func() *warmWork {
-			work := &warmWork{upload: true, succeeded: make(chan struct{}), fn: func(ctx context.Context, _ *tg.Client) error {
+			work := &warmWork{upload: true, release: func() bool { return true }, succeeded: make(chan struct{}), fn: func(ctx context.Context, _ *tg.Client) error {
 				if ctx.Err() != nil {
 					t.Error("the work ran on a client that was ending")
 				}
@@ -227,6 +227,49 @@ func TestIdleClient(t *testing.T) {
 			upload()
 			upload()
 			<-ended
+		}
+	})
+}
+
+// The context of a caller can end after its upload succeeded and before the caller
+// has gone on. By then the next upload may have the client.
+func TestCanceledCallerLeavesTheClientToTheNext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		load := &botLoad{}
+		clientCtx, cancel := context.WithCancelCause(t.Context())
+		client := &warmClient{userID: 1001, connections: 8, cancel: cancel, works: make(chan *warmWork, 1)}
+		api := tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error { return ctx.Err() }))
+		ended := make(chan error, 1)
+		go func() { ended <- client.serve(clientCtx, api, load, 101) }()
+		upload := func(fn func(context.Context, context.CancelFunc) error) (succeeded chan struct{}, stop context.CancelFunc) {
+			ctx, stop := context.WithCancel(t.Context())
+			succeeded = make(chan struct{})
+			client.works <- &warmWork{upload: true, release: context.AfterFunc(ctx, func() { client.cancel(context.Cause(ctx)) }), succeeded: succeeded,
+				fn: func(ctx context.Context, _ *tg.Client) error { return fn(ctx, stop) }}
+			synctest.Wait()
+			return succeeded, stop
+		}
+
+		first, stop := upload(func(context.Context, context.CancelFunc) error { return nil })
+		<-first
+		if load.takeIdle(101, 1001, 8) != client {
+			t.Fatal("the client is not idle")
+		}
+		stop()
+		synctest.Wait()
+		second, _ := upload(func(ctx context.Context, stop context.CancelFunc) error {
+			err := ctx.Err()
+			stop() // its own caller goes while the last answer comes
+			return err
+		})
+		select {
+		case <-second:
+		default:
+			t.Fatalf("the next upload failed with %v", <-ended)
+		}
+		<-ended
+		if load.takeIdle(101, 1001, 8) != nil {
+			t.Error("the client that its caller has canceled is offered")
 		}
 	})
 }
