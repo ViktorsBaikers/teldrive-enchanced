@@ -82,7 +82,12 @@ type loginServer struct {
 	// films makes DC 2 serve channels, messages and files, the files at its media-only address.
 	films bool
 	// held are the methods that get no answer until their channel is closed.
-	held    map[uint32]chan struct{}
+	held map[uint32]chan struct{}
+	// slow is how much later the answers to a method go out.
+	slow map[uint32]time.Duration
+	// silent are connections that stay open, but do not answer any more.
+	silent  map[transport.Conn]bool
+	newest  transport.Conn // to a regular address
 	traffic map[loginTraffic]int
 	open    map[transport.Conn]loginTraffic
 }
@@ -123,8 +128,11 @@ func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int, me
 			continue
 		}
 		s.mu.Lock()
-		key := s.keys[id]
+		key, silent := s.keys[id], s.silent[conn]
 		s.mu.Unlock()
+		if silent {
+			continue
+		}
 		var encrypted crypto.EncryptedMessage
 		if err := encrypted.DecodeWithoutCopy(&b); err != nil {
 			return err
@@ -154,6 +162,9 @@ func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int, me
 			s.mu.Lock()
 			s.traffic[loginTraffic{dc: dc, media: media}]++
 			s.open[conn] = loginTraffic{dc: dc, media: media}
+			if !media {
+				s.newest = conn
+			}
 			s.mu.Unlock()
 			if err := reply(&mt.NewSessionCreated{FirstMsgID: message.MessageID}); err != nil {
 				return err
@@ -162,11 +173,16 @@ func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int, me
 		if asked := method(message.Data()); asked != 0 {
 			s.mu.Lock()
 			s.traffic[loginTraffic{dc, media, asked}]++
-			held := s.held[asked]
+			held, slow := s.held[asked], s.slow[asked]
 			s.mu.Unlock()
-			if held != nil { // further requests on the connection get their answers
+			if held != nil || slow > 0 { // further requests on the connection get their answers
+				if err := reply(&mt.MsgsAck{MsgIDs: []int64{message.MessageID}}); err != nil { // else gotd sends it again
+					return err
+				}
 				go func() {
-					<-held
+					if time.Sleep(slow); held != nil {
+						<-held
+					}
 					_ = s.message(reply, key.ID, media, message.MessageID, message.Data())
 				}()
 				continue
@@ -348,6 +364,38 @@ func (s *loginServer) hold(method uint32) (release func()) {
 	})
 }
 
+// holdOnly ends hold for the requests that arrive from now on.
+func (s *loginServer) holdOnly(method uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.held, method)
+}
+
+// silence lets the open connections to the regular addresses of DC 2, or only the newest,
+// stay open without an answer.
+func (s *loginServer) silence(newest bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for conn, traffic := range s.open {
+		if traffic == (loginTraffic{dc: 2}) && (!newest || conn == s.newest) {
+			s.silent[conn] = true
+		}
+	}
+}
+
+// loseOnce lets the server refuse the next request of the method as if its key was lost.
+func (s *loginServer) loseOnce(answer *tgerr.Error, lostMethod uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lost = func(method uint32, _ [8]byte) *tgerr.Error {
+		if method != lostMethod {
+			return nil
+		}
+		s.lost = nil
+		return answer
+	}
+}
+
 // cut closes the connections to the regular addresses of DC 2.
 func (s *loginServer) cut() {
 	s.mu.Lock()
@@ -376,7 +424,7 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 	server := &loginServer{
 		private: exchange.PrivateKey{RSA: private}, cipher: crypto.NewServerCipher(rand.Reader),
 		ids: proto.NewMessageIDGen(time.Now), keys: make(map[[8]byte]crypto.AuthKey), dcs: make(map[[8]byte]int), loggedIn: make(map[[8]byte]bool),
-		held: make(map[uint32]chan struct{}), traffic: make(map[loginTraffic]int), open: make(map[transport.Conn]loginTraffic),
+		held: make(map[uint32]chan struct{}), slow: make(map[uint32]time.Duration), silent: make(map[transport.Conn]bool), traffic: make(map[loginTraffic]int), open: make(map[transport.Conn]loginTraffic),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var served sync.WaitGroup
@@ -431,6 +479,7 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 
 	factory, err := telegramstore.NewFactory(telegramstore.FactoryConfig{
 		AppID: 1, AppHash: "test", Proxy: proxy.URL, PublicKeys: []telegram.PublicKey{server.private.Public()}, DownloadMediaOnly: true,
+		MaxRetries: 10, // the default of the server
 	})
 	if err != nil {
 		t.Fatal(err)

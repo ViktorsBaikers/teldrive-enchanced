@@ -333,18 +333,14 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			cancel(err)
 		}
 	}
-	var connected, broken atomic.Bool
+	var connected atomic.Bool
+	main := newMainConnection(clientCtx, endIfLost)
 	var onConnectionState func(telegram.ConnectionState)
 	if reads {
 		onConnectionState = func(state telegram.ConnectionState) {
-			switch state {
-			case telegram.ConnectionStateReady:
-				broken.Store(false)
-			case telegram.ConnectionStateDisconnected:
-				broken.Store(true)
-				if !connected.Load() {
-					cancel(errBotUnreachable)
-				}
+			main.state(state)
+			if state == telegram.ConnectionStateDisconnected && !connected.Load() {
+				cancel(errBotUnreachable)
 			}
 		}
 	}
@@ -354,7 +350,7 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 	}
 	err = telegramstore.RunClientOperation(clientCtx, client.Run, func(runCtx context.Context) error {
 		connected.Store(true)
-		status, err := client.Auth().Status(runCtx)
+		status, err := client.Auth().Status(main.learn(runCtx))
 		if err != nil {
 			return fmt.Errorf("check authorization: %w", err)
 		}
@@ -373,18 +369,16 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			api = pooled
 		}
 		return fn(telegramstore.WithClientID(runCtx, bot.BotID), tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
-			invoker := api.Invoker()
+			invoke := api.Invoker().Invoke
 			switch input.(type) {
 			case *tg.ChannelsGetChannelsRequest, *tg.ChannelsGetMessagesRequest:
-				// Files come from other addresses or DCs, so the pool would connect to the
-				// home DC only for this, where Telegram allows a login key one session. While
-				// the main connection is broken the pool is quicker: gotd waits up to 15 s
-				// before it connects again.
-				if reads && !broken.Load() {
-					invoker = client
+				if reads {
+					invoke = func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+						return main.lookup(ctx, client, api.Invoker(), input, output)
+					}
 				}
 			}
-			err := invoker.Invoke(ctx, input, output)
+			err := invoke(ctx, input, output)
 			endIfLost(err)
 			return err
 		})))

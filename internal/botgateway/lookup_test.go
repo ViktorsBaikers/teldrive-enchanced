@@ -1,9 +1,11 @@
 package botgateway
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"testing"
 	"time"
 
@@ -121,15 +123,92 @@ func TestLookupOverTheMainConnection(t *testing.T) {
 			}
 		},
 		"connection dies in the middle": func(ctx context.Context, t *testing.T, server *loginServer, _ *telegramstore.DownloadClientPool, read func(context.Context, int64) error) {
+			took := time.Hour // the best of three, as above
+			for message := range int64(3) {
+				before := server.arrived(2, false, lookup)
+				release := server.hold(lookup)
+				defer release()
+				done := make(chan error, 1)
+				go func() { done <- read(ctx, message+2) }()
+				arrives(t, server, false, lookup, before+1)
+				server.holdOnly(lookup)
+				started := time.Now()
+				server.cut()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+				took = min(took, time.Since(started))
+				time.Sleep(time.Second)
+			}
+			if took >= 250*time.Millisecond {
+				t.Errorf("the film came %s after the cut, so it waited for the main connection", took)
+			}
+		},
+		"connection is silent": func(ctx context.Context, t *testing.T, server *loginServer, _ *telegramstore.DownloadClientPool, read func(context.Context, int64) error) {
+			server.silence(false)
+			for message, limit := range []time.Duration{mainLookupLimit + time.Second, time.Second} {
+				started := time.Now()
+				if err := read(ctx, int64(message)+2); err != nil || time.Since(started) > limit {
+					t.Errorf("film %d: %v after %s", message, err, time.Since(started))
+				}
+			}
+		},
+		// The first request over the slow link tells the client how long it may last.
+		"answers are slow": func(ctx context.Context, t *testing.T, server *loginServer, _ *telegramstore.DownloadClientPool, read func(context.Context, int64) error) {
+			server.mu.Lock()
+			server.slow[lookup] = mainLookupLimit - 500*time.Millisecond
+			server.mu.Unlock()
+			before := server.arrived(2, false, lookup)
+			if err := read(ctx, 2); err != nil {
+				t.Error(err)
+			}
+			server.mu.Lock()
+			server.slow[lookup] = mainLookupLimit + time.Second
+			server.mu.Unlock()
+			if err := read(ctx, 3); err != nil {
+				t.Error(err)
+			}
+			if got := server.arrived(2, false, lookup) - before; got != 2 || server.arrived(2, false, 0) != 1 {
+				t.Errorf("%d lookups over %d connections, want 2 over 1", got, server.arrived(2, false, 0))
+			}
+		},
+		"slow answer brings the main connection back": func(ctx context.Context, t *testing.T, server *loginServer, _ *telegramstore.DownloadClientPool, read func(context.Context, int64) error) {
 			release := server.hold(lookup)
 			defer release()
 			done := make(chan error, 1)
 			go func() { done <- read(ctx, 2) }()
 			arrives(t, server, false, lookup, 2)
-			server.cut()
+			server.holdOnly(lookup)
+			if err := <-done; err != nil { // over the pool
+				t.Error(err)
+			}
 			release()
+			time.Sleep(100 * time.Millisecond)
+			server.silence(true)
+			started := time.Now()
+			if err := read(ctx, 3); err != nil || time.Since(started) > time.Second {
+				t.Errorf("%v after %s", err, time.Since(started))
+			}
+		},
+		"login is lost in a lookup that nobody waits for": func(ctx context.Context, t *testing.T, server *loginServer, _ *telegramstore.DownloadClientPool, read func(context.Context, int64) error) {
+			release := server.hold(lookup)
+			defer release()
+			done := make(chan error, 1)
+			go func() { done <- read(ctx, 2) }()
+			arrives(t, server, false, lookup, 2)
+			server.holdOnly(lookup)
 			if err := <-done; err != nil {
 				t.Error(err)
+			}
+			server.loseOnce(tgerr.New(401, "AUTH_KEY_UNREGISTERED"), lookup)
+			before := server.arrived(2, false, 0)
+			release()
+			for message := int64(3); server.arrived(2, false, 0) == before; message++ { // until a new client reads
+				if message == 10 {
+					t.Fatal("the client goes on without its login")
+				}
+				time.Sleep(300 * time.Millisecond)
+				_ = read(ctx, message)
 			}
 		},
 		"cancelled": func(ctx context.Context, t *testing.T, server *loginServer, pool *telegramstore.DownloadClientPool, read func(context.Context, int64) error) {
@@ -168,15 +247,15 @@ func TestLookupOverTheMainConnection(t *testing.T) {
 					return nil
 				}
 				flooded = true
-				return tgerr.New(420, "FLOOD_WAIT_1")
+				return tgerr.New(420, "FLOOD_WAIT_4")
 			}
 			server.mu.Unlock()
 			started := time.Now()
-			if err := read(ctx, 2); err != nil || time.Since(started) < time.Second {
+			if err := read(ctx, 2); err != nil || time.Since(started) < 4*time.Second {
 				t.Errorf("%v after %s, want a film after the wait", err, time.Since(started))
 			}
-			if got := server.arrived(2, false, lookup); got != 3 {
-				t.Errorf("%d lookups, want 3", got)
+			if got := server.arrived(2, false, lookup); got != 3 || server.arrived(2, false, 0) != 1 { // the wait is longer than mainLookupLimit
+				t.Errorf("%d lookups over %d connections, want 3 over 1", got, server.arrived(2, false, 0))
 			}
 		},
 		"client ends in the middle": func(ctx context.Context, t *testing.T, server *loginServer, pool *telegramstore.DownloadClientPool, read func(context.Context, int64) error) {
@@ -243,6 +322,9 @@ func TestUploadKeepsItsOwnConnection(t *testing.T) {
 		if _, err := api.ChannelsGetChannels(ctx, []tg.InputChannelClass{&tg.InputChannel{ChannelID: 9001}}); err != nil {
 			return err
 		}
+		if got := server.arrived(2, false, 0); got != 2 {
+			t.Errorf("%d connections after the lookup, want that of the client and that of the pool", got)
+		}
 		_, err := api.UploadSaveFilePart(ctx, &tg.UploadSaveFilePartRequest{FileID: 1, Bytes: []byte{1}})
 		return err
 	}); err != nil {
@@ -250,5 +332,32 @@ func TestUploadKeepsItsOwnConnection(t *testing.T) {
 	}
 	if got := server.arrived(2, false, 0); got != 2 {
 		t.Errorf("%d connections, want that of the client and that of the pool", got)
+	}
+}
+
+// Not parallel, so that the stacks are of this client alone.
+func TestLookupEndsWithItsClient(t *testing.T) {
+	server, pool, read := startFilms(t)
+	waits := func() bool {
+		all := make([]byte, 1<<22)
+		return bytes.Contains(all[:runtime.Stack(all, true)], []byte("(*mainConnection).try"))
+	}
+	if err := read(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	server.silence(false)
+	if err := read(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	if !waits() {
+		t.Fatal("no lookup is left on the silent connection")
+	}
+	if err := pool.Close(t.Context()); err != nil {
+		t.Error(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); waits(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the lookup outlives its client")
+		}
 	}
 }
