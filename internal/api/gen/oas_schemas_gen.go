@@ -718,6 +718,18 @@ type BulkMoveFilesUnprocessableEntity ErrorEnvelope
 
 func (*BulkMoveFilesUnprocessableEntity) bulkMoveFilesRes() {}
 
+type BulkRestoreFilesRequestEntityTooLarge ErrorEnvelope
+
+func (*BulkRestoreFilesRequestEntityTooLarge) bulkRestoreFilesRes() {}
+
+type BulkRestoreFilesUnauthorized ErrorEnvelope
+
+func (*BulkRestoreFilesUnauthorized) bulkRestoreFilesRes() {}
+
+type BulkRestoreFilesUnprocessableEntity ErrorEnvelope
+
+func (*BulkRestoreFilesUnprocessableEntity) bulkRestoreFilesRes() {}
+
 type BulkTrashFilesConflict ErrorEnvelope
 
 func (*BulkTrashFilesConflict) bulkTrashFilesRes() {}
@@ -4546,6 +4558,39 @@ func (s *FileBulkMoveRequestConflictPolicy) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/FileBulkRestoreRequest
+type FileBulkRestoreRequest struct {
+	FileIds []UUID `json:"fileIds"`
+}
+
+// GetFileIds returns the value of FileIds.
+func (s *FileBulkRestoreRequest) GetFileIds() []UUID {
+	return s.FileIds
+}
+
+// SetFileIds sets the value of FileIds.
+func (s *FileBulkRestoreRequest) SetFileIds(val []UUID) {
+	s.FileIds = val
+}
+
+// Ref: #/components/schemas/FileBulkRestoreResult
+type FileBulkRestoreResult struct {
+	// One result for each requested entry.
+	Results []FileRestoreResult `json:"results"`
+}
+
+// GetResults returns the value of Results.
+func (s *FileBulkRestoreResult) GetResults() []FileRestoreResult {
+	return s.Results
+}
+
+// SetResults sets the value of Results.
+func (s *FileBulkRestoreResult) SetResults(val []FileRestoreResult) {
+	s.Results = val
+}
+
+func (*FileBulkRestoreResult) bulkRestoreFilesRes() {}
+
 // Ref: #/components/schemas/FileBulkResult
 type FileBulkResult struct {
 	Items []FileEntry `json:"items"`
@@ -5415,6 +5460,88 @@ func (s *FileMoveRequestConflictPolicy) UnmarshalText(data []byte) error {
 		return nil
 	case FileMoveRequestConflictPolicySkip:
 		*s = FileMoveRequestConflictPolicySkip
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/FileRestoreResult
+type FileRestoreResult struct {
+	FileId UUID              `json:"fileId"`
+	Status FileRestoreStatus `json:"status"`
+}
+
+// GetFileId returns the value of FileId.
+func (s *FileRestoreResult) GetFileId() UUID {
+	return s.FileId
+}
+
+// GetStatus returns the value of Status.
+func (s *FileRestoreResult) GetStatus() FileRestoreStatus {
+	return s.Status
+}
+
+// SetFileId sets the value of FileId.
+func (s *FileRestoreResult) SetFileId(val UUID) {
+	s.FileId = val
+}
+
+// SetStatus sets the value of Status.
+func (s *FileRestoreResult) SetStatus(val FileRestoreStatus) {
+	s.Status = val
+}
+
+// Ref: #/components/schemas/FileRestoreStatus
+type FileRestoreStatus string
+
+const (
+	FileRestoreStatusRestored          FileRestoreStatus = "restored"
+	FileRestoreStatusNameConflict      FileRestoreStatus = "name_conflict"
+	FileRestoreStatusParentUnavailable FileRestoreStatus = "parent_unavailable"
+	FileRestoreStatusNotFound          FileRestoreStatus = "not_found"
+)
+
+// AllValues returns all FileRestoreStatus values.
+func (FileRestoreStatus) AllValues() []FileRestoreStatus {
+	return []FileRestoreStatus{
+		FileRestoreStatusRestored,
+		FileRestoreStatusNameConflict,
+		FileRestoreStatusParentUnavailable,
+		FileRestoreStatusNotFound,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s FileRestoreStatus) MarshalText() ([]byte, error) {
+	switch s {
+	case FileRestoreStatusRestored:
+		return []byte(s), nil
+	case FileRestoreStatusNameConflict:
+		return []byte(s), nil
+	case FileRestoreStatusParentUnavailable:
+		return []byte(s), nil
+	case FileRestoreStatusNotFound:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *FileRestoreStatus) UnmarshalText(data []byte) error {
+	switch FileRestoreStatus(data) {
+	case FileRestoreStatusRestored:
+		*s = FileRestoreStatusRestored
+		return nil
+	case FileRestoreStatusNameConflict:
+		*s = FileRestoreStatusNameConflict
+		return nil
+	case FileRestoreStatusParentUnavailable:
+		*s = FileRestoreStatusParentUnavailable
+		return nil
+	case FileRestoreStatusNotFound:
+		*s = FileRestoreStatusNotFound
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)

@@ -11,6 +11,7 @@ const (
 	AuthorizePublicShareDownloadOperation      OperationName = "AuthorizePublicShareDownload"
 	BookmarkFilesOperation                     OperationName = "BookmarkFiles"
 	BulkMoveFilesOperation                     OperationName = "BulkMoveFiles"
+	BulkRestoreFilesOperation                  OperationName = "BulkRestoreFiles"
 	BulkTrashFilesOperation                    OperationName = "BulkTrashFiles"
 	CancelJobOperation                         OperationName = "CancelJob"
 	CleanTrashOperation                        OperationName = "CleanTrash"

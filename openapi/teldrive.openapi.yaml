@@ -3031,6 +3031,57 @@ paths:
         - BearerAuth: []
         - CookieAuth: []
         - ExternalApiKeyAuth: []
+  /v1/files/bulk/restore:
+    post:
+      operationId: bulkRestoreFiles
+      description: >-
+        Restore multiple trashed files or folders. Each entry is restored on its
+        own: an entry that
+
+        cannot be restored stays in the trash, with the reason in its result,
+        and does not stop the
+
+        others. After an error answer some entries may be restored; the request
+        can be repeated.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyHeader"
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileBulkRestoreResult"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Files
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FileBulkRestoreRequest"
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
   /v1/files/statistics/categories:
     get:
       operationId: getFileCategoryStatistics
@@ -8448,6 +8499,44 @@ components:
             - $ref: "#/components/schemas/MoveConflictPolicy"
           default: fail
     FileBulkTrashRequest:
+      type: object
+      required:
+        - fileIds
+      properties:
+        fileIds:
+          type: array
+          items:
+            $ref: "#/components/schemas/Uuid"
+          minItems: 1
+          maxItems: 500
+    FileRestoreStatus:
+      type: string
+      enum:
+        - restored
+        - name_conflict
+        - parent_unavailable
+        - not_found
+    FileRestoreResult:
+      type: object
+      required:
+        - fileId
+        - status
+      properties:
+        fileId:
+          $ref: "#/components/schemas/Uuid"
+        status:
+          $ref: "#/components/schemas/FileRestoreStatus"
+    FileBulkRestoreResult:
+      type: object
+      required:
+        - results
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileRestoreResult"
+          description: One result for each requested entry.
+    FileBulkRestoreRequest:
       type: object
       required:
         - fileIds

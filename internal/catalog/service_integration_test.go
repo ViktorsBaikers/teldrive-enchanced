@@ -5,6 +5,7 @@ package catalog_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -473,6 +474,67 @@ func TestAdvancedListingBulkOperationsAndStatistics(t *testing.T) {
 		if err != nil || file.Status != sqlcgen.FileStatusActive || file.DeletedAt.Valid {
 			t.Fatalf("restored subtree file %s = %#v, %v", id, file, err)
 		}
+	}
+}
+
+func TestBulkRestoreNamesTheEntriesThatStayInTheTrash(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	seedUser(t, db.Pool, 2002)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	folder := func(name string) uuid.UUID {
+		row, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mustUUID(t, row.ID)
+	}
+	films, gone := folder("films"), folder("gone")
+	now := time.Now()
+	want := map[uuid.UUID]error{}
+	var ids []uuid.UUID
+	for i := range 300 {
+		id := seedFile(t, db.Pool, 1001, &films, fmt.Sprintf("film %d.mkv", i), "video/x-matroska", 10, now)
+		ids, want[id] = append(ids, id), nil
+	}
+	want[ids[7]] = catalog.ErrConflict
+	orphan := seedFile(t, db.Pool, 1001, &gone, "orphan.mkv", "video/x-matroska", 10, now)
+	foreign := seedFile(t, db.Pool, 2002, nil, "foreign.mkv", "video/x-matroska", 10, now)
+	if _, err := svc.BulkTrash(ctx, 1001, append(ids, orphan)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BulkTrash(ctx, 1001, []uuid.UUID{gone}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BulkTrash(ctx, 2002, []uuid.UUID{foreign}); err != nil {
+		t.Fatal(err)
+	}
+	seedFile(t, db.Pool, 1001, &films, "film 7.mkv", "video/x-matroska", 20, now)
+	want[orphan], want[foreign] = catalog.ErrParentUnavailable, catalog.ErrNotFound
+
+	for _, round := range []string{"first", "repeated"} {
+		results, err := svc.BulkRestore(ctx, 1001, append(ids, orphan, foreign))
+		if err != nil || len(results) != len(want) {
+			t.Fatalf("%s BulkRestore() = %d results, %v", round, len(results), err)
+		}
+		for _, result := range results {
+			if !errors.Is(result.Err, want[result.FileID]) {
+				t.Errorf("%s: %s = %v, want %v", round, result.FileID, result.Err, want[result.FileID])
+			}
+		}
+	}
+	if file, err := svc.Get(ctx, 2002, foreign); err != nil || file.Status != sqlcgen.FileStatusTrashed {
+		t.Fatalf("file of another user = %+v, %v", file, err)
+	}
+	// A folder that comes after its entry still brings the entry back.
+	results, err := svc.BulkRestore(ctx, 1001, []uuid.UUID{orphan, gone})
+	if err != nil || results[0].Err != nil || results[1].Err != nil {
+		t.Fatalf("restore of an entry before its folder = %+v, %v", results, err)
+	}
+	if file, err := svc.Get(ctx, 1001, orphan); err != nil || file.Status != sqlcgen.FileStatusActive {
+		t.Fatalf("entry of the restored folder = %+v, %v", file, err)
 	}
 }
 

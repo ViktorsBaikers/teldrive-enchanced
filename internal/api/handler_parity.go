@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
+	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
@@ -79,6 +81,38 @@ func (h *Handler) BulkTrashFiles(ctx context.Context, req *gen.FileBulkTrashRequ
 		return nil, mapServiceError(err)
 	}
 	return &gen.FileBulkResult{Items: items}, nil
+}
+
+func (h *Handler) BulkRestoreFiles(ctx context.Context, req *gen.FileBulkRestoreRequest, params gen.BulkRestoreFilesParams) (gen.BulkRestoreFilesRes, error) {
+	userID, err := UserIDFromContext(ctx)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	if h.Catalog == nil || req == nil {
+		return nil, mapServiceError(ErrOperationUnavailable)
+	}
+	fileIDs := make([]uuid.UUID, 0, len(req.FileIds))
+	for _, value := range req.FileIds {
+		fileIDs = append(fileIDs, googleUUID(value))
+	}
+	restored, err := h.Catalog.BulkRestore(ctx, userID, fileIDs)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	results := make([]gen.FileRestoreResult, len(restored))
+	for i, entry := range restored {
+		status := gen.FileRestoreStatusRestored
+		switch {
+		case errors.Is(entry.Err, catalog.ErrConflict):
+			status = gen.FileRestoreStatusNameConflict
+		case errors.Is(entry.Err, catalog.ErrParentUnavailable):
+			status = gen.FileRestoreStatusParentUnavailable
+		case entry.Err != nil:
+			status = gen.FileRestoreStatusNotFound
+		}
+		results[i] = gen.FileRestoreResult{FileId: apiUUID(entry.FileID), Status: status}
+	}
+	return &gen.FileBulkRestoreResult{Results: results}, nil
 }
 
 func (h *Handler) resolveAuthenticatedFileAccessMany(ctx context.Context, fileIDs []uuid.UUID, requireEdit bool) (int64, []*shares.Access, error) {

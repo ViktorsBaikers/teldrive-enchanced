@@ -53,6 +53,7 @@ func TestRequestBodyLimit(t *testing.T) {
 	}{
 		{"bulk move of 500 files", http.MethodPost, "/v1/files/bulk/move", encode(&gen.FileBulkMoveRequest{FileIds: ids}), http.StatusServiceUnavailable, -1},
 		{"bulk trash of 500 files", http.MethodPost, "/v1/files/bulk/trash", encode(&gen.FileBulkTrashRequest{FileIds: ids}), http.StatusServiceUnavailable, -1},
+		{"bulk restore of 500 files", http.MethodPost, "/v1/files/bulk/restore", encode(&gen.FileBulkRestoreRequest{FileIds: ids}), http.StatusServiceUnavailable, -1},
 		{"view state with 500 bookmarks", http.MethodPut, "/v1/files/" + id + "/view-state", `{"kind":"ebook","bookmarks":[` + bookmarks + `]}`, http.StatusServiceUnavailable, -1},
 		{"login without credential", http.MethodPost, "/v1/auth/telegram/start", login, http.StatusRequestEntityTooLarge, 0},
 		{"bulk move", http.MethodPost, "/v1/files/bulk/move", login, http.StatusRequestEntityTooLarge, 0},

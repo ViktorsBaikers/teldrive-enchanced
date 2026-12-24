@@ -21,6 +21,10 @@ type BulkMoveFilesRes interface {
 	bulkMoveFilesRes()
 }
 
+type BulkRestoreFilesRes interface {
+	bulkRestoreFilesRes()
+}
+
 type BulkTrashFilesRes interface {
 	bulkTrashFilesRes()
 }
