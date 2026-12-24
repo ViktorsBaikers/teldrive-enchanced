@@ -186,7 +186,7 @@ type Querier interface {
 	ListDeletionPendingRoots(ctx context.Context, arg ListDeletionPendingRootsParams) ([]*ListDeletionPendingRootsRow, error)
 	// Downloads use the first N enabled bots; a bot that is backing off leaves a
 	// gap instead of letting a bot beyond N take its place.
-	ListDownloadEligibleBots(ctx context.Context, arg ListDownloadEligibleBotsParams) ([]*Bot, error)
+	ListDownloadEligibleBots(ctx context.Context, arg ListDownloadEligibleBotsParams) ([]*ListDownloadEligibleBotsRow, error)
 	ListEnabledBots(ctx context.Context, userID int64) ([]*Bot, error)
 	ListFileAccessGrantsForOwner(ctx context.Context, arg ListFileAccessGrantsForOwnerParams) ([]*ListFileAccessGrantsForOwnerRow, error)
 	ListFileAncestorIDs(ctx context.Context, arg ListFileAncestorIDsParams) ([]pgtype.UUID, error)
@@ -227,7 +227,8 @@ type Querier interface {
 	ListTrashedRootsBefore(ctx context.Context, arg ListTrashedRootsBeforeParams) ([]*ListTrashedRootsBeforeRow, error)
 	ListUnreadableChannels(ctx context.Context, arg ListUnreadableChannelsParams) ([]*ListUnreadableChannelsRow, error)
 	ListUploadDailyStatistics(ctx context.Context, arg ListUploadDailyStatisticsParams) ([]*ListUploadDailyStatisticsRow, error)
-	ListUploadEligibleBots(ctx context.Context, userID int64) ([]*Bot, error)
+	// Each transfer asks for this list, so it leaves out what only the page of the bots needs.
+	ListUploadEligibleBots(ctx context.Context, userID int64) ([]*ListUploadEligibleBotsRow, error)
 	ListUploadParts(ctx context.Context, arg ListUploadPartsParams) ([]*UploadPart, error)
 	ListUploadPartsByUploadIDs(ctx context.Context, uploadIds []pgtype.UUID) ([]*UploadPart, error)
 	ListUploadPartsForCleanupMany(ctx context.Context, uploadIds []pgtype.UUID) ([]*UploadPart, error)

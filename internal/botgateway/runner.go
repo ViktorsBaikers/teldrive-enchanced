@@ -208,16 +208,14 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 	var err error
 	switch operation {
 	case telegramstore.OperationUpload:
-		bots, err = r.queries.ListUploadEligibleBots(ctx, userID)
+		bots, err = r.listUploadBots(ctx, userID)
 	case telegramstore.OperationDownload:
 		if telegramstore.IsAttachmentDownload(ctx) {
-			bots, err = r.queries.ListUploadEligibleBots(ctx, userID)
+			bots, err = r.listUploadBots(ctx, userID)
 		} else if r.downloadBots == 0 {
 			return nil, nil
 		} else {
-			bots, err = r.queries.ListDownloadEligibleBots(ctx, sqlcgen.ListDownloadEligibleBotsParams{
-				UserID: userID, DownloadBots: int32(r.downloadBots),
-			})
+			bots, err = r.listDownloadBots(ctx, userID)
 		}
 	default:
 		return nil, nil
@@ -244,6 +242,25 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 		return nil, fmt.Errorf("select %s bot: %w", operation, err)
 	}
 	return r.load.acquire(bots, selection, connections, operation == telegramstore.OperationUpload), nil
+}
+
+// The listed bots have only what a sign-in needs: their IDs, token and session.
+func (r *UploadAwareRunner) listUploadBots(ctx context.Context, userID int64) ([]*sqlcgen.Bot, error) {
+	rows, err := r.queries.ListUploadEligibleBots(ctx, userID)
+	bots := make([]*sqlcgen.Bot, len(rows))
+	for i, row := range rows {
+		bots[i] = &sqlcgen.Bot{BotID: row.BotID, UserID: row.UserID, TokenCiphertext: row.TokenCiphertext, Session: row.Session}
+	}
+	return bots, err
+}
+
+func (r *UploadAwareRunner) listDownloadBots(ctx context.Context, userID int64) ([]*sqlcgen.Bot, error) {
+	rows, err := r.queries.ListDownloadEligibleBots(ctx, sqlcgen.ListDownloadEligibleBotsParams{UserID: userID, DownloadBots: int32(r.downloadBots)})
+	bots := make([]*sqlcgen.Bot, len(rows))
+	for i, row := range rows {
+		bots[i] = &sqlcgen.Bot{BotID: row.BotID, UserID: row.UserID, TokenCiphertext: row.TokenCiphertext, Session: row.Session}
+	}
+	return bots, err
 }
 
 func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, fn func(context.Context, *tg.Client) error) error {

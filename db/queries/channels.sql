@@ -206,8 +206,9 @@ WHERE user_id = sqlc.arg(user_id)
   AND enabled
 ORDER BY bot_id;
 
+-- Each transfer asks for this list, so it leaves out what only the page of the bots needs.
 -- name: ListUploadEligibleBots :many
-SELECT *
+SELECT bot_id, user_id, token_ciphertext, session
 FROM /* TEMPLATE: schema */bots
 WHERE user_id = sqlc.arg(user_id)
   AND enabled
@@ -217,9 +218,9 @@ ORDER BY bot_id;
 -- Downloads use the first N enabled bots; a bot that is backing off leaves a
 -- gap instead of letting a bot beyond N take its place.
 -- name: ListDownloadEligibleBots :many
-SELECT download_bot.*
+SELECT download_bot.bot_id, download_bot.user_id, download_bot.token_ciphertext, download_bot.session
 FROM (
-    SELECT *
+    SELECT bot_id, user_id, token_ciphertext, session, retry_after
     FROM /* TEMPLATE: schema */bots
     WHERE user_id = sqlc.arg(user_id)
       AND enabled

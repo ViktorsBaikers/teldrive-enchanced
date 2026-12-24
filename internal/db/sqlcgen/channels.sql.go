@@ -722,9 +722,9 @@ func (q *Queries) ListChannelsForOrphanCleanup(ctx context.Context) ([]*Channel,
 }
 
 const listDownloadEligibleBots = `-- name: ListDownloadEligibleBots :many
-SELECT download_bot.bot_id, download_bot.user_id, download_bot.username, download_bot.token_ciphertext, download_bot.enabled, download_bot.session, download_bot.consecutive_failures, download_bot.last_error, download_bot.last_used_at, download_bot.retry_after, download_bot.created_at, download_bot.updated_at, download_bot.provision_report
+SELECT download_bot.bot_id, download_bot.user_id, download_bot.token_ciphertext, download_bot.session
 FROM (
-    SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at, provision_report
+    SELECT bot_id, user_id, token_ciphertext, session, retry_after
     FROM /* TEMPLATE: schema */bots
     WHERE user_id = $1
       AND enabled
@@ -740,31 +740,29 @@ type ListDownloadEligibleBotsParams struct {
 	DownloadBots int32 `json:"download_bots"`
 }
 
+type ListDownloadEligibleBotsRow struct {
+	BotID           int64  `json:"bot_id"`
+	UserID          int64  `json:"user_id"`
+	TokenCiphertext []byte `json:"token_ciphertext"`
+	Session         []byte `json:"session"`
+}
+
 // Downloads use the first N enabled bots; a bot that is backing off leaves a
 // gap instead of letting a bot beyond N take its place.
-func (q *Queries) ListDownloadEligibleBots(ctx context.Context, arg ListDownloadEligibleBotsParams) ([]*Bot, error) {
+func (q *Queries) ListDownloadEligibleBots(ctx context.Context, arg ListDownloadEligibleBotsParams) ([]*ListDownloadEligibleBotsRow, error) {
 	rows, err := q.db.Query(ctx, listDownloadEligibleBots, arg.UserID, arg.DownloadBots)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []*Bot{}
+	items := []*ListDownloadEligibleBotsRow{}
 	for rows.Next() {
-		var i Bot
+		var i ListDownloadEligibleBotsRow
 		if err := rows.Scan(
 			&i.BotID,
 			&i.UserID,
-			&i.Username,
 			&i.TokenCiphertext,
-			&i.Enabled,
 			&i.Session,
-			&i.ConsecutiveFailures,
-			&i.LastError,
-			&i.LastUsedAt,
-			&i.RetryAfter,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ProvisionReport,
 		); err != nil {
 			return nil, err
 		}
@@ -819,7 +817,7 @@ func (q *Queries) ListEnabledBots(ctx context.Context, userID int64) ([]*Bot, er
 }
 
 const listUploadEligibleBots = `-- name: ListUploadEligibleBots :many
-SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at, provision_report
+SELECT bot_id, user_id, token_ciphertext, session
 FROM /* TEMPLATE: schema */bots
 WHERE user_id = $1
   AND enabled
@@ -827,29 +825,28 @@ WHERE user_id = $1
 ORDER BY bot_id
 `
 
-func (q *Queries) ListUploadEligibleBots(ctx context.Context, userID int64) ([]*Bot, error) {
+type ListUploadEligibleBotsRow struct {
+	BotID           int64  `json:"bot_id"`
+	UserID          int64  `json:"user_id"`
+	TokenCiphertext []byte `json:"token_ciphertext"`
+	Session         []byte `json:"session"`
+}
+
+// Each transfer asks for this list, so it leaves out what only the page of the bots needs.
+func (q *Queries) ListUploadEligibleBots(ctx context.Context, userID int64) ([]*ListUploadEligibleBotsRow, error) {
 	rows, err := q.db.Query(ctx, listUploadEligibleBots, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []*Bot{}
+	items := []*ListUploadEligibleBotsRow{}
 	for rows.Next() {
-		var i Bot
+		var i ListUploadEligibleBotsRow
 		if err := rows.Scan(
 			&i.BotID,
 			&i.UserID,
-			&i.Username,
 			&i.TokenCiphertext,
-			&i.Enabled,
 			&i.Session,
-			&i.ConsecutiveFailures,
-			&i.LastError,
-			&i.LastUsedAt,
-			&i.RetryAfter,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ProvisionReport,
 		); err != nil {
 			return nil, err
 		}
