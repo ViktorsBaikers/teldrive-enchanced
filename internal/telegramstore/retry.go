@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/rpc"
 	"github.com/gotd/td/telegram"
@@ -144,14 +145,18 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 			}
 			last = err
 			clientID, _ := ClientID(ctx)
+			log := slog.Default()
+			if id := middleware.GetReqID(ctx); id != "" {
+				log = log.With("request_id", id)
+			}
 			if attempt >= m.max {
-				slog.LogAttrs(ctx, slog.LevelWarn, "telegram.rpc_retry_exhausted", append([]slog.Attr{
+				log.LogAttrs(ctx, slog.LevelWarn, "telegram.rpc_retry_exhausted", append([]slog.Attr{
 					slog.Int64("client_id", clientID), slog.Int("attempts", attempt),
 				}, logging.ErrorAttrs(err)...)...)
 				return err
 			}
 			delay := telegramRetryDelay(attempt)
-			slog.DebugContext(ctx, "telegram.rpc_retry",
+			log.DebugContext(ctx, "telegram.rpc_retry",
 				"client_id", clientID,
 				"attempt", attempt+1,
 				"delay", delay,

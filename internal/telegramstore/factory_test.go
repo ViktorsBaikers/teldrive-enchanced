@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/clock"
 	"github.com/gotd/td/session"
@@ -460,6 +461,20 @@ func TestSessionLimitIsLoggedOncePerValue(t *testing.T) {
 	}
 	got := out.String()
 	if strings.Count(got, "\n") != 2 || !strings.Contains(got, "tmp_sessions=0 sent=false dc=2") || !strings.Contains(got, "tmp_sessions=3 sent=true dc=4") {
+		t.Fatalf("log:\n%s", got)
+	}
+}
+
+func TestRetryLogNamesTheRequest(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	fail := telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error { return tgerr.New(500, "RPC_CALL_FAIL") })
+	for _, ctx := range []context.Context{t.Context(), context.WithValue(t.Context(), middleware.RequestIDKey, "request-7")} {
+		_ = retryMiddleware{max: 1}.Handle(fail)(ctx, &tg.UploadGetFileRequest{}, nil)
+	}
+	if got := out.String(); strings.Count(got, "\n") != 4 || strings.Count(got, "request_id=request-7") != 2 || strings.Count(got, "request_id") != 2 {
 		t.Fatalf("log:\n%s", got)
 	}
 }
