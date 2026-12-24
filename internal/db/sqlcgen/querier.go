@@ -320,7 +320,8 @@ type Querier interface {
 	// only when no other is under way. The interval is longer than channelDeletionTimeout.
 	RestartChannelDeletion(ctx context.Context, arg RestartChannelDeletionParams) (int64, error)
 	// Several copies of a name can lie in a trashed folder. The one deleted last comes back; the
-	// others stay trashed and get a new deletion time, because the clean-up skipped them until now.
+	// others stay trashed and get a new deletion time, because the clean-up skipped them until now. It
+	// keeps their order.
 	RestoreFileSubtree(ctx context.Context, arg RestoreFileSubtreeParams) ([]*File, error)
 	RetireCompletedUploadPartAliases(ctx context.Context, arg RetireCompletedUploadPartAliasesParams) (int64, error)
 	RevokeAPIKey(ctx context.Context, arg RevokeAPIKeyParams) (int64, error)

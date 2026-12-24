@@ -158,7 +158,8 @@ WHERE id = sqlc.arg(file_id)
 RETURNING *;
 
 -- Several copies of a name can lie in a trashed folder. The one deleted last comes back; the
--- others stay trashed and get a new deletion time, because the clean-up skipped them until now.
+-- others stay trashed and get a new deletion time, because the clean-up skipped them until now. It
+-- keeps their order.
 -- name: RestoreFileSubtree :many
 WITH RECURSIVE target AS (
   SELECT root.id, root.kind, 1::bigint AS copy
@@ -189,7 +190,7 @@ WITH RECURSIVE target AS (
 )
 UPDATE /* TEMPLATE: schema */files AS target_file
 SET status = CASE WHEN target.copy = 1 THEN 'active' ELSE target_file.status END,
-    deleted_at = CASE WHEN target.copy = 1 THEN NULL ELSE now() END,
+    deleted_at = CASE WHEN target.copy = 1 THEN NULL ELSE now() - (target.copy - 2) * interval '1 microsecond' END,
     generation = target_file.generation + 1,
     updated_at = now()
 FROM target

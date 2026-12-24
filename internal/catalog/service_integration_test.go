@@ -642,6 +642,50 @@ func TestRestoreOfAFolderKeepsOlderCopiesInTheTrash(t *testing.T) {
 	}
 }
 
+func TestOlderCopiesKeepTheirOrder(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	row, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "films"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	films := mustUUID(t, row.ID)
+	film := func() uuid.UUID {
+		return seedFile(t, db.Pool, 1001, &films, "film.mkv", "video/x-matroska", 10, time.Now())
+	}
+	trash := func(id uuid.UUID) {
+		if _, err := svc.BulkTrash(ctx, 1001, []uuid.UUID{id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := func(id uuid.UUID) {
+		if _, _, err := svc.RestoreSubtree(ctx, 1001, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	made := film()
+	trash(made)
+	between := film()
+	trash(between)
+	restore(made)
+	trash(made) // made first, deleted last
+	newest := film()
+	trash(films)
+	restore(films)
+	if _, err := db.Pool.Exec(ctx, "DELETE FROM files WHERE id=$1", newest); err != nil {
+		t.Fatal(err)
+	}
+	trash(films)
+	restore(films)
+	var active uuid.UUID
+	if err := db.Pool.QueryRow(ctx, "SELECT id FROM files WHERE parent_id=$1 AND status='active'", films).Scan(&active); err != nil || active != made {
+		t.Fatalf("the copy that came back is %s, %v; want the one deleted last, %s", active, err, made)
+	}
+}
+
 func TestCatalogRejectsInvalidParent(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
