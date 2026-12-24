@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	embeddedui "github.com/tgdrive/teldrive/v2/ui"
 )
@@ -22,7 +23,15 @@ func newWebUIHandler() (http.Handler, error) {
 	if _, err := fs.Stat(files, "index.html"); err != nil {
 		return nil, fmt.Errorf("inspect embedded UI index: %w", err)
 	}
-	return webUIHandler{files: files}, nil
+	page := webUIHandler{files: files}
+	compressed := middleware.Compress(5, "text/*", "application/javascript", "application/wasm", "image/svg+xml")(page)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" { // Compress would compress the part, whose Content-Range counts plain bytes
+			page.ServeHTTP(w, r)
+			return
+		}
+		compressed.ServeHTTP(w, r)
+	}), nil
 }
 
 type webUIHandler struct {
