@@ -381,6 +381,9 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.File, erro
 	if in.SearchType == "" {
 		in.SearchType = "text"
 	}
+	if in.SearchType == "text" {
+		in.Search = dbtypes.LikeLiteral(in.Search)
+	}
 	if in.Sort == "" {
 		in.Sort = "name"
 	}
