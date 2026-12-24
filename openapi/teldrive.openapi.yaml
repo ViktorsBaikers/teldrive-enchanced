@@ -2082,6 +2082,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
       tags:
         - Files
       security:
@@ -2322,6 +2328,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
           content:
             application/json:
               schema:

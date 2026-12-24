@@ -12557,6 +12557,10 @@ type RestoreFileUnauthorized ErrorEnvelope
 
 func (*RestoreFileUnauthorized) restoreFileRes() {}
 
+type RestoreFileUnprocessableEntity ErrorEnvelope
+
+func (*RestoreFileUnprocessableEntity) restoreFileRes() {}
+
 // ResumeJobQueueNoContent is response for ResumeJobQueue operation.
 type ResumeJobQueueNoContent struct{}
 
@@ -14313,6 +14317,10 @@ func (*TrashFileNotFound) trashFileRes() {}
 type TrashFileUnauthorized ErrorEnvelope
 
 func (*TrashFileUnauthorized) trashFileRes() {}
+
+type TrashFileUnprocessableEntity ErrorEnvelope
+
+func (*TrashFileUnprocessableEntity) trashFileRes() {}
 
 type TrashPublicShareFileConflict ErrorEnvelope
 

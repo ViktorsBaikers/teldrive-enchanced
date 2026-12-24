@@ -532,7 +532,8 @@ namespace Files {
     | EmptyResponse<204>
     | ErrorResponse<401>
     | ErrorResponse<404>
-    | ErrorResponse<409>;
+    | ErrorResponse<409>
+    | ErrorResponse<422>;
 
   /**
    * Restore a trashed file or folder with its content. Of several entries with one name in a
@@ -545,7 +546,8 @@ namespace Files {
     | FileMutationResponse
     | ErrorResponse<401>
     | ErrorResponse<404>
-    | ErrorResponse<409>;
+    | ErrorResponse<409>
+    | ErrorResponse<422>;
 
   /** Queue permanent deletion of a trashed file or folder. Physical completion requires proven ownership and confirmed cleanup. */
   @delete
