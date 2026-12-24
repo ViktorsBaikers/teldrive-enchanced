@@ -914,22 +914,29 @@ func (q *Queries) MarkBotFailure(ctx context.Context, arg MarkBotFailureParams) 
 
 const markBotProvisionFailure = `-- name: MarkBotProvisionFailure :execrows
 UPDATE /* TEMPLATE: schema */bots
-SET enabled = FALSE,
+SET enabled = enabled AND NOT $1::boolean,
     consecutive_failures = consecutive_failures + 1,
-    last_error = $1,
+    last_error = $2,
     updated_at = now()
-WHERE user_id = $2
-  AND bot_id = $3
+WHERE user_id = $3
+  AND bot_id = $4
 `
 
 type MarkBotProvisionFailureParams struct {
-	LastError pgtype.Text `json:"last_error"`
-	UserID    int64       `json:"user_id"`
-	BotID     int64       `json:"bot_id"`
+	TokenRejected bool        `json:"token_rejected"`
+	LastError     pgtype.Text `json:"last_error"`
+	UserID        int64       `json:"user_id"`
+	BotID         int64       `json:"bot_id"`
 }
 
+// A bot that works stays on, unless Telegram rejected its token.
 func (q *Queries) MarkBotProvisionFailure(ctx context.Context, arg MarkBotProvisionFailureParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markBotProvisionFailure, arg.LastError, arg.UserID, arg.BotID)
+	result, err := q.db.Exec(ctx, markBotProvisionFailure,
+		arg.TokenRejected,
+		arg.LastError,
+		arg.UserID,
+		arg.BotID,
+	)
 	if err != nil {
 		return 0, err
 	}

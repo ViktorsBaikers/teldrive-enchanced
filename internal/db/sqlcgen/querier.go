@@ -282,6 +282,7 @@ type Querier interface {
 	LockUploadSessionForUser(ctx context.Context, arg LockUploadSessionForUserParams) (*UploadSession, error)
 	MarkActiveFileDeletionPendingForReplace(ctx context.Context, arg MarkActiveFileDeletionPendingForReplaceParams) (int64, error)
 	MarkBotFailure(ctx context.Context, arg MarkBotFailureParams) (int64, error)
+	// A bot that works stays on, unless Telegram rejected its token.
 	MarkBotProvisionFailure(ctx context.Context, arg MarkBotProvisionFailureParams) (int64, error)
 	MarkBotTokenRevoked(ctx context.Context, arg MarkBotTokenRevokedParams) (int64, error)
 	MarkBotUploadSuccess(ctx context.Context, arg MarkBotUploadSuccessParams) (int64, error)

@@ -83,11 +83,13 @@ test("a bot that waits shows until when, and an old wait is not shown", async ({
     lastFailureReason: "rate_limited",
     retryAfter: new Date(Date.now() + 3_600_000).toISOString(),
   });
-  Object.assign(state.bots[9], { retryAfter: createdAt });
+  Object.assign(state.bots[9], { retryAfter: createdAt, lastFailureReason: "connection_failed" });
   await page.goto("/settings/bots");
   await expect(page.getByText("39 work, 1 waiting, 8 stopped", { exact: true })).toBeVisible();
   await expect(page.getByText(/^Waiting until/)).toHaveCount(1);
   await expect(page.getByText("Telegram asked the bot to wait.")).toBeVisible();
+  // Both take transfers again without help.
+  await expect(page.getByRole("button", { name: /^Retry bot pool/ })).toHaveCount(0);
 });
 
 for (const failure of [500, 503, "no connection"] as Failure[]) {

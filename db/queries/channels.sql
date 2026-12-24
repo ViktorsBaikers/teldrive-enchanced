@@ -173,9 +173,10 @@ WHERE user_id = sqlc.arg(user_id)
   AND bot_id = sqlc.arg(bot_id)
 RETURNING *;
 
+-- A bot that works stays on, unless Telegram rejected its token.
 -- name: MarkBotProvisionFailure :execrows
 UPDATE /* TEMPLATE: schema */bots
-SET enabled = FALSE,
+SET enabled = enabled AND NOT sqlc.arg(token_rejected)::boolean,
     consecutive_failures = consecutive_failures + 1,
     last_error = sqlc.arg(last_error),
     updated_at = now()

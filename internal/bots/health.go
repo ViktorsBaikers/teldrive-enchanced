@@ -14,6 +14,12 @@ type HealthVerifier interface {
 	VerifyHealth(context.Context, *sqlcgen.Bot) (Identity, error)
 }
 
+// TokenRejected tells whether the answer to the sign-in of a bot ends its work for good. The same
+// answer to another request can be about the account that sent it.
+func TokenRejected(verifyErr error) bool {
+	return tgerr.Is(verifyErr, "ACCESS_TOKEN_INVALID", "ACCESS_TOKEN_EXPIRED", "USER_DEACTIVATED", "USER_DEACTIVATED_BAN")
+}
+
 // CheckHealth checks the bot without activating or reprovisioning it.
 // Session-aware gateways reuse saved authorization before trying the token.
 func (s *Service) CheckHealth(ctx context.Context, userID, botID int64) error {
@@ -47,7 +53,7 @@ func (s *Service) CheckHealth(ctx context.Context, userID, botID int64) error {
 		}
 		return nil
 	}
-	if !tgerr.Is(verifyErr, "ACCESS_TOKEN_INVALID", "ACCESS_TOKEN_EXPIRED", "USER_DEACTIVATED", "USER_DEACTIVATED_BAN") {
+	if !TokenRejected(verifyErr) {
 		// Do not persist or propagate verifier messages: they may contain tokens.
 		return errors.New("bot health check inconclusive")
 	}

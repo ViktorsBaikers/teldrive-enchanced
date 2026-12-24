@@ -238,7 +238,7 @@ function BotsSettings() {
                 <Chip color={STATE_CHIP[botState(bot)].color} variant="tertiary">
                   {t(STATE_CHIP[botState(bot)].label)}
                 </Chip>
-                {!bot.enabled || bot.lastFailureReason ? (
+                {!bot.enabled ? (
                   <Button
                     size="sm"
                     variant="secondary"

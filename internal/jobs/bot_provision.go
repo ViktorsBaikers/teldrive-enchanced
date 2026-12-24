@@ -71,7 +71,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		}
 		row, verifyErr := verify(ctx, job.Args.UserID, botID)
 		if verifyErr != nil {
-			failures = append(failures, fmt.Errorf("verify pending bot %d: %w", botID, verifyErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, verifyErr))
+			failures = append(failures, fmt.Errorf("verify pending bot %d: %w", botID, verifyErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, verifyErr, bots.TokenRejected(verifyErr)))
 			continue
 		}
 		if row.Enabled && !job.Args.Force {
@@ -105,7 +105,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 			if freshAdminRestriction {
 				inviteErr = fmt.Errorf("Telegram admin restriction persisted for 48 hours; add the bot as a channel admin manually: %w", inviteErr)
 			}
-			failures = append(failures, fmt.Errorf("provision bot %d: %w", botID, inviteErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, inviteErr))
+			failures = append(failures, fmt.Errorf("provision bot %d: %w", botID, inviteErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, inviteErr, false))
 			continue
 		}
 		if _, err := w.bots.Activate(ctx, job.Args.UserID, botID, username); err != nil {
@@ -117,8 +117,20 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 	if waiting {
 		return river.JobSnooze(min(time.Hour, max(time.Until(job.CreatedAt.Add(48*time.Hour)), time.Second)))
 	}
-	return errors.Join(failures...)
+	if err := errors.Join(failures...); err != nil {
+		return provisionFailure{err}
+	}
+	return nil
 }
+
+// provisionFailure keeps bots, channels and usernames out of the text, which the Tasks page shows.
+type provisionFailure struct{ cause error }
+
+func (f provisionFailure) Error() string {
+	return "bot provisioning failed: " + string(bots.ClassifyFailure(f.cause.Error()))
+}
+
+func (f provisionFailure) Unwrap() error { return f.cause }
 
 func normalizedBotIDs(values []int64) []int64 {
 	seen := make(map[int64]struct{}, len(values))

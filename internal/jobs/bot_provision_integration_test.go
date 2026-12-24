@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +109,66 @@ func TestBotProvisionFailuresAndRetries(t *testing.T) {
 				t.Fatalf("recovered bot enabled=%v, err=%v", enabled, err)
 			}
 		})
+	}
+}
+
+// failingVerifier answers for the token, like Telegram.
+type failingVerifier struct {
+	provisionVerifier
+	err error
+}
+
+func (v *failingVerifier) Verify(ctx context.Context, token string) (bots.Identity, error) {
+	if v.err != nil {
+		return bots.Identity{}, v.err
+	}
+	return v.provisionVerifier.Verify(ctx, token)
+}
+
+func TestFailedReprovisionStopsAWorkingBotOnlyForItsToken(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001); INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9001, 'storage')"); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secureblob.NewWithKey(bytes.Repeat([]byte{2}, 32), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := &failingVerifier{}
+	svc, err := bots.NewService(db.Pool, cipher, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.InsertPending(ctx, 1001, []string{"777:secret"}); err != nil {
+		t.Fatal(err)
+	}
+	inviter := &provisionInviter{calls: map[string]int{}}
+	worker := jobs.NewBotProvisionWorker(db.Pool, svc, inviter)
+	job := &river.Job[jobs.BotProvisionArgs]{JobRow: &rivertype.JobRow{CreatedAt: time.Now()}, Args: jobs.BotProvisionArgs{UserID: 1001, BotIDs: []int64{777}, Force: true}}
+	if err := worker.Work(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name           string
+		verify, invite error
+		enabled        bool
+	}{
+		{"flood wait of the bot", &tgerr.Error{Code: 420, Type: "FLOOD_WAIT", Argument: 30}, nil, true},
+		{"no connection", context.DeadlineExceeded, nil, true},
+		{"server error", &tgerr.Error{Code: 500, Type: "INTERNAL"}, nil, true},
+		{"flood wait of the owner", nil, &tgerr.Error{Code: 420, Type: "FLOOD_WAIT", Argument: 30}, true},
+		{"account of the owner is gone", nil, &tgerr.Error{Code: 401, Type: "USER_DEACTIVATED"}, true},
+		{"token revoked", &tgerr.Error{Code: 400, Type: "ACCESS_TOKEN_EXPIRED"}, nil, false},
+	} {
+		verifier.err, inviter.err = test.verify, test.invite
+		if err := worker.Work(ctx, job); err == nil || strings.Contains(err.Error(), "777") {
+			t.Errorf("%s: Work() = %v, want an error without the bot", test.name, err)
+		}
+		row, err := svc.Get(ctx, 1001, 777)
+		if err != nil || row.Enabled != test.enabled || !row.LastError.Valid {
+			t.Errorf("%s: bot = %+v, %v; want enabled %t and the reason", test.name, row, err, test.enabled)
+		}
 	}
 }
 

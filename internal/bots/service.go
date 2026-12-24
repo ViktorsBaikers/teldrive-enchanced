@@ -224,13 +224,14 @@ func (s *Service) Activate(ctx context.Context, userID, botID int64, username st
 	return activated, nil
 }
 
-func (s *Service) MarkProvisionFailure(ctx context.Context, userID, botID int64, cause error) error {
+func (s *Service) MarkProvisionFailure(ctx context.Context, userID, botID int64, cause error, tokenRejected bool) error {
 	message := "bot provisioning failed"
 	if cause != nil {
 		message = cause.Error()
 	}
 	_, err := s.queries.MarkBotProvisionFailure(ctx, sqlcgen.MarkBotProvisionFailureParams{
-		LastError: dbtypes.OptionalText(&message), UserID: userID, BotID: botID,
+		TokenRejected: tokenRejected,
+		LastError:     dbtypes.OptionalText(&message), UserID: userID, BotID: botID,
 	})
 	return err
 }
