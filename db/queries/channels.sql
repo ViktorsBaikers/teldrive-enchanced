@@ -156,6 +156,11 @@ FROM /* TEMPLATE: schema */bots
 WHERE user_id = sqlc.arg(user_id)
 ORDER BY bot_id;
 
+-- name: ListBotTokens :many
+SELECT user_id, bot_id, token_ciphertext
+FROM /* TEMPLATE: schema */bots
+ORDER BY user_id, bot_id;
+
 -- name: ActivateBot :one
 UPDATE /* TEMPLATE: schema */bots
 SET username = sqlc.arg(username),

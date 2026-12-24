@@ -177,6 +177,7 @@ type Querier interface {
 	ListActiveNames(ctx context.Context, arg ListActiveNamesParams) ([]string, error)
 	ListAuditEvents(ctx context.Context, arg ListAuditEventsParams) ([]*AuditEvent, error)
 	ListBotIDs(ctx context.Context, userID int64) ([]int64, error)
+	ListBotTokens(ctx context.Context) ([]*ListBotTokensRow, error)
 	ListBots(ctx context.Context, arg ListBotsParams) ([]*Bot, error)
 	ListBotsForHealthCheck(ctx context.Context, arg ListBotsForHealthCheckParams) ([]*ListBotsForHealthCheckRow, error)
 	ListChannelReferencedParts(ctx context.Context, arg ListChannelReferencedPartsParams) ([]*ListChannelReferencedPartsRow, error)

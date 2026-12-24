@@ -17,4 +17,21 @@ Verification and channel invitations run as background jobs. Check **Tasks** if 
 
 Downloads use the authenticated user by default. Enable bot rotation only after provisioning succeeds. See [Telegram settings](/configuration/telegram) for bot counts, rotation backends, and warm clients.
 
+## Move the bots to another installation
+
+The page never shows a stored token. `teldrive bots export` prints all of them, also those of disabled bots, one per line:
+
+```bash
+umask 077
+docker compose run --rm -T teldrive bots export > bots.txt
+```
+
+Paste the content of the file into **Settings → Telegram bots** of the other installation. The page takes up to 200 tokens at once. Then delete the file.
+
+- The command needs the database and the `security.data-key` of the old installation. It only reads, starts no workers and does not connect to Telegram, so Teldrive may keep running.
+- It refuses to print to a terminal unless you add `--show`. Without `-T`, Docker makes one.
+- If more than one user has bots, name the owner with `--user <Telegram user ID>`.
+
+Do not use the same bots in two installations at the same time.
+
 BotFather tokens are credentials: do not publish or commit them. For tuning, see [Performance](/advanced/performance).

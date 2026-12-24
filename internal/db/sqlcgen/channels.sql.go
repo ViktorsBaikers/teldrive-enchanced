@@ -438,6 +438,38 @@ func (q *Queries) ListBotIDs(ctx context.Context, userID int64) ([]int64, error)
 	return items, nil
 }
 
+const listBotTokens = `-- name: ListBotTokens :many
+SELECT user_id, bot_id, token_ciphertext
+FROM /* TEMPLATE: schema */bots
+ORDER BY user_id, bot_id
+`
+
+type ListBotTokensRow struct {
+	UserID          int64  `json:"user_id"`
+	BotID           int64  `json:"bot_id"`
+	TokenCiphertext []byte `json:"token_ciphertext"`
+}
+
+func (q *Queries) ListBotTokens(ctx context.Context) ([]*ListBotTokensRow, error) {
+	rows, err := q.db.Query(ctx, listBotTokens)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListBotTokensRow{}
+	for rows.Next() {
+		var i ListBotTokensRow
+		if err := rows.Scan(&i.UserID, &i.BotID, &i.TokenCiphertext); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBots = `-- name: ListBots :many
 SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at
 FROM /* TEMPLATE: schema */bots
