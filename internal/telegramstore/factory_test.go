@@ -19,8 +19,13 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
+	"github.com/tgdrive/teldrive/v2/internal/secureblob"
+	"github.com/tgdrive/teldrive/v2/internal/testutil/fakedb"
 )
 
 func TestFactoryNTPIsOptInAndShared(t *testing.T) {
@@ -84,6 +89,23 @@ type fixedTelegramClock struct {
 }
 
 func (c *fixedTelegramClock) Now() time.Time { return c.now }
+
+// The session in the database ends on its date. That needs the same answer as a login that Telegram has ended.
+func TestExpiredSessionIsALostLogin(t *testing.T) {
+	db := &fakedb.Tx{Answer: func(string, []any) any { return pgx.ErrNoRows }}
+	provider := &DatabaseClientProvider{queries: sqlcgen.New(db), cipher: new(secureblob.Cipher), factory: new(Factory)}
+	err := ClientRunner{Provider: provider}.Run(t.Context(), 7, OperationManage, func(context.Context, *tg.Client) error { return nil })
+	if lost, ok := errors.AsType[*LoginLostError](err); !ok || lost.UserID != 7 || !errors.Is(err, ErrSignedOut) {
+		t.Errorf("error = %v, want the lost login of user 7", err)
+	}
+	if attrs := fmt.Sprint(logging.ErrorAttrs(err)); !strings.Contains(attrs, "error_reason="+ErrSignedOut.Error()) {
+		t.Errorf("the log says %s", attrs)
+	}
+	db.Answer = func(string, []any) any { return errors.New("no database") }
+	if _, err := provider.Client(t.Context(), 7, OperationManage); err == nil || errors.Is(err, ErrSignedOut) {
+		t.Errorf("a fault of the database is reported as %v", err)
+	}
+}
 
 func TestFactoryNTPDefaultServerAndFailure(t *testing.T) {
 	t.Parallel()

@@ -18,10 +18,11 @@ var ErrClientUnavailable = errors.New("Telegram client is unavailable")
 var ErrAccountRevoked = errors.New("Telegram account credentials revoked")
 
 // LoginLostError reports that Telegram no longer accepts the login of a user
-// account. Only the user can repair that, with a new login.
+// account, or that no session of the user is valid any more. Only the user can
+// repair that, with a new login.
 type LoginLostError struct {
 	UserID int64
-	Err    error // answer of Telegram, if any
+	Err    error // the answer of Telegram or ErrSignedOut, if any
 }
 
 func (e *LoginLostError) Error() string {

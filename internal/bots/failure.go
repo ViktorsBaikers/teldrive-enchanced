@@ -1,6 +1,10 @@
 package bots
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
+)
 
 // FailureReason names the cause of a stored bot error. The text itself can contain usernames,
 // channel IDs and whatever a dependency put into its error, so only these names leave the server.
@@ -29,7 +33,7 @@ var failureMarks = []struct {
 	{FailureAdminChangeTooEarly, []string{"FRESH_CHANGE_ADMINS_FORBIDDEN"}},
 	{FailureAdminRightsMissing, []string{"CHAT_ADMIN_REQUIRED", "RIGHT_FORBIDDEN", "CHAT_WRITE_FORBIDDEN", "USER_NOT_PARTICIPANT"}},
 	{FailureChannelUnavailable, []string{"CHANNEL_PRIVATE", "CHANNEL_INVALID"}},
-	{FailureSignedOut, []string{"AUTH_KEY_UNREGISTERED", "AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "SESSION_EXPIRED"}},
+	{FailureSignedOut, []string{"AUTH_KEY_UNREGISTERED", "AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "SESSION_EXPIRED", new(telegramstore.LoginLostError).Error()}},
 	{FailureRateLimited, []string{"FLOOD_WAIT", "FLOOD_PREMIUM_WAIT", "PEER_FLOOD"}},
 	{FailureConnection, []string{"could not connect to Telegram", "deadline exceeded", "connection refused", "connection reset", "i/o timeout", "no such host", "network is unreachable"}},
 }

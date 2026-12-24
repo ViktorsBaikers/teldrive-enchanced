@@ -10,10 +10,12 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 func TestBotSummaryNamesTheFailureWithoutItsText(t *testing.T) {
 	const private = " token 777:AAsecret of private_bot in channel 1234567890 at /home/owner/session.db"
+	signedOut := &telegramstore.LoginLostError{UserID: 1}
 	for text, want := range map[string]gen.BotFailureReason{
 		"rpc error code 400: ACCESS_TOKEN_EXPIRED":                                gen.BotFailureReasonTokenRejected,
 		"Telegram bot token revoked or account deactivated":                       gen.BotFailureReasonTokenRejected,
@@ -22,6 +24,7 @@ func TestBotSummaryNamesTheFailureWithoutItsText(t *testing.T) {
 		"rpc error code 406: FRESH_CHANGE_ADMINS_FORBIDDEN":                       gen.BotFailureReasonAdminChangeTooEarly,
 		"rpc error code 400: CHAT_ADMIN_REQUIRED":                                 gen.BotFailureReasonAdminRightsMissing,
 		"rpc error code 400: CHANNEL_PRIVATE":                                     gen.BotFailureReasonChannelUnavailable,
+		signedOut.Error():                                                         gen.BotFailureReasonSignedOut,
 		"rpc error code 401: AUTH_KEY_UNREGISTERED":                               gen.BotFailureReasonSignedOut,
 		"rpc error code 420: FLOOD_WAIT (30)":                                     gen.BotFailureReasonRateLimited,
 		"could not connect to Telegram: context deadline exceeded":                gen.BotFailureReasonConnectionFailed,

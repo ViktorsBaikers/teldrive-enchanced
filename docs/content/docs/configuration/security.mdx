@@ -67,6 +67,8 @@ Usernames are case-insensitive and may include or omit `@`.
 | `refresh-token-ttl` | `720h` |
 | `login-flow-ttl` | `10m` |
 
+A sign-in ends `refresh-token-ttl` after the login, also if you use Teldrive every day. If you have no other valid sign-in then, Teldrive cannot use your Telegram account until you sign in again: deletions, copies and channel work fail with `telegram_login_lost`, while bots go on serving downloads and uploads. A longer time counts only from the next login.
+
 ## File-content encryption
 
 `encryption.keys` is separate from `security.data-key`:

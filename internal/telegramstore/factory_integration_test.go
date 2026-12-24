@@ -76,6 +76,13 @@ VALUES ($1,1001,$2,$3,$4)`, sessionID, initial, bytes.Repeat([]byte{9}, 32), tim
 	if _, err := provider.Client(ctx, 1002, OperationManage); !errors.Is(err, ErrSignedOut) {
 		t.Errorf("client of a user without a session: %v", err)
 	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE sessions SET expires_at = now() WHERE id = $1", sessionID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = provider.Client(ctx, 1001, OperationManage)
+	if lost, ok := errors.AsType[*LoginLostError](err); !ok || lost.UserID != 1001 || !errors.Is(err, ErrSignedOut) {
+		t.Errorf("client of a user whose session has expired: %v", err)
+	}
 }
 
 func gotdSessionBytes(t *testing.T, dc int, addr string, fill byte) []byte {
