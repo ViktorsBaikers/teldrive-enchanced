@@ -52,6 +52,24 @@ model StorageDashboard {
   activity: StorageActivity[];
 }
 
+model BrokenFile {
+  fileId: Uuid;
+  parentId?: Uuid;
+  parentPath: string;
+  name: string;
+  size: int64;
+
+  /** Parts known to be missing. A failed read finds one, the orphan cleanup finds all. */
+  missingParts: int64;
+}
+
+model BrokenFileList {
+  /** All broken files; items holds the first 1000. */
+  total: int64;
+
+  items: BrokenFile[];
+}
+
 @tag("Storage")
 @route("/v1/storage")
 @useAuth(TelDriveAuth)
@@ -61,4 +79,10 @@ namespace Storage {
   @route("/stats")
   @operationId("getStorageStats")
   op stats(): JsonResponse<200, StorageDashboard> | ErrorResponse<401>;
+
+  /** List the authenticated user's files whose content is gone from Telegram. */
+  @get
+  @route("/broken-files")
+  @operationId("listBrokenFiles")
+  op brokenFiles(): JsonResponse<200, BrokenFileList> | ErrorResponse<401>;
 }

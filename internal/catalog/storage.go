@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 )
 
 type StorageDashboard struct {
@@ -132,6 +135,57 @@ func (s *Service) StorageDashboard(ctx context.Context, userID int64) (StorageDa
 		result.Activity = append(result.Activity, item)
 	}
 	return result, nil
+}
+
+// maxBrokenFiles bounds the list of a lost channel; its total stays exact.
+const maxBrokenFiles = 1000
+
+type BrokenFile struct {
+	ID           uuid.UUID
+	ParentID     *uuid.UUID
+	ParentPath   string
+	Name         string
+	Size         int64
+	MissingParts int64
+}
+
+// BrokenFiles returns the first active files of the user with parts that are gone from Telegram,
+// and how many there are.
+func (s *Service) BrokenFiles(ctx context.Context, userID int64) ([]BrokenFile, int64, error) {
+	if userID <= 0 {
+		return nil, 0, ErrInvalidOwner
+	}
+	rows, err := s.queries.ListBrokenFiles(ctx, sqlcgen.ListBrokenFilesParams{UserID: userID, FileLimit: maxBrokenFiles})
+	if err != nil {
+		return nil, 0, fmt.Errorf("list broken files: %w", err)
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID.Bytes
+	}
+	paths, err := s.ParentPaths(ctx, userID, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	files := make([]BrokenFile, 0, len(rows))
+	for i, row := range rows {
+		total = row.Total
+		file := BrokenFile{ID: ids[i], ParentPath: paths[ids[i]], Name: row.Name, Size: row.Size.Int64, MissingParts: row.MissingParts}
+		if parent, ok := dbtypes.GoogleUUID(row.ParentID); ok {
+			file.ParentID = &parent
+		}
+		files = append(files, file)
+	}
+	return files, total, nil
+}
+
+// MarkPartLost puts the file of a part on the list of BrokenFiles.
+func (s *Service) MarkPartLost(ctx context.Context, channelID, messageID int64) error {
+	if err := s.queries.SetPartsLost(ctx, sqlcgen.SetPartsLostParams{Lost: true, ChannelID: channelID, MessageIds: []int64{messageID}}); err != nil {
+		return fmt.Errorf("mark lost part: %w", err)
+	}
+	return nil
 }
 
 func storageActivityLabel(eventType string, payload []byte) string {

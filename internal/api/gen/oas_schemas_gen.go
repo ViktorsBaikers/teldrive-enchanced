@@ -698,6 +698,106 @@ func (s *BotSummary) SetCreatedAt(val time.Time) {
 	s.CreatedAt = val
 }
 
+// Ref: #/components/schemas/BrokenFile
+type BrokenFile struct {
+	FileId     UUID    `json:"fileId"`
+	ParentId   OptUUID `json:"parentId"`
+	ParentPath string  `json:"parentPath"`
+	Name       string  `json:"name"`
+	Size       int64   `json:"size"`
+	// Parts known to be missing. A failed read finds one, the orphan cleanup finds all.
+	MissingParts int64 `json:"missingParts"`
+}
+
+// GetFileId returns the value of FileId.
+func (s *BrokenFile) GetFileId() UUID {
+	return s.FileId
+}
+
+// GetParentId returns the value of ParentId.
+func (s *BrokenFile) GetParentId() OptUUID {
+	return s.ParentId
+}
+
+// GetParentPath returns the value of ParentPath.
+func (s *BrokenFile) GetParentPath() string {
+	return s.ParentPath
+}
+
+// GetName returns the value of Name.
+func (s *BrokenFile) GetName() string {
+	return s.Name
+}
+
+// GetSize returns the value of Size.
+func (s *BrokenFile) GetSize() int64 {
+	return s.Size
+}
+
+// GetMissingParts returns the value of MissingParts.
+func (s *BrokenFile) GetMissingParts() int64 {
+	return s.MissingParts
+}
+
+// SetFileId sets the value of FileId.
+func (s *BrokenFile) SetFileId(val UUID) {
+	s.FileId = val
+}
+
+// SetParentId sets the value of ParentId.
+func (s *BrokenFile) SetParentId(val OptUUID) {
+	s.ParentId = val
+}
+
+// SetParentPath sets the value of ParentPath.
+func (s *BrokenFile) SetParentPath(val string) {
+	s.ParentPath = val
+}
+
+// SetName sets the value of Name.
+func (s *BrokenFile) SetName(val string) {
+	s.Name = val
+}
+
+// SetSize sets the value of Size.
+func (s *BrokenFile) SetSize(val int64) {
+	s.Size = val
+}
+
+// SetMissingParts sets the value of MissingParts.
+func (s *BrokenFile) SetMissingParts(val int64) {
+	s.MissingParts = val
+}
+
+// Ref: #/components/schemas/BrokenFileList
+type BrokenFileList struct {
+	// All broken files; items holds the first 1000.
+	Total int64        `json:"total"`
+	Items []BrokenFile `json:"items"`
+}
+
+// GetTotal returns the value of Total.
+func (s *BrokenFileList) GetTotal() int64 {
+	return s.Total
+}
+
+// GetItems returns the value of Items.
+func (s *BrokenFileList) GetItems() []BrokenFile {
+	return s.Items
+}
+
+// SetTotal sets the value of Total.
+func (s *BrokenFileList) SetTotal(val int64) {
+	s.Total = val
+}
+
+// SetItems sets the value of Items.
+func (s *BrokenFileList) SetItems(val []BrokenFile) {
+	s.Items = val
+}
+
+func (*BrokenFileList) listBrokenFilesRes() {}
+
 type BulkMoveFilesConflict ErrorEnvelope
 
 func (*BulkMoveFilesConflict) bulkMoveFilesRes() {}
@@ -3972,6 +4072,7 @@ func (*ErrorEnvelope) getUserPreferencesRes()        {}
 func (*ErrorEnvelope) healthReadyRes()               {}
 func (*ErrorEnvelope) listApiKeysRes()               {}
 func (*ErrorEnvelope) listBotsRes()                  {}
+func (*ErrorEnvelope) listBrokenFilesRes()           {}
 func (*ErrorEnvelope) listChannelsRes()              {}
 func (*ErrorEnvelope) listJobQueuesRes()             {}
 func (*ErrorEnvelope) listPeriodicJobsRes()          {}

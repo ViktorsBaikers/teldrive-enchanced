@@ -270,13 +270,21 @@ FROM (
 ) AS referenced_messages;
 
 -- name: ListChannelReferencedParts :many
-SELECT fp.message_id::bigint AS message_id, f.id AS file_id, f.name AS file_name, f.size AS file_size
+SELECT fp.message_id::bigint AS message_id, f.id AS file_id, f.name AS file_name, f.size AS file_size,
+    (fp.lost_at IS NOT NULL)::boolean AS lost
 FROM /* TEMPLATE: schema */file_parts fp
 JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
 WHERE fp.channel_id = sqlc.arg(target_channel_id)
   AND f.user_id = sqlc.arg(target_user_id)
   AND f.status = 'active'
 ORDER BY f.name, fp.message_id;
+
+-- name: SetPartsLost :exec
+UPDATE /* TEMPLATE: schema */file_parts
+SET lost_at = CASE WHEN sqlc.arg(lost)::boolean THEN now() END
+WHERE channel_id = sqlc.arg(channel_id)
+  AND message_id = ANY(sqlc.arg(message_ids)::bigint[])
+  AND (lost_at IS NULL) = sqlc.arg(lost)::boolean;
 
 -- name: UpsertDiscoveredChannels :many
 INSERT INTO /* TEMPLATE: schema */channels AS channel (

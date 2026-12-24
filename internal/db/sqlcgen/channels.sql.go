@@ -571,7 +571,8 @@ func (q *Queries) ListBotsForHealthCheck(ctx context.Context, arg ListBotsForHea
 }
 
 const listChannelReferencedParts = `-- name: ListChannelReferencedParts :many
-SELECT fp.message_id::bigint AS message_id, f.id AS file_id, f.name AS file_name, f.size AS file_size
+SELECT fp.message_id::bigint AS message_id, f.id AS file_id, f.name AS file_name, f.size AS file_size,
+    (fp.lost_at IS NOT NULL)::boolean AS lost
 FROM /* TEMPLATE: schema */file_parts fp
 JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
 WHERE fp.channel_id = $1
@@ -590,6 +591,7 @@ type ListChannelReferencedPartsRow struct {
 	FileID    pgtype.UUID `json:"file_id"`
 	FileName  string      `json:"file_name"`
 	FileSize  pgtype.Int8 `json:"file_size"`
+	Lost      bool        `json:"lost"`
 }
 
 func (q *Queries) ListChannelReferencedParts(ctx context.Context, arg ListChannelReferencedPartsParams) ([]*ListChannelReferencedPartsRow, error) {
@@ -606,6 +608,7 @@ func (q *Queries) ListChannelReferencedParts(ctx context.Context, arg ListChanne
 			&i.FileID,
 			&i.FileName,
 			&i.FileSize,
+			&i.Lost,
 		); err != nil {
 			return nil, err
 		}
@@ -1042,6 +1045,25 @@ func (q *Queries) SelectChannel(ctx context.Context, arg SelectChannelParams) (*
 		&i.UpdatedAt,
 	)
 	return &i, err
+}
+
+const setPartsLost = `-- name: SetPartsLost :exec
+UPDATE /* TEMPLATE: schema */file_parts
+SET lost_at = CASE WHEN $1::boolean THEN now() END
+WHERE channel_id = $2
+  AND message_id = ANY($3::bigint[])
+  AND (lost_at IS NULL) = $1::boolean
+`
+
+type SetPartsLostParams struct {
+	Lost       bool    `json:"lost"`
+	ChannelID  int64   `json:"channel_id"`
+	MessageIds []int64 `json:"message_ids"`
+}
+
+func (q *Queries) SetPartsLost(ctx context.Context, arg SetPartsLostParams) error {
+	_, err := q.db.Exec(ctx, setPartsLost, arg.Lost, arg.ChannelID, arg.MessageIds)
+	return err
 }
 
 const updateBotSession = `-- name: UpdateBotSession :execrows

@@ -85,6 +85,10 @@ function Sidebar({
     select: (location) => location.search as Record<string, unknown>,
   });
   const { data: user } = useQuery(currentUserQueryOptions());
+  const { data: broken } = $api.useQuery("get", "/v1/storage/broken-files", undefined, {
+    enabled: Boolean(user),
+    refetchInterval: 10 * 60_000,
+  });
   const versionLabel = import.meta.env.VITE_APP_VERSION;
   const logout = $api.useMutation("post", "/v1/auth/cookie/logout");
   const visibleMainNav = mainNav.filter(
@@ -139,9 +143,24 @@ function Sidebar({
         >
           {t(`nav.${item.key}`)}
         </span>
+        {item.key === "storage" && broken && broken.total > 0 && (
+          <span
+            role="img"
+            aria-label={`${t("taskDetail.broken")}: ${broken.total}`}
+            title={t("taskDetail.broken")}
+            className={cn(
+              "flex shrink-0 items-center justify-center rounded-full bg-danger text-xs font-semibold text-danger-foreground",
+              collapsed && !mobile
+                ? "absolute top-1.5 right-1.5 size-2"
+                : "ml-auto h-5 min-w-5 px-1.5",
+            )}
+          >
+            {(!collapsed || mobile) && broken.total}
+          </span>
+        )}
       </>
     );
-    const className = "h-10 w-full justify-start rounded-full px-3 text-sm font-medium";
+    const className = "relative h-10 w-full justify-start rounded-full px-3 text-sm font-medium";
     return (
       <Link
         key={item.key}

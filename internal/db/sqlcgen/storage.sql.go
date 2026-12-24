@@ -84,6 +84,61 @@ func (q *Queries) GetStorageDashboardTotals(ctx context.Context, userID int64) (
 	return &i, err
 }
 
+const listBrokenFiles = `-- name: ListBrokenFiles :many
+SELECT f.id, f.parent_id, f.name, f.size,
+    count(*)::bigint AS missing_parts,
+    (count(*) OVER ())::bigint AS total
+FROM /* TEMPLATE: schema */file_parts p
+JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
+WHERE p.lost_at IS NOT NULL
+  AND f.user_id = $1
+  AND f.status = 'active'
+GROUP BY f.id
+ORDER BY f.name, f.id
+LIMIT $2
+`
+
+type ListBrokenFilesParams struct {
+	UserID    int64 `json:"user_id"`
+	FileLimit int32 `json:"file_limit"`
+}
+
+type ListBrokenFilesRow struct {
+	ID           pgtype.UUID `json:"id"`
+	ParentID     pgtype.UUID `json:"parent_id"`
+	Name         string      `json:"name"`
+	Size         pgtype.Int8 `json:"size"`
+	MissingParts int64       `json:"missing_parts"`
+	Total        int64       `json:"total"`
+}
+
+func (q *Queries) ListBrokenFiles(ctx context.Context, arg ListBrokenFilesParams) ([]*ListBrokenFilesRow, error) {
+	rows, err := q.db.Query(ctx, listBrokenFiles, arg.UserID, arg.FileLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListBrokenFilesRow{}
+	for rows.Next() {
+		var i ListBrokenFilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentID,
+			&i.Name,
+			&i.Size,
+			&i.MissingParts,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentStorageActivity = `-- name: ListRecentStorageActivity :many
 SELECT id, event_type, resource_type, resource_id, payload, occurred_at
 FROM /* TEMPLATE: schema */user_events

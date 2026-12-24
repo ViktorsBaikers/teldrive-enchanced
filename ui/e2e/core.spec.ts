@@ -146,6 +146,9 @@ async function installApi(page: Page, escaped: string[]) {
     if (path === `/v1/files/${fileId}/content/fixture.txt` && method === "GET") {
       return route.fulfill({ contentType: "text/plain", body: "fixture preview" });
     }
+    if (path === "/v1/storage/broken-files" && method === "GET") {
+      return route.fulfill({ json: { total: 0, items: [] } });
+    }
     if (path === "/v1/storage/stats" && method === "GET") {
       return route.fulfill({
         json: {
@@ -825,6 +828,40 @@ test("storage dashboard shows usage, distribution, cleanup, and activity", async
   await expect(page.getByText("Upload health", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Largest items", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Maintenance jobs", { exact: true })).toHaveCount(0);
+});
+
+test("broken files are flagged in the sidebar and listed on the storage page", async ({
+  page,
+  isMobile,
+}) => {
+  await page.goto("/files");
+  if (isMobile) await page.getByRole("button", { name: "Open navigation" }).click();
+  await expect(page.getByRole("link", { name: "Storage", exact: true })).toBeVisible();
+  await page.route("**/v1/storage/broken-files", (route) =>
+    route.fulfill({
+      json: {
+        total: 1200,
+        items: [
+          {
+            fileId,
+            parentId: "77777777-7777-4777-8777-777777777777",
+            parentPath: "/Films",
+            name: "lost film.mkv",
+            size: 2048,
+            missingParts: 2,
+          },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  if (isMobile) await page.getByRole("button", { name: "Open navigation" }).click();
+  await page.getByRole("link", { name: "Storage Broken files: 1200", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Broken files", exact: true })).toBeVisible();
+  await expect(page.getByText("Showing the first 1 of 1,200.")).toBeVisible();
+  await expect(page.getByText("2 missing parts", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "lost film.mkv /Films", exact: true }).click();
+  await expect(page).toHaveURL(/\/files\?.*parentId=77777777-7777-4777-8777-777777777777/);
 });
 
 test("storage chart defaults to 60 days and supports 7, 30, and 90 days", async ({ page }) => {

@@ -34,7 +34,11 @@ type RawHandler struct {
 }
 
 func NewRawHandler(handler *Handler) *RawHandler {
-	return &RawHandler{handler: handler}
+	raw := &RawHandler{handler: handler}
+	if handler != nil && handler.Catalog != nil {
+		raw.lost.mark = handler.Catalog.MarkPartLost
+	}
+	return raw
 }
 
 func (h *RawHandler) DownloadFile(ctx context.Context, params gen.DownloadFileParams, w http.ResponseWriter) error {

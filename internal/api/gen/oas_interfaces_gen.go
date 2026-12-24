@@ -269,6 +269,10 @@ type ListBotsRes interface {
 	listBotsRes()
 }
 
+type ListBrokenFilesRes interface {
+	listBrokenFilesRes()
+}
+
 type ListChannelsRes interface {
 	listChannelsRes()
 }

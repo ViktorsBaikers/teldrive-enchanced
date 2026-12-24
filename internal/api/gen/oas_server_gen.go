@@ -378,6 +378,12 @@ type Handler interface {
 	//
 	// GET /v1/bots
 	ListBots(ctx context.Context, params ListBotsParams) (ListBotsRes, error)
+	// ListBrokenFiles implements listBrokenFiles operation.
+	//
+	// List the authenticated user's files whose content is gone from Telegram.
+	//
+	// GET /v1/storage/broken-files
+	ListBrokenFiles(ctx context.Context) (ListBrokenFilesRes, error)
 	// ListChannels implements listChannels operation.
 	//
 	// GET /v1/channels

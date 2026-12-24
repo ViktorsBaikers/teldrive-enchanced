@@ -11,11 +11,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
+	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
 
 const (
 	lostContentInterval = 10 * time.Minute
 	lostContentFiles    = 1000
+	lostContentMark     = 5 * time.Second
 )
 
 func isContentLost(err error) bool {
@@ -30,6 +32,7 @@ type lostFile struct {
 // lostContent logs a file whose content is gone from Telegram once in lostContentInterval:
 // players and mounts ask for such a file again and again.
 type lostContent struct {
+	mark  func(ctx context.Context, channelID, messageID int64) error // puts the file on its owner's list
 	mu    sync.Mutex
 	files map[uuid.UUID]lostFile // at most lostContentFiles
 }
@@ -50,6 +53,17 @@ func (l *lostContent) report(ctx context.Context, now time.Time, fileID uuid.UUI
 		"repeated", repeated,
 		"error_kind", ErrorKind(err),
 		"request_id", middleware.GetReqID(ctx))
+	var part *transfer.StoredPartError
+	if l.mark == nil || !errors.As(err, &part) {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lostContentMark)
+		defer cancel()
+		if err := l.mark(ctx, part.ChannelID, part.MessageID); err != nil {
+			slog.WarnContext(ctx, "api.lost_content_not_recorded", "file_id", fileID, "error_kind", ErrorKind(err))
+		}
+	}()
 }
 
 // count reports whether the file is due for a line, and its failures since the last one.

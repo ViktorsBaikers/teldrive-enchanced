@@ -540,7 +540,8 @@ type FilePart struct {
 	Salt       pgtype.Text        `json:"salt"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 	// Concatenated 32-byte BLAKE3 hashes for each 16 MiB plaintext block in this finalized part.
-	BlockHashes []byte `json:"block_hashes"`
+	BlockHashes []byte             `json:"block_hashes"`
+	LostAt      pgtype.Timestamptz `json:"lost_at"`
 }
 
 type FileShare struct {

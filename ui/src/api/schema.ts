@@ -1745,6 +1745,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/storage/broken-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List the authenticated user's files whose content is gone from Telegram. */
+        get: operations["listBrokenFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2764,6 +2781,27 @@ export interface components {
             channels: components["schemas"]["StorageChannelStatistic"][];
             cleanup: components["schemas"]["StorageCleanupStatistics"];
             activity: components["schemas"]["StorageActivity"][];
+        };
+        BrokenFile: {
+            fileId: components["schemas"]["Uuid"];
+            parentId?: components["schemas"]["Uuid"];
+            parentPath: string;
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: int64
+             * @description Parts known to be missing. A failed read finds one, the orphan cleanup finds all.
+             */
+            missingParts: number;
+        };
+        BrokenFileList: {
+            /**
+             * Format: int64
+             * @description All broken files; items holds the first 1000.
+             */
+            total: number;
+            items: components["schemas"]["BrokenFile"][];
         };
     };
     responses: never;
@@ -10647,6 +10685,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageDashboard"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listBrokenFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokenFileList"];
                 };
             };
             /** @description Access is unauthorized. */

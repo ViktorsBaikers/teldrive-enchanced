@@ -116,21 +116,48 @@ type referencedPart struct {
 	message int64
 }
 
-func referencedParts(rows []*sqlcgen.ListChannelReferencedPartsRow) map[referencedPart]struct{} {
-	parts := make(map[referencedPart]struct{}, len(rows))
+// referencedParts tells for each part whether it is marked as lost.
+func referencedParts(rows []*sqlcgen.ListChannelReferencedPartsRow) map[referencedPart]bool {
+	parts := make(map[referencedPart]bool, len(rows))
 	for _, row := range rows {
-		parts[referencedPart{row.FileID, row.MessageID}] = struct{}{}
+		parts[referencedPart{row.FileID, row.MessageID}] = row.Lost
 	}
 	return parts
 }
 
 // referencedThroughout returns the rows of after that were there before the listing as well. A file
 // completed in between has messages that the listing had already passed.
-func referencedThroughout(before map[referencedPart]struct{}, after []*sqlcgen.ListChannelReferencedPartsRow) []*sqlcgen.ListChannelReferencedPartsRow {
+func referencedThroughout(before map[referencedPart]bool, after []*sqlcgen.ListChannelReferencedPartsRow) []*sqlcgen.ListChannelReferencedPartsRow {
 	return slices.DeleteFunc(after, func(row *sqlcgen.ListChannelReferencedPartsRow) bool {
 		_, ok := before[referencedPart{row.FileID, row.MessageID}]
 		return !ok
 	})
+}
+
+// changedParts returns the messages to mark as lost, and those marked before the listing that it
+// has. A mark that a failed read set during the listing stays: the message went after it was listed.
+func changedParts(seen map[int64]struct{}, before map[referencedPart]bool, rows []*sqlcgen.ListChannelReferencedPartsRow) (lost, found []int64) {
+	for _, row := range rows {
+		if _, ok := seen[row.MessageID]; !ok && !row.Lost {
+			lost = append(lost, row.MessageID)
+		} else if ok && before[referencedPart{row.FileID, row.MessageID}] {
+			found = append(found, row.MessageID)
+		}
+	}
+	return lost, found
+}
+
+func (w *OrphanedTelegramPartsCleanupWorker) markParts(ctx context.Context, channelID int64, lost, found []int64) error {
+	for _, change := range []sqlcgen.SetPartsLostParams{{Lost: true, MessageIds: lost}, {MessageIds: found}} {
+		if len(change.MessageIds) == 0 {
+			continue
+		}
+		change.ChannelID = channelID
+		if err := w.queries.SetPartsLost(ctx, change); err != nil {
+			return fmt.Errorf("mark lost parts: %w", err)
+		}
+	}
+	return nil
 }
 
 // limitBrokenFilesSize drops the broken-file list, keeping counters, when
@@ -244,7 +271,7 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 	defer func() {
 		output.CompletedAt = time.Now().UTC()
 		output.Incomplete = workErr != nil
-		// Global maintenance output has no owner scope. Keep diagnoses internal.
+		// Global maintenance output has no owner scope. Each owner finds the files on the storage page.
 		global := output
 		global.BrokenFiles = []BrokenFile{}
 		global.BrokenTruncated = global.BrokenTotal > 0
@@ -344,7 +371,15 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 			output.FailedChannels++
 			return errors.Join(errors.Join(failures...), fmt.Errorf("list cleanup referenced parts: %w", e))
 		}
-		broken := findBrokenFiles(seen, referencedThroughout(before, after), channel.ChannelID)
+		after = referencedThroughout(before, after)
+		lost, found := changedParts(seen, before, after)
+		if e := w.markParts(ctx, channel.ChannelID, lost, found); e != nil {
+			failures = append(failures, e)
+			if !channelFailed {
+				output.FailedChannels++
+			}
+		}
+		broken := findBrokenFiles(seen, after, channel.ChannelID)
 		output.BrokenTotal += len(broken)
 		// Preserve exact owner-scoped diagnostics until the output size limit.
 		if !output.BrokenTruncated {

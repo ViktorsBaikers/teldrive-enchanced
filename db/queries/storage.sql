@@ -99,3 +99,16 @@ WHERE user_id = sqlc.arg(user_id)
   )
 ORDER BY id DESC
 LIMIT sqlc.arg(activity_limit);
+
+-- name: ListBrokenFiles :many
+SELECT f.id, f.parent_id, f.name, f.size,
+    count(*)::bigint AS missing_parts,
+    (count(*) OVER ())::bigint AS total
+FROM /* TEMPLATE: schema */file_parts p
+JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
+WHERE p.lost_at IS NOT NULL
+  AND f.user_id = sqlc.arg(user_id)
+  AND f.status = 'active'
+GROUP BY f.id
+ORDER BY f.name, f.id
+LIMIT sqlc.arg(file_limit);

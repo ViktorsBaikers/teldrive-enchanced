@@ -74,6 +74,7 @@ const (
 	ListAdminUsersOperation                    OperationName = "ListAdminUsers"
 	ListApiKeysOperation                       OperationName = "ListApiKeys"
 	ListBotsOperation                          OperationName = "ListBots"
+	ListBrokenFilesOperation                   OperationName = "ListBrokenFiles"
 	ListChannelsOperation                      OperationName = "ListChannels"
 	ListFileAccessGrantsOperation              OperationName = "ListFileAccessGrants"
 	ListFileSharesOperation                    OperationName = "ListFileShares"

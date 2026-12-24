@@ -163,6 +163,9 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
         },
       });
     }
+    if (path === "/v1/storage/broken-files" && method === "GET") {
+      return route.fulfill({ json: { total: 0, items: [] } });
+    }
     if (path === "/v1/storage/stats" && method === "GET") {
       return route.fulfill({
         json: {

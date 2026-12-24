@@ -7056,6 +7056,30 @@ paths:
         - BearerAuth: []
         - CookieAuth: []
         - ExternalApiKeyAuth: []
+  /v1/storage/broken-files:
+    get:
+      operationId: listBrokenFiles
+      description: List the authenticated user's files whose content is gone from Telegram.
+      parameters: []
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrokenFileList"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Storage
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
 components:
   parameters:
     IdempotencyHeader:
@@ -9639,6 +9663,45 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/StorageActivity"
+    BrokenFile:
+      type: object
+      required:
+        - fileId
+        - parentPath
+        - name
+        - size
+        - missingParts
+      properties:
+        fileId:
+          $ref: "#/components/schemas/Uuid"
+        parentId:
+          $ref: "#/components/schemas/Uuid"
+        parentPath:
+          type: string
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        missingParts:
+          type: integer
+          format: int64
+          description: Parts known to be missing. A failed read finds one, the orphan
+            cleanup finds all.
+    BrokenFileList:
+      type: object
+      required:
+        - total
+        - items
+      properties:
+        total:
+          type: integer
+          format: int64
+          description: All broken files; items holds the first 1000.
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BrokenFile"
   securitySchemes:
     CookieAuth:
       type: apiKey

@@ -98,3 +98,20 @@ func TestLimitBrokenFilesSize(t *testing.T) {
 		t.Fatalf("empty list must never truncate")
 	}
 }
+
+func TestChangedParts(t *testing.T) {
+	t.Parallel()
+	file := mustTestFileUUID("11111111-1111-1111-1111-111111111111")
+	// 1 is there, 2 is gone, 3 was marked and is still gone, 4 was marked and is there again,
+	// 5 is there and got its mark from a read during the listing.
+	before := referencedParts([]*sqlcgen.ListChannelReferencedPartsRow{
+		{MessageID: 1, FileID: file}, {MessageID: 2, FileID: file}, {MessageID: 3, FileID: file, Lost: true}, {MessageID: 4, FileID: file, Lost: true}, {MessageID: 5, FileID: file},
+	})
+	after := []*sqlcgen.ListChannelReferencedPartsRow{
+		{MessageID: 1, FileID: file}, {MessageID: 2, FileID: file}, {MessageID: 3, FileID: file, Lost: true}, {MessageID: 4, FileID: file, Lost: true}, {MessageID: 5, FileID: file, Lost: true},
+	}
+	lost, found := changedParts(map[int64]struct{}{1: {}, 4: {}, 5: {}}, before, after)
+	if !slices.Equal(lost, []int64{2}) || !slices.Equal(found, []int64{4}) {
+		t.Fatalf("changedParts() = %v, %v; want [2], [4]", lost, found)
+	}
+}

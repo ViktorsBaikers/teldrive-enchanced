@@ -180,6 +180,7 @@ type Querier interface {
 	ListBotTokens(ctx context.Context) ([]*ListBotTokensRow, error)
 	ListBots(ctx context.Context, arg ListBotsParams) ([]*Bot, error)
 	ListBotsForHealthCheck(ctx context.Context, arg ListBotsForHealthCheckParams) ([]*ListBotsForHealthCheckRow, error)
+	ListBrokenFiles(ctx context.Context, arg ListBrokenFilesParams) ([]*ListBrokenFilesRow, error)
 	ListChannelReferencedParts(ctx context.Context, arg ListChannelReferencedPartsParams) ([]*ListChannelReferencedPartsRow, error)
 	ListChannels(ctx context.Context, arg ListChannelsParams) ([]*Channel, error)
 	ListChannelsForOrphanCleanup(ctx context.Context) ([]*Channel, error)
@@ -335,6 +336,7 @@ type Querier interface {
 	SelectChannel(ctx context.Context, arg SelectChannelParams) (*Channel, error)
 	SelectImportResult(ctx context.Context, arg SelectImportResultParams) (*ImportJobAttempt, error)
 	SelectImportUpload(ctx context.Context, arg SelectImportUploadParams) (*ImportJobAttempt, error)
+	SetPartsLost(ctx context.Context, arg SetPartsLostParams) error
 	SetUploadGuardConflict(ctx context.Context, arg SetUploadGuardConflictParams) (int64, error)
 	SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) (*User, error)
 	// One statement for the whole set: per-receipt round trips overran the event transaction budget.

@@ -8,6 +8,7 @@ import { queryClient } from "@/api/query-client";
 import type { components } from "@/api/schema";
 import { LinkButton } from "@/components/link-button";
 import { Page, PageHeader } from "@/components/page";
+import { BrokenFilesCard } from "@/features/files/broken-files-card";
 import { useAppLocale } from "@/lib/locale";
 import { useCountFormatter, useDateOnlyFormatter, useFormatBytes } from "@/lib/format";
 
@@ -73,11 +74,16 @@ export const Route = createFileRoute("/storage")({
       <Spinner size="lg" />
     </div>
   ),
-  loader: () => queryClient.ensureQueryData($api.queryOptions("get", "/v1/storage/stats")),
+  loader: () =>
+    Promise.all([
+      queryClient.ensureQueryData($api.queryOptions("get", "/v1/storage/stats")),
+      queryClient.ensureQueryData($api.queryOptions("get", "/v1/storage/broken-files")),
+    ]),
 });
 
 function StoragePage() {
   const { data } = $api.useSuspenseQuery("get", "/v1/storage/stats");
+  const { data: broken } = $api.useSuspenseQuery("get", "/v1/storage/broken-files");
   const { t } = useAppLocale();
   const formatBytes = useFormatBytes();
   const formatCount = useCountFormatter();
@@ -89,6 +95,8 @@ function StoragePage() {
   return (
     <Page>
       <PageHeader title={t("storage.title")} description={t("storage.desc")} />
+
+      {broken.total > 0 && <BrokenFilesCard {...broken} />}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard

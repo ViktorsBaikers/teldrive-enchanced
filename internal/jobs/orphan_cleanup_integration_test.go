@@ -8,12 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 
+	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -92,6 +96,109 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,$
 	if output.BrokenTotal != 1 {
 		t.Fatalf("cleanup worker counts %d broken files, want 1", output.BrokenTotal)
 	}
+}
+
+// Three of 1,000 files are lost. Only their owner gets the names, and the sweep asks Telegram for nothing more.
+func TestSweepListsBrokenFilesForTheirOwnerOnly(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	files := catalog.NewService(f.pool, nil)
+	const count = 1000
+	var folder uuid.UUID
+	if err := f.pool.QueryRow(ctx, `INSERT INTO files(id,user_id,name,kind,status,mod_time) VALUES(gen_random_uuid(),1001,'Films','folder','active',now()) RETURNING id`).Scan(&folder); err != nil {
+		t.Fatal(err)
+	}
+	add := func(user, channel, message int64, parent *uuid.UUID) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, `WITH f AS (INSERT INTO files(id,user_id,parent_id,name,kind,size,status,mod_time) VALUES(gen_random_uuid(),$1,$2,$3,'file',5,'active',now()) RETURNING id)
+INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,$4,$5 FROM f`, user, parent, fmt.Sprintf("film-%d", message), channel, message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for message := int64(1); message <= count; message++ {
+		add(1001, 9001, message, &folder)
+	}
+	add(1002, 9002, 5000, nil)
+	sweep := func(missing ...int64) (names []string, calls int, output string) {
+		t.Helper()
+		var pages []telegramstore.DocumentMessagePage
+		for first := int64(count); first > 0; first -= 100 {
+			page := telegramstore.DocumentMessagePage{BeforeID: first - 99, Exhausted: first == 100}
+			for id := first; id > first-100; id-- {
+				if !slices.Contains(missing, id) {
+					page.Messages = append(page.Messages, telegramstore.DocumentMessage{ID: id, CreatedAt: time.Now()})
+				}
+			}
+			pages = append(pages, page)
+		}
+		f.storage.pages[9001] = pages
+		f.storage.pages[9002] = []telegramstore.DocumentMessagePage{{Messages: []telegramstore.DocumentMessage{{ID: 5000, CreatedAt: time.Now()}}, Exhausted: true}}
+		before := len(f.storage.requests)
+		raw, err := recordedCleanup(t, f.pool, jobs.NewOrphanedTelegramPartsCleanupWorker(f.pool, f.policy, f.storage, 7*24*time.Hour), jobs.OrphanCleanupArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return brokenNames(t, files, 1001), len(f.storage.requests) - before, string(raw)
+	}
+	none, calls, _ := sweep()
+	if len(none) != 0 {
+		t.Fatalf("broken files without a loss: %v", none)
+	}
+	want := []string{"/Films/film-17", "/Films/film-500", "/Films/film-999"}
+	names, callsWithLoss, output := sweep(17, 500, 999)
+	if !slices.Equal(names, want) || callsWithLoss != calls {
+		t.Fatalf("broken files = %v with %d listing calls, want %v with %d", names, callsWithLoss, want, calls)
+	}
+	if strings.Contains(output, "film-") {
+		t.Fatalf("the job output names files: %s", output)
+	}
+	if other := brokenNames(t, files, 1002); len(other) != 0 {
+		t.Fatalf("another user sees %v", other)
+	}
+
+	// A failed read adds a file at once, for its owner.
+	if err := files.MarkPartLost(ctx, 9002, 5000); err != nil {
+		t.Fatal(err)
+	}
+	if other := brokenNames(t, files, 1002); !slices.Equal(other, []string{"/film-5000"}) {
+		t.Fatalf("after a failed read = %v", other)
+	}
+	if _, _, _ = sweep(17, 500, 999); len(brokenNames(t, files, 1002)) != 0 {
+		t.Fatal("the sweep found the message but kept the file on the list")
+	}
+
+	// 17 goes to the trash, 500 gets new content, the message of 999 is there again.
+	for _, change := range []string{
+		`UPDATE files SET status='trashed', deleted_at=now() WHERE name='film-17'`,
+		`WITH old AS (DELETE FROM file_parts WHERE message_id=500 RETURNING file_id) INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT file_id,2,9001,501000 FROM old`,
+	} {
+		if _, err := f.pool.Exec(ctx, change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if names := brokenNames(t, files, 1001); !slices.Equal(names, want[2:]) {
+		t.Fatalf("after trash and replacement = %v, want %v", names, want[2:])
+	}
+	if _, err := f.pool.Exec(ctx, `DELETE FROM file_parts WHERE message_id=501000`); err != nil {
+		t.Fatal(err)
+	}
+	if names, _, _ := sweep(17, 500); len(names) != 0 {
+		t.Fatalf("after the repair = %v", names)
+	}
+}
+
+func brokenNames(t *testing.T, files *catalog.Service, user int64) []string {
+	t.Helper()
+	broken, total, err := files.BrokenFiles(context.Background(), user)
+	if err != nil || total != int64(len(broken)) {
+		t.Fatalf("BrokenFiles(%d) = %d of %d, %v", user, len(broken), total, err)
+	}
+	var names []string
+	for _, file := range broken {
+		names = append(names, path.Join(file.ParentPath, file.Name))
+	}
+	slices.Sort(names)
+	return names
 }
 
 func TestOrphanCleanupDeletesOnlyExpiredUnreferencedDocuments(t *testing.T) {

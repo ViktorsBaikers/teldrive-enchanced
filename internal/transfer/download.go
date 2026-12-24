@@ -190,6 +190,16 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 	}, nil
 }
 
+// StoredPartError names the stored part whose message could not be opened.
+type StoredPartError struct {
+	ChannelID int64
+	MessageID int64
+	err       error
+}
+
+func (e *StoredPartError) Error() string { return e.err.Error() }
+func (e *StoredPartError) Unwrap() error { return e.err }
+
 func (d *Downloader) resolveMissingPartSizes(ctx context.Context, session telegramstore.DownloadSession, userID int64, fileID uuid.UUID, file *sqlcgen.File, parts []*sqlcgen.FilePart) error {
 	backfiller, _ := d.catalog.(PartSizeBackfiller)
 	batchBackfiller, _ := d.catalog.(PartSizeBatchBackfiller)
@@ -202,7 +212,7 @@ func (d *Downloader) resolveMissingPartSizes(ctx context.Context, session telegr
 			UserID: userID, ChannelID: part.ChannelID, MessageID: part.MessageID,
 		})
 		if err != nil {
-			return fmt.Errorf("resolve Telegram part %d (message %d) metadata: %w", part.PartNo, part.MessageID, err)
+			return &StoredPartError{part.ChannelID, part.MessageID, fmt.Errorf("resolve Telegram part %d (message %d) metadata: %w", part.PartNo, part.MessageID, err)}
 		}
 		plainSize := stored.Size
 		if file.Encryption {
@@ -510,7 +520,7 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 		})
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open Telegram part %d (message %d): %w", segment.part.PartNo, segment.part.MessageID, err)
+		return nil, &StoredPartError{segment.part.ChannelID, segment.part.MessageID, fmt.Errorf("open Telegram part %d (message %d): %w", segment.part.PartNo, segment.part.MessageID, err)}
 	}
 	return reader, nil
 }
