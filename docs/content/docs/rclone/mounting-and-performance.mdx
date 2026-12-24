@@ -29,7 +29,9 @@ Default:
 chunk_size = 512Mi
 ```
 
-Accepted range: 64 MiB–2000 MiB. Larger chunks reduce API calls but use more memory per concurrent upload.
+Accepted range: 64 MiB–1984 MiB, rounded to a multiple of 16 MiB. One chunk becomes one Telegram message, so larger chunks mean fewer messages and API calls.
+
+The chunk size costs no memory when the size of the file is known, as with `rclone copy` and a mount with a write cache. Only an upload of unknown size (`rclone rcat`, a mount without write cache) holds up to `chunk_size` × `upload_concurrency` in memory.
 
 Example:
 
@@ -47,8 +49,22 @@ upload_concurrency = 2
 These controls multiply:
 
 - rclone `--transfers`;
-- backend `upload_concurrency`;
-- Teldrive `telegram.upload-threads`.
+- backend `upload_concurrency`: chunks of one file sent at the same time, `4` by default;
+- Teldrive `telegram.upload-threads`: parallel requests for one chunk.
+
+One bot sends one chunk, and Telegram limits each bot. A file is therefore uploaded faster if more bots work on it at once: raise `upload_concurrency`, but not above the number of your upload bots. The file also needs enough chunks. With 512 MiB a file of 5 GiB has only 10, so more than 10 at once are not possible.
+
+Set both options in the section of the remote in `rclone.conf`, with the flags `--teldrive-upload-concurrency` and `--teldrive-chunk-size`, or with the [environment variables](/rclone/setup#backend-options). A running mount takes them after a restart. Files smaller than `--multi-thread-cutoff` (256 MiB by default) are always sent one chunk after the other.
+
+Measured on 24 December 2026 over live Telegram with 16 bots: one file of 5 GiB, `upload-threads: 8`, two runs each.
+
+| `chunk_size` | `upload_concurrency` | Seconds |
+| --- | --- | --- |
+| `512Mi` | `8` | 68.1, 65.0 |
+| `512Mi` | `16` | 40.0, 35.8 |
+| `128Mi` | `16` | 26.5, 26.7 |
+
+Smaller chunks help mainly at the end of a file, when some bots have nothing left to do, so larger files gain less from them. They also create four times as many Telegram messages here. Your connection and your bots decide what you get.
 
 Start conservatively:
 
