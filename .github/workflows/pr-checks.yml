@@ -17,8 +17,8 @@ env:
   CI: "true"
 
 jobs:
-  checks:
-    name: UI, build, and integration tests
+  ui:
+    name: UI and browser tests
     if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -42,15 +42,6 @@ jobs:
       - name: Check UI
         run: just ui-check
 
-      - name: Build server with embedded UI
-        run: just build
-
-      - name: Run unit and PostgreSQL integration tests
-        env:
-          TELDRIVE_CONTAINER_RUNTIME: docker
-          B2_CI_APPROVAL: "1"
-        run: just test-integration
-
       - name: Upload browser test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
@@ -61,3 +52,34 @@ jobs:
             ui/test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  server:
+    name: Build and integration tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: nix develop --command bash -euo pipefail {0}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+
+      - name: Install UI and contract dependencies
+        run: |
+          bun ci --cwd typespec
+          bun ci --cwd ui
+
+      - name: Build server with embedded UI
+        run: just build
+
+      - name: Run unit and PostgreSQL integration tests
+        env:
+          TELDRIVE_CONTAINER_RUNTIME: docker
+          B2_CI_APPROVAL: "1"
+        run: just test-integration
