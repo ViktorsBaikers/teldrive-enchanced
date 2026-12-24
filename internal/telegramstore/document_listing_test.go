@@ -147,3 +147,21 @@ func TestDocumentsExist(t *testing.T) {
 		t.Fatalf("DocumentsExist() = %d answers in %d requests, %v; want %d in 3", len(got), history.requests, err, len(want))
 	}
 }
+
+// Only an answer for a message that was asked for may say that its content is lost.
+func TestDocumentsExistTakesOnlyWhatItAskedFor(t *testing.T) {
+	history := &channelHistory{message: func(id int) tg.MessageClass {
+		switch id {
+		case 1:
+			return &tg.MessageEmpty{ID: 7}
+		case 2:
+			return &tg.Message{ID: id, PeerID: &tg.PeerChannel{ChannelID: 8}}
+		}
+		return film(id)
+	}}
+	storage := &GotdStorage{runner: channelSelectionRunner{api: tg.NewClient(history)}}
+	got, err := storage.DocumentsExist(t.Context(), 1, 9, []int64{1, 2, 3})
+	if want := map[int64]bool{3: true}; err != nil || !maps.Equal(got, want) {
+		t.Fatalf("DocumentsExist() = %v, %v; want %v", got, err, want)
+	}
+}

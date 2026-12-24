@@ -1070,11 +1070,18 @@ func (s *GotdStorage) DocumentsExist(ctx context.Context, userID, channelID int6
 				return errors.New("get Telegram messages: unexpected unmodified response")
 			}
 			for _, item := range modified.GetMessages() {
+				id := int64(item.GetID())
+				if !slices.Contains(block, id) {
+					continue
+				}
 				message, ok := item.(*tg.Message)
 				if ok {
+					if peer, ok := message.PeerID.(*tg.PeerChannel); ok && peer.ChannelID != channelID {
+						continue
+					}
 					_, ok = messageDocument(message)
 				}
-				exist[int64(item.GetID())] = ok
+				exist[id] = ok
 			}
 		}
 		return nil
