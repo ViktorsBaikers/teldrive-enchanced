@@ -41,7 +41,7 @@ func normalizeBulkIDs(ids []uuid.UUID) ([]uuid.UUID, error) {
 
 // BulkTrash moves every requested root and all of its descendants to trash in
 // one transaction. It returns every affected entry, including descendants.
-func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUID) ([]*sqlcgen.File, error) {
+func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUID) (_ []*sqlcgen.File, err error) {
 	if userID <= 0 {
 		return nil, ErrInvalidOwner
 	}
@@ -62,9 +62,11 @@ func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUI
 	}
 	queries := s.queries.WithTx(tx)
 	fileIDs := pgUUIDs(ids)
+	begun := time.Now()
 	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
 		return nil, err
 	}
+	waited := time.Since(begun)
 	if s.lifecycle == nil {
 		return nil, ErrLifecycleUnavailable
 	}
@@ -80,6 +82,7 @@ func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUI
 	if err != nil {
 		return nil, err
 	}
+	defer func() { blameSize(&err, ErrTrashTooLarge, len(subtree), waited) }()
 	subtreeIDs := make([]uuid.UUID, len(subtree))
 	for i, id := range subtree {
 		subtreeIDs[i] = uuid.UUID(id.Bytes)

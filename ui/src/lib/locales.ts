@@ -349,6 +349,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.trashedOne": "{count} item moved to trash",
     "files.trashedMany": "{count} items moved to trash",
     "files.trashFailed": "Items could not be moved to trash",
+    "files.trashTooLarge":
+      "There are too many entries for one step, and nothing was changed. Move them to the trash in smaller parts, for example one subfolder at a time.",
+    "files.restoreTooLarge":
+      "The folder has too many entries for one step and stays in the trash. Restore it when the server is less busy, and do not empty the trash before.",
     "files.unsharedOne": "{count} item no longer shared",
     "files.unsharedMany": "{count} items no longer shared",
     "files.unshareFailed": "Sharing could not be removed",
@@ -1471,6 +1475,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.trashedOne": "{count} elemento movido a la papelera",
     "files.trashedMany": "{count} elementos movidos a la papelera",
     "files.trashFailed": "No se pudieron mover los elementos a la papelera",
+    "files.trashTooLarge":
+      "Hay demasiados elementos para un solo paso y no se cambió nada. Muévelos a la papelera en partes más pequeñas, por ejemplo una subcarpeta cada vez.",
+    "files.restoreTooLarge":
+      "La carpeta tiene demasiados elementos para un solo paso y sigue en la papelera. Restáurala cuando el servidor esté menos ocupado y no vacíes antes la papelera.",
     "files.unsharedOne": "{count} elemento ya no compartido",
     "files.unsharedMany": "{count} elementos ya no compartidos",
     "files.unshareFailed": "No se pudo dejar de compartir",
@@ -2594,6 +2602,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.trashedOne": "{count} item movido para a lixeira",
     "files.trashedMany": "{count} itens movidos para a lixeira",
     "files.trashFailed": "Não foi possível mover os itens para a lixeira",
+    "files.trashTooLarge":
+      "Há itens demais para uma única etapa e nada foi alterado. Mova-os para a lixeira em partes menores, por exemplo uma subpasta de cada vez.",
+    "files.restoreTooLarge":
+      "A pasta tem itens demais para uma única etapa e continua na lixeira. Restaure-a quando o servidor estiver menos ocupado e não esvazie a lixeira antes.",
     "files.unsharedOne": "{count} item não mais compartilhado",
     "files.unsharedMany": "{count} itens não mais compartilhados",
     "files.unshareFailed": "Não foi possível remover o compartilhamento",
@@ -3714,6 +3726,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.trashedOne": "Элементов в корзину: {count}",
     "files.trashedMany": "Элементов в корзину: {count}",
     "files.trashFailed": "Не удалось переместить элементы в корзину",
+    "files.trashTooLarge":
+      "Для одного шага элементов слишком много, ничего не изменено. Перемещайте их в корзину частями, например по одной вложенной папке.",
+    "files.restoreTooLarge":
+      "В папке слишком много элементов для одного шага, она осталась в корзине. Восстановите её, когда сервер будет менее загружен, и до этого не очищайте корзину.",
     "files.unsharedOne": "Доступ закрыт: {count} шт.",
     "files.unsharedMany": "Доступ закрыт: {count} шт.",
     "files.unshareFailed": "Не удалось закрыть доступ",
@@ -4836,6 +4852,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.trashedOne": "{count} élément mis à la corbeille",
     "files.trashedMany": "{count} éléments mis à la corbeille",
     "files.trashFailed": "Impossible de mettre les éléments à la corbeille",
+    "files.trashTooLarge":
+      "Il y a trop d’éléments pour une seule étape et rien n’a été modifié. Mettez-les à la corbeille en plusieurs parties, par exemple un sous-dossier à la fois.",
+    "files.restoreTooLarge":
+      "Le dossier contient trop d’éléments pour une seule étape et reste dans la corbeille. Restaurez-le quand le serveur sera moins occupé et ne videz pas la corbeille avant.",
     "files.unsharedOne": "{count} élément n’est plus partagé",
     "files.unsharedMany": "{count} éléments ne sont plus partagés",
     "files.unshareFailed": "Impossible de retirer le partage",
@@ -5969,6 +5989,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.trashedOne": "{count} Element in den Papierkorb verschoben",
     "files.trashedMany": "{count} Elemente in den Papierkorb verschoben",
     "files.trashFailed": "Elemente konnten nicht in den Papierkorb verschoben werden",
+    "files.trashTooLarge":
+      "Das sind zu viele Einträge für einen Schritt, und nichts wurde geändert. Verschiebe sie in kleineren Teilen in den Papierkorb, zum Beispiel einen Unterordner nach dem anderen.",
+    "files.restoreTooLarge":
+      "Der Ordner hat zu viele Einträge für einen Schritt und bleibt im Papierkorb. Stelle ihn wieder her, wenn der Server weniger ausgelastet ist, und leere den Papierkorb nicht vorher.",
     "files.unsharedOne": "{count} Element wird nicht mehr geteilt",
     "files.unsharedMany": "{count} Elemente werden nicht mehr geteilt",
     "files.unshareFailed": "Teilen konnte nicht beendet werden",
@@ -7082,6 +7106,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.trashedOne": "{count} 个项目已移入回收站",
     "files.trashedMany": "{count} 个项目已移入回收站",
     "files.trashFailed": "无法将项目移入回收站",
+    "files.trashTooLarge":
+      "条目过多，无法一次完成，未做任何更改。请分批移至回收站，例如逐个处理子文件夹。",
+    "files.restoreTooLarge":
+      "该文件夹的条目过多，无法一次恢复，仍在回收站中。请在服务器较空闲时恢复，在此之前不要清空回收站。",
     "files.unsharedOne": "{count} 个项目已取消共享",
     "files.unsharedMany": "{count} 个项目已取消共享",
     "files.unshareFailed": "无法取消共享",

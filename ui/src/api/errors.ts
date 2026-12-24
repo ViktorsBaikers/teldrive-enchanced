@@ -109,6 +109,10 @@ export function userMessage(error: unknown): string {
   switch (normalized.code) {
     case "copy_failed":
       return translate(currentLocale(), "files.copyFailed");
+    case "trash_too_large":
+      return translate(currentLocale(), "files.trashTooLarge");
+    case "restore_too_large":
+      return translate(currentLocale(), "files.restoreTooLarge");
     case "content_unavailable":
       return "The content of this file is no longer available in Telegram.";
     case "upload_expired":

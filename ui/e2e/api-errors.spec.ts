@@ -22,6 +22,12 @@ test("a server error does not promise that nothing changed", () => {
   expect(text).not.toContain("not changed");
 });
 
+test("a step with too many entries says what to do", () => {
+  const text = (code: string) => userMessage(new ApiError({ status: 422, code, message: "" }));
+  expect(text("trash_too_large")).toContain("smaller parts");
+  expect(text("restore_too_large")).toContain("stays in the trash");
+});
+
 test("a long wait of Telegram is shown and not waited out", () => {
   const retry = queryClient.getDefaultOptions().queries?.retry as (n: number, e: Error) => boolean;
   const wait = (retryAfterSeconds: number) =>

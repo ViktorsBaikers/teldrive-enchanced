@@ -99,6 +99,18 @@ func TestMapServiceErrorCopyTooLargeIsFinal(t *testing.T) {
 	}
 }
 
+// The cause is a database error that a retry outlives elsewhere; here it would run out of time again.
+func TestATooLargeStepIsFinal(t *testing.T) {
+	for code, tooLarge := range map[string]error{"trash_too_large": catalog.ErrTrashTooLarge, "restore_too_large": catalog.ErrRestoreTooLarge} {
+		recorder := httptest.NewRecorder()
+		cause := fmt.Errorf("%w: %w", tooLarge, &pgconn.PgError{Code: "25P04"})
+		ErrorHandler(t.Context(), recorder, httptest.NewRequest(http.MethodDelete, "/", nil), mapServiceError(cause))
+		if recorder.Code != http.StatusUnprocessableEntity || recorder.Header().Get("Retry-After") != "" || !strings.Contains(recorder.Body.String(), `"`+code+`"`) {
+			t.Fatalf("answer = %d %v %s, want a final HTTP 422 %s", recorder.Code, recorder.Header(), recorder.Body, code)
+		}
+	}
+}
+
 func TestMapServiceErrorNamesARefusedCopyReplacement(t *testing.T) {
 	var problem *Problem
 	err := mapServiceError(errors.Join(fileops.ErrCopyReplacesSource, errors.New("abandon copy")))

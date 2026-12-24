@@ -32,7 +32,24 @@ var (
 	ErrPrecondition         = errors.New("generation precondition failed")
 	ErrParentUnavailable    = errors.New("upload destination folder is unavailable")
 	ErrLifecycleUnavailable = errors.New("catalog lifecycle is not configured")
+	ErrTrashTooLarge        = errors.New("folder has too many entries to trash it in one step")
+	ErrRestoreTooLarge      = errors.New("folder has too many entries to restore it in one step")
 )
+
+// A transaction with events has five seconds. A step that runs out of them is blamed on its size
+// from largeStep entries on, unless it spent ownerWait or more behind another change: otherwise
+// the database was busy, and the same step can succeed later.
+const (
+	largeStep = 10_000
+	ownerWait = time.Second
+)
+
+func blameSize(err *error, tooLarge error, entries int, waited time.Duration) {
+	var refusal *pgconn.PgError
+	if entries >= largeStep && waited < ownerWait && errors.As(*err, &refusal) && (refusal.Code == "57014" || refusal.Code == "25P04") {
+		*err = fmt.Errorf("%w (%d): %w", tooLarge, entries, *err)
+	}
+}
 
 type Service struct {
 	pool         *pgxpool.Pool
@@ -538,7 +555,7 @@ func (s *Service) Restore(ctx context.Context, userID int64, fileID uuid.UUID) (
 
 // RestoreSubtree also returns the older copies of a name that stay in the trash: a folder can take
 // only one of them, and that is the one deleted last. Each is an entry of its own in the trash now.
-func (s *Service) RestoreSubtree(ctx context.Context, userID int64, fileID uuid.UUID) (*sqlcgen.File, []*sqlcgen.File, error) {
+func (s *Service) RestoreSubtree(ctx context.Context, userID int64, fileID uuid.UUID) (_ *sqlcgen.File, _ []*sqlcgen.File, err error) {
 	if userID <= 0 {
 		return nil, nil, ErrInvalidOwner
 	}
@@ -551,9 +568,11 @@ func (s *Service) RestoreSubtree(ctx context.Context, userID int64, fileID uuid.
 	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
 		return nil, nil, fmt.Errorf("select bulk event lane: %w", err)
 	}
+	begun := time.Now()
 	if err = lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
 		return nil, nil, err
 	}
+	waited := time.Since(begun)
 	q := s.queries.WithTx(tx)
 	current, err := q.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{UserID: userID, FileID: dbtypes.UUID(fileID)})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -572,6 +591,7 @@ func (s *Service) RestoreSubtree(ctx context.Context, userID int64, fileID uuid.
 	if err != nil {
 		return nil, nil, err
 	}
+	defer func() { blameSize(&err, ErrRestoreTooLarge, len(subtree), waited) }()
 	if err = q.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: subtree}); err != nil {
 		return nil, nil, err
 	}

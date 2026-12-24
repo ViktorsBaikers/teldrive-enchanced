@@ -160,6 +160,10 @@ func mapServiceError(err error) error {
 		return problem(http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "requested byte range is not satisfiable", err)
 	case errors.Is(err, fileops.ErrCopyTooLarge):
 		return problem(http.StatusUnprocessableEntity, "copy_too_large", "folder has too many files for one copy; copy its subfolders one at a time", err)
+	case errors.Is(err, catalog.ErrTrashTooLarge):
+		return problem(http.StatusUnprocessableEntity, "trash_too_large", "folder has too many entries for one step; trash its subfolders one at a time", err)
+	case errors.Is(err, catalog.ErrRestoreTooLarge):
+		return problem(http.StatusUnprocessableEntity, "restore_too_large", "folder has too many entries for one step; restore it when the server is less busy", err)
 	case errors.Is(err, uploads.ErrHashMismatch), errors.Is(err, transfer.ErrChecksumMismatch):
 		return problem(http.StatusUnprocessableEntity, "hash_mismatch", "content hash does not match", err)
 	case errors.Is(err, catalog.ErrInvalidName), errors.Is(err, catalog.ErrInvalidParent), errors.Is(err, catalog.ErrInvalidOwner), errors.Is(err, uploads.ErrInvalidInput), errors.Is(err, uploads.ErrInvalidParent), errors.Is(err, uploads.ErrInvalidChannel), errors.Is(err, uploads.ErrUnsupportedConflictPolicy), errors.Is(err, transfer.ErrInvalidUpload), errors.Is(err, transfer.ErrInvalidDownload), errors.Is(err, authn.ErrInvalidInput), errors.Is(err, authn.ErrCodeInvalid), errors.Is(err, bots.ErrInvalidInput), errors.Is(err, bots.ErrNotBot), errors.Is(err, shares.ErrInvalidInput), errors.Is(err, fileops.ErrInvalidInput):
