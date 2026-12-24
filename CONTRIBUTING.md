@@ -74,11 +74,11 @@ direnv exec . just test-unit
 # PostgreSQL-backed integration tests: compile them here, CI runs them.
 direnv exec . go test -tags=integration -run '^$' ./...
 
-# UI generation, build, lint, typechecking, and selected browser tests.
+# UI generation, build, lint, typechecking, and all browser tests.
 direnv exec . just ui-check
 
-# Complete browser suite, including specs outside the default UI test command.
-direnv exec . bash -c 'cd ui && bunx playwright test'
+# Only the browser tests, or some of them.
+direnv exec . bash -c 'cd ui && bunx playwright test e2e/bots.spec.ts'
 
 # Full project validation, including generated artifacts and documentation. Only CI can finish it.
 direnv exec . just check
