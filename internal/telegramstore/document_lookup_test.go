@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
@@ -280,6 +281,67 @@ func TestViewersAtTheSameMomentShareALookup(t *testing.T) {
 }
 
 // The viewer that asked leaves before the answer; the other one must not wait longer for it.
+// A file reference is valid only for the bot that got it.
+func TestBotsDoNotShareALookup(t *testing.T) {
+	inFilm(t, &filmChannel{}, func(t *testing.T, _ func(context.Context, int64, []int64) (cachedDocumentLocation, error), lookup *documentLookup) {
+		var viewers sync.WaitGroup
+		for bot := range int64(2) {
+			viewers.Go(func() {
+				reference := byte(bot + 1)
+				api := tg.NewClient(&filmChannel{reference: reference})
+				for range 2 { // from Telegram, then from the cache
+					found, err := lookup.locate(WithClientID(t.Context(), 101+bot), api, simChannel, 12, messageRange(10, 20))
+					if err != nil || !slices.Equal(found.Location.FileReference, []byte{reference}) {
+						t.Errorf("bot %d: %+v, %v", bot, found, err)
+					}
+				}
+			})
+		}
+		viewers.Wait()
+	})
+}
+
+// Two clients of one bot can live side by side, and only one of them has lost its login.
+func TestALostLoginOfAnotherClientIsNotPassedOn(t *testing.T) {
+	inFilm(t, &filmChannel{}, func(t *testing.T, _ func(context.Context, int64, []int64) (cachedDocumentLocation, error), lookup *documentLookup) {
+		lost := &filmChannel{refuse: func([]int) error { return tgerr.New(406, "AUTH_KEY_DUPLICATED") }}
+		healthy := &filmChannel{}
+		ctx := WithClientID(t.Context(), 101)
+		done := make(chan error)
+		go func() {
+			_, err := lookup.locate(ctx, tg.NewClient(lost), simChannel, 11, messageRange(10, 20))
+			done <- err
+		}()
+		time.Sleep(simLatency / 2)
+		if found, err := lookup.locate(ctx, tg.NewClient(healthy), simChannel, 12, messageRange(10, 20)); err != nil || found.Location.ID != 12 {
+			t.Errorf("healthy client: %+v, %v", found, err)
+		}
+		if err := <-done; !telegram.IsAuthLost(err) {
+			t.Errorf("client without login: %v", err)
+		}
+		if len(healthy.asked) != 1 {
+			t.Errorf("requests of the healthy client = %v, want one", healthy.asked)
+		}
+	})
+}
+
+// Without the pool of download clients the session itself looks up the file.
+func TestASessionLooksUpAllPartsAtOnce(t *testing.T) {
+	film := &filmChannel{}
+	inFilm(t, film, func(t *testing.T, _ func(context.Context, int64, []int64) (cachedDocumentLocation, error), lookup *documentLookup) {
+		session := &gotdDownloadSession{api: tg.NewClient(film), clientID: 101, documents: lookup, downloadReadBuffers: 1, downloadReadParallel: 1}
+		reader, err := session.OpenRange(t.Context(), RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: 12, Length: 10, Siblings: messageRange(10, 20)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = reader.Read(make([]byte, 1)) // the film has no bytes, only messages
+		_ = reader.Close()
+		if len(film.asked) != 1 || len(film.asked[0]) != 10 {
+			t.Errorf("requests = %v, want one for 10 messages", film.asked)
+		}
+	})
+}
+
 func TestALookupSurvivesTheViewerThatAsked(t *testing.T) {
 	film := &filmChannel{}
 	inFilm(t, film, func(t *testing.T, locate func(context.Context, int64, []int64) (cachedDocumentLocation, error), _ *documentLookup) {

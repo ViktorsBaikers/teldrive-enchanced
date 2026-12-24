@@ -17,6 +17,7 @@ import (
 
 	"github.com/gotd/td/pool"
 	"github.com/gotd/td/rpc"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
@@ -325,10 +326,10 @@ func (l *documentLookup) locate(ctx context.Context, api *tg.Client, channelID, 
 		if _, ok := documents[messageID]; ok || len(ids) == 1 {
 			return documentOf(documents, messageID)
 		}
-	} else if _, refused := tgerr.As(answer.Err); refused && (len(ids) == 1 || !tgerr.Is(answer.Err, "MSG_ID_INVALID")) {
+	} else if _, refused := tgerr.As(answer.Err); refused && !telegram.IsAuthLost(answer.Err) && (len(ids) == 1 || !tgerr.Is(answer.Err, "MSG_ID_INVALID")) {
 		return cachedDocumentLocation{}, answer.Err
 	}
-	// The shared request had no answer in time, or none for this message.
+	// The shared request had no answer in time or none for this message, or its client has lost the login.
 	documents, err := l.ask(ctx, api, clientID, channelID, []int64{messageID})
 	if err != nil {
 		return cachedDocumentLocation{}, err
