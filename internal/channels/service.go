@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -255,45 +256,44 @@ func (s *Service) allocateChannel(ctx context.Context, conn *pgxpool.Conn, queri
 	if err != nil {
 		return nil, leftOut{}, err
 	}
-	selected, missing, err := s.persistSelectedChannel(ctx, conn, queries, userID, previous.ChannelID, remote)
-	if err == nil || errors.Is(err, lifecycle.ErrChannelWriteUnavailable) {
+	selected, missing, err := s.persistSelectedChannel(ctx, conn, queries, userID, previous, remote)
+	if errors.Is(err, lifecycle.ErrChannelWriteUnavailable) {
 		s.unfinished.Delete(unfinishedKey{userID: userID})
 	}
-	if err == nil {
-		s.retained.Delete(userID)
-		reason := "part_limit_reached"
-		if previous.ChannelID == 0 {
-			reason = "none_selected"
-		} else if previous.Health == sqlcgen.ChannelHealthUnavailable {
-			reason = "channel_unavailable"
-		}
-		slog.WarnContext(ctx, "channel.created", "user_id", userID, "channel_id", remote.ID, "previous_channel_id", previous.ChannelID, "reason", reason)
-	}
 	return selected, missing, err
+}
+
+// missingBots returns why each enabled bot is not a member of the new channel, and the number of
+// enabled bots.
+func missingBots(ctx context.Context, q *sqlcgen.Queries, userID int64, remote RemoteChannel) (map[int64]error, int, error) {
+	if remote.Bots == nil {
+		return nil, 0, nil
+	}
+	enabled, err := q.ListEnabledBots(ctx, userID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list bots for the new channel: %w", err)
+	}
+	reasons := make(map[int64]error)
+	for _, bot := range enabled {
+		if !slices.Contains(remote.Bots.Members, bot.BotID) {
+			reasons[bot.BotID] = missingReason(remote, bot.BotID)
+		}
+	}
+	return reasons, len(enabled), nil
 }
 
 // disableMissingBots switches off every bot that is not known to be a member of the new
 // channel: any enabled bot may get an upload or a download of it. Caller holds the owner lock
 // and registers the channel in the same transaction.
 func disableMissingBots(ctx context.Context, q *sqlcgen.Queries, userID int64, remote RemoteChannel) (leftOut, error) {
-	if remote.Bots == nil {
-		return leftOut{}, nil
-	}
-	enabled, err := q.ListEnabledBots(ctx, userID)
+	reasons, enabled, err := missingBots(ctx, q, userID, remote)
 	if err != nil {
-		return leftOut{}, fmt.Errorf("list bots for the new channel: %w", err)
+		return leftOut{}, err
 	}
-	var missing leftOut
-	reasons := make(map[int64]error)
-	for _, bot := range enabled {
-		if !slices.Contains(remote.Bots.Members, bot.BotID) {
-			missing.bots = append(missing.bots, bot.BotID)
-			reasons[bot.BotID] = missingReason(remote, bot.BotID)
-		}
+	if telegramstore.TooManyRefused(len(reasons), enabled) {
+		return leftOut{}, telegramstore.NewBotsRefusedError(reasons, enabled)
 	}
-	if telegramstore.TooManyRefused(len(missing.bots), len(enabled)) {
-		return leftOut{}, telegramstore.NewBotsRefusedError(reasons, len(enabled))
-	}
+	missing := leftOut{bots: slices.Sorted(maps.Keys(reasons))}
 	if len(missing.bots) == 0 {
 		return missing, nil
 	}
@@ -397,7 +397,7 @@ func (s *Service) createRemoteChannel(ctx context.Context, conn *pgxpool.Conn, q
 	return remote, nil
 }
 
-func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID, previousID int64, remote RemoteChannel) (*sqlcgen.Channel, leftOut, error) {
+func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64, previous *sqlcgen.Channel, remote RemoteChannel) (*sqlcgen.Channel, leftOut, error) {
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("begin channel allocation: %w", err))
@@ -410,11 +410,18 @@ func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn
 		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, err)
 	}
 	q := queries.WithTx(tx)
-	missing, err := disableMissingBots(ctx, q, userID, remote)
+	chosen, err := s.chosenMeanwhile(ctx, q, userID, previous.ChannelID, remote.ID)
 	if err != nil {
 		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, err)
 	}
-	chosen, err := s.chosenMeanwhile(ctx, q, userID, previousID)
+	if chosen != nil {
+		// Without the new channel nobody has to be switched off: it stays for the next time.
+		reasons, _, err := missingBots(ctx, q, userID, remote)
+		if err != nil || len(reasons) > 0 {
+			return chosen, leftOut{}, err
+		}
+	}
+	missing, err := disableMissingBots(ctx, q, userID, remote)
 	if err != nil {
 		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, err)
 	}
@@ -425,13 +432,26 @@ func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn
 	if err != nil {
 		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("create channel record: %w", err))
 	}
-	selected, err := q.SelectChannel(ctx, sqlcgen.SelectChannelParams{UserID: userID, ChannelID: cmp.Or(chosen, remote.ID)})
+	target := remote.ID
+	if chosen != nil {
+		target = chosen.ChannelID
+	}
+	selected, err := q.SelectChannel(ctx, sqlcgen.SelectChannelParams{UserID: userID, ChannelID: target})
 	if err != nil {
 		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("select channel record: %w", err))
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, leftOut{}, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("commit channel allocation: %w", err))
 	}
+	s.unfinished.Delete(unfinishedKey{userID: userID})
+	s.retained.Delete(userID)
+	reason := "part_limit_reached"
+	if previous.ChannelID == 0 {
+		reason = "none_selected"
+	} else if previous.Health == sqlcgen.ChannelHealthUnavailable {
+		reason = "channel_unavailable"
+	}
+	slog.WarnContext(ctx, "channel.created", "user_id", userID, "channel_id", remote.ID, "previous_channel_id", previous.ChannelID, "reason", reason)
 	logMissingBots(ctx, userID, remote, missing)
 	return selected, missing, nil
 }
@@ -446,24 +466,24 @@ func registerChannel(ctx context.Context, q *sqlcgen.Queries, userID int64, remo
 	return q.CreateChannel(ctx, sqlcgen.CreateChannelParams{ChannelID: remote.ID, UserID: userID, Name: remote.Name})
 }
 
-// chosenMeanwhile returns the channel that the owner selected while a new one was being made,
-// if it has room: that choice stays.
-func (s *Service) chosenMeanwhile(ctx context.Context, q *sqlcgen.Queries, userID, previousID int64) (int64, error) {
+// chosenMeanwhile returns the other channel that the owner selected while a new one was being
+// made, if it has room: that choice stays.
+func (s *Service) chosenMeanwhile(ctx context.Context, q *sqlcgen.Queries, userID, previousID, newID int64) (*sqlcgen.Channel, error) {
 	selected, err := q.GetSelectedChannel(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
+		return nil, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("recheck selected channel: %w", err)
+		return nil, fmt.Errorf("recheck selected channel: %w", err)
 	}
-	if selected.ChannelID == previousID || selected.Health == sqlcgen.ChannelHealthUnavailable {
-		return 0, nil
+	if selected.ChannelID == previousID || selected.ChannelID == newID || selected.Health == sqlcgen.ChannelHealthUnavailable {
+		return nil, nil
 	}
 	full, err := s.limitReachedWith(ctx, q, selected.ChannelID)
 	if err != nil || full {
-		return 0, err
+		return nil, err
 	}
-	return selected.ChannelID, nil
+	return selected, nil
 }
 
 func (s *Service) withChannelLock(ctx context.Context, userID int64, fn func(*pgxpool.Conn, *sqlcgen.Queries) error) (err error) {

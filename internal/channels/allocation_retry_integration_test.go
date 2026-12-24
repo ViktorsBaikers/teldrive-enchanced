@@ -123,12 +123,14 @@ func TestNewChannelAndItsMissingBotsAppearTogether(t *testing.T) {
 			seedChannelOwner(t, db.Pool, 1001)
 			insertChannel(t, db.Pool, 1001, 9001, true)
 			insertStoredPart(t, db.Pool, 1001, 9001, 1)
-			insertBot(t, db.Pool, 11)
-			insertBot(t, db.Pool, 12)
+			members := []int64{11, 14, 15, 16, 17, 18}
+			for _, id := range append([]int64{12}, members...) {
+				insertBot(t, db.Pool, id)
+			}
 			creator := &finishingCreator{
-				fakeCreator: fakeCreator{nextID: 9100}, bots: &telegramstore.ChannelBots{Members: []int64{11}, Refused: map[int64]error{12: errors.New("rpc error code 400: ADMINS_TOO_MUCH")}},
+				fakeCreator: fakeCreator{nextID: 9100}, bots: &telegramstore.ChannelBots{Members: members, Refused: map[int64]error{12: errors.New("rpc error code 400: ADMINS_TOO_MUCH")}},
 				during: func(int64) {
-					if got := enabledBots(t, db.Pool); !slices.Equal(got, []int64{11, 12}) {
+					if got := enabledBots(t, db.Pool); len(got) != 7 {
 						t.Errorf("enabled bots before the channel exists = %v", got)
 					}
 					insertBot(t, db.Pool, 13) // enabled too late for the new channel
@@ -140,7 +142,7 @@ func TestNewChannelAndItsMissingBotsAppearTogether(t *testing.T) {
 			go func() {
 				for {
 					var wrong bool
-					err := db.Pool.QueryRow(context.Background(), "SELECT EXISTS(SELECT 1 FROM channels WHERE channel_id=9101) AND EXISTS(SELECT 1 FROM bots WHERE enabled AND bot_id<>11)").Scan(&wrong)
+					err := db.Pool.QueryRow(context.Background(), "SELECT EXISTS(SELECT 1 FROM channels WHERE channel_id=9101) AND EXISTS(SELECT 1 FROM bots WHERE enabled AND bot_id IN (12, 13))").Scan(&wrong)
 					if err == nil && wrong {
 						err = errors.New("a bot outside the channel was enabled")
 					}
@@ -169,8 +171,8 @@ func TestNewChannelAndItsMissingBotsAppearTogether(t *testing.T) {
 			if err := <-watched; err != nil {
 				t.Fatal(err)
 			}
-			if got := enabledBots(t, db.Pool); !slices.Equal(got, []int64{11}) {
-				t.Fatalf("enabled bots = %v, want only the member 11", got)
+			if got := enabledBots(t, db.Pool); !slices.Equal(got, members) {
+				t.Fatalf("enabled bots = %v, want only the members %v", got, members)
 			}
 			bot, err := sqlcgen.New(db.Pool).GetBot(t.Context(), sqlcgen.GetBotParams{UserID: 1001, BotID: 12})
 			if err != nil || !strings.Contains(bot.LastError.String, "ADMINS_TOO_MUCH") {

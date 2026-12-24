@@ -26,6 +26,7 @@ type retryCreator struct {
 	refused           map[int64]error
 	members           []int64
 	offline           bool // no new channel can be made
+	during            func()
 }
 
 func (c *retryCreator) bots(id int64) (RemoteChannel, error) {
@@ -46,6 +47,9 @@ func (c *retryCreator) Create(context.Context, int64, string) (RemoteChannel, er
 	}
 	id := int64(9001 + len(c.created))
 	c.created = append(c.created, id)
+	if c.during != nil {
+		c.during()
+	}
 	return c.bots(id)
 }
 
@@ -251,5 +255,66 @@ func TestChannelThatIsGoneIsForgottenEvenWithoutANewOne(t *testing.T) {
 	}
 	if !slices.Equal(creator.finished, []int64{9001}) {
 		t.Fatalf("finished %v, want one look at the channel that is gone", creator.finished)
+	}
+}
+
+func TestNobodyIsSwitchedOffForAChannelThatTheOwnerDoesNotUse(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		for _, many := range []bool{false, true} {
+			t.Run(fmt.Sprintf("bot missing=%v/many=%v", missing, many), func(t *testing.T) {
+				out := captureLog(t)
+				answers := map[string]any{
+					"ReleaseAdvisoryLock": &unlocked{true}, "ListEnabledBots": &sqlcgen.Bot{UserID: 1001, BotID: 11, Enabled: true},
+					"CreateChannel": &sqlcgen.Channel{ChannelID: 9001}, "SelectChannel": &sqlcgen.Channel{ChannelID: 8001},
+				}
+				creator := &retryCreator{members: []int64{11}, during: func() {
+					answers["GetSelectedChannel"] = &sqlcgen.Channel{ChannelID: 8001, UserID: 1001, Selected: true, Health: sqlcgen.ChannelHealthHealthy}
+				}}
+				if missing {
+					creator.members = []int64{99}
+				}
+				service := NewService(onepool.New(t, answers), creator, Config{AutoCreate: true})
+				requeued := &requeuedBots{}
+				service.SetBotProvisioner(requeued)
+				var id int64
+				var err error
+				if many {
+					var ids []int64
+					if ids, err = service.ResolveMany(t.Context(), 1001, 1); err == nil {
+						id = ids[0]
+					}
+				} else {
+					id, err = service.Resolve(t.Context(), 1001, 0)
+				}
+				if err != nil || id != 8001 {
+					t.Fatalf("channel = %d, %v; want the choice of the owner", id, err)
+				}
+				if off := logged(t, out, "telegram.bot_disabled"); len(off) != 0 || len(requeued.ids) != 0 {
+					t.Fatalf("switched off for a channel that is not used: %v", off)
+				}
+				// Not registered, so no enabled bot is outside a registered channel; kept for the next time.
+				_, left := service.unfinished.Load(unfinishedKey{userID: 1001})
+				if left != missing || (len(logged(t, out, "channel.created")) == 0) != missing {
+					t.Fatalf("kept = %v, want %v; log %s", left, missing, out)
+				}
+			})
+		}
+	}
+}
+
+func TestNewChannelThatTheOwnerFoundAndSelectedIsNotUsedWithBotsOutside(t *testing.T) {
+	out := captureLog(t)
+	found := &sqlcgen.Channel{ChannelID: 9001, UserID: 1001, Selected: true, Health: sqlcgen.ChannelHealthUnknown}
+	answers := map[string]any{
+		"ReleaseAdvisoryLock": &unlocked{true}, "ListEnabledBots": &sqlcgen.Bot{UserID: 1001, BotID: 12, Enabled: true},
+		"CreateChannel": found, "SelectChannel": found,
+	}
+	creator := &retryCreator{during: func() { answers["GetSelectedChannel"] = found }}
+	service := NewService(onepool.New(t, answers), creator, Config{AutoCreate: true})
+	if id, err := service.Resolve(t.Context(), 1001, 0); err != nil || id != 9001 {
+		t.Fatalf("Resolve() = %d, %v", id, err)
+	}
+	if off := logged(t, out, "telegram.bot_disabled"); len(off) != 1 {
+		t.Fatalf("bot 12 is on although the channel in use is without it: %v", off)
 	}
 }
