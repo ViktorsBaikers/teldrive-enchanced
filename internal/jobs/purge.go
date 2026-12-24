@@ -78,8 +78,8 @@ type PurgeService interface {
 
 type PurgeSweepArgs struct{}
 
-// sweepUniqueOpts coalesces sweep requests while one is queued or running; River
-// rejects a ByState without running. A finished sweep does not block the next one.
+// sweepUniqueOpts coalesces equal requests while one is queued or running; River
+// rejects a ByState without running. A finished job does not block the next one.
 func sweepUniqueOpts() river.UniqueOpts {
 	return river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
 		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning,

@@ -8168,12 +8168,27 @@ components:
         selected:
           type: boolean
           default: true
+    BotFailureReason:
+      type: string
+      enum:
+        - token_rejected
+        - too_many_admins
+        - admin_rights_missing
+        - admin_change_too_early
+        - channel_unavailable
+        - rate_limited
+        - signed_out
+        - connection_failed
+        - other
+      description: Why a bot failed last. The stored error text can name accounts and
+        channels and is not returned.
     BotSummary:
       type: object
       required:
         - id
         - enabled
         - createdAt
+        - consecutiveFailures
       properties:
         id:
           type: integer
@@ -8185,6 +8200,20 @@ components:
         createdAt:
           type: string
           format: date-time
+        consecutiveFailures:
+          type: integer
+          format: int32
+          description: Failures since the last success.
+        lastFailureReason:
+          $ref: "#/components/schemas/BotFailureReason"
+        retryAfter:
+          type: string
+          format: date-time
+          description: The bot takes no transfers before this time. Can be in the past.
+        lastUsedAt:
+          type: string
+          format: date-time
+          description: Last successful upload with this bot.
     BotCreateResponse:
       type: object
       required:

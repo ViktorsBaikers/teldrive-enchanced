@@ -2052,6 +2052,60 @@ func (s *BotCreateResponse) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes BotFailureReason as json.
+func (s BotFailureReason) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes BotFailureReason from json.
+func (s *BotFailureReason) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode BotFailureReason to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch BotFailureReason(v) {
+	case BotFailureReasonTokenRejected:
+		*s = BotFailureReasonTokenRejected
+	case BotFailureReasonTooManyAdmins:
+		*s = BotFailureReasonTooManyAdmins
+	case BotFailureReasonAdminRightsMissing:
+		*s = BotFailureReasonAdminRightsMissing
+	case BotFailureReasonAdminChangeTooEarly:
+		*s = BotFailureReasonAdminChangeTooEarly
+	case BotFailureReasonChannelUnavailable:
+		*s = BotFailureReasonChannelUnavailable
+	case BotFailureReasonRateLimited:
+		*s = BotFailureReasonRateLimited
+	case BotFailureReasonSignedOut:
+		*s = BotFailureReasonSignedOut
+	case BotFailureReasonConnectionFailed:
+		*s = BotFailureReasonConnectionFailed
+	case BotFailureReasonOther:
+		*s = BotFailureReasonOther
+	default:
+		*s = BotFailureReason(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s BotFailureReason) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *BotFailureReason) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode implements json.Marshaler.
 func (s *BotProvisionResponse) Encode(e *jx.Encoder) {
 	e.ObjStart()
@@ -2175,13 +2229,39 @@ func (s *BotSummary) encodeFields(e *jx.Encoder) {
 		e.FieldStart("createdAt")
 		json.EncodeDateTime(e, s.CreatedAt)
 	}
+	{
+		e.FieldStart("consecutiveFailures")
+		e.Int32(s.ConsecutiveFailures)
+	}
+	{
+		if s.LastFailureReason.Set {
+			e.FieldStart("lastFailureReason")
+			s.LastFailureReason.Encode(e)
+		}
+	}
+	{
+		if s.RetryAfter.Set {
+			e.FieldStart("retryAfter")
+			s.RetryAfter.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
+		if s.LastUsedAt.Set {
+			e.FieldStart("lastUsedAt")
+			s.LastUsedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
 }
 
-var jsonFieldsNameOfBotSummary = [4]string{
+var jsonFieldsNameOfBotSummary = [8]string{
 	0: "id",
 	1: "username",
 	2: "enabled",
 	3: "createdAt",
+	4: "consecutiveFailures",
+	5: "lastFailureReason",
+	6: "retryAfter",
+	7: "lastUsedAt",
 }
 
 // Decode decodes BotSummary from json.
@@ -2239,6 +2319,48 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"createdAt\"")
 			}
+		case "consecutiveFailures":
+			requiredBitSet[0] |= 1 << 4
+			if err := func() error {
+				v, err := d.Int32()
+				s.ConsecutiveFailures = int32(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"consecutiveFailures\"")
+			}
+		case "lastFailureReason":
+			if err := func() error {
+				s.LastFailureReason.Reset()
+				if err := s.LastFailureReason.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"lastFailureReason\"")
+			}
+		case "retryAfter":
+			if err := func() error {
+				s.RetryAfter.Reset()
+				if err := s.RetryAfter.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"retryAfter\"")
+			}
+		case "lastUsedAt":
+			if err := func() error {
+				s.LastUsedAt.Reset()
+				if err := s.LastUsedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"lastUsedAt\"")
+			}
 		default:
 			return d.Skip()
 		}
@@ -2249,7 +2371,7 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00001101,
+		0b00011101,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -23983,6 +24105,39 @@ func (s OptBool) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *OptBool) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes BotFailureReason as json.
+func (o OptBotFailureReason) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes BotFailureReason from json.
+func (o *OptBotFailureReason) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptBotFailureReason to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptBotFailureReason) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptBotFailureReason) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

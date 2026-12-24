@@ -120,6 +120,14 @@ func TestProvisionBotRequiresOwnershipAndQueuesManualJob(t *testing.T) {
 	if stats := jobStatistics(t, handler, ownerCtx); stats.Available != 1 {
 		t.Fatalf("provisioning statistics=%+v", stats)
 	}
+	// A finished task must not swallow the next request: the bot can have failed again since.
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state='completed', finalized_at=now() WHERE id=$1", result.JobId); err != nil {
+		t.Fatal(err)
+	}
+	next, err := handler.ProvisionBot(ownerCtx, params)
+	if err != nil || next.(*gen.BotProvisionResponse).JobId == result.JobId {
+		t.Fatalf("provisioning after a finished task=%v, err=%v", next, err)
+	}
 }
 
 func TestProvisionAllBotsIncludesEveryOwnedBotAndReusesSingleTasks(t *testing.T) {

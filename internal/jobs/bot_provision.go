@@ -31,7 +31,7 @@ type BotProvisionArgs struct {
 func (BotProvisionArgs) Kind() string { return BotProvisionKind }
 
 func (BotProvisionArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: CleanupQueue, MaxAttempts: 3, Priority: 2, UniqueOpts: river.UniqueOpts{ByArgs: true}}
+	return river.InsertOpts{Queue: CleanupQueue, MaxAttempts: 3, Priority: 2, UniqueOpts: sweepUniqueOpts()}
 }
 
 type BotProvisionWorker struct {

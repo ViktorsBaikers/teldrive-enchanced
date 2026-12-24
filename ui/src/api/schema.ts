@@ -2090,6 +2090,11 @@ export interface components {
             /** @default true */
             selected: boolean;
         };
+        /**
+         * @description Why a bot failed last. The stored error text can name accounts and channels and is not returned.
+         * @enum {string}
+         */
+        BotFailureReason: "token_rejected" | "too_many_admins" | "admin_rights_missing" | "admin_change_too_early" | "channel_unavailable" | "rate_limited" | "signed_out" | "connection_failed" | "other";
         BotSummary: {
             /** Format: int64 */
             id: number;
@@ -2097,6 +2102,22 @@ export interface components {
             enabled: boolean;
             /** Format: date-time */
             createdAt: string;
+            /**
+             * Format: int32
+             * @description Failures since the last success.
+             */
+            consecutiveFailures: number;
+            lastFailureReason?: components["schemas"]["BotFailureReason"];
+            /**
+             * Format: date-time
+             * @description The bot takes no transfers before this time. Can be in the past.
+             */
+            retryAfter?: string;
+            /**
+             * Format: date-time
+             * @description Last successful upload with this bot.
+             */
+            lastUsedAt?: string;
         };
         BotCreateResponse: {
             bots: components["schemas"]["BotSummary"][];
