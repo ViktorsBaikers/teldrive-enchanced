@@ -101,13 +101,13 @@ func (a *streamAccounts) startsWith(session *gotdDownloadSession) bool {
 }
 
 // drop takes a failed account out of the stream. For the last one it looks for
-// another first, up to max accounts per stream. It reports false when there is
+// another first, up to max accounts per stream and searchLimit. It reports false when there is
 // none: then the failure is that of the stream.
 func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause error) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.live) == 1 && a.live[0] == account && !aboutDocument(cause) {
-		if len(a.used) < a.max {
+		if len(a.used) < min(a.max, searchLimit(cause)) {
 			a.widen()
 		}
 		if opening := a.opening; opening != nil {
@@ -127,6 +127,16 @@ func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause
 	a.leave(account)
 	slog.LogAttrs(a.ctx, slog.LevelWarn, "telegram.download_stream_account_dropped", append([]slog.Attr{slog.Int("accounts_left", len(a.live))}, logging.ErrorAttrs(cause)...)...)
 	return true
+}
+
+// searchLimit is how many accounts a stream may have used before it stops to look for one after
+// cause. A second account without an answer shows that Telegram or the network is at fault.
+func searchLimit(cause error) int {
+	failure, answered := tgerr.As(cause)
+	if errors.Is(cause, context.DeadlineExceeded) || answered && (failure.Code >= 500 || failure.Code <= -500) {
+		return 2
+	}
+	return 4
 }
 
 // aboutDocument reports a failure that every account would answer with.

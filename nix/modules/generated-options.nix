@@ -249,7 +249,7 @@
     "download-stream-bots" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
       default = null;
-      description = "Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while Telegram makes the others wait with a flood wait; 1 keeps every stream on one account; applies only with download-client-pool (Default: 4) [validate: min=1,max=32]";
+      description = "Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while Telegram makes the others wait with a flood wait, or when its last account fails; 1 keeps every stream on one account; applies only with download-client-pool (Default: 4) [validate: min=1,max=32]";
     };
     "download-media-only" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);

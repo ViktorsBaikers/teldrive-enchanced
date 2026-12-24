@@ -519,6 +519,76 @@ func TestStreamBotsLimitTheAccountsAfterFailures(t *testing.T) {
 	}
 }
 
+// In a fault of Telegram itself every account fails. The option may allow many more accounts than a stream then tries.
+func TestStreamBotsStopEarlyWhenAllAccountsFail(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		fail     func(*simBot)
+		accounts int
+		sent     int // at most
+		within   time.Duration
+	}{
+		{"no answer", func(b *simBot) { b.hang = "file" }, 2, 20, 81 * time.Second},
+		{"answer 500", func(b *simBot) { b.fileErr = tgerr.New(500, "RPC_CALL_FAIL") }, 2, 20, 2 * time.Second},
+		{"answer 503", func(b *simBot) { b.fileErr = tgerr.New(-503, "Timeout") }, 2, 20, 2 * time.Second},
+		{"revoked", func(b *simBot) { b.fileErr = tgerr.New(401, "AUTH_KEY_UNREGISTERED") }, 4, 40, 4 * time.Second},
+		{"no channel", func(b *simBot) { b.channelErr = tgerr.New(400, "CHANNEL_PRIVATE") }, 4, 0, 4 * time.Second},
+		{"dead connection", func(b *simBot) { b.fileErr = errors.New("engine was closed") }, 4, 40, 4 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inSim(t, 40*telegramReadChunk, 48, DownloadClientPoolConfig{StreamBots: 32}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+				for _, bot := range sim.bots {
+					tt.fail(bot)
+				}
+				start := time.Now()
+				_, err := readSim(t, sim, pool, 0)
+				took := time.Since(start)
+				t.Logf("%d accounts, %d requests, %s, %v", len(sim.leased), len(sim.sequence), took, err)
+				if err == nil || len(sim.leased) != tt.accounts || len(sim.sequence) > tt.sent || took > tt.within {
+					t.Errorf("read = %v on %d accounts with %d requests in %s, want %d, at most %d in %s", err, len(sim.leased), len(sim.sequence), took, tt.accounts, tt.sent, tt.within)
+				}
+			})
+		})
+	}
+}
+
+// When the network is gone, no bot can connect: each one that tries is out of use for a while, also for uploads.
+func TestStreamBotsKeepTheOthersWhenNoneCanConnect(t *testing.T) {
+	inSim(t, 40*telegramReadChunk, 48, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].fileErr = errors.New("engine was closed")
+		for _, bot := range sim.bots[1:] {
+			bot.connectErr = errors.New("no route")
+		}
+		read := func() error {
+			_, err := readSim(t, sim, pool, 0)
+			return err
+		}
+		for range 40 {
+			if read() == nil {
+				t.Fatal("read without a bot")
+			}
+		}
+		cooling := func() (n int) {
+			for _, bot := range sim.bots {
+				if bot.coolingDown {
+					n++
+				}
+			}
+			return n
+		}
+		if got := cooling(); got != unreachableLimit {
+			t.Errorf("bots out of use = %d, want %d", got, unreachableLimit)
+		}
+		for _, bot := range sim.bots[1:] {
+			bot.connectErr = nil
+		}
+		time.Sleep(unreachablePause)
+		if err := read(); err != nil {
+			t.Errorf("read after the network is back: %v", err)
+		}
+	})
+}
+
 // ReadParallel is 1, as time in a synctest bubble stands still while a chunk waits for the mutex of a refresh.
 func TestStreamBotsDropAnotherDocumentAfterARefresh(t *testing.T) {
 	inSim(t, 40*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2, ReadParallel: 1}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
