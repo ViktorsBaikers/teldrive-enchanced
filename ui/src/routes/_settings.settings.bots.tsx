@@ -50,7 +50,7 @@ function FailureText({ reason, code }: { reason: string; code?: string }) {
   return (
     <span className="block text-foreground">
       {t(`bots.reason.${reason}`)}
-      {code ? <code className="ml-1 break-all text-muted">{code}</code> : null}
+      {code ? <code className="ml-1 inline-block max-w-full break-words text-muted">{code}</code> : null}
     </span>
   );
 }
