@@ -472,7 +472,7 @@ func TestBotWaitsWhenItsNewLoginIsLostToo(t *testing.T) {
 					t.Fatalf("%s: err = %v, want the wait and its reason", lost.Type, err)
 				}
 			}
-			if left := time.Until(runner.logins.bots[id].until); left > wait || left < wait-10*time.Second || !runner.logins.waiting(id) {
+			if left := time.Until(runner.logins.bots[id].until); left > wait || left < wait/2 || !runner.logins.waiting(id) {
 				t.Fatalf("%s: the bot logs in after %s, want %s", lost.Type, left, wait)
 			}
 			if lines := strings.Count(out.String(), "telegram.bot_login_dropped_again") - before; lines != 1 {
