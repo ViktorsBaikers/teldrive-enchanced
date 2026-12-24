@@ -78,6 +78,9 @@ jobs:
       - name: Build server with embedded UI
         run: just build
 
+      - name: Vet Go code, also behind build tags
+        run: go vet -tags=integration,telegramlive ./...
+
       - name: Run unit and PostgreSQL integration tests
         env:
           TELDRIVE_CONTAINER_RUNTIME: docker
