@@ -71,6 +71,29 @@ test("a folder opened without a network says so and loads when the network is ba
   await expect(page.getByRole("row", { name: /film\.mkv/ })).toBeVisible({ timeout: 15_000 });
 });
 
+test("a file that changed between two pages is shown once", async ({ page }) => {
+  const files = Array.from({ length: 60 }, (_, index) =>
+    fileEntry(
+      `33333333-3333-4333-8333-${String(index).padStart(12, "0")}`,
+      `film ${String(index).padStart(2, "0")}.mkv`,
+    ),
+  );
+  await signIn(page, (_, route, url) =>
+    route.fulfill({
+      json: url.searchParams.has("cursor")
+        ? { items: [files[25], ...files.slice(30)] }
+        : { items: files.slice(0, 30), nextCursor: "next" },
+    }),
+  );
+  await page.goto("/files");
+  const list = page.getByRole("grid", { name: "Files and folders" });
+  await expect(list.getByRole("row", { name: "film 00.mkv" })).toBeVisible();
+  await expect(async () => {
+    await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await expect(list.getByRole("row", { name: "film 59.mkv" })).toBeInViewport({ timeout: 200 });
+  }).toPass({ timeout: 15_000 });
+});
+
 test("a failed refresh keeps the list and shows a hint", async ({ page }) => {
   let failing = false;
   await signIn(page, (request, route) => {

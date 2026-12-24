@@ -200,6 +200,27 @@ test("restoring from a large trash does not load it again", async ({ page }) => 
   expect(state.lists).toBe(12);
 });
 
+test("an older copy that the server lists again on a later page is shown once", async ({
+  page,
+}) => {
+  const state = await installTrash(page);
+  // Folders come first, so the copy of a file lies behind the loaded page.
+  state.olderCopies = { [id(1)]: [state.trashed[199]] };
+  state.holdMore = true;
+  await page.goto("/trash");
+  await list(page)
+    .getByRole("row", { name: "Film 1.mkv", exact: true })
+    .getByRole("button", { name: "Restore" })
+    .click();
+  const copy = list(page).getByRole("row", { name: "Film 200.mkv", exact: true });
+  await expect(copy).toBeVisible();
+  state.trashed = state.trashed.filter((file, index) => file.id !== id(200) || index > 0);
+  state.holdMore = false;
+  await page.getByRole("button", { name: "Select all" }).click();
+  await expect(page.getByRole("button", { name: "Restore selected (299)" })).toBeVisible();
+  await expect(copy).toHaveCount(1);
+});
+
 test("the rest of the trash follows when all loaded rows came back", async ({ page }) => {
   const state = await installTrash(page);
   state.holdMore = true;

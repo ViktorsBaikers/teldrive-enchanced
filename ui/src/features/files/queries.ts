@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { type InfiniteData, useInfiniteQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { $api, fetchClient } from "@/api/client";
 import { invalidResponse } from "@/api/errors";
@@ -98,6 +98,18 @@ export function filePageInit(search: FileRouteSearch, status: FileStatus, cursor
   };
 }
 
+/** An entry that changed while the pages were loaded can be on two of them; a list needs each id once. */
+function eachFileOnce(data: InfiniteData<FileListResponse>) {
+  const seen = new Set<string>();
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      items: page.items.filter(({ id }) => !seen.has(id) && seen.add(id)),
+    })),
+  };
+}
+
 export function useInfiniteFilePages(search: FileRouteSearch, status: FileStatus, enabled = true) {
   const queryKey = [
     "get",
@@ -134,6 +146,7 @@ export function useInfiniteFilePages(search: FileRouteSearch, status: FileStatus
       return validateFileList(result.data);
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor,
+    select: eachFileOnce,
     staleTime: 15_000,
     enabled,
     placeholderData: search.scope && search.scope !== "folder" ? (previous) => previous : undefined,
