@@ -373,6 +373,24 @@ func TestBotClientEndsWhenItsLoginKeyIsLost(t *testing.T) {
 	}
 }
 
+// An upload has read its source, and may have sent its message: it must not run again.
+func TestBotWorkRunsOnceWhenItsLoginKeyIsLost(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	server, runner, bot := startLoginServer(t)
+	runs := 0
+	err := runner.runBot(ctx, 1001, bot(), 2, false, func(ctx context.Context, api *tg.Client) error {
+		runs++
+		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.UsersGetUsersRequestTypeID)
+		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+		return err
+	})
+	if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || runs != 1 {
+		t.Fatalf("%d runs, err = %v; want one and the reason", runs, err)
+	}
+}
+
 // Telegram may refuse the new key as well: one attempt per run, and the reason.
 func TestBotWhoseNewLoginKeyIsLostToo(t *testing.T) {
 	t.Parallel()

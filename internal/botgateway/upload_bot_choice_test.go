@@ -134,3 +134,11 @@ func TestUploadsPreferBotsWithoutClient(t *testing.T) {
 	got, _ = upload(160, 1)
 	spread("after the readers", got, 16, 10, 10)
 }
+
+// A bot without a client may be reserved for a reader that is about to start one.
+func TestReservedBotIsNotUnused(t *testing.T) {
+	load := botLoad{clients: map[int64]int{101: 1}, connections: map[int64]int{102: 4}}
+	if bot := load.acquire([]*sqlcgen.Bot{{BotID: 101}, {BotID: 102}}, 1, 8, true); bot.BotID != 101 {
+		t.Fatalf("upload got bot %d, want the one with less work", bot.BotID)
+	}
+}
