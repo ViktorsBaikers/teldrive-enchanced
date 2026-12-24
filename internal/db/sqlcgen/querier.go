@@ -38,6 +38,7 @@ type Querier interface {
 	CompleteUploadSession(ctx context.Context, arg CompleteUploadSessionParams) (*UploadSession, error)
 	CountBookmarkableFiles(ctx context.Context, arg CountBookmarkableFilesParams) (int32, error)
 	CountChannelReferences(ctx context.Context, targetChannelID int64) (int64, error)
+	// Each table names a message once (unique indexes), so only messages in both need care.
 	CountChannelStoredMessages(ctx context.Context, targetChannelID int64) (int64, error)
 	CountUnfinishedUploadReceipts(ctx context.Context, arg CountUnfinishedUploadReceiptsParams) (int64, error)
 	// The row lock makes a concurrent disable wait for this key and revoke it, or this

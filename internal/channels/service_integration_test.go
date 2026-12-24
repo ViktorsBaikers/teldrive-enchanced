@@ -5,6 +5,7 @@ package channels_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/channels"
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
 
@@ -182,6 +184,38 @@ func TestResolveManyAllocatesAcrossChannelCapacity(t *testing.T) {
 	}
 	if creator.createCalls() != 2 {
 		t.Fatalf("created %d channels, want 2", creator.createCalls())
+	}
+}
+
+// A finished upload is in both part tables until its session is cleaned up, and a part that is still
+// being sent has no message yet. Neither may change when the next channel starts.
+func TestChannelCapacityCountsEachStoredMessageOnce(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedChannelOwner(t, db.Pool, 1001)
+	insertChannel(t, db.Pool, 1001, 9001, true)
+	insertChannel(t, db.Pool, 2002, 9002, true)
+	insertStoredPart(t, db.Pool, 1001, 9001, 1)
+	insertStoredPart(t, db.Pool, 1001, 9001, 2)
+	insertStoredPart(t, db.Pool, 2002, 9002, 3)
+	uploadID := uuid.New()
+	if _, err := db.Pool.Exec(ctx, `
+INSERT INTO upload_sessions (id, user_id, name, expected_size, mod_time, state, expires_at, part_size, conflict_policy)
+VALUES ($1, 1001, 'upload.bin', 4, now(), 'open', now() + interval '1 hour', 1048576, 'rename')`, uploadID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+INSERT INTO upload_parts (upload_id, part_no, channel_id, message_id, plain_size, stored_size, state)
+VALUES ($1, 1, 9001, 2, 1, 1, 'stored'), ($1, 2, 9001, 3, 1, 1, 'stored'), ($1, 3, 9001, NULL, 1, NULL, 'reserved')`, uploadID); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := sqlcgen.New(db.Pool).CountChannelStoredMessages(ctx, 9001); err != nil || count != 3 {
+		t.Fatalf("stored messages = %d, %v, want 3", count, err)
+	}
+	creator := &fakeCreator{nextID: 9100}
+	svc := channels.NewService(db.Pool, creator, channels.Config{PartLimit: 4, AutoCreate: true})
+	if resolved, err := svc.ResolveMany(ctx, 1001, 2); err != nil || !slices.Equal(resolved, []int64{9001, 9101}) {
+		t.Fatalf("ResolveMany() = %v, %v, want one part in 9001 and one in 9101", resolved, err)
 	}
 }
 
