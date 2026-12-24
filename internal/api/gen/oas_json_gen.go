@@ -1655,6 +1655,50 @@ func (s *BookmarkFilesUnprocessableEntity) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes BotAdvice as json.
+func (s BotAdvice) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes BotAdvice from json.
+func (s *BotAdvice) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode BotAdvice to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch BotAdvice(v) {
+	case BotAdviceWait:
+		*s = BotAdviceWait
+	case BotAdviceNewToken:
+		*s = BotAdviceNewToken
+	case BotAdviceAllowGroups:
+		*s = BotAdviceAllowGroups
+	case BotAdviceRemove:
+		*s = BotAdviceRemove
+	default:
+		*s = BotAdvice(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s BotAdvice) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *BotAdvice) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode implements json.Marshaler.
 func (s *BotBulkProvisionResponse) Encode(e *jx.Encoder) {
 	e.ObjStart()
@@ -1759,6 +1803,337 @@ func (s *BotBulkProvisionResponse) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *BotBulkProvisionResponse) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *BotChannel) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *BotChannel) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("channelId")
+		e.Int64(s.ChannelId)
+	}
+	{
+		e.FieldStart("channelName")
+		e.Str(s.ChannelName)
+	}
+	{
+		e.FieldStart("state")
+		s.State.Encode(e)
+	}
+	{
+		if s.Reason.Set {
+			e.FieldStart("reason")
+			s.Reason.Encode(e)
+		}
+	}
+	{
+		if s.TelegramError.Set {
+			e.FieldStart("telegramError")
+			s.TelegramError.Encode(e)
+		}
+	}
+	{
+		if s.CheckedAt.Set {
+			e.FieldStart("checkedAt")
+			s.CheckedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+}
+
+var jsonFieldsNameOfBotChannel = [6]string{
+	0: "channelId",
+	1: "channelName",
+	2: "state",
+	3: "reason",
+	4: "telegramError",
+	5: "checkedAt",
+}
+
+// Decode decodes BotChannel from json.
+func (s *BotChannel) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode BotChannel to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "channelId":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				v, err := d.Int64()
+				s.ChannelId = int64(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"channelId\"")
+			}
+		case "channelName":
+			requiredBitSet[0] |= 1 << 1
+			if err := func() error {
+				v, err := d.Str()
+				s.ChannelName = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"channelName\"")
+			}
+		case "state":
+			requiredBitSet[0] |= 1 << 2
+			if err := func() error {
+				if err := s.State.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"state\"")
+			}
+		case "reason":
+			if err := func() error {
+				s.Reason.Reset()
+				if err := s.Reason.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"reason\"")
+			}
+		case "telegramError":
+			if err := func() error {
+				s.TelegramError.Reset()
+				if err := s.TelegramError.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"telegramError\"")
+			}
+		case "checkedAt":
+			if err := func() error {
+				s.CheckedAt.Reset()
+				if err := s.CheckedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"checkedAt\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode BotChannel")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000111,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfBotChannel) {
+					name = jsonFieldsNameOfBotChannel[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *BotChannel) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *BotChannel) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *BotChannelList) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *BotChannelList) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("items")
+		e.ArrStart()
+		for _, elem := range s.Items {
+			elem.Encode(e)
+		}
+		e.ArrEnd()
+	}
+}
+
+var jsonFieldsNameOfBotChannelList = [1]string{
+	0: "items",
+}
+
+// Decode decodes BotChannelList from json.
+func (s *BotChannelList) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode BotChannelList to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "items":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				s.Items = make([]BotChannel, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem BotChannel
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.Items = append(s.Items, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"items\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode BotChannelList")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000001,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfBotChannelList) {
+					name = jsonFieldsNameOfBotChannelList[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *BotChannelList) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *BotChannelList) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes BotChannelState as json.
+func (s BotChannelState) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes BotChannelState from json.
+func (s *BotChannelState) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode BotChannelState to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch BotChannelState(v) {
+	case BotChannelStateAdministrator:
+		*s = BotChannelStateAdministrator
+	case BotChannelStateRefused:
+		*s = BotChannelStateRefused
+	case BotChannelStateNotMember:
+		*s = BotChannelStateNotMember
+	case BotChannelStateFailed:
+		*s = BotChannelStateFailed
+	case BotChannelStateUntried:
+		*s = BotChannelStateUntried
+	default:
+		*s = BotChannelState(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s BotChannelState) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *BotChannelState) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -2070,6 +2445,14 @@ func (s *BotFailureReason) Decode(d *jx.Decoder) error {
 	switch BotFailureReason(v) {
 	case BotFailureReasonTokenRejected:
 		*s = BotFailureReasonTokenRejected
+	case BotFailureReasonAccountDeleted:
+		*s = BotFailureReasonAccountDeleted
+	case BotFailureReasonGroupsBlocked:
+		*s = BotFailureReasonGroupsBlocked
+	case BotFailureReasonRemovedFromChannel:
+		*s = BotFailureReasonRemovedFromChannel
+	case BotFailureReasonTooManyChannels:
+		*s = BotFailureReasonTooManyChannels
 	case BotFailureReasonTooManyAdmins:
 		*s = BotFailureReasonTooManyAdmins
 	case BotFailureReasonAdminRightsMissing:
@@ -2102,6 +2485,46 @@ func (s BotFailureReason) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *BotFailureReason) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes BotOffReason as json.
+func (s BotOffReason) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes BotOffReason from json.
+func (s *BotOffReason) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode BotOffReason to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch BotOffReason(v) {
+	case BotOffReasonNotSetUp:
+		*s = BotOffReasonNotSetUp
+	case BotOffReasonSwitchedOff:
+		*s = BotOffReasonSwitchedOff
+	default:
+		*s = BotOffReason(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s BotOffReason) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *BotOffReason) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -2226,6 +2649,12 @@ func (s *BotSummary) encodeFields(e *jx.Encoder) {
 		e.Bool(s.Enabled)
 	}
 	{
+		if s.OffReason.Set {
+			e.FieldStart("offReason")
+			s.OffReason.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("createdAt")
 		json.EncodeDateTime(e, s.CreatedAt)
 	}
@@ -2238,6 +2667,34 @@ func (s *BotSummary) encodeFields(e *jx.Encoder) {
 			e.FieldStart("lastFailureReason")
 			s.LastFailureReason.Encode(e)
 		}
+	}
+	{
+		if s.TelegramError.Set {
+			e.FieldStart("telegramError")
+			s.TelegramError.Encode(e)
+		}
+	}
+	{
+		if s.Advice.Set {
+			e.FieldStart("advice")
+			s.Advice.Encode(e)
+		}
+	}
+	{
+		if s.AdviceUntil.Set {
+			e.FieldStart("adviceUntil")
+			s.AdviceUntil.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
+		if s.LastTriedAt.Set {
+			e.FieldStart("lastTriedAt")
+			s.LastTriedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
+		e.FieldStart("failedChannels")
+		e.Int32(s.FailedChannels)
 	}
 	{
 		if s.RetryAfter.Set {
@@ -2253,15 +2710,21 @@ func (s *BotSummary) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfBotSummary = [8]string{
-	0: "id",
-	1: "username",
-	2: "enabled",
-	3: "createdAt",
-	4: "consecutiveFailures",
-	5: "lastFailureReason",
-	6: "retryAfter",
-	7: "lastUsedAt",
+var jsonFieldsNameOfBotSummary = [14]string{
+	0:  "id",
+	1:  "username",
+	2:  "enabled",
+	3:  "offReason",
+	4:  "createdAt",
+	5:  "consecutiveFailures",
+	6:  "lastFailureReason",
+	7:  "telegramError",
+	8:  "advice",
+	9:  "adviceUntil",
+	10: "lastTriedAt",
+	11: "failedChannels",
+	12: "retryAfter",
+	13: "lastUsedAt",
 }
 
 // Decode decodes BotSummary from json.
@@ -2269,7 +2732,7 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode BotSummary to nil")
 	}
-	var requiredBitSet [1]uint8
+	var requiredBitSet [2]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -2307,8 +2770,18 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"enabled\"")
 			}
+		case "offReason":
+			if err := func() error {
+				s.OffReason.Reset()
+				if err := s.OffReason.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"offReason\"")
+			}
 		case "createdAt":
-			requiredBitSet[0] |= 1 << 3
+			requiredBitSet[0] |= 1 << 4
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.CreatedAt = v
@@ -2320,7 +2793,7 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"createdAt\"")
 			}
 		case "consecutiveFailures":
-			requiredBitSet[0] |= 1 << 4
+			requiredBitSet[0] |= 1 << 5
 			if err := func() error {
 				v, err := d.Int32()
 				s.ConsecutiveFailures = int32(v)
@@ -2340,6 +2813,58 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"lastFailureReason\"")
+			}
+		case "telegramError":
+			if err := func() error {
+				s.TelegramError.Reset()
+				if err := s.TelegramError.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"telegramError\"")
+			}
+		case "advice":
+			if err := func() error {
+				s.Advice.Reset()
+				if err := s.Advice.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"advice\"")
+			}
+		case "adviceUntil":
+			if err := func() error {
+				s.AdviceUntil.Reset()
+				if err := s.AdviceUntil.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"adviceUntil\"")
+			}
+		case "lastTriedAt":
+			if err := func() error {
+				s.LastTriedAt.Reset()
+				if err := s.LastTriedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"lastTriedAt\"")
+			}
+		case "failedChannels":
+			requiredBitSet[1] |= 1 << 3
+			if err := func() error {
+				v, err := d.Int32()
+				s.FailedChannels = int32(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"failedChannels\"")
 			}
 		case "retryAfter":
 			if err := func() error {
@@ -2370,8 +2895,9 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [1]uint8{
-		0b00011101,
+	for i, mask := range [2]uint8{
+		0b00110101,
+		0b00001000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -22143,6 +22669,82 @@ func (s *ListApiKeysOK) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes ListBotChannelsNotFound as json.
+func (s *ListBotChannelsNotFound) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes ListBotChannelsNotFound from json.
+func (s *ListBotChannelsNotFound) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode ListBotChannelsNotFound to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = ListBotChannelsNotFound(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *ListBotChannelsNotFound) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *ListBotChannelsNotFound) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes ListBotChannelsUnauthorized as json.
+func (s *ListBotChannelsUnauthorized) Encode(e *jx.Encoder) {
+	unwrapped := (*ErrorEnvelope)(s)
+
+	unwrapped.Encode(e)
+}
+
+// Decode decodes ListBotChannelsUnauthorized from json.
+func (s *ListBotChannelsUnauthorized) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode ListBotChannelsUnauthorized to nil")
+	}
+	var unwrapped ErrorEnvelope
+	if err := func() error {
+		if err := unwrapped.Decode(d); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
+	}
+	*s = ListBotChannelsUnauthorized(unwrapped)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *ListBotChannelsUnauthorized) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *ListBotChannelsUnauthorized) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode implements json.Marshaler.
 func (s *ListBotsOK) Encode(e *jx.Encoder) {
 	e.ObjStart()
@@ -24495,6 +25097,39 @@ func (s *OptBool) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes BotAdvice as json.
+func (o OptBotAdvice) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes BotAdvice from json.
+func (o *OptBotAdvice) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptBotAdvice to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptBotAdvice) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptBotAdvice) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes BotFailureReason as json.
 func (o OptBotFailureReason) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -24524,6 +25159,39 @@ func (s OptBotFailureReason) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *OptBotFailureReason) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes BotOffReason as json.
+func (o OptBotOffReason) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes BotOffReason from json.
+func (o *OptBotOffReason) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptBotOffReason to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptBotOffReason) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptBotOffReason) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

@@ -183,6 +183,15 @@ SET enabled = enabled AND NOT sqlc.arg(token_rejected)::boolean,
 WHERE user_id = sqlc.arg(user_id)
   AND bot_id = sqlc.arg(bot_id);
 
+-- Keeps the channels that the new report does not name.
+-- name: RecordBotProvision :exec
+UPDATE /* TEMPLATE: schema */bots AS bot
+SET provision_report = input.report || jsonb_build_object('channels',
+        COALESCE(bot.provision_report->'channels', '{}'::jsonb) || COALESCE(input.report->'channels', '{}'::jsonb))
+FROM jsonb_to_recordset(sqlc.arg(reports)::jsonb) AS input(bot_id bigint, report jsonb)
+WHERE bot.user_id = sqlc.arg(user_id)
+  AND bot.bot_id = input.bot_id;
+
 -- name: DeleteBot :execrows
 DELETE FROM /* TEMPLATE: schema */bots
 WHERE user_id = sqlc.arg(user_id)
@@ -350,7 +359,7 @@ WHERE user_id = sqlc.arg(user_id)
 UPDATE /* TEMPLATE: schema */bots
 SET enabled = FALSE,
     consecutive_failures = consecutive_failures + 1,
-    last_error = 'Telegram bot token revoked or account deactivated',
+    last_error = left(sqlc.arg(last_error), 1000),
     retry_after = NULL,
     updated_at = now()
 WHERE user_id = sqlc.arg(user_id)

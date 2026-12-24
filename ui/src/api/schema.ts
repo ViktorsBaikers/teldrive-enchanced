@@ -545,6 +545,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bots/{botId}/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the last run found out about each registered channel. Reads the database only. */
+        get: operations["listBotChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bots/{botId}/provision": {
         parameters: {
             query?: never;
@@ -2112,15 +2129,27 @@ export interface components {
             selected: boolean;
         };
         /**
+         * @description Why a bot is off. Only the server switches bots on and off.
+         * @enum {string}
+         */
+        BotOffReason: "not_set_up" | "switched_off";
+        /**
          * @description Why a bot failed last. The stored error text can name accounts and channels and is not returned.
          * @enum {string}
          */
-        BotFailureReason: "token_rejected" | "too_many_admins" | "admin_rights_missing" | "admin_change_too_early" | "channel_unavailable" | "rate_limited" | "signed_out" | "connection_failed" | "other";
+        BotFailureReason: "token_rejected" | "account_deleted" | "groups_blocked" | "removed_from_channel" | "too_many_channels" | "too_many_admins" | "admin_rights_missing" | "admin_change_too_early" | "channel_unavailable" | "rate_limited" | "signed_out" | "connection_failed" | "other";
+        /**
+         * @description What the answer of Telegram proves about the next step. Without a proof there is no advice.
+         * @enum {string}
+         */
+        BotAdvice: "wait" | "new_token" | "allow_groups" | "remove";
         BotSummary: {
             /** Format: int64 */
             id: number;
             username?: string;
             enabled: boolean;
+            /** @description Set for a bot that is off. */
+            offReason?: components["schemas"]["BotOffReason"];
             /** Format: date-time */
             createdAt: string;
             /**
@@ -2129,6 +2158,24 @@ export interface components {
              */
             consecutiveFailures: number;
             lastFailureReason?: components["schemas"]["BotFailureReason"];
+            /** @description Telegram's name for the last failure, such as FLOOD_WAIT. */
+            telegramError?: string;
+            advice?: components["schemas"]["BotAdvice"];
+            /**
+             * Format: date-time
+             * @description End of the wait that Telegram asked for, if it named one.
+             */
+            adviceUntil?: string;
+            /**
+             * Format: date-time
+             * @description Last time the server tried to add the bot to channels.
+             */
+            lastTriedAt?: string;
+            /**
+             * Format: int32
+             * @description Channels in which the last try failed.
+             */
+            failedChannels: number;
             /**
              * Format: date-time
              * @description The bot takes no transfers before this time. Can be in the past.
@@ -2154,6 +2201,23 @@ export interface components {
         };
         BotBulkProvisionResponse: {
             jobIds: string[];
+        };
+        /** @enum {string} */
+        BotChannelState: "administrator" | "refused" | "not_member" | "failed" | "untried";
+        /** @description The result of the last try for one channel. */
+        BotChannel: {
+            /** Format: int64 */
+            channelId: number;
+            channelName: string;
+            state: components["schemas"]["BotChannelState"];
+            reason?: components["schemas"]["BotFailureReason"];
+            /** @description Telegram's name for the refusal, such as ADMINS_TOO_MUCH. */
+            telegramError?: string;
+            /** Format: date-time */
+            checkedAt?: string;
+        };
+        BotChannelList: {
+            items: components["schemas"]["BotChannel"][];
         };
         BotProvisionResponse: {
             jobId: string;
@@ -4822,6 +4886,46 @@ export interface operations {
             };
             /** @description Client error */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listBotChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                botId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotChannelList"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

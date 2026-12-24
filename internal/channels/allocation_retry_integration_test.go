@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -177,6 +178,14 @@ func TestNewChannelAndItsMissingBotsAppearTogether(t *testing.T) {
 			bot, err := sqlcgen.New(db.Pool).GetBot(t.Context(), sqlcgen.GetBotParams{UserID: 1001, BotID: 12})
 			if err != nil || !strings.Contains(bot.LastError.String, "ADMINS_TOO_MUCH") {
 				t.Fatalf("refused bot = %+v, %v; want the reason", bot, err)
+			}
+			created := []*sqlcgen.Channel{{ChannelID: 9101}}
+			if result := bots.Report(bot, created).Channels[9101]; result.Reason != bots.FailureTooManyAdmins {
+				t.Fatalf("answer for the refused bot = %+v", result)
+			}
+			member, err := sqlcgen.New(db.Pool).GetBot(t.Context(), sqlcgen.GetBotParams{UserID: 1001, BotID: 11})
+			if err != nil || bots.Report(member, created).Channels[9101].State != bots.ChannelAdministrator {
+				t.Fatalf("answer for a member = %+v, %v", member, err)
 			}
 		})
 	}

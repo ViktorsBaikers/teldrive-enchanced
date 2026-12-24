@@ -31,7 +31,7 @@ func TestBotSummaryNamesTheFailureWithoutItsText(t *testing.T) {
 		"bot provisioning failed":                                                 gen.BotFailureReasonOther,
 		"":                                                                        gen.BotFailureReasonOther,
 	} {
-		summary := botSummary(&sqlcgen.Bot{BotID: 1, ConsecutiveFailures: 3, LastError: pgtype.Text{String: text + private, Valid: true}})
+		summary := botSummary(&sqlcgen.Bot{BotID: 1, ConsecutiveFailures: 3, LastError: pgtype.Text{String: text + private, Valid: true}}, nil)
 		if got := summary.LastFailureReason.Value; got != want || got.Validate() != nil {
 			t.Errorf("%q is %q, want %q", text, got, want)
 		}
@@ -45,7 +45,7 @@ func TestBotSummaryNamesTheFailureWithoutItsText(t *testing.T) {
 			}
 		}
 	}
-	if summary := botSummary(&sqlcgen.Bot{BotID: 1, Enabled: true}); summary.LastFailureReason.Set {
+	if summary := botSummary(&sqlcgen.Bot{BotID: 1, Enabled: true}, nil); summary.LastFailureReason.Set {
 		t.Errorf("a bot without an error has the reason %q", summary.LastFailureReason.Value)
 	}
 }

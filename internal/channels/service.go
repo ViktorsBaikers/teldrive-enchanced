@@ -293,6 +293,9 @@ func disableMissingBots(ctx context.Context, q *sqlcgen.Queries, userID int64, r
 	if telegramstore.TooManyRefused(len(reasons), enabled) {
 		return leftOut{}, telegramstore.NewBotsRefusedError(reasons, enabled)
 	}
+	if err := recordNewChannel(ctx, q, userID, remote, reasons); err != nil {
+		return leftOut{}, err
+	}
 	missing := leftOut{bots: slices.Sorted(maps.Keys(reasons))}
 	if len(missing.bots) == 0 {
 		return missing, nil
@@ -316,6 +319,22 @@ func disableMissingBots(ctx context.Context, q *sqlcgen.Queries, userID int64, r
 		}
 	}
 	return missing, nil
+}
+
+// recordNewChannel keeps what Telegram answered for each bot, for the page of the bots.
+func recordNewChannel(ctx context.Context, q *sqlcgen.Queries, userID int64, remote RemoteChannel, reasons map[int64]error) error {
+	if remote.Bots == nil {
+		return nil
+	}
+	now := time.Now()
+	reports := make(map[int64]bots.ProvisionReport, len(remote.Bots.Members)+len(reasons))
+	for _, botID := range remote.Bots.Members {
+		reports[botID] = bots.NewProvisionReport(now, nil, map[int64]error{remote.ID: nil})
+	}
+	for botID, reason := range reasons {
+		reports[botID] = bots.NewProvisionReport(now, nil, map[int64]error{remote.ID: reason})
+	}
+	return bots.RecordProvision(ctx, q, userID, reports)
 }
 
 func missingReason(remote RemoteChannel, botID int64) error {

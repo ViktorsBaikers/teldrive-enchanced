@@ -269,6 +269,10 @@ type ListApiKeysRes interface {
 	listApiKeysRes()
 }
 
+type ListBotChannelsRes interface {
+	listBotChannelsRes()
+}
+
 type ListBotsRes interface {
 	listBotsRes()
 }

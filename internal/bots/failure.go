@@ -12,6 +12,10 @@ type FailureReason string
 
 const (
 	FailureTokenRejected       FailureReason = "token_rejected"
+	FailureAccountDeleted      FailureReason = "account_deleted"
+	FailureGroupsBlocked       FailureReason = "groups_blocked"
+	FailureRemovedFromChannel  FailureReason = "removed_from_channel"
+	FailureTooManyChannels     FailureReason = "too_many_channels"
 	FailureTooManyAdmins       FailureReason = "too_many_admins"
 	FailureAdminRightsMissing  FailureReason = "admin_rights_missing"
 	FailureAdminChangeTooEarly FailureReason = "admin_change_too_early"
@@ -28,7 +32,11 @@ var failureMarks = []struct {
 	reason FailureReason
 	marks  []string
 }{
-	{FailureTokenRejected, []string{"ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_INVALID", "USER_DEACTIVATED", "token revoked", ErrNotBot.Error()}},
+	{FailureAccountDeleted, []string{"USER_DEACTIVATED"}},
+	{FailureTokenRejected, []string{"ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_INVALID", "token revoked", ErrNotBot.Error()}},
+	{FailureGroupsBlocked, []string{"BOT_GROUPS_BLOCKED"}},
+	{FailureRemovedFromChannel, []string{"USER_KICKED"}},
+	{FailureTooManyChannels, []string{"USER_CHANNELS_TOO_MUCH"}},
 	{FailureTooManyAdmins, []string{"ADMINS_TOO_MUCH", "BOTS_TOO_MUCH"}},
 	{FailureAdminChangeTooEarly, []string{"FRESH_CHANGE_ADMINS_FORBIDDEN"}},
 	{FailureAdminRightsMissing, []string{"CHAT_ADMIN_REQUIRED", "RIGHT_FORBIDDEN", "CHAT_WRITE_FORBIDDEN", "USER_NOT_PARTICIPANT"}},

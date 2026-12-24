@@ -77,7 +77,8 @@ func (s *Service) CheckHealth(ctx context.Context, userID, botID int64) error {
 		return errors.New("bot health check inconclusive")
 	}
 	disabled, err := s.queries.DisableUnhealthyBot(ctx, sqlcgen.DisableUnhealthyBotParams{
-		UserID: userID, BotID: botID, TokenCiphertext: row.TokenCiphertext,
+		LastError: "Telegram bot token revoked or account deactivated: rpc error code 401: " + TelegramError(verifyErr),
+		UserID:    userID, BotID: botID, TokenCiphertext: row.TokenCiphertext,
 	})
 	if err != nil {
 		return fmt.Errorf("disable unhealthy bot: %w", err)

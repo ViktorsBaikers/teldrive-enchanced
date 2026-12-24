@@ -1589,6 +1589,42 @@ paths:
       security:
         - BearerAuth: []
         - CookieAuth: []
+  /v1/bots/{botId}/channels:
+    get:
+      operationId: listBotChannels
+      description: What the last run found out about each registered channel. Reads
+        the database only.
+      parameters:
+        - name: botId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotChannelList"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Bots
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
   /v1/bots/{botId}/provision:
     post:
       operationId: provisionBot
@@ -8212,10 +8248,20 @@ components:
         selected:
           type: boolean
           default: true
+    BotOffReason:
+      type: string
+      enum:
+        - not_set_up
+        - switched_off
+      description: Why a bot is off. Only the server switches bots on and off.
     BotFailureReason:
       type: string
       enum:
         - token_rejected
+        - account_deleted
+        - groups_blocked
+        - removed_from_channel
+        - too_many_channels
         - too_many_admins
         - admin_rights_missing
         - admin_change_too_early
@@ -8226,6 +8272,15 @@ components:
         - other
       description: Why a bot failed last. The stored error text can name accounts and
         channels and is not returned.
+    BotAdvice:
+      type: string
+      enum:
+        - wait
+        - new_token
+        - allow_groups
+        - remove
+      description: What the answer of Telegram proves about the next step. Without a
+        proof there is no advice.
     BotSummary:
       type: object
       required:
@@ -8233,6 +8288,7 @@ components:
         - enabled
         - createdAt
         - consecutiveFailures
+        - failedChannels
       properties:
         id:
           type: integer
@@ -8241,6 +8297,10 @@ components:
           type: string
         enabled:
           type: boolean
+        offReason:
+          allOf:
+            - $ref: "#/components/schemas/BotOffReason"
+          description: Set for a bot that is off.
         createdAt:
           type: string
           format: date-time
@@ -8250,6 +8310,23 @@ components:
           description: Failures since the last success.
         lastFailureReason:
           $ref: "#/components/schemas/BotFailureReason"
+        telegramError:
+          type: string
+          description: Telegram's name for the last failure, such as FLOOD_WAIT.
+        advice:
+          $ref: "#/components/schemas/BotAdvice"
+        adviceUntil:
+          type: string
+          format: date-time
+          description: End of the wait that Telegram asked for, if it named one.
+        lastTriedAt:
+          type: string
+          format: date-time
+          description: Last time the server tried to add the bot to channels.
+        failedChannels:
+          type: integer
+          format: int32
+          description: Channels in which the last try failed.
         retryAfter:
           type: string
           format: date-time
@@ -8304,6 +8381,46 @@ components:
           type: array
           items:
             type: string
+    BotChannelState:
+      type: string
+      enum:
+        - administrator
+        - refused
+        - not_member
+        - failed
+        - untried
+    BotChannel:
+      type: object
+      required:
+        - channelId
+        - channelName
+        - state
+      properties:
+        channelId:
+          type: integer
+          format: int64
+        channelName:
+          type: string
+        state:
+          $ref: "#/components/schemas/BotChannelState"
+        reason:
+          $ref: "#/components/schemas/BotFailureReason"
+        telegramError:
+          type: string
+          description: Telegram's name for the refusal, such as ADMINS_TOO_MUCH.
+        checkedAt:
+          type: string
+          format: date-time
+      description: The result of the last try for one channel.
+    BotChannelList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BotChannel"
     BotProvisionResponse:
       type: object
       required:

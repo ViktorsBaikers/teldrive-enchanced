@@ -21,7 +21,7 @@ SET username = $1,
     updated_at = now()
 WHERE user_id = $2
   AND bot_id = $3
-RETURNING bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at
+RETURNING bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at, provision_report
 `
 
 type ActivateBotParams struct {
@@ -46,6 +46,7 @@ func (q *Queries) ActivateBot(ctx context.Context, arg ActivateBotParams) (*Bot,
 		&i.RetryAfter,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProvisionReport,
 	)
 	return &i, err
 }
@@ -202,23 +203,29 @@ const disableUnhealthyBot = `-- name: DisableUnhealthyBot :execrows
 UPDATE /* TEMPLATE: schema */bots
 SET enabled = FALSE,
     consecutive_failures = consecutive_failures + 1,
-    last_error = 'Telegram bot token revoked or account deactivated',
+    last_error = left($1, 1000),
     retry_after = NULL,
     updated_at = now()
-WHERE user_id = $1
-  AND bot_id = $2
+WHERE user_id = $2
+  AND bot_id = $3
   AND enabled
-  AND token_ciphertext = $3
+  AND token_ciphertext = $4
 `
 
 type DisableUnhealthyBotParams struct {
+	LastError       string `json:"last_error"`
 	UserID          int64  `json:"user_id"`
 	BotID           int64  `json:"bot_id"`
 	TokenCiphertext []byte `json:"token_ciphertext"`
 }
 
 func (q *Queries) DisableUnhealthyBot(ctx context.Context, arg DisableUnhealthyBotParams) (int64, error) {
-	result, err := q.db.Exec(ctx, disableUnhealthyBot, arg.UserID, arg.BotID, arg.TokenCiphertext)
+	result, err := q.db.Exec(ctx, disableUnhealthyBot,
+		arg.LastError,
+		arg.UserID,
+		arg.BotID,
+		arg.TokenCiphertext,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -226,7 +233,7 @@ func (q *Queries) DisableUnhealthyBot(ctx context.Context, arg DisableUnhealthyB
 }
 
 const getBot = `-- name: GetBot :one
-SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at
+SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at, provision_report
 FROM /* TEMPLATE: schema */bots
 WHERE user_id = $1
   AND bot_id = $2
@@ -253,6 +260,7 @@ func (q *Queries) GetBot(ctx context.Context, arg GetBotParams) (*Bot, error) {
 		&i.RetryAfter,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProvisionReport,
 	)
 	return &i, err
 }
@@ -357,7 +365,7 @@ SET token_ciphertext = EXCLUDED.token_ciphertext,
     retry_after = NULL,
     updated_at = now()
 WHERE NOT bot.enabled
-RETURNING bot.bot_id, bot.user_id, bot.username, bot.token_ciphertext, bot.enabled, bot.session, bot.consecutive_failures, bot.last_error, bot.last_used_at, bot.retry_after, bot.created_at, bot.updated_at
+RETURNING bot.bot_id, bot.user_id, bot.username, bot.token_ciphertext, bot.enabled, bot.session, bot.consecutive_failures, bot.last_error, bot.last_used_at, bot.retry_after, bot.created_at, bot.updated_at, bot.provision_report
 `
 
 type InsertPendingBotsParams struct {
@@ -387,6 +395,7 @@ func (q *Queries) InsertPendingBots(ctx context.Context, arg InsertPendingBotsPa
 			&i.RetryAfter,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProvisionReport,
 		); err != nil {
 			return nil, err
 		}
@@ -471,7 +480,7 @@ func (q *Queries) ListBotTokens(ctx context.Context) ([]*ListBotTokensRow, error
 }
 
 const listBots = `-- name: ListBots :many
-SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at
+SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at, provision_report
 FROM /* TEMPLATE: schema */bots
 WHERE user_id = $1
   AND (
@@ -519,6 +528,7 @@ func (q *Queries) ListBots(ctx context.Context, arg ListBotsParams) ([]*Bot, err
 			&i.RetryAfter,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProvisionReport,
 		); err != nil {
 			return nil, err
 		}
@@ -712,9 +722,9 @@ func (q *Queries) ListChannelsForOrphanCleanup(ctx context.Context) ([]*Channel,
 }
 
 const listDownloadEligibleBots = `-- name: ListDownloadEligibleBots :many
-SELECT download_bot.bot_id, download_bot.user_id, download_bot.username, download_bot.token_ciphertext, download_bot.enabled, download_bot.session, download_bot.consecutive_failures, download_bot.last_error, download_bot.last_used_at, download_bot.retry_after, download_bot.created_at, download_bot.updated_at
+SELECT download_bot.bot_id, download_bot.user_id, download_bot.username, download_bot.token_ciphertext, download_bot.enabled, download_bot.session, download_bot.consecutive_failures, download_bot.last_error, download_bot.last_used_at, download_bot.retry_after, download_bot.created_at, download_bot.updated_at, download_bot.provision_report
 FROM (
-    SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at
+    SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at, provision_report
     FROM /* TEMPLATE: schema */bots
     WHERE user_id = $1
       AND enabled
@@ -754,6 +764,7 @@ func (q *Queries) ListDownloadEligibleBots(ctx context.Context, arg ListDownload
 			&i.RetryAfter,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProvisionReport,
 		); err != nil {
 			return nil, err
 		}
@@ -766,7 +777,7 @@ func (q *Queries) ListDownloadEligibleBots(ctx context.Context, arg ListDownload
 }
 
 const listEnabledBots = `-- name: ListEnabledBots :many
-SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at
+SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at, provision_report
 FROM /* TEMPLATE: schema */bots
 WHERE user_id = $1
   AND enabled
@@ -795,6 +806,7 @@ func (q *Queries) ListEnabledBots(ctx context.Context, userID int64) ([]*Bot, er
 			&i.RetryAfter,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProvisionReport,
 		); err != nil {
 			return nil, err
 		}
@@ -807,7 +819,7 @@ func (q *Queries) ListEnabledBots(ctx context.Context, userID int64) ([]*Bot, er
 }
 
 const listUploadEligibleBots = `-- name: ListUploadEligibleBots :many
-SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at
+SELECT bot_id, user_id, username, token_ciphertext, enabled, session, consecutive_failures, last_error, last_used_at, retry_after, created_at, updated_at, provision_report
 FROM /* TEMPLATE: schema */bots
 WHERE user_id = $1
   AND enabled
@@ -837,6 +849,7 @@ func (q *Queries) ListUploadEligibleBots(ctx context.Context, userID int64) ([]*
 			&i.RetryAfter,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProvisionReport,
 		); err != nil {
 			return nil, err
 		}
@@ -980,6 +993,26 @@ func (q *Queries) NextBotSelectionValue(ctx context.Context, arg NextBotSelectio
 	var selection_value int64
 	err := row.Scan(&selection_value)
 	return selection_value, err
+}
+
+const recordBotProvision = `-- name: RecordBotProvision :exec
+UPDATE /* TEMPLATE: schema */bots AS bot
+SET provision_report = input.report || jsonb_build_object('channels',
+        COALESCE(bot.provision_report->'channels', '{}'::jsonb) || COALESCE(input.report->'channels', '{}'::jsonb))
+FROM jsonb_to_recordset($2::jsonb) AS input(bot_id bigint, report jsonb)
+WHERE bot.user_id = $1
+  AND bot.bot_id = input.bot_id
+`
+
+type RecordBotProvisionParams struct {
+	UserID  int64  `json:"user_id"`
+	Reports []byte `json:"reports"`
+}
+
+// Keeps the channels that the new report does not name.
+func (q *Queries) RecordBotProvision(ctx context.Context, arg RecordBotProvisionParams) error {
+	_, err := q.db.Exec(ctx, recordBotProvision, arg.UserID, arg.Reports)
+	return err
 }
 
 const selectChannel = `-- name: SelectChannel :one

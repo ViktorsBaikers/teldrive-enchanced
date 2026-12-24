@@ -435,6 +435,7 @@ type Bot struct {
 	RetryAfter          pgtype.Timestamptz `json:"retry_after"`
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	ProvisionReport     []byte             `json:"provision_report"`
 }
 
 type BotSelectionCounter struct {

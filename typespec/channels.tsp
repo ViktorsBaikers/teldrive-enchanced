@@ -46,6 +46,18 @@ enum BotFailureReason {
   /** Telegram no longer accepts the token, or it belongs to another account. */
   token_rejected,
 
+  /** Telegram says that the account was deleted or banned. */
+  account_deleted,
+
+  /** A setting of the bot at BotFather keeps it out of groups and channels. */
+  groups_blocked,
+
+  /** The bot was removed from a channel and may not come back by itself. */
+  removed_from_channel,
+
+  /** The bot is in the maximum number of channels. */
+  too_many_channels,
+
   /** A channel has the maximum number of admins or bots. */
   too_many_admins,
 
@@ -70,16 +82,92 @@ enum BotFailureReason {
   other,
 }
 
+/** What the answer of Telegram proves about the next step. Without a proof there is no advice. */
+enum BotAdvice {
+  /** Telegram refuses for a while only: a flood wait, or a sign-in that is too new. */
+  wait,
+
+  /** The token is no longer valid: take the current one from BotFather and add it again. */
+  new_token,
+
+  /** BotFather has the setting that keeps the bot out of groups and channels. */
+  allow_groups,
+
+  /** The bot was deleted or banned. */
+  remove,
+}
+
+/** Why a bot is off. Only the server switches bots on and off. */
+enum BotOffReason {
+  /** It was never added to all channels, so it was never on. */
+  not_set_up,
+
+  /** It was on, and the server switched it off after an answer of Telegram. */
+  switched_off,
+}
+
+enum BotChannelState {
+  /** Telegram accepted the bot as an administrator. */
+  administrator,
+
+  /** Telegram refused the bot. */
+  refused,
+
+  /** Telegram says that the bot is not in the channel or was removed from it. */
+  not_member,
+
+  /** There was no answer about the bot, for example because of a flood wait or no connection. */
+  failed,
+
+  /** No run has tried this channel since the server keeps the results. */
+  untried,
+}
+
+/** The result of the last try for one channel. */
+model BotChannel {
+  channelId: int64;
+  channelName: string;
+  state: BotChannelState;
+  reason?: BotFailureReason;
+
+  /** Telegram's name for the refusal, such as ADMINS_TOO_MUCH. */
+  telegramError?: string;
+
+  checkedAt?: utcDateTime;
+}
+
+model BotChannelList {
+  items: BotChannel[];
+}
+
 model BotSummary {
   id: int64;
   username?: string;
   enabled: boolean;
+
+  /** Set for a bot that is off. */
+  offReason?: BotOffReason;
+
   createdAt: utcDateTime;
 
   /** Failures since the last success. */
   consecutiveFailures: int32;
 
   lastFailureReason?: BotFailureReason;
+
+  /** Telegram's name for the last failure, such as FLOOD_WAIT. */
+  telegramError?: string;
+
+  advice?: BotAdvice;
+
+  /** End of the wait that Telegram asked for, if it named one. */
+  adviceUntil?: utcDateTime;
+
+  /** Last time the server tried to add the bot to channels. */
+  lastTriedAt?: utcDateTime;
+
+  /** Channels in which the last try failed. */
+  failedChannels: int32;
 
   /** The bot takes no transfers before this time. Can be in the past. */
   retryAfter?: utcDateTime;
@@ -201,6 +289,15 @@ namespace Bots {
     | ErrorResponse<401>
     | ErrorResponse<422>
     | ErrorResponse<429>;
+
+  /** What the last run found out about each registered channel. Reads the database only. */
+  @get
+  @route("/{botId}/channels")
+  @operationId("listBotChannels")
+  op channels(@path botId: int64):
+    | JsonResponse<200, BotChannelList>
+    | ErrorResponse<401>
+    | ErrorResponse<404>;
 
   /** Re-verify a saved bot and repair its access to the user's registered channels. */
   @post

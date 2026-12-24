@@ -1,0 +1,98 @@
+package bots
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gotd/td/tgerr"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+)
+
+func answer(code int, message string) error {
+	return fmt.Errorf("add Telegram bot secret_name as admin in channel 1234567890: %w", tgerr.New(code, message))
+}
+
+func TestAdviceNeedsAProof(t *testing.T) {
+	now := time.Now()
+	const channel = 1234567890
+	registered := []*sqlcgen.Channel{{ChannelID: channel}}
+	for name, tc := range map[string]struct {
+		signIn, invite error
+		enabled        bool
+		age            time.Duration
+		state          ChannelState
+		reason         FailureReason
+		code           string
+		advice         Advice
+		until          bool
+	}{
+		"works":                          {state: ChannelAdministrator, enabled: true},
+		"flood wait":                     {invite: answer(420, "FLOOD_WAIT_600"), state: ChannelFailed, reason: FailureRateLimited, code: "FLOOD_WAIT", advice: AdviceWait, until: true},
+		"flood wait is over":             {invite: answer(420, "FLOOD_WAIT_600"), age: time.Hour, state: ChannelFailed, reason: FailureRateLimited, code: "FLOOD_WAIT"},
+		"new sign-in":                    {invite: answer(406, "FRESH_CHANGE_ADMINS_FORBIDDEN"), state: ChannelFailed, reason: FailureAdminChangeTooEarly, code: "FRESH_CHANGE_ADMINS_FORBIDDEN", advice: AdviceWait},
+		"no new sign-in any more":        {invite: answer(406, "FRESH_CHANGE_ADMINS_FORBIDDEN"), age: 49 * time.Hour, state: ChannelFailed, reason: FailureAdminChangeTooEarly, code: "FRESH_CHANGE_ADMINS_FORBIDDEN"},
+		"deleted bot":                    {invite: answer(400, "INPUT_USER_DEACTIVATED"), state: ChannelRefused, reason: FailureAccountDeleted, code: "INPUT_USER_DEACTIVATED", advice: AdviceRemove},
+		"setting at BotFather":           {invite: answer(400, "BOT_GROUPS_BLOCKED"), state: ChannelRefused, reason: FailureGroupsBlocked, code: "BOT_GROUPS_BLOCKED", advice: AdviceAllowGroups},
+		"full channel":                   {invite: answer(400, "ADMINS_TOO_MUCH"), state: ChannelRefused, reason: FailureTooManyAdmins, code: "ADMINS_TOO_MUCH"},
+		"kicked":                         {invite: answer(400, "USER_KICKED"), state: ChannelNotMember, reason: FailureRemovedFromChannel, code: "USER_KICKED"},
+		"no connection":                  {invite: errors.New("could not connect to Telegram"), state: ChannelFailed, reason: FailureConnection},
+		"account of the owner":           {invite: answer(401, "USER_DEACTIVATED"), state: ChannelFailed, reason: FailureAccountDeleted, code: "USER_DEACTIVATED"},
+		"token revoked":                  {signIn: tgerr.New(400, "ACCESS_TOKEN_EXPIRED"), reason: FailureTokenRejected, code: "ACCESS_TOKEN_EXPIRED", advice: AdviceNewToken},
+		"banned bot":                     {signIn: tgerr.New(401, "USER_DEACTIVATED_BAN"), reason: FailureAccountDeleted, code: "USER_DEACTIVATED_BAN", advice: AdviceRemove},
+		"token of another account":       {signIn: ErrNotBot, reason: FailureTokenRejected},
+		"flood wait of the sign-in":      {signIn: tgerr.New(420, "FLOOD_WAIT_600"), enabled: true, reason: FailureRateLimited, code: "FLOOD_WAIT", advice: AdviceWait, until: true},
+		"the same answer while it is on": {signIn: tgerr.New(401, "USER_DEACTIVATED"), enabled: true, reason: FailureAccountDeleted, code: "USER_DEACTIVATED"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var answers map[int64]error
+			if tc.signIn == nil {
+				answers = map[int64]error{channel: tc.invite, 5: errors.New("a channel that is gone")}
+			}
+			encoded, err := json.Marshal(NewProvisionReport(now.Add(-tc.age), tc.signIn, answers))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), "secret") {
+				t.Fatalf("the report has the text of an error: %s", encoded)
+			}
+			row := &sqlcgen.Bot{Enabled: tc.enabled, ProvisionReport: encoded}
+			if err := errors.Join(tc.signIn, tc.invite); err != nil {
+				row.LastError = pgtype.Text{String: err.Error(), Valid: true}
+				if reason, code := ClassifyFailure(row.LastError.String), StoredTelegramError(row.LastError.String); reason != tc.reason || code != tc.code {
+					t.Errorf("stored error = %s %s, want %s %s", reason, code, tc.reason, tc.code)
+				}
+			}
+			report := Report(row, registered)
+			if result := report.Channels[channel]; result.State != tc.state || tc.state != "" && (result.Reason != tc.reason || result.Error != tc.code) {
+				t.Errorf("channel = %+v, want %s %s %s", result, tc.state, tc.reason, tc.code)
+			}
+			if failed := tc.invite != nil; (report.Failed() == 1) != failed {
+				t.Errorf("%d failed channels, want only the registered one", report.Failed())
+			}
+			advice, until := Advise(row, report, now)
+			if advice != tc.advice || until.IsZero() == tc.until {
+				t.Errorf("Advise() = %q until %v, want %q", advice, until, tc.advice)
+			}
+		})
+	}
+}
+
+func TestStoredTelegramErrorNamesTheCauseThatIsShown(t *testing.T) {
+	text := errors.Join(answer(420, "FLOOD_WAIT_5"), answer(400, "ADMINS_TOO_MUCH")).Error()
+	if code := StoredTelegramError(text); code != "ADMINS_TOO_MUCH" {
+		t.Errorf("StoredTelegramError() = %q, want the code of %s", code, ClassifyFailure(text))
+	}
+	if code := StoredTelegramError("rpc error code 500: see /home/owner"); code != "" {
+		t.Errorf("free text became the code %q", code)
+	}
+	if code := TelegramError(context.Canceled); code != "" {
+		t.Errorf("TelegramError() = %q", code)
+	}
+}

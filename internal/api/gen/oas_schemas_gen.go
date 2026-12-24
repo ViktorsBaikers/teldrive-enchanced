@@ -548,6 +548,63 @@ type BookmarkFilesUnprocessableEntity ErrorEnvelope
 
 func (*BookmarkFilesUnprocessableEntity) bookmarkFilesRes() {}
 
+// What the answer of Telegram proves about the next step. Without a proof there is no advice.
+// Ref: #/components/schemas/BotAdvice
+type BotAdvice string
+
+const (
+	BotAdviceWait        BotAdvice = "wait"
+	BotAdviceNewToken    BotAdvice = "new_token"
+	BotAdviceAllowGroups BotAdvice = "allow_groups"
+	BotAdviceRemove      BotAdvice = "remove"
+)
+
+// AllValues returns all BotAdvice values.
+func (BotAdvice) AllValues() []BotAdvice {
+	return []BotAdvice{
+		BotAdviceWait,
+		BotAdviceNewToken,
+		BotAdviceAllowGroups,
+		BotAdviceRemove,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s BotAdvice) MarshalText() ([]byte, error) {
+	switch s {
+	case BotAdviceWait:
+		return []byte(s), nil
+	case BotAdviceNewToken:
+		return []byte(s), nil
+	case BotAdviceAllowGroups:
+		return []byte(s), nil
+	case BotAdviceRemove:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *BotAdvice) UnmarshalText(data []byte) error {
+	switch BotAdvice(data) {
+	case BotAdviceWait:
+		*s = BotAdviceWait
+		return nil
+	case BotAdviceNewToken:
+		*s = BotAdviceNewToken
+		return nil
+	case BotAdviceAllowGroups:
+		*s = BotAdviceAllowGroups
+		return nil
+	case BotAdviceRemove:
+		*s = BotAdviceRemove
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/BotBulkProvisionResponse
 type BotBulkProvisionResponse struct {
 	JobIds []string `json:"jobIds"`
@@ -564,6 +621,158 @@ func (s *BotBulkProvisionResponse) SetJobIds(val []string) {
 }
 
 func (*BotBulkProvisionResponse) provisionBotsRes() {}
+
+// The result of the last try for one channel.
+// Ref: #/components/schemas/BotChannel
+type BotChannel struct {
+	ChannelId   int64               `json:"channelId"`
+	ChannelName string              `json:"channelName"`
+	State       BotChannelState     `json:"state"`
+	Reason      OptBotFailureReason `json:"reason"`
+	// Telegram's name for the refusal, such as ADMINS_TOO_MUCH.
+	TelegramError OptString   `json:"telegramError"`
+	CheckedAt     OptDateTime `json:"checkedAt"`
+}
+
+// GetChannelId returns the value of ChannelId.
+func (s *BotChannel) GetChannelId() int64 {
+	return s.ChannelId
+}
+
+// GetChannelName returns the value of ChannelName.
+func (s *BotChannel) GetChannelName() string {
+	return s.ChannelName
+}
+
+// GetState returns the value of State.
+func (s *BotChannel) GetState() BotChannelState {
+	return s.State
+}
+
+// GetReason returns the value of Reason.
+func (s *BotChannel) GetReason() OptBotFailureReason {
+	return s.Reason
+}
+
+// GetTelegramError returns the value of TelegramError.
+func (s *BotChannel) GetTelegramError() OptString {
+	return s.TelegramError
+}
+
+// GetCheckedAt returns the value of CheckedAt.
+func (s *BotChannel) GetCheckedAt() OptDateTime {
+	return s.CheckedAt
+}
+
+// SetChannelId sets the value of ChannelId.
+func (s *BotChannel) SetChannelId(val int64) {
+	s.ChannelId = val
+}
+
+// SetChannelName sets the value of ChannelName.
+func (s *BotChannel) SetChannelName(val string) {
+	s.ChannelName = val
+}
+
+// SetState sets the value of State.
+func (s *BotChannel) SetState(val BotChannelState) {
+	s.State = val
+}
+
+// SetReason sets the value of Reason.
+func (s *BotChannel) SetReason(val OptBotFailureReason) {
+	s.Reason = val
+}
+
+// SetTelegramError sets the value of TelegramError.
+func (s *BotChannel) SetTelegramError(val OptString) {
+	s.TelegramError = val
+}
+
+// SetCheckedAt sets the value of CheckedAt.
+func (s *BotChannel) SetCheckedAt(val OptDateTime) {
+	s.CheckedAt = val
+}
+
+// Ref: #/components/schemas/BotChannelList
+type BotChannelList struct {
+	Items []BotChannel `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *BotChannelList) GetItems() []BotChannel {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *BotChannelList) SetItems(val []BotChannel) {
+	s.Items = val
+}
+
+func (*BotChannelList) listBotChannelsRes() {}
+
+// Ref: #/components/schemas/BotChannelState
+type BotChannelState string
+
+const (
+	BotChannelStateAdministrator BotChannelState = "administrator"
+	BotChannelStateRefused       BotChannelState = "refused"
+	BotChannelStateNotMember     BotChannelState = "not_member"
+	BotChannelStateFailed        BotChannelState = "failed"
+	BotChannelStateUntried       BotChannelState = "untried"
+)
+
+// AllValues returns all BotChannelState values.
+func (BotChannelState) AllValues() []BotChannelState {
+	return []BotChannelState{
+		BotChannelStateAdministrator,
+		BotChannelStateRefused,
+		BotChannelStateNotMember,
+		BotChannelStateFailed,
+		BotChannelStateUntried,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s BotChannelState) MarshalText() ([]byte, error) {
+	switch s {
+	case BotChannelStateAdministrator:
+		return []byte(s), nil
+	case BotChannelStateRefused:
+		return []byte(s), nil
+	case BotChannelStateNotMember:
+		return []byte(s), nil
+	case BotChannelStateFailed:
+		return []byte(s), nil
+	case BotChannelStateUntried:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *BotChannelState) UnmarshalText(data []byte) error {
+	switch BotChannelState(data) {
+	case BotChannelStateAdministrator:
+		*s = BotChannelStateAdministrator
+		return nil
+	case BotChannelStateRefused:
+		*s = BotChannelStateRefused
+		return nil
+	case BotChannelStateNotMember:
+		*s = BotChannelStateNotMember
+		return nil
+	case BotChannelStateFailed:
+		*s = BotChannelStateFailed
+		return nil
+	case BotChannelStateUntried:
+		*s = BotChannelStateUntried
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/BotCreateRequest
 type BotCreateRequest struct {
@@ -639,6 +848,10 @@ type BotFailureReason string
 
 const (
 	BotFailureReasonTokenRejected       BotFailureReason = "token_rejected"
+	BotFailureReasonAccountDeleted      BotFailureReason = "account_deleted"
+	BotFailureReasonGroupsBlocked       BotFailureReason = "groups_blocked"
+	BotFailureReasonRemovedFromChannel  BotFailureReason = "removed_from_channel"
+	BotFailureReasonTooManyChannels     BotFailureReason = "too_many_channels"
 	BotFailureReasonTooManyAdmins       BotFailureReason = "too_many_admins"
 	BotFailureReasonAdminRightsMissing  BotFailureReason = "admin_rights_missing"
 	BotFailureReasonAdminChangeTooEarly BotFailureReason = "admin_change_too_early"
@@ -653,6 +866,10 @@ const (
 func (BotFailureReason) AllValues() []BotFailureReason {
 	return []BotFailureReason{
 		BotFailureReasonTokenRejected,
+		BotFailureReasonAccountDeleted,
+		BotFailureReasonGroupsBlocked,
+		BotFailureReasonRemovedFromChannel,
+		BotFailureReasonTooManyChannels,
 		BotFailureReasonTooManyAdmins,
 		BotFailureReasonAdminRightsMissing,
 		BotFailureReasonAdminChangeTooEarly,
@@ -668,6 +885,14 @@ func (BotFailureReason) AllValues() []BotFailureReason {
 func (s BotFailureReason) MarshalText() ([]byte, error) {
 	switch s {
 	case BotFailureReasonTokenRejected:
+		return []byte(s), nil
+	case BotFailureReasonAccountDeleted:
+		return []byte(s), nil
+	case BotFailureReasonGroupsBlocked:
+		return []byte(s), nil
+	case BotFailureReasonRemovedFromChannel:
+		return []byte(s), nil
+	case BotFailureReasonTooManyChannels:
 		return []byte(s), nil
 	case BotFailureReasonTooManyAdmins:
 		return []byte(s), nil
@@ -695,6 +920,18 @@ func (s *BotFailureReason) UnmarshalText(data []byte) error {
 	switch BotFailureReason(data) {
 	case BotFailureReasonTokenRejected:
 		*s = BotFailureReasonTokenRejected
+		return nil
+	case BotFailureReasonAccountDeleted:
+		*s = BotFailureReasonAccountDeleted
+		return nil
+	case BotFailureReasonGroupsBlocked:
+		*s = BotFailureReasonGroupsBlocked
+		return nil
+	case BotFailureReasonRemovedFromChannel:
+		*s = BotFailureReasonRemovedFromChannel
+		return nil
+	case BotFailureReasonTooManyChannels:
+		*s = BotFailureReasonTooManyChannels
 		return nil
 	case BotFailureReasonTooManyAdmins:
 		*s = BotFailureReasonTooManyAdmins
@@ -725,6 +962,49 @@ func (s *BotFailureReason) UnmarshalText(data []byte) error {
 	}
 }
 
+// Why a bot is off. Only the server switches bots on and off.
+// Ref: #/components/schemas/BotOffReason
+type BotOffReason string
+
+const (
+	BotOffReasonNotSetUp    BotOffReason = "not_set_up"
+	BotOffReasonSwitchedOff BotOffReason = "switched_off"
+)
+
+// AllValues returns all BotOffReason values.
+func (BotOffReason) AllValues() []BotOffReason {
+	return []BotOffReason{
+		BotOffReasonNotSetUp,
+		BotOffReasonSwitchedOff,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s BotOffReason) MarshalText() ([]byte, error) {
+	switch s {
+	case BotOffReasonNotSetUp:
+		return []byte(s), nil
+	case BotOffReasonSwitchedOff:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *BotOffReason) UnmarshalText(data []byte) error {
+	switch BotOffReason(data) {
+	case BotOffReasonNotSetUp:
+		*s = BotOffReasonNotSetUp
+		return nil
+	case BotOffReasonSwitchedOff:
+		*s = BotOffReasonSwitchedOff
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/BotProvisionResponse
 type BotProvisionResponse struct {
 	JobId string `json:"jobId"`
@@ -744,13 +1024,24 @@ func (*BotProvisionResponse) provisionBotRes() {}
 
 // Ref: #/components/schemas/BotSummary
 type BotSummary struct {
-	ID        int64     `json:"id"`
-	Username  OptString `json:"username"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID       int64     `json:"id"`
+	Username OptString `json:"username"`
+	Enabled  bool      `json:"enabled"`
+	// Set for a bot that is off.
+	OffReason OptBotOffReason `json:"offReason"`
+	CreatedAt time.Time       `json:"createdAt"`
 	// Failures since the last success.
 	ConsecutiveFailures int32               `json:"consecutiveFailures"`
 	LastFailureReason   OptBotFailureReason `json:"lastFailureReason"`
+	// Telegram's name for the last failure, such as FLOOD_WAIT.
+	TelegramError OptString    `json:"telegramError"`
+	Advice        OptBotAdvice `json:"advice"`
+	// End of the wait that Telegram asked for, if it named one.
+	AdviceUntil OptDateTime `json:"adviceUntil"`
+	// Last time the server tried to add the bot to channels.
+	LastTriedAt OptDateTime `json:"lastTriedAt"`
+	// Channels in which the last try failed.
+	FailedChannels int32 `json:"failedChannels"`
 	// The bot takes no transfers before this time. Can be in the past.
 	RetryAfter OptDateTime `json:"retryAfter"`
 	// Last successful upload with this bot.
@@ -772,6 +1063,11 @@ func (s *BotSummary) GetEnabled() bool {
 	return s.Enabled
 }
 
+// GetOffReason returns the value of OffReason.
+func (s *BotSummary) GetOffReason() OptBotOffReason {
+	return s.OffReason
+}
+
 // GetCreatedAt returns the value of CreatedAt.
 func (s *BotSummary) GetCreatedAt() time.Time {
 	return s.CreatedAt
@@ -785,6 +1081,31 @@ func (s *BotSummary) GetConsecutiveFailures() int32 {
 // GetLastFailureReason returns the value of LastFailureReason.
 func (s *BotSummary) GetLastFailureReason() OptBotFailureReason {
 	return s.LastFailureReason
+}
+
+// GetTelegramError returns the value of TelegramError.
+func (s *BotSummary) GetTelegramError() OptString {
+	return s.TelegramError
+}
+
+// GetAdvice returns the value of Advice.
+func (s *BotSummary) GetAdvice() OptBotAdvice {
+	return s.Advice
+}
+
+// GetAdviceUntil returns the value of AdviceUntil.
+func (s *BotSummary) GetAdviceUntil() OptDateTime {
+	return s.AdviceUntil
+}
+
+// GetLastTriedAt returns the value of LastTriedAt.
+func (s *BotSummary) GetLastTriedAt() OptDateTime {
+	return s.LastTriedAt
+}
+
+// GetFailedChannels returns the value of FailedChannels.
+func (s *BotSummary) GetFailedChannels() int32 {
+	return s.FailedChannels
 }
 
 // GetRetryAfter returns the value of RetryAfter.
@@ -812,6 +1133,11 @@ func (s *BotSummary) SetEnabled(val bool) {
 	s.Enabled = val
 }
 
+// SetOffReason sets the value of OffReason.
+func (s *BotSummary) SetOffReason(val OptBotOffReason) {
+	s.OffReason = val
+}
+
 // SetCreatedAt sets the value of CreatedAt.
 func (s *BotSummary) SetCreatedAt(val time.Time) {
 	s.CreatedAt = val
@@ -825,6 +1151,31 @@ func (s *BotSummary) SetConsecutiveFailures(val int32) {
 // SetLastFailureReason sets the value of LastFailureReason.
 func (s *BotSummary) SetLastFailureReason(val OptBotFailureReason) {
 	s.LastFailureReason = val
+}
+
+// SetTelegramError sets the value of TelegramError.
+func (s *BotSummary) SetTelegramError(val OptString) {
+	s.TelegramError = val
+}
+
+// SetAdvice sets the value of Advice.
+func (s *BotSummary) SetAdvice(val OptBotAdvice) {
+	s.Advice = val
+}
+
+// SetAdviceUntil sets the value of AdviceUntil.
+func (s *BotSummary) SetAdviceUntil(val OptDateTime) {
+	s.AdviceUntil = val
+}
+
+// SetLastTriedAt sets the value of LastTriedAt.
+func (s *BotSummary) SetLastTriedAt(val OptDateTime) {
+	s.LastTriedAt = val
+}
+
+// SetFailedChannels sets the value of FailedChannels.
+func (s *BotSummary) SetFailedChannels(val int32) {
+	s.FailedChannels = val
 }
 
 // SetRetryAfter sets the value of RetryAfter.
@@ -8701,6 +9052,14 @@ func (s *ListApiKeysOK) SetNextCursor(val OptCursor) {
 
 func (*ListApiKeysOK) listApiKeysRes() {}
 
+type ListBotChannelsNotFound ErrorEnvelope
+
+func (*ListBotChannelsNotFound) listBotChannelsRes() {}
+
+type ListBotChannelsUnauthorized ErrorEnvelope
+
+func (*ListBotChannelsUnauthorized) listBotChannelsRes() {}
+
 type ListBotsOK struct {
 	Items      []BotSummary `json:"items"`
 	NextCursor OptCursor    `json:"nextCursor"`
@@ -9249,6 +9608,52 @@ func (o OptBool) Or(d bool) bool {
 	return d
 }
 
+// NewOptBotAdvice returns new OptBotAdvice with value set to v.
+func NewOptBotAdvice(v BotAdvice) OptBotAdvice {
+	return OptBotAdvice{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptBotAdvice is optional BotAdvice.
+type OptBotAdvice struct {
+	Value BotAdvice
+	Set   bool
+}
+
+// IsSet returns true if OptBotAdvice was set.
+func (o OptBotAdvice) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptBotAdvice) Reset() {
+	var v BotAdvice
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptBotAdvice) SetTo(v BotAdvice) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptBotAdvice) Get() (v BotAdvice, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptBotAdvice) Or(d BotAdvice) BotAdvice {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptBotFailureReason returns new OptBotFailureReason with value set to v.
 func NewOptBotFailureReason(v BotFailureReason) OptBotFailureReason {
 	return OptBotFailureReason{
@@ -9289,6 +9694,52 @@ func (o OptBotFailureReason) Get() (v BotFailureReason, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptBotFailureReason) Or(d BotFailureReason) BotFailureReason {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptBotOffReason returns new OptBotOffReason with value set to v.
+func NewOptBotOffReason(v BotOffReason) OptBotOffReason {
+	return OptBotOffReason{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptBotOffReason is optional BotOffReason.
+type OptBotOffReason struct {
+	Value BotOffReason
+	Set   bool
+}
+
+// IsSet returns true if OptBotOffReason was set.
+func (o OptBotOffReason) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptBotOffReason) Reset() {
+	var v BotOffReason
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptBotOffReason) SetTo(v BotOffReason) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptBotOffReason) Get() (v BotOffReason, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptBotOffReason) Or(d BotOffReason) BotOffReason {
 	if v, ok := o.Get(); ok {
 		return v
 	}

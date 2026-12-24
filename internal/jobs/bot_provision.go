@@ -16,6 +16,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
@@ -80,6 +81,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 			continue
 		}
 		if verifyErr != nil {
+			w.record(ctx, job.Args.UserID, botID, verifyErr, nil)
 			failures = append(failures, fmt.Errorf("verify pending bot %d: %w", botID, verifyErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, verifyErr, bots.TokenRejected(verifyErr)))
 			continue
 		}
@@ -89,6 +91,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		username := strings.TrimSpace(row.Username.String)
 		var wg sync.WaitGroup
 		var inviteErr error
+		answers := make(map[int64]error, len(channels))
 		freshAdminRestriction := false
 		var inviteMu sync.Mutex
 		sem := make(chan struct{}, 3)
@@ -104,15 +107,18 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 				sem <- struct{}{}
 				defer func() { <-sem }()
 
-				if err := w.inviter.InviteBot(ctx, job.Args.UserID, channel.ChannelID, username); err != nil {
-					inviteMu.Lock()
+				err := w.inviter.InviteBot(ctx, job.Args.UserID, channel.ChannelID, username)
+				inviteMu.Lock()
+				defer inviteMu.Unlock()
+				answers[channel.ChannelID] = err
+				if err != nil {
 					freshAdminRestriction = freshAdminRestriction || tgerr.Is(err, "FRESH_CHANGE_ADMINS_FORBIDDEN")
 					inviteErr = errors.Join(inviteErr, err)
-					inviteMu.Unlock()
 				}
 			})
 		}
 		wg.Wait()
+		w.record(ctx, job.Args.UserID, botID, nil, answers)
 		if inviteErr != nil {
 			if freshAdminRestriction && time.Since(job.CreatedAt) < 48*time.Hour {
 				waiting = true
@@ -140,6 +146,17 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		return river.JobCancel(gone)
 	}
 	return nil
+}
+
+// record keeps the answers of Telegram for the page of the bots. They cost requests, so a failure
+// here does not end the run.
+func (w *BotProvisionWorker) record(ctx context.Context, userID, botID int64, signIn error, answers map[int64]error) {
+	report := map[int64]bots.ProvisionReport{botID: bots.NewProvisionReport(time.Now(), signIn, answers)}
+	if err := bots.RecordProvision(ctx, w.queries, userID, report); err != nil {
+		slog.LogAttrs(ctx, slog.LevelWarn, "bots.provision_not_recorded", append([]slog.Attr{
+			slog.Int64("user_id", userID), slog.Int64("bot_id", botID),
+		}, logging.ErrorAttrs(err)...)...)
+	}
 }
 
 // provisionFailure keeps bots, channels and usernames out of the text, which the Tasks page shows.

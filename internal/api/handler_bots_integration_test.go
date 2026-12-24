@@ -120,6 +120,18 @@ func TestProvisionBotRequiresOwnershipAndQueuesManualJob(t *testing.T) {
 	if stats := jobStatistics(t, handler, ownerCtx); stats.Available != 1 {
 		t.Fatalf("provisioning statistics=%+v", stats)
 	}
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9001, 'storage')"); err != nil {
+		t.Fatal(err)
+	}
+	channelParams := gen.ListBotChannelsParams{BotId: 777}
+	if list, err := handler.ListBotChannels(ownerCtx, channelParams); err != nil || len(list.(*gen.BotChannelList).Items) != 1 || list.(*gen.BotChannelList).Items[0].State != gen.BotChannelStateUntried {
+		t.Fatalf("channels of a bot without a run = %+v, %v", list, err)
+	}
+	for name, refused := range map[string]context.Context{"another user": otherCtx, "nobody": ctx} {
+		if _, err := handler.ListBotChannels(refused, channelParams); err == nil {
+			t.Fatalf("%s can read the channels of the bot", name)
+		}
+	}
 	// A finished task must not swallow the next request: the bot can have failed again since.
 	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state='completed', finalized_at=now() WHERE id=$1", result.JobId); err != nil {
 		t.Fatal(err)

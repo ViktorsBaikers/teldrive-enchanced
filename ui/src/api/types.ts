@@ -22,6 +22,7 @@ export type ApiKeySummary = components["schemas"]["ApiKeySummary"];
 export type ApiKeyCreated = components["schemas"]["ApiKeyCreated"];
 export type SessionSummary = components["schemas"]["SessionSummary"];
 export type ChannelSummary = components["schemas"]["ChannelSummary"];
+export type BotChannel = components["schemas"]["BotChannel"];
 export type BotSummary = components["schemas"]["BotSummary"];
 export type PublicShare = components["schemas"]["PublicShare"];
 export type UserPreferences = components["schemas"]["UserPreferences"];

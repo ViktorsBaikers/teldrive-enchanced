@@ -15,6 +15,33 @@ Verification and channel invitations run as background jobs. Check **Tasks** if 
 
 Teldrive switches off a bot when Telegram rejects its token, or when Telegram refuses it in a new storage channel. The log then has one `telegram.bot_disabled` line with the bot, the reason and, for a refusal, the channel. After a refusal a background job tries that channel again for about four hours; a deleted bot is left alone. After that, use the button of the bot.
 
+## Check one bot
+
+Every bot has its own button: **Provision** for a bot that works, **Retry** for one that is off. A run signs the bot in with its token and makes it an administrator in each registered channel. It costs two requests to Telegram for the sign-in and three for each channel. The page shows the end of the run by itself; opening it costs no request to Telegram.
+
+A bot that the server switched off is on again after a successful run. Only the server switches bots off: when Telegram rejects the token, or when a new storage channel refuses the bot. To stop using a bot, delete it.
+
+**Channels** lists the last answer for each channel:
+
+| State | Meaning |
+| --- | --- |
+| Administrator | Telegram accepted the bot. |
+| Refused | Telegram refused the bot. The reason and Telegram's error code are next to it. |
+| Not a member | The bot was removed from the channel. |
+| No answer | Telegram said nothing about the bot, for example because of a flood wait or no connection. |
+| Not tried yet | No run has tried the channel since the server keeps the answers. |
+
+The page gives an advice only if the error code proves it:
+
+| Advice | Error code |
+| --- | --- |
+| Try again later | `FLOOD_WAIT`, `FRESH_CHANGE_ADMINS_FORBIDDEN` |
+| Renew the token at BotFather | `ACCESS_TOKEN_INVALID`, `ACCESS_TOKEN_EXPIRED` |
+| Allow the bot in channels at BotFather | `BOT_GROUPS_BLOCKED` |
+| Remove the bot | `USER_DEACTIVATED`, `USER_DEACTIVATED_BAN`, `INPUT_USER_DEACTIVATED` |
+
+For every other code read the reason: often a channel or your own account is the cause, not the bot.
+
 ## Download rotation
 
 Downloads use the authenticated user by default. Enable bot rotation only after provisioning succeeds. See [Telegram settings](/configuration/telegram) for bot counts, rotation backends, and warm clients.

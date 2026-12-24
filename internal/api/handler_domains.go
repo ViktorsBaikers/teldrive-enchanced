@@ -315,7 +315,7 @@ func (h *Handler) CreateBots(ctx context.Context, req *gen.BotCreateRequest, par
 	}
 	botIDs := make([]int64, 0, len(rows))
 	for _, row := range rows {
-		response.Bots = append(response.Bots, botSummary(row))
+		response.Bots = append(response.Bots, botSummary(row, nil))
 		botIDs = append(botIDs, row.BotID)
 	}
 	if len(botIDs) > 0 {
@@ -351,9 +351,13 @@ func (h *Handler) ListBots(ctx context.Context, params gen.ListBotsParams) (gen.
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
+	channels, err := h.Bots.Channels(ctx, userID)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
 	items := make([]gen.BotSummary, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, botSummary(row))
+		items = append(items, botSummary(row, channels))
 	}
 	response := gen.ListBotsOK{Items: items}
 	if len(rows) == int(input.Limit) && len(rows) > 0 {
@@ -398,6 +402,41 @@ func (h *Handler) ProvisionBot(ctx context.Context, params gen.ProvisionBotParam
 		return nil, mapServiceError(err)
 	}
 	return &gen.BotProvisionResponse{JobId: jobID}, nil
+}
+
+func (h *Handler) ListBotChannels(ctx context.Context, params gen.ListBotChannelsParams) (gen.ListBotChannelsRes, error) {
+	userID, err := UserIDFromContext(ctx)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	if h.Bots == nil {
+		return nil, mapServiceError(ErrOperationUnavailable)
+	}
+	row, err := h.Bots.Get(ctx, userID, params.BotId)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	channels, err := h.Bots.Channels(ctx, userID)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	report := bots.Report(row, channels)
+	response := gen.BotChannelList{Items: make([]gen.BotChannel, 0, len(channels))}
+	for _, channel := range channels {
+		item := gen.BotChannel{ChannelId: channel.ChannelID, ChannelName: channel.Name, State: gen.BotChannelStateUntried}
+		if result, ok := report.Channels[channel.ChannelID]; ok {
+			item.State = gen.BotChannelState(result.State)
+			item.CheckedAt = gen.NewOptDateTime(result.At)
+			if result.Reason != "" {
+				item.Reason = gen.NewOptBotFailureReason(gen.BotFailureReason(result.Reason))
+			}
+			if result.Error != "" {
+				item.TelegramError = gen.NewOptString(result.Error)
+			}
+		}
+		response.Items = append(response.Items, item)
+	}
+	return &response, nil
 }
 
 func (h *Handler) DeleteBot(ctx context.Context, params gen.DeleteBotParams) (gen.DeleteBotRes, error) {
@@ -957,13 +996,33 @@ func apiKeySummary(row *sqlcgen.ApiKey) gen.ApiKeySummary {
 	return out
 }
 
-func botSummary(row *sqlcgen.Bot) gen.BotSummary {
-	out := gen.BotSummary{ID: row.BotID, Enabled: row.Enabled, CreatedAt: row.CreatedAt.Time, ConsecutiveFailures: row.ConsecutiveFailures}
+func botSummary(row *sqlcgen.Bot, channels []*sqlcgen.Channel) gen.BotSummary {
+	report := bots.Report(row, channels)
+	out := gen.BotSummary{ID: row.BotID, Enabled: row.Enabled, CreatedAt: row.CreatedAt.Time, ConsecutiveFailures: row.ConsecutiveFailures, FailedChannels: report.Failed()}
 	if row.Username.Valid {
 		out.Username = gen.NewOptString(row.Username.String)
 	}
 	if row.LastError.Valid {
 		out.LastFailureReason = gen.NewOptBotFailureReason(gen.BotFailureReason(bots.ClassifyFailure(row.LastError.String)))
+	}
+	if code := bots.StoredTelegramError(row.LastError.String); code != "" {
+		out.TelegramError = gen.NewOptString(code)
+	}
+	if !row.Enabled {
+		reason := gen.BotOffReasonNotSetUp
+		if bots.WasOn(row) {
+			reason = gen.BotOffReasonSwitchedOff
+		}
+		out.OffReason = gen.NewOptBotOffReason(reason)
+	}
+	if !report.At.IsZero() {
+		out.LastTriedAt = gen.NewOptDateTime(report.At)
+	}
+	if advice, until := bots.Advise(row, report, time.Now()); advice != "" {
+		out.Advice = gen.NewOptBotAdvice(gen.BotAdvice(advice))
+		if !until.IsZero() {
+			out.AdviceUntil = gen.NewOptDateTime(until)
+		}
 	}
 	if row.RetryAfter.Valid {
 		out.RetryAfter = gen.NewOptDateTime(row.RetryAfter.Time)

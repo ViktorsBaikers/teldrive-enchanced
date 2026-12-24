@@ -18,6 +18,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
@@ -177,6 +178,68 @@ func TestFailedReprovisionStopsAWorkingBotOnlyForItsToken(t *testing.T) {
 		if err != nil || row.Enabled != test.enabled || !row.LastError.Valid {
 			t.Errorf("%s: bot = %+v, %v; want enabled %t and the reason", test.name, row, err, test.enabled)
 		}
+	}
+}
+
+// A single run must bring back a bot that the server switched off, and tell what it found out.
+func TestSingleRunBringsBackASwitchedOffBotAndKeepsTheAnswers(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001); INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9001, 'storage'), (1001, 9002, 'more')"); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secureblob.NewWithKey(bytes.Repeat([]byte{2}, 32), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := &failingVerifier{}
+	svc, err := bots.NewService(db.Pool, cipher, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.InsertPending(ctx, 1001, []string{"777:secret"}); err != nil {
+		t.Fatal(err)
+	}
+	inviter := &provisionInviter{calls: map[string]int{}}
+	worker := jobs.NewBotProvisionWorker(db.Pool, svc, inviter)
+	job := &river.Job[jobs.BotProvisionArgs]{JobRow: &rivertype.JobRow{CreatedAt: time.Now()}, Args: jobs.BotProvisionArgs{UserID: 1001, BotIDs: []int64{777}, Force: true}}
+	state := func() (*sqlcgen.Bot, bots.ProvisionReport) {
+		t.Helper()
+		row, err := svc.Get(ctx, 1001, 777)
+		if err != nil {
+			t.Fatal(err)
+		}
+		channels, err := svc.Channels(ctx, 1001)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row, bots.Report(row, channels)
+	}
+
+	inviter.err = &tgerr.Error{Code: 400, Message: "BOT_GROUPS_BLOCKED", Type: "BOT_GROUPS_BLOCKED"}
+	if err := worker.Work(ctx, job); err == nil {
+		t.Fatal("a refused bot is no error")
+	}
+	if row, report := state(); row.Enabled || report.Failed() != 2 || report.Channels[9001].State != bots.ChannelRefused || report.At.IsZero() {
+		t.Fatalf("after the refusal: enabled %t, report %+v", row.Enabled, report)
+	}
+	inviter.err = nil
+	if err := worker.Work(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	verifier.err = &tgerr.Error{Code: 400, Message: "ACCESS_TOKEN_EXPIRED", Type: "ACCESS_TOKEN_EXPIRED"}
+	if err := worker.Work(ctx, job); err == nil {
+		t.Fatal("a rejected token is no error")
+	}
+	if row, report := state(); row.Enabled || !bots.WasOn(row) || report.Failed() != 0 || len(report.Channels) != 2 {
+		t.Fatalf("after the rejected token: enabled %t, report %+v; want it off and the channels kept", row.Enabled, report)
+	}
+	verifier.err = nil
+	if err := worker.Work(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if row, report := state(); !row.Enabled || row.LastError.Valid || report.Failed() != 0 {
+		t.Fatalf("after the successful run: enabled %t, error %q, report %+v", row.Enabled, row.LastError.String, report)
 	}
 }
 

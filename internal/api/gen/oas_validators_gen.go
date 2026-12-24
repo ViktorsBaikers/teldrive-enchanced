@@ -219,6 +219,21 @@ func (s *BookmarkFilesRequest) Validate() error {
 	return nil
 }
 
+func (s BotAdvice) Validate() error {
+	switch s {
+	case "wait":
+		return nil
+	case "new_token":
+		return nil
+	case "allow_groups":
+		return nil
+	case "remove":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
+}
+
 func (s *BotBulkProvisionResponse) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -240,6 +255,104 @@ func (s *BotBulkProvisionResponse) Validate() error {
 		return &validate.Error{Fields: failures}
 	}
 	return nil
+}
+
+func (s *BotChannel) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if err := s.State.Validate(); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "state",
+			Error: err,
+		})
+	}
+	if err := func() error {
+		if value, ok := s.Reason.Get(); ok {
+			if err := func() error {
+				if err := value.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "reason",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
+}
+
+func (s *BotChannelList) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if s.Items == nil {
+			return errors.New("nil is invalid value")
+		}
+		var failures []validate.FieldError
+		for i, elem := range s.Items {
+			if err := func() error {
+				if err := elem.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				failures = append(failures, validate.FieldError{
+					Name:  fmt.Sprintf("[%d]", i),
+					Error: err,
+				})
+			}
+		}
+		if len(failures) > 0 {
+			return &validate.Error{Fields: failures}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "items",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
+}
+
+func (s BotChannelState) Validate() error {
+	switch s {
+	case "administrator":
+		return nil
+	case "refused":
+		return nil
+	case "not_member":
+		return nil
+	case "failed":
+		return nil
+	case "untried":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
 }
 
 func (s *BotCreateRequest) Validate() error {
@@ -339,6 +452,14 @@ func (s BotFailureReason) Validate() error {
 	switch s {
 	case "token_rejected":
 		return nil
+	case "account_deleted":
+		return nil
+	case "groups_blocked":
+		return nil
+	case "removed_from_channel":
+		return nil
+	case "too_many_channels":
+		return nil
 	case "too_many_admins":
 		return nil
 	case "admin_rights_missing":
@@ -360,12 +481,41 @@ func (s BotFailureReason) Validate() error {
 	}
 }
 
+func (s BotOffReason) Validate() error {
+	switch s {
+	case "not_set_up":
+		return nil
+	case "switched_off":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
+}
+
 func (s *BotSummary) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
 	}
 
 	var failures []validate.FieldError
+	if err := func() error {
+		if value, ok := s.OffReason.Get(); ok {
+			if err := func() error {
+				if err := value.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "offReason",
+			Error: err,
+		})
+	}
 	if err := func() error {
 		if value, ok := s.LastFailureReason.Get(); ok {
 			if err := func() error {
@@ -381,6 +531,24 @@ func (s *BotSummary) Validate() error {
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
 			Name:  "lastFailureReason",
+			Error: err,
+		})
+	}
+	if err := func() error {
+		if value, ok := s.Advice.Get(); ok {
+			if err := func() error {
+				if err := value.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "advice",
 			Error: err,
 		})
 	}

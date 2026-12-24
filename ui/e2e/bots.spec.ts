@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import type { BotSummary } from "../src/api/types";
+import type { BotChannel, BotSummary } from "../src/api/types";
 import { type Failure, failRequest, signIn } from "./fixtures/signed-in";
 
 const createdAt = "2026-07-22T12:00:00Z";
@@ -11,10 +11,15 @@ const reasons: { reason: NonNullable<BotSummary["lastFailureReason"]>; text: str
   { reason: "channel_unavailable", text: "private, deleted or not known" },
   { reason: "signed_out", text: "sign-in is no longer valid" },
   { reason: "connection_failed", text: "Telegram could not be reached." },
+  { reason: "account_deleted", text: "account was deleted or banned" },
+  { reason: "groups_blocked", text: "keeps the bot out of channels" },
+  { reason: "removed_from_channel", text: "was removed from a channel" },
+  { reason: "too_many_channels", text: "in too many channels" },
   { reason: "other", text: "An unexpected error occurred." },
 ];
+const last = reasons.length - 1;
 
-/** 40 working bots and 8 stopped ones, each with another reason. */
+/** 40 working bots and 12 stopped ones, each with another reason. */
 function pool(): BotSummary[] {
   return [
     ...reasons.map(({ reason }, index) => ({
@@ -24,6 +29,8 @@ function pool(): BotSummary[] {
       createdAt,
       consecutiveFailures: index + 1,
       lastFailureReason: reason,
+      offReason: "switched_off" as const,
+      failedChannels: 0,
     })),
     ...Array.from({ length: 40 }, (_, index) => ({
       id: 7001 + index,
@@ -31,6 +38,7 @@ function pool(): BotSummary[] {
       enabled: true,
       createdAt,
       consecutiveFailures: 0,
+      failedChannels: 0,
       lastUsedAt: createdAt,
     })),
   ];
@@ -42,10 +50,20 @@ async function installBots(page: Page) {
     failure: undefined as Failure | undefined,
     provisions: [] as string[],
     job: { status: "running", attempt: 1, scheduledAt: createdAt },
+    channels: [] as BotChannel[],
+    channelRequests: 0,
   };
   await signIn(page, (request, route) => {
     if (state.failure) return failRequest(route, state.failure);
     if (request === "GET /v1/bots") return route.fulfill({ json: { items: state.bots } });
+    if (/^GET \/v1\/bots\/\d+\/channels$/.test(request)) {
+      state.channelRequests++;
+      return route.fulfill({ json: { items: state.channels } });
+    }
+    if (request === "POST /v1/bots/provision") {
+      state.provisions.push(request);
+      return route.fulfill({ status: 202, json: { jobIds: state.bots.map(({ id }) => `${id}`) } });
+    }
     if (request.endsWith("/provision")) {
       state.provisions.push(request);
       return route.fulfill({ status: 202, json: { jobId: "5" } });
@@ -63,11 +81,12 @@ async function installBots(page: Page) {
 test("each stopped bot shows its reason, and Retry queues only that bot", async ({ page }) => {
   const state = await installBots(page);
   await page.goto("/settings/bots");
-  await expect(page.getByText("40 work, 8 stopped", { exact: true })).toBeVisible();
+  await expect(page.getByText("40 work, 12 stopped", { exact: true })).toBeVisible();
   for (const { text } of reasons) await expect(page.getByText(text)).toHaveCount(1);
-  await expect(page.getByText("Failures since the last success: 8")).toBeVisible();
+  await expect(page.getByText("Failures since the last success: 12")).toBeVisible();
   await expect(page.getByText(/^Last successful upload/)).toHaveCount(40);
-  await expect(page.getByRole("button", { name: /^Retry bot/ })).toHaveCount(8);
+  await expect(page.getByRole("button", { name: /^Retry bot/ })).toHaveCount(12);
+  await expect(page.getByRole("button", { name: /^Provision bot/ })).toHaveCount(40);
 
   const retry = page.getByRole("button", { name: "Retry bot stopped_too_many_admins" });
   await retry.focus();
@@ -92,40 +111,43 @@ test("Retry shows how the check goes and how it ends", async ({ page }) => {
     attempt: 1,
     scheduledAt: new Date(Date.now() + 60_000).toISOString(),
   };
-  state.bots[7].lastFailureReason = "connection_failed";
+  state.bots[last].lastFailureReason = "connection_failed";
   await expect(result).toContainText("Not done yet. Next try:", { timeout: 10_000 });
   await expect(retry).toHaveAttribute("data-pending");
   await expect(page.getByText("Telegram could not be reached.")).toHaveCount(2);
 
   state.job = { status: "discarded", attempt: 3, scheduledAt: createdAt };
-  state.bots[7].lastFailureReason = "signed_out";
+  state.bots[last].lastFailureReason = "signed_out";
   await expect(result).toHaveText("The check failed.", { timeout: 10_000 });
   await expect(page.getByText("sign-in is no longer valid")).toHaveCount(2);
   await expect(retry).not.toHaveAttribute("data-pending");
 
   state.job = { status: "completed", attempt: 1, scheduledAt: createdAt };
-  Object.assign(state.bots[7], {
+  Object.assign(state.bots[last], {
     enabled: true,
     lastFailureReason: undefined,
     consecutiveFailures: 0,
   });
   await retry.click();
   await expect(result).toHaveText("Done. The bot works again.", { timeout: 10_000 });
-  await expect(page.getByText("41 work, 7 stopped", { exact: true })).toBeVisible();
+  await expect(page.getByText("41 work, 11 stopped", { exact: true })).toBeVisible();
   await expect(retry).toHaveCount(0);
   expect(state.provisions).toHaveLength(2);
 });
 
 test("a bot that waits shows until when, and an old wait is not shown", async ({ page }) => {
   const state = await installBots(page);
-  Object.assign(state.bots[8], {
+  Object.assign(state.bots[last + 1], {
     consecutiveFailures: 2,
     lastFailureReason: "rate_limited",
     retryAfter: new Date(Date.now() + 3_600_000).toISOString(),
   });
-  Object.assign(state.bots[9], { retryAfter: createdAt, lastFailureReason: "connection_failed" });
+  Object.assign(state.bots[last + 2], {
+    retryAfter: createdAt,
+    lastFailureReason: "connection_failed",
+  });
   await page.goto("/settings/bots");
-  await expect(page.getByText("39 work, 1 waiting, 8 stopped", { exact: true })).toBeVisible();
+  await expect(page.getByText("39 work, 1 waiting, 12 stopped", { exact: true })).toBeVisible();
   await expect(page.getByText(/^Waiting until/)).toHaveCount(1);
   await expect(page.getByText("Telegram asked the bot to wait.")).toBeVisible();
   // Both take transfers again without help.
@@ -142,20 +164,111 @@ for (const failure of [500, 503, "no connection"] as Failure[]) {
     await expect(page.getByText("No Telegram bots")).toHaveCount(0);
     state.failure = undefined;
     await alert.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByText("40 work, 8 stopped", { exact: true })).toBeVisible();
+    await expect(page.getByText("40 work, 12 stopped", { exact: true })).toBeVisible();
   });
 }
 
 test("a failed refresh keeps the bots and shows a hint", async ({ page }) => {
   const state = await installBots(page);
   await page.goto("/settings/bots");
-  await expect(page.getByText("40 work, 8 stopped", { exact: true })).toBeVisible();
+  await expect(page.getByText("40 work, 12 stopped", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Delete bot pool_1", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete bot" }).click();
   const hint = page.getByRole("status").filter({ hasText: "last loaded state" });
   await expect(hint).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("40 work, 8 stopped", { exact: true })).toBeVisible();
+  await expect(page.getByText("40 work, 12 stopped", { exact: true })).toBeVisible();
   state.failure = undefined;
   await hint.getByRole("button", { name: "Retry" }).click();
   await expect(hint).toHaveCount(0);
+});
+
+test("a working bot can be run alone and says how it ended", async ({ page }) => {
+  const state = await installBots(page);
+  await page.goto("/settings/bots");
+  const run = page.getByRole("button", { name: "Provision bot pool_1", exact: true });
+  await run.click();
+  await expect(run).toHaveAttribute("data-pending");
+  state.job = { status: "completed", attempt: 1, scheduledAt: createdAt };
+  await expect(
+    page.getByText("Done. The bot is an administrator in every channel.", { exact: true }),
+  ).toBeVisible({ timeout: 10_000 });
+  expect(state.provisions).toEqual(["POST /v1/bots/7001/provision"]);
+});
+
+test("each bot shows its channels, the code of Telegram and only a proven advice", async ({
+  page,
+}) => {
+  const state = await installBots(page);
+  const adviceUntil = new Date(Date.now() + 3_600_000).toISOString();
+  const [token, , , , , , , deleted, groups, , , other] = state.bots;
+  Object.assign(token, { telegramError: "ACCESS_TOKEN_EXPIRED", advice: "new_token" });
+  Object.assign(deleted, { telegramError: "USER_DEACTIVATED", advice: "remove" });
+  Object.assign(groups, { telegramError: "BOT_GROUPS_BLOCKED", advice: "allow_groups" });
+  Object.assign(other, { offReason: "not_set_up" });
+  Object.assign(state.bots[last + 1], { advice: "wait", adviceUntil, failedChannels: 4 });
+  Object.assign(state.bots[last + 2], { advice: "wait", lastTriedAt: createdAt });
+  const channel = (channelId: number, rest: Omit<BotChannel, "channelId" | "channelName">) => ({
+    channelId,
+    channelName: `Storage ${channelId}`,
+    ...rest,
+  });
+  state.channels = [
+    channel(1, { state: "administrator", checkedAt: createdAt }),
+    channel(2, {
+      state: "refused",
+      reason: "too_many_admins",
+      telegramError: "ADMINS_TOO_MUCH",
+      checkedAt: createdAt,
+    }),
+    channel(3, {
+      state: "not_member",
+      reason: "removed_from_channel",
+      telegramError: "USER_KICKED",
+    }),
+    channel(4, { state: "failed", reason: "connection_failed" }),
+    channel(5, { state: "untried" }),
+  ];
+  await page.goto("/settings/bots");
+  await expect(page.getByText("ACCESS_TOKEN_EXPIRED", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Renew the token/)).toHaveCount(1);
+  await expect(page.getByText(/^Remove this bot/)).toHaveCount(1);
+  await expect(page.getByText(/^Allow the bot in channels/)).toHaveCount(1);
+  await expect(page.getByText(/^Try again later: Telegram accepts no request before/)).toHaveCount(
+    1,
+  );
+  await expect(page.getByText(/^Try again later: Telegram lets a new sign-in/)).toHaveCount(1);
+  await expect(page.getByText("Switched off by the server.")).toHaveCount(last);
+  await expect(page.getByText(/^Not in use yet/)).toHaveCount(1);
+  await expect(page.getByText(/^Last try/)).toHaveCount(1);
+  await expect(page.getByText("Channels with a problem: 4")).toBeVisible();
+  expect(state.channelRequests).toBe(0);
+
+  const toggle = page.getByRole("button", { name: "Channels of bot pool_1", exact: true });
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const rows = page.getByRole("list", { name: "Channels of bot pool_1" }).getByRole("listitem");
+  for (const [index, text] of [
+    "Administrator",
+    "ADMINS_TOO_MUCH",
+    "Not a member",
+    "No answer",
+    "Not tried yet",
+  ].entries())
+    await expect(rows.nth(index)).toContainText(text);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(0);
+  expect(state.channelRequests).toBe(1);
+});
+
+test("the run of all bots shows its progress without a reload", async ({ page }) => {
+  const state = await installBots(page);
+  await page.goto("/settings/bots");
+  await page.getByRole("button", { name: "Provision all bots" }).click();
+  await page.getByRole("alertdialog").getByRole("button").last().click();
+  const progress = page.getByText(/of 52 bots checked/);
+  await expect(progress).toHaveText("0 of 52 bots checked");
+  for (const bot of state.bots.slice(0, 30)) bot.lastTriedAt = new Date().toISOString();
+  await expect(progress).toHaveText("30 of 52 bots checked", { timeout: 15_000 });
 });

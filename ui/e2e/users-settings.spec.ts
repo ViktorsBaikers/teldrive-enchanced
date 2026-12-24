@@ -201,7 +201,7 @@ test("bots can be provisioned together after migration", async ({ page }) => {
   await page.goto("/settings/bots");
   await expect(page.getByRole("button", { name: "Provision all bots", exact: true })).toBeEnabled();
   await expect(page.getByText("Enabled", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Provision bot 777", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Provision bot 777", exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "Provision all bots", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
   expect(provisionRequests).toBe(0);

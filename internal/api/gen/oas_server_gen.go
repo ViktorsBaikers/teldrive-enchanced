@@ -383,6 +383,12 @@ type Handler interface {
 	//
 	// GET /v1/api-keys
 	ListApiKeys(ctx context.Context, params ListApiKeysParams) (ListApiKeysRes, error)
+	// ListBotChannels implements listBotChannels operation.
+	//
+	// What the last run found out about each registered channel. Reads the database only.
+	//
+	// GET /v1/bots/{botId}/channels
+	ListBotChannels(ctx context.Context, params ListBotChannelsParams) (ListBotChannelsRes, error)
 	// ListBots implements listBots operation.
 	//
 	// GET /v1/bots

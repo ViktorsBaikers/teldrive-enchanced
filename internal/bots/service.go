@@ -300,6 +300,15 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.Bot, error
 	return rows, nil
 }
 
+// Channels returns the channels to which a run adds a bot.
+func (s *Service) Channels(ctx context.Context, userID int64) ([]*sqlcgen.Channel, error) {
+	rows, err := s.queries.ListChannels(ctx, sqlcgen.ListChannelsParams{UserID: userID, PageSize: ProvisionChannels})
+	if err != nil {
+		return nil, fmt.Errorf("list the channels of the bots: %w", err)
+	}
+	return rows, nil
+}
+
 func (s *Service) Delete(ctx context.Context, userID, botID int64) error {
 	if userID <= 0 || botID <= 0 {
 		return ErrInvalidInput
