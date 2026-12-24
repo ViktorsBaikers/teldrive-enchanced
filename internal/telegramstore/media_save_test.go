@@ -245,6 +245,52 @@ func TestMediaRouteSavesOnSlowLink(t *testing.T) {
 	})
 }
 
+// Eight parts of 512 KiB share an uplink of 640 kbit/s: no answer for 52 s, but the
+// link takes bytes until the rest is in its buffers.
+func TestMediaRouteSavesOnVerySlowLink(t *testing.T) {
+	const wholePart, taking = 52 * time.Second, 20 * time.Second
+	for _, dies := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dies %t", dies), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				log := captureLog(t)
+				sim := newMediaSim(t, true)
+				sim.answer = func(ctx context.Context, _ *fakeConn, _ bin.Decoder) error {
+					started, until := time.Now(), taking
+					if dies {
+						until = 5 * time.Second
+					}
+					for time.Since(started) < until {
+						(*sim.sent.Load())()
+						time.Sleep(time.Second)
+					}
+					if dies {
+						<-ctx.Done()
+						return ctx.Err()
+					}
+					time.Sleep(wholePart - time.Since(started))
+					return nil
+				}
+				api, closePool := sim.client(8)
+				defer closePool()
+				started := time.Now()
+				sim.upload(api)
+				took := time.Since(started).Round(time.Second)
+				if !dies {
+					sim.expectSaves(24, 0)
+					if log.Len() != 0 || took != 3*wholePart {
+						t.Errorf("Upload() took %s, log = %s", took, log)
+					}
+					return
+				}
+				sim.expectSaves(0, 24)
+				if took < 34*time.Second || took > 36*time.Second {
+					t.Errorf("Upload() took %s, want 30 s after the last bytes", took)
+				}
+			})
+		})
+	}
+}
+
 func TestMediaRouteSaveAnswers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, true)

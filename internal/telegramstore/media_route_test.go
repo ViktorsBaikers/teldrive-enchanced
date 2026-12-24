@@ -55,7 +55,8 @@ type mediaSim struct {
 	parts map[int][]byte         // of a file, as they arrived
 	saves map[string]map[int]int // how often each part arrived, by route
 
-	saving atomic.Int32 // parts of small files on the regular addresses
+	sent   atomic.Pointer[func()] // tells the watch that the link has taken bytes
+	saving atomic.Int32           // parts of small files on the regular addresses
 }
 
 // save stores the file part of an encoded upload request.
@@ -261,6 +262,9 @@ func (r mediaResolver) CDN(context.Context, int, dcs.List) (transport.Conn, erro
 	return nil, errors.New("unexpected dial")
 }
 func (r mediaResolver) MediaOnly(ctx context.Context, dc int, _ dcs.List) (transport.Conn, error) {
+	if sent, ok := ctx.Value(bytesSentKey{}).(func()); ok {
+		r.sim.sent.Store(&sent)
+	}
 	r.sim.dials.Add(1)
 	if r.sim.dial != nil {
 		if err := r.sim.dial(ctx, dc); err != nil {

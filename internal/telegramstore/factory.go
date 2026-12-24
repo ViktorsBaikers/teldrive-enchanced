@@ -174,7 +174,7 @@ func resolverFromConfig(config FactoryConfig) (dcs.Resolver, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: decode MTProxy secret: %v", ErrTelegramConfiguration, err)
 		}
-		resolver, err := dcs.MTProxy(mtAddress, secret, dcs.MTProxyOptions{})
+		resolver, err := dcs.MTProxy(mtAddress, secret, dcs.MTProxyOptions{Dial: tellSentBytes(new(net.Dialer).DialContext)})
 		if err != nil {
 			return nil, fmt.Errorf("%w: create MTProxy resolver: %v", ErrTelegramConfiguration, err)
 		}
@@ -201,7 +201,36 @@ func resolverFromConfig(config FactoryConfig) (dcs.Resolver, error) {
 			dialer = contextDialer
 		}
 	}
-	return ipv4Resolver{resolver: dcs.Plain(dcs.PlainOptions{Dial: dialer.DialContext})}, nil
+	return ipv4Resolver{resolver: dcs.Plain(dcs.PlainOptions{Dial: tellSentBytes(dialer.DialContext)})}, nil
+}
+
+// tellSentBytes makes the connections of dial call the function of bytesSentKey, if any.
+func tellSentBytes(dial dcs.DialFunc) dcs.DialFunc {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if sent, ok := ctx.Value(bytesSentKey{}).(func()); ok && err == nil {
+			conn = &tellingConn{Conn: conn, sent: sent}
+		}
+		return conn, err
+	}
+}
+
+type tellingConn struct {
+	net.Conn
+	sent func()
+}
+
+// Write hands over a file part in pieces: one call would return only after all of it.
+func (c *tellingConn) Write(b []byte) (written int, err error) {
+	for piece := range slices.Chunk(b, 32<<10) {
+		n, err := c.Conn.Write(piece)
+		written += n
+		if err != nil {
+			return written, err
+		}
+		c.sent()
+	}
+	return written, nil
 }
 
 // connectDialer dials through an HTTP proxy. Unlike connectproxy alone it ends with

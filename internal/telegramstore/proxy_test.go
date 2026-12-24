@@ -1,16 +1,21 @@
 package telegramstore
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/transport"
@@ -111,5 +116,49 @@ func TestProxyThatHoldsConnect(t *testing.T) {
 				t.Fatal("the dial goes on")
 			}
 		})
+	}
+}
+
+// The caller of a dial learns when the link takes bytes, also in the middle of a write.
+func TestDialTellsOfSentBytes(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	resolver, err := resolverFromConfig(FactoryConfig{DialTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().(*net.TCPAddr)
+	var told atomic.Int32
+	ctx := context.WithValue(t.Context(), bytesSentKey{}, func() { told.Add(1) })
+	conn, err := resolver.MediaOnly(ctx, 2, dcs.List{Options: []tg.DCOption{{ID: 2, IPAddress: "127.0.0.1", Port: address.Port, MediaOnly: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	server, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	content := bytes.Repeat([]byte{1, 2, 3, 4}, 4<<20) // more than the buffers of the system take
+	sent := make(chan error, 1)
+	go func() { sent <- conn.Send(t.Context(), &bin.Buffer{Buf: content}) }()
+	for told.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err := <-sent:
+		t.Fatalf("the write ended before the server read: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	received := make([]byte, 4+4+len(content)) // protocol tag, length
+	if _, err := io.ReadFull(server, received); err != nil || !bytes.Equal(received[8:], content) {
+		t.Fatalf("the bytes are right: %t, err = %v", bytes.Equal(received[8:], content), err)
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
 	}
 }

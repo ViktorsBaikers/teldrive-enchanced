@@ -54,9 +54,9 @@ const (
 	mediaTurnLimit = 1200 * time.Millisecond
 	// mediaSilentRequests in a row without an answer in time end the route.
 	mediaSilentRequests = 3
-	// mediaSaveLimit without an answer to any file part ends the route for uploads.
-	// It is long because an upload can fill a slow link: a part that is given up
-	// has used it for nothing.
+	// mediaSaveLimit of silence ends the route for uploads, see saveSilence. It is long
+	// because an upload can fill a slow link: a part that is given up has used it for
+	// nothing.
 	mediaSaveLimit = 30 * time.Second
 )
 
@@ -147,6 +147,13 @@ type mediaWatch struct {
 	open    int                     // connections that got ready and are not closed
 	failed  int                     // dials in a row
 	stopped bool
+	sent    time.Time // the system has taken bytes to send
+}
+
+func (w *mediaWatch) bytesSent() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.sent = time.Now()
 }
 
 // mediaDial is a dial and its repetitions; they share one limit.
@@ -357,9 +364,10 @@ type mediaAttempt struct {
 	watch  *mediaWatch
 	ready  atomic.Bool // a connection has got ready
 
-	answers int             // of Telegram; guarded by the mutex of the route, like silent
-	silent  int             // requests in a row without an answer in time
-	times   []time.Duration // of the last answers to chunks, including the wait for a connection
+	answers    int // of Telegram; guarded by the mutex of the route, like the rest
+	silent     int // requests in a row without an answer in time
+	answeredAt time.Time
+	times      []time.Duration // of the last answers to chunks, including the wait for a connection
 
 	suspected time.Time // of the last request without an answer in time, until a later one got it
 }
@@ -413,7 +421,7 @@ func (r *mediaRoute) save(ctx context.Context, attempt *mediaAttempt, input bin.
 	defer cancel()
 	defer context.AfterFunc(attempt.ctx, cancel)() // also ends a write that blocks
 	started, seen := time.Now(), r.answers(attempt)
-	go r.watchSave(mediaCtx, attempt, seen)
+	go r.watchSave(mediaCtx, attempt)
 	err := r.invokeMedia(mediaCtx, attempt, input, output)
 	if _, failed := tgerr.As(err); err == nil || failed {
 		r.answered(attempt, started)
@@ -431,24 +439,45 @@ func (r *mediaRoute) save(ctx context.Context, attempt *mediaAttempt, input bin.
 	return r.invokeRegular(ctx, input, output)
 }
 
-// watchSave ends the route when no part got an answer for mediaSaveLimit. As long
-// as others get one, a late part waits in the queue of a slow link.
-func (r *mediaRoute) watchSave(ctx context.Context, attempt *mediaAttempt, seen int) {
-	ticker := time.NewTicker(mediaSaveLimit)
-	defer ticker.Stop()
+// watchSave ends the route when it is silent: no part got an answer, and the system
+// took no bytes to send. As long as others get answers, a late part waits in the queue
+// of a slow link.
+func (r *mediaRoute) watchSave(ctx context.Context, attempt *mediaAttempt) {
+	started := time.Now()
 	for {
+		silence, limit := r.saveSilence(attempt, started)
+		if silence >= limit {
+			r.fail(attempt, fmt.Errorf("no answer within %s", limit), true)
+			return
+		}
+		timer := time.NewTimer(limit - silence)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
 		}
-		answers := r.answers(attempt)
-		if answers == seen {
-			r.fail(attempt, fmt.Errorf("no answer within %s", mediaSaveLimit), true)
-			return
-		}
-		seen = answers
 	}
+}
+
+// saveSilence returns how long the route has been silent for a part that started then,
+// and how long it may be. The last bytes wait in the buffers of the system, which can
+// hold a whole part. The slower the link took the bytes before, the longer that lasts.
+func (r *mediaRoute) saveSilence(attempt *mediaAttempt, started time.Time) (silence, limit time.Duration) {
+	r.mu.Lock()
+	begin := laterTime(started, attempt.answeredAt)
+	r.mu.Unlock()
+	attempt.watch.mu.Lock()
+	last := laterTime(begin, attempt.watch.sent)
+	attempt.watch.mu.Unlock()
+	return time.Since(last), max(mediaSaveLimit, mediaAnswerFactor*last.Sub(begin))
+}
+
+func laterTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func (r *mediaRoute) answers(attempt *mediaAttempt) int {
@@ -700,6 +729,7 @@ func (r *mediaRoute) answered(attempt *mediaAttempt, started time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	attempt.answers++
+	attempt.answeredAt = time.Now()
 	attempt.silent = 0
 	if started.After(attempt.suspected) {
 		attempt.suspected = time.Time{}

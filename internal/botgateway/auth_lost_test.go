@@ -553,6 +553,7 @@ func TestLoginWaitGrowsAndEnds(t *testing.T) {
 			lose(client(), want*time.Minute, true)
 			time.Sleep(time.Second)
 			lose(client(), want*time.Minute-time.Second, false)
+			lose(early, want*time.Minute-time.Second, false) // it does not end the wait
 			if !logins.waiting(userBot{1, 2}) || logins.waiting(userBot{3, 2}) {
 				t.Fatal("the wait is not that of the bot of one user")
 			}
