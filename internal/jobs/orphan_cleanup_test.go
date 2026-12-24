@@ -3,11 +3,15 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
@@ -160,4 +164,89 @@ func TestTooManyAbsentParts(t *testing.T) {
 			t.Errorf("%d of %d parts absent: %t, want %t", test.absent, test.parts, got, test.want)
 		}
 	}
+}
+
+// shakyLister fails as often as told, then answers.
+type shakyLister struct {
+	failures []error
+	befores  []int64
+}
+
+func (l *shakyLister) answer() error {
+	if len(l.failures) == 0 {
+		return nil
+	}
+	err := l.failures[0]
+	l.failures = l.failures[1:]
+	return err
+}
+
+func (l *shakyLister) ListDocumentMessages(_ context.Context, request telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
+	l.befores = append(l.befores, request.BeforeID)
+	return telegramstore.DocumentMessagePage{BeforeID: 1}, l.answer()
+}
+
+func (l *shakyLister) DocumentsExist(_ context.Context, _, _ int64, ids []int64) (map[int64]bool, error) {
+	l.befores = append(l.befores, ids...)
+	return map[int64]bool{ids[0]: true}, l.answer()
+}
+
+func TestAFailedPageIsRepeatedFromItsPlace(t *testing.T) {
+	lost := errors.New("connection lost")
+	flood := func(seconds int) error {
+		return fmt.Errorf("list: %w", &tgerr.Error{Code: 420, Type: "FLOOD_WAIT", Argument: seconds})
+	}
+	long := flood(7200)
+	private := &tgerr.Error{Code: 400, Type: "CHANNEL_PRIVATE"}
+	for name, test := range map[string]struct {
+		failures []error
+		limit    time.Duration
+		want     error
+		requests int
+		waited   time.Duration
+	}{
+		"answers":                    {nil, time.Hour, nil, 1, 0},
+		"one failure":                {[]error{lost}, time.Hour, nil, 2, 5 * time.Second},
+		"a server error of Telegram": {[]error{&tgerr.Error{Code: 500, Type: "INTERNAL"}, lost}, time.Hour, nil, 3, 35 * time.Second},
+		"a flood wait":               {[]error{flood(90)}, time.Hour, nil, 2, 90 * time.Second},
+		"no end":                     {[]error{lost, lost, lost, lost, lost, lost}, time.Hour, lost, 5, 12*time.Minute + 35*time.Second},
+		"refused":                    {[]error{private}, time.Hour, private, 1, 0},
+		"no such channel":            {[]error{telegramstore.ErrInvalidChannel}, time.Hour, telegramstore.ErrInvalidChannel, 1, 0},
+		"longer than the job has":    {[]error{long}, time.Hour, long, 1, 0},
+	} {
+		for _, call := range []string{"page", "exact messages"} {
+			t.Run(name+", "+call, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(t.Context(), test.limit)
+					defer cancel()
+					shaky := &shakyLister{failures: test.failures}
+					lister := repeatingLister{shaky}
+					start := time.Now()
+					var err error
+					if call == "page" {
+						_, err = lister.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{BeforeID: 700})
+					} else {
+						_, err = lister.DocumentsExist(ctx, 1, 9, []int64{700})
+					}
+					if !errors.Is(err, test.want) {
+						t.Errorf("error = %v, want %v", err, test.want)
+					}
+					if want := slices.Repeat([]int64{700}, test.requests); !slices.Equal(shaky.befores, want) || time.Since(start) != test.waited {
+						t.Errorf("asked %v within %v, want %v within %v", shaky.befores, time.Since(start), want, test.waited)
+					}
+				})
+			})
+		}
+	}
+	t.Run("the job ends while it waits", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(2*time.Second, cancel)
+			start := time.Now()
+			_, err := repeatingLister{&shakyLister{failures: []error{lost}}}.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{})
+			if !errors.Is(err, context.Canceled) || time.Since(start) != 2*time.Second {
+				t.Errorf("error = %v after %v, want the end of the job after 2s", err, time.Since(start))
+			}
+		})
+	})
 }

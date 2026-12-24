@@ -55,6 +55,45 @@ func TestDiagnoseBrokenContentIsReadOnly(t *testing.T) {
 	}
 }
 
+// One failed page must not end the listing of a channel, nor start it again.
+func TestListingsGoOnAfterAFailedPage(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	f.storage.pages[9001] = []telegramstore.DocumentMessagePage{{BeforeID: 200}, {BeforeID: 100}, {Exhausted: true}}
+	failed := false
+	f.storage.onList = func() {
+		delete(f.storage.listError, 9001)
+		if last := f.storage.requests[len(f.storage.requests)-1]; !failed && last.ChannelID == 9001 && last.BeforeID == 200 {
+			failed = true
+			f.storage.listError[9001] = errors.New("connection lost")
+		}
+	}
+	for name, list := range map[string]func() error{
+		"diagnosis": func() error {
+			_, err := jobs.DiagnoseBrokenContent(ctx, f.pool, f.storage)
+			return err
+		},
+		"sweep": func() error {
+			_, err := recordedCleanup(t, f.pool, jobs.NewOrphanedTelegramPartsCleanupWorker(f.pool, f.policy, f.storage, 7*24*time.Hour), jobs.OrphanCleanupArgs{})
+			return err
+		},
+	} {
+		f.storage.requests, failed = nil, false
+		if err := list(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		var befores []int64
+		for _, request := range f.storage.requests {
+			if request.ChannelID == 9001 {
+				befores = append(befores, request.BeforeID)
+			}
+		}
+		if want := []int64{0, 200, 200, 100}; !slices.Equal(befores, want) {
+			t.Errorf("%s asked for the pages below %v, want %v", name, befores, want)
+		}
+	}
+}
+
 // The listing starts at the newest message, so it lacks the messages of a file that was completed meanwhile.
 func TestBrokenFilesLeaveOutAFileCompletedDuringTheListing(t *testing.T) {
 	f := newCleanupFixture(t)

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -17,6 +18,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
@@ -216,6 +218,49 @@ func limitBrokenFilesSize(output OrphanCleanupOutput, maxBytes int) OrphanCleanu
 	return output
 }
 
+// listingPauses are the waits before a failed request of a listing is sent again. One for a large
+// channel takes thousands of requests, and starting over because of one is worse than to wait.
+var listingPauses = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+
+// repeatingLister asks again, from the same place, unless Telegram refused the channel or the account.
+type repeatingLister struct {
+	telegramstore.DocumentMessageLister
+}
+
+func (l repeatingLister) ListDocumentMessages(ctx context.Context, request telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
+	return repeatRequest(ctx, func() (telegramstore.DocumentMessagePage, error) {
+		return l.DocumentMessageLister.ListDocumentMessages(ctx, request)
+	})
+}
+
+func (l repeatingLister) DocumentsExist(ctx context.Context, userID, channelID int64, messageIDs []int64) (map[int64]bool, error) {
+	return repeatRequest(ctx, func() (map[int64]bool, error) {
+		return l.DocumentMessageLister.DocumentsExist(ctx, userID, channelID, messageIDs)
+	})
+}
+
+func repeatRequest[T any](ctx context.Context, request func() (T, error)) (T, error) {
+	for _, pause := range listingPauses {
+		result, err := request()
+		wait, flood := tgerr.AsFloodWait(err)
+		if err == nil || ctx.Err() != nil || errors.Is(err, telegramstore.ErrInvalidRequest) || !flood && telegramstore.ChannelRefused(err) {
+			return result, err
+		}
+		pause = max(pause, wait)
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= pause {
+			return result, err
+		}
+		slog.LogAttrs(ctx, slog.LevelWarn, "orphan_cleanup.listing_interrupted",
+			append(logging.ErrorAttrs(err), slog.String("next_try_in", pause.String()))...)
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+	return request()
+}
+
 // DiagnoseBrokenContent lists active files whose referenced Telegram part
 // messages are absent from channel history. It is read-only and never deletes
 // messages or changes database state.
@@ -223,6 +268,7 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 	if pool == nil || lister == nil {
 		return nil, ErrContentDiagnosticNotConfigured
 	}
+	lister = repeatingLister{lister}
 	queries := sqlcgen.New(pool)
 	channels, err := queries.ListChannelsForOrphanCleanup(ctx)
 	if err != nil {
@@ -327,6 +373,7 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 	if w.policy == nil || w.lister == nil {
 		return ErrUploadCleanupNotConfigured
 	}
+	lister := repeatingLister{w.lister}
 	channels, err := w.queries.ListChannelsForOrphanCleanup(ctx)
 	if err != nil {
 		return fmt.Errorf("list channels for orphan cleanup: %w", err)
@@ -352,7 +399,7 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 			if err := ctx.Err(); err != nil {
 				return errors.Join(errors.Join(failures...), err)
 			}
-			page, e := w.lister.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
+			page, e := lister.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
 				UserID: channel.UserID, ChannelID: channel.ChannelID, BeforeID: beforeID, Limit: 100,
 			})
 			output.Pages++
@@ -440,7 +487,7 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 			}
 			continue
 		}
-		after, e = confirmLost(ctx, w.lister, channel, seen, after, absent)
+		after, e = confirmLost(ctx, lister, channel, seen, after, absent)
 		if e != nil {
 			failures = append(failures, fmt.Errorf("confirm missing messages: %w", e))
 			if !channelFailed {
