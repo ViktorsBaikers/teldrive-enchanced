@@ -3,16 +3,12 @@ package botgateway
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/gotd/td/session"
-	"github.com/gotd/td/tg"
-	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
-	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
@@ -54,8 +50,6 @@ func (v *GotdVerifier) Verify(ctx context.Context, token string) (bots.Identity,
 	return identity, nil
 }
 
-const errBotWithoutUsername = logging.Reason("bot_without_username")
-
 type ChannelBotProvider struct {
 	queries *sqlcgen.Queries
 }
@@ -67,45 +61,19 @@ func NewChannelBotProvider(pool *pgxpool.Pool) (*ChannelBotProvider, error) {
 	return &ChannelBotProvider{queries: sqlcgen.New(pool)}, nil
 }
 
-func (p *ChannelBotProvider) ChannelBots(ctx context.Context, userID int64, api *tg.Client) ([]*tg.InputUser, map[int64]error, error) {
-	if p == nil || p.queries == nil || userID <= 0 || api == nil {
-		return nil, nil, bots.ErrInvalidInput
+func (p *ChannelBotProvider) ChannelBots(ctx context.Context, userID int64) ([]telegramstore.ChannelBot, error) {
+	if p == nil || p.queries == nil || userID <= 0 {
+		return nil, bots.ErrInvalidInput
 	}
 	rows, err := p.queries.ListEnabledBots(ctx, userID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list enabled bots: %w", err)
+		return nil, fmt.Errorf("list enabled bots: %w", err)
 	}
-	users := make([]*tg.InputUser, 0, len(rows))
-	refused := make(map[int64]error)
+	enabled := make([]telegramstore.ChannelBot, 0, len(rows))
 	for _, row := range rows {
-		if !row.Username.Valid || strings.TrimSpace(row.Username.String) == "" {
-			refused[row.BotID] = &telegramstore.ChannelBotError{BotID: row.BotID, Err: errBotWithoutUsername}
-			continue
-		}
-		resolved, err := api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: strings.TrimPrefix(row.Username.String, "@")})
-		if err != nil {
-			err = &telegramstore.ChannelBotError{BotID: row.BotID, Err: err}
-			if tgerr.Is(err, "USERNAME_NOT_OCCUPIED", "USERNAME_INVALID") {
-				refused[row.BotID] = err
-				continue
-			}
-			return nil, nil, err
-		}
-		found := false
-		for _, item := range resolved.Users {
-			user, ok := item.(*tg.User)
-			if !ok || user.ID != row.BotID || !user.Bot {
-				continue
-			}
-			users = append(users, user.AsInput())
-			found = true
-			break
-		}
-		if !found {
-			refused[row.BotID] = &telegramstore.ChannelBotError{BotID: row.BotID, Err: bots.ErrNotFound}
-		}
+		enabled = append(enabled, telegramstore.ChannelBot{ID: row.BotID, Username: row.Username.String})
 	}
-	return users, refused, nil
+	return enabled, nil
 }
 
 var (

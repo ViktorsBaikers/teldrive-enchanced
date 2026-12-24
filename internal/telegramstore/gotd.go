@@ -26,6 +26,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
 
@@ -55,16 +56,26 @@ type Runner interface {
 
 // BotProvider resolves the upload bots that must be members of newly created
 // storage channels. Returning an empty list is valid for user-only deployments.
-// The map holds the bots that Telegram does not know any more, with the reason.
 type BotProvider interface {
-	ChannelBots(ctx context.Context, userID int64, api *tg.Client) ([]*tg.InputUser, map[int64]error, error)
+	ChannelBots(ctx context.Context, userID int64) ([]ChannelBot, error)
 }
+
+type ChannelBot struct {
+	ID       int64
+	Username string
+}
+
+const (
+	errBotWithoutUsername = logging.Reason("bot_without_username")
+	errBotUsernameTaken   = logging.Reason("username_of_another_account")
+)
 
 // refusedBotErrors are about the one bot that should become an admin. Every other answer to
 // the owner's request can meet all bots, so it ends the attempt.
 var refusedBotErrors = []string{
 	"ADMINS_TOO_MUCH", "BOTS_TOO_MUCH", "BOT_GROUPS_BLOCKED", "INPUT_USER_DEACTIVATED",
 	"USER_CHANNELS_TOO_MUCH", "USER_ID_INVALID", "USER_KICKED",
+	"USERNAME_INVALID", "USERNAME_NOT_OCCUPIED",
 }
 
 type GotdStorage struct {
@@ -1097,7 +1108,7 @@ func (s *GotdStorage) CreateChannel(ctx context.Context, userID int64, name stri
 				continue
 			}
 			created = Channel{ID: channel.ID, Name: channel.Title}
-			return s.addChannelBots(runCtx, userID, api, channel, &created)
+			return s.addChannelBots(runCtx, userID, api, channel, nil, &created)
 		}
 		return ErrInvalidChannel
 	})
@@ -1120,7 +1131,13 @@ func (s *GotdStorage) FinishChannel(ctx context.Context, userID, channelID int64
 			return err
 		}
 		found.Name = channel.Title
-		return s.addChannelBots(runCtx, userID, api, channel, &found)
+		var admins []int64
+		if s.botProvider != nil {
+			if admins, err = channelAdmins(runCtx, api, channel); err != nil {
+				return err
+			}
+		}
+		return s.addChannelBots(runCtx, userID, api, channel, admins, &found)
 	})
 	return channelResult(userID, found, err)
 }
@@ -1138,39 +1155,80 @@ func channelResult(userID int64, channel Channel, err error) (Channel, error) {
 	return channel, nil
 }
 
-func (s *GotdStorage) addChannelBots(ctx context.Context, userID int64, api *tg.Client, channel *tg.Channel, result *Channel) error {
+// addChannelBots adds the bots that are not among admins already.
+func (s *GotdStorage) addChannelBots(ctx context.Context, userID int64, api *tg.Client, channel *tg.Channel, admins []int64, result *Channel) error {
 	if s.botProvider == nil {
 		return nil
 	}
-	bots, refused, err := s.botProvider.ChannelBots(ctx, userID, api)
+	bots, err := s.botProvider.ChannelBots(ctx, userID)
 	if err != nil {
-		return fmt.Errorf("resolve Telegram upload bots: %w", err)
+		return fmt.Errorf("list Telegram upload bots: %w", err)
 	}
-	if refused == nil {
-		refused = make(map[int64]error)
-	}
-	total := len(bots) + len(refused)
+	refused := make(map[int64]error)
 	members := make([]int64, 0, len(bots))
 	for _, bot := range bots {
-		if TooManyRefused(len(refused), total) {
-			break // the attempt fails, so spare the other requests
-		}
-		err := setBotAdmin(ctx, api, channel.AsInput(), bot)
-		if err == nil {
-			members = append(members, bot.UserID)
+		if slices.Contains(admins, bot.ID) {
+			members = append(members, bot.ID)
 			continue
 		}
-		err = &ChannelBotError{BotID: bot.UserID, Err: err}
-		if !tgerr.Is(err, refusedBotErrors...) {
+		err := addChannelBot(ctx, api, channel, bot)
+		if err == nil {
+			members = append(members, bot.ID)
+			continue
+		}
+		err = &ChannelBotError{BotID: bot.ID, Err: err}
+		if !tgerr.Is(err, refusedBotErrors...) && !errors.Is(err, errBotWithoutUsername) && !errors.Is(err, errBotUsernameTaken) {
 			return err
 		}
-		refused[bot.UserID] = err
+		refused[bot.ID] = err
+		if TooManyRefused(len(refused), len(bots)) {
+			break // the attempt fails, so spare the other requests
+		}
 	}
-	if TooManyRefused(len(refused), total) || len(members) == 0 && len(refused) > 0 {
-		return NewBotsRefusedError(refused, total)
+	if TooManyRefused(len(refused), len(bots)) || len(members) == 0 && len(refused) > 0 {
+		return NewBotsRefusedError(refused, len(bots))
 	}
 	result.Bots = &ChannelBots{Members: members, Refused: refused}
 	return nil
+}
+
+func addChannelBot(ctx context.Context, api *tg.Client, channel *tg.Channel, bot ChannelBot) error {
+	username := strings.TrimPrefix(strings.TrimSpace(bot.Username), "@")
+	if username == "" {
+		return errBotWithoutUsername
+	}
+	resolved, err := api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
+	if err != nil {
+		return err
+	}
+	for _, item := range resolved.Users {
+		if user, ok := item.(*tg.User); ok && user.ID == bot.ID && user.Bot {
+			return setBotAdmin(ctx, api, channel.AsInput(), user.AsInput())
+		}
+	}
+	return errBotUsernameTaken
+}
+
+// channelAdmins lists who may post in the channel. A channel has far fewer administrators than
+// the limit of the request.
+func channelAdmins(ctx context.Context, api *tg.Client, channel *tg.Channel) ([]int64, error) {
+	response, err := api.ChannelsGetParticipants(ctx, &tg.ChannelsGetParticipantsRequest{
+		Channel: channel.AsInput(), Filter: &tg.ChannelParticipantsAdmins{}, Limit: 200,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list Telegram channel administrators: %w", err)
+	}
+	list, ok := response.(*tg.ChannelsChannelParticipants)
+	if !ok {
+		return nil, fmt.Errorf("unexpected Telegram administrator list %T", response)
+	}
+	var admins []int64
+	for _, participant := range list.Participants {
+		if admin, ok := participant.(*tg.ChannelParticipantAdmin); ok && admin.AdminRights.PostMessages {
+			admins = append(admins, admin.UserID)
+		}
+	}
+	return admins, nil
 }
 
 func (s *GotdStorage) DeleteChannel(ctx context.Context, userID, channelID int64) error {

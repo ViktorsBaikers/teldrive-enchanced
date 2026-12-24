@@ -873,17 +873,17 @@ type allocationBots struct {
 	cause            error
 }
 
-func (b *allocationBots) ChannelBots(ctx context.Context, _ int64, _ *tg.Client) ([]*tg.InputUser, map[int64]error, error) {
+func (b *allocationBots) ChannelBots(ctx context.Context, _ int64) ([]telegramstore.ChannelBot, error) {
 	if b.lookup {
 		close(b.entered)
 		select {
 		case <-b.release:
-			return nil, nil, b.cause
+			return nil, b.cause
 		case <-ctx.Done():
-			return nil, nil, ctx.Err()
+			return nil, ctx.Err()
 		}
 	}
-	return []*tg.InputUser{{UserID: 11, AccessHash: 12}}, nil, nil
+	return []telegramstore.ChannelBot{{ID: 11, Username: "bot11"}}, nil
 }
 
 type allocationProvisionInvoker struct {
@@ -894,6 +894,12 @@ type allocationProvisionInvoker struct {
 
 func (i *allocationProvisionInvoker) Invoke(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
 	switch in.(type) {
+	case *tg.ContactsResolveUsernameRequest:
+		var answer bin.Buffer
+		if err := (&tg.ContactsResolvedPeer{Peer: &tg.PeerUser{UserID: 11}, Users: []tg.UserClass{&tg.User{ID: 11, Bot: true, AccessHash: 12, Username: "bot11"}}}).Encode(&answer); err != nil {
+			return err
+		}
+		return out.Decode(&answer)
 	case *tg.ChannelsEditAdminRequest:
 		close(i.bots.entered)
 		select {

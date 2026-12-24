@@ -30,8 +30,8 @@ func (r b2Runner) Run(ctx context.Context, _ int64, _ Operation, fn func(context
 
 type b2Bots struct{ err error }
 
-func (b b2Bots) ChannelBots(context.Context, int64, *tg.Client) ([]*tg.InputUser, map[int64]error, error) {
-	return []*tg.InputUser{{UserID: 11}, {UserID: 12}}, nil, b.err
+func (b b2Bots) ChannelBots(context.Context, int64) ([]ChannelBot, error) {
+	return []ChannelBot{{ID: 11, Username: "bot11"}, {ID: 12, Username: "bot12"}}, b.err
 }
 func b2Reply(out bin.Decoder, value bin.Encoder) error {
 	var b bin.Buffer
@@ -195,7 +195,9 @@ func TestB2StorageReceipt(t *testing.T) {
 				}
 				admins, deletes := 0, 0
 				s := b2Storage(t, func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
-					switch in.(type) {
+					switch request := in.(type) {
+					case *tg.ContactsResolveUsernameRequest:
+						return b2ResolveBot(request, out)
 					case *tg.ChannelsCreateChannelRequest:
 						if tc.unknown {
 							return b2Reply(out, &tg.Updates{})
