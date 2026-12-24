@@ -8,13 +8,16 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gotd/td/bin"
@@ -419,4 +422,107 @@ func TestUserWithLostLogin(t *testing.T) {
 	run(false)
 	server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID)
 	run(true)
+}
+
+// Without a pause a bot whose every new login is dropped would log in at each start.
+func TestBotWaitsWhenItsNewLoginIsLostToo(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for _, lost := range []*tgerr.Error{tgerr.New(406, "AUTH_KEY_DUPLICATED"), tgerr.New(401, "AUTH_KEY_UNREGISTERED")} {
+		out.Reset()
+		server, runner, bot := startLoginServer(t)
+		id := userBot{1001, lostBotID}
+		start := func(want int) error {
+			t.Helper()
+			err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+				_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+				return err
+			})
+			if logins := server.count(); logins != want {
+				t.Fatalf("%s: %d logins, want %d; err = %v", lost.Type, logins, want, err)
+			}
+			return err
+		}
+		drop := func() {
+			if lost.Code == 406 {
+				server.loseKeys(lost, tg.UsersGetUsersRequestTypeID)
+				return
+			}
+			server.mu.Lock() // the bot is logged out, and may log in with the same key
+			defer server.mu.Unlock()
+			clear(server.loggedIn)
+		}
+		if err := start(1); err != nil {
+			t.Fatal(err)
+		}
+		drop()
+		if err := start(2); err != nil {
+			t.Fatal(err)
+		}
+		for _, wait := range []time.Duration{time.Minute, 2 * time.Minute} {
+			drop()
+			before := strings.Count(out.String(), "telegram.bot_login_dropped_again")
+			logins := server.count()
+			for range 3 {
+				if err := start(logins); !errors.Is(err, errLoginWait) || lost.Code == 406 && !tgerr.Is(err, lost.Type) {
+					t.Fatalf("%s: err = %v, want the wait and its reason", lost.Type, err)
+				}
+			}
+			if left := time.Until(runner.logins.bots[id].until); left > wait || left < wait-10*time.Second || !runner.logins.waiting(id) {
+				t.Fatalf("%s: the bot logs in after %s, want %s", lost.Type, left, wait)
+			}
+			if lines := strings.Count(out.String(), "telegram.bot_login_dropped_again") - before; lines != 1 {
+				t.Fatalf("%s: %d lines, want one:\n%s", lost.Type, lines, out.String())
+			}
+			runner.logins.bots[id].until = time.Now()
+			if err := start(logins + 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestLoginWaitGrowsAndEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logins botLogins
+		client := func() *loginUse { return &loginUse{bot: userBot{1, 2}, since: time.Now()} }
+		lose := func(login *loginUse, want time.Duration, first bool) {
+			t.Helper()
+			if wait, _, isNew := logins.lost(login); wait != want || isNew != first {
+				t.Fatalf("wait = %s, new: %t; want %s, %t", wait, isNew, want, first)
+			}
+		}
+		lose(client(), 0, false)
+		logins.loggedIn(client(), false)
+		lose(client(), 0, false) // the first loss: the bot logs in at once
+		early := client()
+		time.Sleep(time.Second)
+		logins.loggedIn(client(), true)
+		lose(early, 0, false) // it had the old login
+		for _, want := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
+			time.Sleep(time.Second)
+			lose(client(), want*time.Minute, true)
+			time.Sleep(time.Second)
+			lose(client(), want*time.Minute-time.Second, false)
+			if !logins.waiting(userBot{1, 2}) || logins.waiting(userBot{3, 2}) {
+				t.Fatal("the wait is not that of the bot of one user")
+			}
+			time.Sleep(want * time.Minute)
+			if logins.waiting(userBot{1, 2}) {
+				t.Fatal("still waiting")
+			}
+			login := client()
+			lose(login, 0, false)
+			logins.loggedIn(login, true)
+		}
+		time.Sleep(loginKept)
+		login := client()
+		lose(login, 0, false)
+		logins.loggedIn(login, true)
+		lose(login, time.Minute, true) // also while the client that logged in still runs
+	})
 }
