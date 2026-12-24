@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -158,6 +159,34 @@ func TestJPEGOrientationAndNoUpscaling(t *testing.T) {
 		if err != nil || cfg.Width != tc.width || cfg.Height != tc.height {
 			t.Fatalf("size=%d config=%+v err=%v", tc.size, cfg, err)
 		}
+	}
+}
+
+func TestCMYKJPEGKeepsItsColours(t *testing.T) {
+	s, err := New("", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// One red 8x8 block in inverted CMYK, as Adobe programs write it: 255, 0, 0, 255.
+	input := []byte("\xff\xd8\xff\xee\x00\x0eAdobe\x00\x64\x00\x00\x00\x00\x00" + "\xff\xdb\x00\x43\x00" + strings.Repeat("\x08", 64) +
+		"\xff\xc0\x00\x14\x08\x00\x08\x00\x08\x04\x01\x11\x00\x02\x11\x00\x03\x11\x00\x04\x11\x00" +
+		"\xff\xc4\x00\x15\x00\x01\x01" + strings.Repeat("\x00", 14) + "\x07\x08" +
+		"\xff\xc4\x00\x14\x10\x01" + strings.Repeat("\x00", 15) + "\x00" +
+		"\xff\xda\x00\x0e\x04\x01\x00\x02\x00\x03\x00\x04\x00\x00\x3f\x00" + "\x7f\x4f\xe9\xfc\xfe\xff\xd9")
+	source := process.Source{Key: "cmyk", Version: "1", Open: func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(input)), nil
+	}}
+	var output bytes.Buffer
+	if err := s.Transform(context.Background(), &output, source, 8, 8, 85); err != nil {
+		t.Fatal(err)
+	}
+	img, err := webp.Decode(&output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, g, b, _ := img.At(4, 4).RGBA(); r>>8 < 200 || g>>8 > 60 || b>>8 > 60 {
+		t.Fatalf("red became %d %d %d", r>>8, g>>8, b>>8)
 	}
 }
 
