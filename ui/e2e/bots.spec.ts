@@ -66,7 +66,7 @@ test("each stopped bot shows its reason, and Retry queues only that bot", async 
   await expect(page.getByText("40 work, 8 stopped", { exact: true })).toBeVisible();
   for (const { text } of reasons) await expect(page.getByText(text)).toHaveCount(1);
   await expect(page.getByText("Failures since the last success: 8")).toBeVisible();
-  await expect(page.getByText(/^Last upload/)).toHaveCount(40);
+  await expect(page.getByText(/^Last successful upload/)).toHaveCount(40);
   await expect(page.getByRole("button", { name: /^Retry bot/ })).toHaveCount(8);
 
   const retry = page.getByRole("button", { name: "Retry bot stopped_too_many_admins" });
