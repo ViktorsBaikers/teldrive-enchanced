@@ -31,7 +31,8 @@ type BotProvisionArgs struct {
 func (BotProvisionArgs) Kind() string { return BotProvisionKind }
 
 func (BotProvisionArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: CleanupQueue, MaxAttempts: 3, Priority: 2, UniqueOpts: sweepUniqueOpts()}
+	// Ten attempts are spread over about four hours.
+	return river.InsertOpts{Queue: CleanupQueue, MaxAttempts: 10, Priority: 2, UniqueOpts: sweepUniqueOpts()}
 }
 
 type BotProvisionWorker struct {
@@ -70,6 +71,9 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 			verify = w.bots.VerifyForReprovision
 		}
 		row, verifyErr := verify(ctx, job.Args.UserID, botID)
+		if errors.Is(verifyErr, bots.ErrNotFound) {
+			continue // the owner deleted it since then
+		}
 		if verifyErr != nil {
 			failures = append(failures, fmt.Errorf("verify pending bot %d: %w", botID, verifyErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, verifyErr, bots.TokenRejected(verifyErr)))
 			continue

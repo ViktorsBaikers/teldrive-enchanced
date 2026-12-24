@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,12 +32,15 @@ func (provisionVerifier) Verify(_ context.Context, token string) (bots.Identity,
 
 type provisionInviter struct {
 	err    error
+	mu     sync.Mutex
 	calls  map[string]int
 	during func()
 }
 
 func (i *provisionInviter) InviteBot(_ context.Context, _, _ int64, username string) error {
+	i.mu.Lock()
 	i.calls[username]++
+	i.mu.Unlock()
 	if i.during != nil {
 		i.during()
 	}

@@ -228,6 +228,17 @@ func TestProvisionAllBotsIncludesEveryOwnedBotAndReusesSingleTasks(t *testing.T)
 	if stats := jobStatistics(t, handler, ownerCtx); stats.Available != botCount {
 		t.Fatalf("bulk provisioning ownership statistics=%+v", stats)
 	}
+	// A failed job waits up to two hours for its next attempt: asking again starts that one, not a second.
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state='retryable', attempt=1, scheduled_at=now()+interval '2 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	if repeated, err := handler.ProvisionBot(ownerCtx, gen.ProvisionBotParams{BotId: 777}); err != nil || repeated.(*gen.BotProvisionResponse).JobId != result.JobIds[0] {
+		t.Fatalf("a waiting job was not reused: %v, %v", repeated, err)
+	}
+	var due, jobCount int
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE state='available' AND scheduled_at<=now()), count(*) FROM river_job").Scan(&due, &jobCount); err != nil || due != 1 || jobCount != botCount {
+		t.Fatalf("%d jobs due and %d in total, %v; want 1 and %d", due, jobCount, err, botCount)
+	}
 }
 
 func TestCreateBotsQueuesIndependentTasks(t *testing.T) {

@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
@@ -550,6 +551,14 @@ func (r *Runtime) insertBotProvision(ctx context.Context, userID int64, botIDs [
 	results, err := r.client.InsertManyTx(ctx, tx, params)
 	if err != nil {
 		return nil, fmt.Errorf("insert bot provisioning jobs: %w", err)
+	}
+	for _, result := range results {
+		// The same job may wait hours for its next attempt, and whoever asks now wants it now.
+		if result.UniqueSkippedAsDuplicate && result.Job.State == rivertype.JobStateRetryable {
+			if _, err := r.client.JobRetryTx(ctx, tx, result.Job.ID); err != nil {
+				return nil, fmt.Errorf("repeat bot provisioning job: %w", err)
+			}
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit bot provisioning jobs: %w", err)
