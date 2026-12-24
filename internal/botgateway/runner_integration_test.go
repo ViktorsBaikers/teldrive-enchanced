@@ -164,7 +164,8 @@ INSERT INTO bots (bot_id, user_id, token_ciphertext, enabled) VALUES ($1, 1001, 
 	}
 
 	// Round-robin would return to 101 on the third download and first upload;
-	// it must be skipped while idle bots take the work.
+	// it must be skipped while idle bots take the work. Uploads take turns over the idle
+	// bots alone, so each gets the same share.
 	var got []int64
 	for _, operation := range []telegramstore.Operation{
 		telegramstore.OperationDownload, telegramstore.OperationDownload, telegramstore.OperationDownload,
@@ -172,7 +173,7 @@ INSERT INTO bots (bot_id, user_id, token_ciphertext, enabled) VALUES ($1, 1001, 
 	} {
 		got = append(got, pick(operation))
 	}
-	if want := []int64{102, 103, 102, 102, 102, 103}; !slices.Equal(got, want) {
+	if want := []int64{102, 103, 102, 102, 103, 102}; !slices.Equal(got, want) {
 		t.Fatalf("bots while 101 is busy = %v, want %v", got, want)
 	}
 
