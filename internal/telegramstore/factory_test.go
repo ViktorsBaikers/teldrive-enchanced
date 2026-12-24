@@ -172,7 +172,7 @@ func TestFactoryPooledMigrationRetainsConnectionCountAndReusesDCs(t *testing.T) 
 				if dc != 1 {
 					return tgerr.New(303, fmt.Sprintf("%s_%d", redirect, dc))
 				}
-				output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{1}}
+				answerFile(output, &tg.UploadFile{Bytes: []byte{1}})
 				return nil
 			}}
 			targets := make(map[int]*testDCPool)
@@ -187,7 +187,7 @@ func TestFactoryPooledMigrationRetainsConnectionCountAndReusesDCs(t *testing.T) 
 					if id := input.(*tg.UploadGetFileRequest).Location.(*tg.InputDocumentFileLocation).ID; id != int64(dc) {
 						t.Errorf("request for file DC %d sent to DC %d", id, dc)
 					}
-					output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{byte(dc)}}
+					answerFile(output, &tg.UploadFile{Bytes: []byte{byte(dc)}})
 					return nil
 				}}
 				targets[dc] = pool
@@ -409,7 +409,7 @@ func TestTelegramRPCMetricsHaveNoIDs(t *testing.T) {
 		if _, ok := input.(*tg.ChannelsGetMessagesRequest); ok {
 			return fmt.Errorf("channel %d message %d file %s", channelID, messageID, fileName)
 		}
-		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: make([]byte, input.(*tg.UploadGetFileRequest).Limit)}
+		answerFile(output, &tg.UploadFile{Bytes: make([]byte, input.(*tg.UploadGetFileRequest).Limit)})
 		return nil
 	}}}, channelID, 2, newRedialPacer(nil))
 	if err != nil {
