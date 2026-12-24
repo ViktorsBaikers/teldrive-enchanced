@@ -4,6 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import ChannelIcon from "~icons/gravity-ui/database";
 import CleanupIcon from "~icons/gravity-ui/trash-bin";
 import { $api } from "@/api/client";
+import { userMessage } from "@/api/errors";
 import { queryClient } from "@/api/query-client";
 import type { components } from "@/api/schema";
 import { LinkButton } from "@/components/link-button";
@@ -74,16 +75,12 @@ export const Route = createFileRoute("/storage")({
       <Spinner size="lg" />
     </div>
   ),
-  loader: () =>
-    Promise.all([
-      queryClient.ensureQueryData($api.queryOptions("get", "/v1/storage/stats")),
-      queryClient.ensureQueryData($api.queryOptions("get", "/v1/storage/broken-files")),
-    ]),
+  loader: () => queryClient.ensureQueryData($api.queryOptions("get", "/v1/storage/stats")),
 });
 
 function StoragePage() {
   const { data } = $api.useSuspenseQuery("get", "/v1/storage/stats");
-  const { data: broken } = $api.useSuspenseQuery("get", "/v1/storage/broken-files");
+  const { data: broken, error: brokenError } = $api.useQuery("get", "/v1/storage/broken-files");
   const { t } = useAppLocale();
   const formatBytes = useFormatBytes();
   const formatCount = useCountFormatter();
@@ -96,7 +93,12 @@ function StoragePage() {
     <Page>
       <PageHeader title={t("storage.title")} description={t("storage.desc")} />
 
-      {broken.total > 0 && <BrokenFilesCard {...broken} />}
+      {broken && broken.total > 0 && <BrokenFilesCard {...broken} />}
+      {brokenError && (
+        <p role="alert" className="text-sm text-danger">
+          {t("taskDetail.broken")}: {userMessage(brokenError)}
+        </p>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard

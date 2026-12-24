@@ -864,6 +864,20 @@ test("broken files are flagged in the sidebar and listed on the storage page", a
   await expect(page).toHaveURL(/\/files\?.*parentId=77777777-7777-4777-8777-777777777777/);
 });
 
+test("storage page stays usable without the list of broken files", async ({ page }) => {
+  await page.route("**/v1/storage/broken-files", (route) =>
+    route.fulfill({
+      status: 500,
+      json: { error: { code: "internal_error", message: "list failed" } },
+    }),
+  );
+  await page.goto("/storage");
+  await expect(page.getByRole("group", { name: "Chart date range", exact: true })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Broken files: " })).toBeVisible({
+    timeout: 10_000,
+  });
+});
+
 test("storage chart defaults to 60 days and supports 7, 30, and 90 days", async ({ page }) => {
   await page.goto("/storage");
   const ranges = page.getByRole("group", { name: "Chart date range", exact: true });
