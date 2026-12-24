@@ -274,17 +274,18 @@ func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operatio
 	return r.runBot(ctx, userID, bot, connections, operation == telegramstore.OperationDownload, fn)
 }
 
-// runBot runs fn on a client logged in as bot. With failFast, the first failed
+// runBot runs fn on a client logged in as bot. With reads, the first failed
 // connection attempt before the client is ready ends the call with
 // errBotUnreachable. Otherwise gotd keeps reconnecting until ctx is done or the
 // reconnect timeout (five minutes by default) passes, so callers that give up
-// sooner would never learn that the bot is unreachable.
+// sooner would never learn that the bot is unreachable. The other thing for
+// reads is that lookups do not open a second connection.
 //
 // Telegram drops the login key of a bot after AUTH_KEY_DUPLICATED: every client
 // with the stored session would fail from then on, so the bot logs in once more
 // by its token, with a new key, unless it has to wait before (see botLogins) or
 // another client has done it.
-func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
+func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, reads bool, fn func(context.Context, *tg.Client) error) error {
 	storage := &botSessionStorage{
 		queries: r.queries, cipher: r.cipher, userID: userID, botID: bot.BotID,
 		stored: append([]byte(nil), bot.Session...),
@@ -292,7 +293,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 	login := &loginUse{bot: userBot{userID, bot.BotID}, since: time.Now()}
 	started := false
 	run := func() error {
-		return r.runBotClient(ctx, bot, storage, login, connections, failFast, func(runCtx context.Context, api *tg.Client) error {
+		return r.runBotClient(ctx, bot, storage, login, connections, reads, func(runCtx context.Context, api *tg.Client) error {
 			started = true
 			return fn(runCtx, api)
 		})
@@ -324,7 +325,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 // runBotClient runs one client of runBot. The client ends when Telegram answers on
 // any of its connections that the login is lost: a warm client would otherwise go
 // on, and fail every request.
-func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, storage *botSessionStorage, login *loginUse, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
+func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, storage *botSessionStorage, login *loginUse, connections int, reads bool, fn func(context.Context, *tg.Client) error) error {
 	clientCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	endIfLost := func(err error) {
@@ -332,12 +333,18 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			cancel(err)
 		}
 	}
-	var connected atomic.Bool
+	var connected, broken atomic.Bool
 	var onConnectionState func(telegram.ConnectionState)
-	if failFast {
+	if reads {
 		onConnectionState = func(state telegram.ConnectionState) {
-			if state == telegram.ConnectionStateDisconnected && !connected.Load() {
-				cancel(errBotUnreachable)
+			switch state {
+			case telegram.ConnectionStateReady:
+				broken.Store(false)
+			case telegram.ConnectionStateDisconnected:
+				broken.Store(true)
+				if !connected.Load() {
+					cancel(errBotUnreachable)
+				}
 			}
 		}
 	}
@@ -366,7 +373,18 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			api = pooled
 		}
 		return fn(telegramstore.WithClientID(runCtx, bot.BotID), tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
-			err := api.Invoker().Invoke(ctx, input, output)
+			invoker := api.Invoker()
+			switch input.(type) {
+			case *tg.ChannelsGetChannelsRequest, *tg.ChannelsGetMessagesRequest:
+				// Files come from other addresses or DCs, so the pool would connect to the
+				// home DC only for this, where Telegram allows a login key one session. While
+				// the main connection is broken the pool is quicker: gotd waits up to 15 s
+				// before it connects again.
+				if reads && !broken.Load() {
+					invoker = client
+				}
+			}
+			err := invoker.Invoke(ctx, input, output)
 			endIfLost(err)
 			return err
 		})))

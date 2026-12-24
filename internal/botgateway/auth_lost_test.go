@@ -36,7 +36,10 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
-const lostBotID = 101
+const (
+	lostBotID = 101
+	filmSize  = 64 << 10
+)
 
 // storedSession keeps the session of the bot like its row in the database.
 type storedSession struct {
@@ -76,10 +79,30 @@ type loginServer struct {
 	lostOnMedia uint32
 	// lost is the answer to a request of a logged-in key, if any.
 	lost func(method uint32, key [8]byte) *tgerr.Error
+	// films makes DC 2 serve channels, messages and files, the files at its media-only address.
+	films bool
+	// held are the methods that get no answer until their channel is closed.
+	held    map[uint32]chan struct{}
+	traffic map[loginTraffic]int
+	open    map[transport.Conn]loginTraffic
+}
+
+// loginTraffic is a method that arrived at an address of a DC. Method 0 are the connections: gotd
+// dials several addresses at a time, and uses the first.
+type loginTraffic struct {
+	dc     int
+	media  bool
+	method uint32
 }
 
 func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int, media bool) error {
 	defer conn.Close()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.open, conn)
+	}()
+	var sending sync.Mutex
 	for created := false; ; {
 		var b bin.Buffer
 		if err := conn.Recv(ctx, &b); err != nil {
@@ -122,12 +145,31 @@ func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int, me
 			}, &out); err != nil {
 				return err
 			}
+			sending.Lock()
+			defer sending.Unlock()
 			return conn.Send(ctx, &out)
 		}
 		if !created {
 			created = true
+			s.mu.Lock()
+			s.traffic[loginTraffic{dc: dc, media: media}]++
+			s.open[conn] = loginTraffic{dc: dc, media: media}
+			s.mu.Unlock()
 			if err := reply(&mt.NewSessionCreated{FirstMsgID: message.MessageID}); err != nil {
 				return err
+			}
+		}
+		if asked := method(message.Data()); asked != 0 {
+			s.mu.Lock()
+			s.traffic[loginTraffic{dc, media, asked}]++
+			held := s.held[asked]
+			s.mu.Unlock()
+			if held != nil { // further requests on the connection get their answers
+				go func() {
+					<-held
+					_ = s.message(reply, key.ID, media, message.MessageID, message.Data())
+				}()
+				continue
 			}
 		}
 		if err := s.message(reply, key.ID, media, message.MessageID, message.Data()); err != nil {
@@ -183,6 +225,12 @@ func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, media 
 		return reply(&mt.Pong{MsgID: messageID, PingID: ping.PingID})
 	case mt.MsgsAckTypeID:
 		return nil
+	case mt.RPCDropAnswerRequestTypeID:
+		var result bin.Buffer
+		if err := (&mt.RPCAnswerDroppedRunning{}).Encode(&result); err != nil {
+			return err
+		}
+		return reply(&proto.Result{RequestMessageID: messageID, Result: result.Raw()})
 	}
 	var result bin.Buffer
 	if err := s.answer(key, media, method(body)).Encode(&result); err != nil {
@@ -194,7 +242,8 @@ func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, media 
 // method finds the request inside of its wrappers.
 func method(body []byte) uint32 {
 	for _, id := range []uint32{tg.AuthImportAuthorizationRequestTypeID, tg.HelpGetConfigRequestTypeID, tg.AuthImportBotAuthorizationRequestTypeID,
-		tg.UsersGetUsersRequestTypeID, tg.UploadGetFileRequestTypeID, tg.AuthExportAuthorizationRequestTypeID} {
+		tg.UsersGetUsersRequestTypeID, tg.UploadGetFileRequestTypeID, tg.AuthExportAuthorizationRequestTypeID,
+		tg.ChannelsGetChannelsRequestTypeID, tg.ChannelsGetMessagesRequestTypeID, tg.UploadSaveFilePartRequestTypeID} {
 		if bytes.Contains(body, binary.LittleEndian.AppendUint32(nil, id)) {
 			return id
 		}
@@ -220,7 +269,7 @@ func (s *loginServer) answer(key [8]byte, media bool, method uint32) bin.Encoder
 	switch method {
 	case tg.HelpGetConfigRequestTypeID:
 		config := &tg.Config{ThisDC: s.dcs[key], DCOptions: []tg.DCOption{{ID: 2, IPAddress: "192.0.2.1", Port: 443}, {ID: 4, IPAddress: "192.0.2.4", Port: 443}}}
-		if s.lostOnMedia != 0 {
+		if s.lostOnMedia != 0 || s.films {
 			config.DCOptions = append(config.DCOptions, tg.DCOption{ID: 2, IPAddress: "192.0.2.2", Port: 443, MediaOnly: true})
 		}
 		return config
@@ -232,7 +281,26 @@ func (s *loginServer) answer(key [8]byte, media bool, method uint32) bin.Encoder
 		return &tg.AuthExportedAuthorization{ID: 1, Bytes: []byte{1}}
 	case tg.AuthImportAuthorizationRequestTypeID:
 		return &tg.AuthAuthorization{User: bot}
+	case tg.ChannelsGetChannelsRequestTypeID:
+		channel := &tg.Channel{ID: 9001, Title: "films", Photo: &tg.ChatPhotoEmpty{}}
+		channel.SetAccessHash(77)
+		return &tg.MessagesChats{Chats: []tg.ChatClass{channel}}
+	case tg.ChannelsGetMessagesRequestTypeID:
+		var messages []tg.MessageClass
+		for id := range 10 {
+			media := &tg.MessageMediaDocument{}
+			media.SetDocument(&tg.Document{ID: int64(id), AccessHash: 5, FileReference: []byte{1}, Size: filmSize, DCID: 2})
+			message := &tg.Message{ID: id, PeerID: &tg.PeerChannel{ChannelID: 9001}}
+			message.SetMedia(media)
+			messages = append(messages, message)
+		}
+		return &tg.MessagesChannelMessages{Messages: messages}
+	case tg.UploadSaveFilePartRequestTypeID:
+		return &tg.BoolTrue{}
 	case tg.UploadGetFileRequestTypeID: // DC 4 has it, but has dropped the key there
+		if s.films {
+			return &tg.UploadFile{Type: &tg.StorageFileUnknown{}, Bytes: make([]byte, filmSize)}
+		}
 		if s.loggedIn[key] {
 			return &mt.RPCError{ErrorCode: 303, ErrorMessage: "FILE_MIGRATE_4"}
 		}
@@ -259,6 +327,38 @@ func (s *loginServer) loseKeys(answer *tgerr.Error, methods ...uint32) {
 	}
 }
 
+// arrived returns how often the method arrived at an address, method 0 for its connections.
+func (s *loginServer) arrived(dc int, media bool, method uint32) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.traffic[loginTraffic{dc, media, method}]
+}
+
+// hold lets the method wait for its answer until the returned function is called.
+func (s *loginServer) hold(method uint32) (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := make(chan struct{})
+	s.held[method] = held
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.held, method)
+		close(held)
+	})
+}
+
+// cut closes the connections to the regular addresses of DC 2.
+func (s *loginServer) cut() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for conn, traffic := range s.open {
+		if traffic == (loginTraffic{dc: 2}) {
+			_ = conn.Close()
+		}
+	}
+}
+
 func (s *loginServer) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -276,6 +376,7 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 	server := &loginServer{
 		private: exchange.PrivateKey{RSA: private}, cipher: crypto.NewServerCipher(rand.Reader),
 		ids: proto.NewMessageIDGen(time.Now), keys: make(map[[8]byte]crypto.AuthKey), dcs: make(map[[8]byte]int), loggedIn: make(map[[8]byte]bool),
+		held: make(map[uint32]chan struct{}), traffic: make(map[loginTraffic]int), open: make(map[transport.Conn]loginTraffic),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var served sync.WaitGroup
