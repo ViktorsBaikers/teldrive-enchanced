@@ -1,0 +1,35 @@
+package api
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
+	"github.com/tgdrive/teldrive/v2/internal/principal"
+)
+
+// The page takes the ID as the key of a line, so two lines may never share one.
+func TestServerProblemsWithAnotherStatusOrSQLStateAreOtherProblems(t *testing.T) {
+	logger, journal := logging.WithJournal(slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	for _, line := range [][]any{{"status", 500}, {"status", 502}, {"status", 500, "sqlstate", "42P01"}, {"status", 500, "sqlstate", "53300"}, {"status", 500}} {
+		logger.Error("http.request", line...)
+	}
+	ctx := principal.WithIdentity(context.Background(), principal.Identity{UserID: 1, Roles: []string{"owner"}})
+	items, err := (&Handler{Journal: journal}).serverProblems(ctx, 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, item := range items {
+		seen[problemID(item)] = true
+		if !item.Status.Set {
+			t.Errorf("a line without its status: %+v", item)
+		}
+	}
+	if len(items) != 4 || len(seen) != 4 {
+		t.Errorf("%d lines with %d IDs, want 4 and 4", len(items), len(seen))
+	}
+}

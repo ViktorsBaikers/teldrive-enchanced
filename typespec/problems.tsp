@@ -47,6 +47,12 @@ model Problem {
   /** Telegram's name for the error, such as FLOOD_WAIT. */
   telegramError?: string;
 
+  /** HTTP status of the answer of the server. */
+  status?: int32;
+
+  /** Error code of PostgreSQL, such as 42P01. */
+  sqlState?: string;
+
   /** API operation that failed. */
   operation?: string;
 

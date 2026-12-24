@@ -28322,6 +28322,18 @@ func (s *Problem) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Status.Set {
+			e.FieldStart("status")
+			s.Status.Encode(e)
+		}
+	}
+	{
+		if s.SqlState.Set {
+			e.FieldStart("sqlState")
+			s.SqlState.Encode(e)
+		}
+	}
+	{
 		if s.Operation.Set {
 			e.FieldStart("operation")
 			s.Operation.Encode(e)
@@ -28395,7 +28407,7 @@ func (s *Problem) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfProblem = [23]string{
+var jsonFieldsNameOfProblem = [25]string{
 	0:  "id",
 	1:  "source",
 	2:  "severity",
@@ -28407,18 +28419,20 @@ var jsonFieldsNameOfProblem = [23]string{
 	8:  "reason",
 	9:  "code",
 	10: "telegramError",
-	11: "operation",
-	12: "kind",
-	13: "advice",
-	14: "until",
-	15: "openJobId",
-	16: "nextTryAt",
-	17: "requestId",
-	18: "jobId",
-	19: "botId",
-	20: "channelId",
-	21: "fileId",
-	22: "uploadId",
+	11: "status",
+	12: "sqlState",
+	13: "operation",
+	14: "kind",
+	15: "advice",
+	16: "until",
+	17: "openJobId",
+	18: "nextTryAt",
+	19: "requestId",
+	20: "jobId",
+	21: "botId",
+	22: "channelId",
+	23: "fileId",
+	24: "uploadId",
 }
 
 // Decode decodes Problem from json.
@@ -28426,7 +28440,7 @@ func (s *Problem) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode Problem to nil")
 	}
-	var requiredBitSet [3]uint8
+	var requiredBitSet [4]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -28549,6 +28563,26 @@ func (s *Problem) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"telegramError\"")
+			}
+		case "status":
+			if err := func() error {
+				s.Status.Reset()
+				if err := s.Status.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"status\"")
+			}
+		case "sqlState":
+			if err := func() error {
+				s.SqlState.Reset()
+				if err := s.SqlState.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"sqlState\"")
 			}
 		case "operation":
 			if err := func() error {
@@ -28679,8 +28713,9 @@ func (s *Problem) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [3]uint8{
+	for i, mask := range [4]uint8{
 		0b01111111,
+		0b00000000,
 		0b00000000,
 		0b00000000,
 	} {

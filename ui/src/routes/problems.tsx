@@ -118,6 +118,8 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
     problem.kind,
     problem.operation,
     problem.code,
+    problem.status ? `HTTP ${problem.status}` : undefined,
+    problem.sqlState ? `SQLSTATE ${problem.sqlState}` : undefined,
     problem.telegramError,
     ofBot ? undefined : problem.reason,
   ].filter(Boolean);

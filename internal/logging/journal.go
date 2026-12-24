@@ -36,8 +36,8 @@ type Fault struct {
 
 // FaultCause holds names from closed sets.
 type FaultCause struct {
-	Event, Code, Operation, Kind, TelegramError, Reason string
-	Status                                              int64
+	Event, Code, Operation, Kind, TelegramError, Reason, SQLState string
+	Status                                                        int64
 }
 
 type faultKey struct {
@@ -183,6 +183,7 @@ var (
 		"queue immediate purge sweep":               "jobs.purge_not_queued",
 	}
 	faultName = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
+	sqlState  = regexp.MustCompile(`^[0-9A-Z]{5}$`)
 )
 
 // OtherEvent stands for a message that is not the name of an event. Its text can hold anything.
@@ -240,6 +241,10 @@ func (f *Fault) take(attr slog.Attr) {
 	case "error_kind":
 		if f.Reason == "" {
 			setName(&f.Reason, attr.Value)
+		}
+	case "sqlstate":
+		if attr.Value.Kind() == slog.KindString && sqlState.MatchString(attr.Value.String()) {
+			f.SQLState = attr.Value.String()
 		}
 	case "request_id":
 		setName(&f.RequestID, attr.Value)

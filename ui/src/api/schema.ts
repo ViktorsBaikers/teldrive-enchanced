@@ -2989,6 +2989,13 @@ export interface components {
             code?: string;
             /** @description Telegram's name for the error, such as FLOOD_WAIT. */
             telegramError?: string;
+            /**
+             * Format: int32
+             * @description HTTP status of the answer of the server.
+             */
+            status?: number;
+            /** @description Error code of PostgreSQL, such as 42P01. */
+            sqlState?: string;
             /** @description API operation that failed. */
             operation?: string;
             /** @description Kind of the task or of the Telegram request. */

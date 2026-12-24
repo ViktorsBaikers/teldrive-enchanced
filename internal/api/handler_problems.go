@@ -64,7 +64,7 @@ func problemID(p gen.Problem) string {
 	if p.Source == gen.ProblemSourceServer {
 		channel = 0 // only that of the last line
 	}
-	fmt.Fprintf(hash, "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%d", p.Source, p.Event, p.Reason.Value, p.Code.Value, p.TelegramError.Value, p.Operation.Value, p.Kind.Value, p.Advice.Value, channel)
+	fmt.Fprintf(hash, "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%d\n%d\n%s", p.Source, p.Event, p.Reason.Value, p.Code.Value, p.TelegramError.Value, p.Operation.Value, p.Kind.Value, p.Advice.Value, channel, p.Status.Value, p.SqlState.Value)
 	return strconv.FormatUint(hash.Sum64(), 16)
 }
 
@@ -266,6 +266,10 @@ func (h *Handler) serverProblems(ctx context.Context, userID int64, _ time.Time)
 			Count: fault.Count, FirstAt: fault.First, LastAt: fault.Last,
 			Reason: optionalName(fault.Reason), Code: optionalName(fault.Code), TelegramError: optionalName(fault.TelegramError),
 			Operation: optionalName(fault.Operation), Kind: optionalName(fault.Kind), RequestId: optionalName(fault.RequestID),
+		}
+		item.SqlState = optionalName(fault.SQLState)
+		if fault.Status != 0 {
+			item.Status = gen.NewOptInt32(int32(fault.Status))
 		}
 		if fault.Error {
 			item.Severity = gen.ProblemSeverityError

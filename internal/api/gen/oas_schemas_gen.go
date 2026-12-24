@@ -12701,6 +12701,10 @@ type Problem struct {
 	Code OptString `json:"code"`
 	// Telegram's name for the error, such as FLOOD_WAIT.
 	TelegramError OptString `json:"telegramError"`
+	// HTTP status of the answer of the server.
+	Status OptInt32 `json:"status"`
+	// Error code of PostgreSQL, such as 42P01.
+	SqlState OptString `json:"sqlState"`
 	// API operation that failed.
 	Operation OptString `json:"operation"`
 	// Kind of the task or of the Telegram request.
@@ -12773,6 +12777,16 @@ func (s *Problem) GetCode() OptString {
 // GetTelegramError returns the value of TelegramError.
 func (s *Problem) GetTelegramError() OptString {
 	return s.TelegramError
+}
+
+// GetStatus returns the value of Status.
+func (s *Problem) GetStatus() OptInt32 {
+	return s.Status
+}
+
+// GetSqlState returns the value of SqlState.
+func (s *Problem) GetSqlState() OptString {
+	return s.SqlState
 }
 
 // GetOperation returns the value of Operation.
@@ -12888,6 +12902,16 @@ func (s *Problem) SetCode(val OptString) {
 // SetTelegramError sets the value of TelegramError.
 func (s *Problem) SetTelegramError(val OptString) {
 	s.TelegramError = val
+}
+
+// SetStatus sets the value of Status.
+func (s *Problem) SetStatus(val OptInt32) {
+	s.Status = val
+}
+
+// SetSqlState sets the value of SqlState.
+func (s *Problem) SetSqlState(val OptString) {
+	s.SqlState = val
 }
 
 // SetOperation sets the value of Operation.

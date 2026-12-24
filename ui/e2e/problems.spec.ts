@@ -17,6 +17,8 @@ const problems: Problem[] = [
     firstAt: at(1),
     lastAt: at(9),
     code: "service_unavailable",
+    status: 500,
+    sqlState: "42P01",
     operation: "uploadPart",
     requestId: "4f6c2f0e-request",
   },
@@ -141,7 +143,9 @@ test("problems say what happened, how often, what it concerns and what helps", a
   await expect(request).toContainText("The server could not carry out a request.");
   await expect(request).toContainText("Count: 4");
   await expect(request).toContainText("Request ID: 4f6c2f0e-request");
-  await expect(request).toContainText("http.request · uploadPart · service_unavailable");
+  await expect(request).toContainText(
+    "http.request · uploadPart · service_unavailable · HTTP 500 · SQLSTATE 42P01",
+  );
   await expect(lost).toContainText("gone from Telegram. Last file: holiday.mkv");
   await expect(lost).toContainText("Count: 12");
   await expect(lost.getByRole("link", { name: "Open storage" })).toHaveAttribute(

@@ -49,8 +49,11 @@ func TestJournalTakesOnlyNamedAttributes(t *testing.T) {
 	for _, key := range []string{"error", "panic", "payload", "name", "ip", "user_agent", "query.path", "phone", "token", "dsn", "url", "method", "route"} {
 		logger.Error("telegram.pool_panic", key, "s3cr3t")
 	}
-	for _, key := range []string{"code", "operation", "job_kind", "rpc_type", "telegram_error", "error_reason", "error_kind", "request_id", "file_id", "upload_id", "status", "account_id"} {
+	for _, key := range []string{"code", "operation", "job_kind", "rpc_type", "telegram_error", "error_reason", "error_kind", "sqlstate", "request_id", "file_id", "upload_id", "status", "account_id"} {
 		logger.Error("telegram.pool_panic", key, secret)
+	}
+	for _, state := range []any{"42p01", "42P0", "42P011", "4 P01", 42101} {
+		logger.Error("telegram.pool_panic", "sqlstate", state)
 	}
 	logger.Error("connect postgres://user:s3cr3t@host/db", "error", errors.New("s3cr3t"))
 	logger.WithGroup("s3cr3t").Error("telegram.pool_panic", "code", "s3cr3t")
