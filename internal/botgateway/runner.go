@@ -242,6 +242,9 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 }
 
 func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, fn func(context.Context, *tg.Client) error) error {
+	if client := r.load.takeIdle(bot.BotID, userID, connections); client != nil || operation == telegramstore.OperationUpload && r.runBotFunc == nil {
+		return r.runWarm(ctx, client, userID, operation, bot, connections, fn)
+	}
 	defer r.load.running(bot.BotID)()
 	if r.runBotFunc != nil {
 		return r.runBotFunc(ctx, userID, bot, connections, fn)
@@ -414,6 +417,7 @@ type botLoad struct {
 	mu          sync.Mutex
 	connections map[int64]int
 	clients     map[int64]int
+	idle        map[int64]*warmClient
 }
 
 // running counts a client of the bot until the returned function is called.
@@ -435,17 +439,24 @@ func (l *botLoad) running(botID int64) (ended func()) {
 
 // acquire reserves connections on the least-loaded bot. The scan starts at the
 // rotation offset, so equally loaded bots are chosen in round-robin order. With
-// preferUnused, bots without a client come first: two clients of a bot open more
-// sessions of one login key at a time.
+// preferUnused, bots with a rested idle client come first, then those without a
+// client: two clients of a bot open more sessions of one login key at a time.
 func (l *botLoad) acquire(bots []*sqlcgen.Bot, rotation uint64, connections int, preferUnused bool) *sqlcgen.Bot {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if preferUnused {
-		unused := slices.DeleteFunc(slices.Clone(bots), func(bot *sqlcgen.Bot) bool {
-			return l.clients[bot.BotID] > 0 || l.connections[bot.BotID] > 0
-		})
-		if len(unused) > 0 {
-			bots = unused
+		for _, preferred := range []func(botID int64) bool{
+			func(botID int64) bool { return l.idle[botID] != nil && time.Since(l.idle[botID].idleSince) >= warmRest },
+			func(botID int64) bool { return l.clients[botID] == 0 },
+			func(botID int64) bool { return l.idle[botID] != nil },
+		} {
+			some := slices.DeleteFunc(slices.Clone(bots), func(bot *sqlcgen.Bot) bool {
+				return l.connections[bot.BotID] > 0 || !preferred(bot.BotID)
+			})
+			if len(some) > 0 {
+				bots = some
+				break
+			}
 		}
 	}
 	if l.connections == nil {

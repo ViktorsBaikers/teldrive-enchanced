@@ -57,6 +57,9 @@ func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bi
 		return errMigratingPoolClosed
 	}
 	if _, file := output.(*tg.UploadFileBox); file && p.media != nil {
+		if p.saves != nil {
+			p.saves.cancel() // no upload follows a read
+		}
 		return p.invokeMedia(ctx, input, output, &migrated)
 	}
 	if p.saves != nil && p.homeDC > 0 {

@@ -281,7 +281,8 @@ func (c *watchedConn) Close() error {
 
 // mediaRoutes sends upload.getFile, or upload.saveBigFilePart and saveFilePart, over the
 // media-only addresses of a DC, where Telegram does not limit the speed as over the
-// regular ones. A client either reads or uploads: watchMedia has room for one of them.
+// regular ones. A client may read after its uploads, but not upload
+// again: watchMedia has room for one of them, and the first read closes the upload pool.
 type mediaRoutes struct {
 	method   string // for the log
 	count    func(route string)

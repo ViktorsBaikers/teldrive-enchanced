@@ -93,6 +93,25 @@ func TestMediaRouteSavesParts(t *testing.T) {
 	}
 }
 
+// A client that has read does not upload again, so its connections for uploads must not stay.
+func TestMediaRouteReadAfterUpload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(8)
+		defer closePool()
+		sim.upload(api)
+		for range 2 {
+			if got, err := readFrom(t.Context(), api, 2); err != nil || got != 20 {
+				t.Errorf("read = %d, %v, want 20 from the media-only addresses", got, err)
+			}
+		}
+		synctest.Wait()
+		if sim.opened.Load() != 2 || sim.closed.Load() != 1 {
+			t.Errorf("%d media-only pools opened, %d closed, want 2 and 1", sim.opened.Load(), sim.closed.Load())
+		}
+	})
+}
+
 func TestMediaRouteForUploadsOnly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, false)
