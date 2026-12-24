@@ -41,6 +41,9 @@ export async function signIn(
         },
       });
     if (request === "GET /v1/me/photo") return route.fulfill({ status: 404, json: {} });
+    // The navigation asks on every page.
+    if (request === "GET /v1/storage/broken-files")
+      return route.fulfill({ json: { items: [], total: 0 } });
     return handle(request, route, url);
   });
   await installPreferencesApi(page, preferences);
