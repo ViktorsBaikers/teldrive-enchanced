@@ -340,7 +340,9 @@ events:
   reconnect-max: 30s
 ```
 
-The UI uses Server-Sent Events. Reverse proxies must allow long-lived, unbuffered responses.
+Clients such as the rclone backend follow changes over Server-Sent Events. Reverse proxies must allow long-lived, unbuffered responses.
+
+The UI does not use them. It loads a list again after a change of its own, and when you come back to its browser tab: if the list is older than 15 seconds for each 100 loaded entries, and no dialog or menu is open.
 
 ### Events of folders
 

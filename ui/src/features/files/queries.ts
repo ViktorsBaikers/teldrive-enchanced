@@ -110,6 +110,8 @@ function eachFileOnce(data: InfiniteData<FileListResponse>) {
   };
 }
 
+const LIST_STALE_TIME = 15_000;
+
 export function useInfiniteFilePages(search: FileRouteSearch, status: FileStatus, enabled = true) {
   const queryKey = [
     "get",
@@ -147,7 +149,12 @@ export function useInfiniteFilePages(search: FileRouteSearch, status: FileStatus
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     select: eachFileOnce,
-    staleTime: 15_000,
+    staleTime: LIST_STALE_TIME,
+    // Each loaded page is a request of its own, so a long list has to be older. Behind a dialog or
+    // a menu the entries stay as they were when it was opened.
+    refetchOnWindowFocus: ({ state }) =>
+      Date.now() - state.dataUpdatedAt > LIST_STALE_TIME * (state.data?.pages.length ?? 1) &&
+      !document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]'),
     enabled,
     placeholderData: search.scope && search.scope !== "folder" ? (previous) => previous : undefined,
   });

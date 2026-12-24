@@ -94,6 +94,70 @@ test("a file that changed between two pages is shown once", async ({ page }) => 
   }).toPass({ timeout: 15_000 });
 });
 
+test("a return to the page shows what changed meanwhile, with few requests", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "the shortcut needs a keyboard");
+  const files = Array.from({ length: 90 }, (_, index) =>
+    fileEntry(
+      `33333333-3333-4333-8333-${String(index).padStart(12, "0")}`,
+      `film ${String(index).padStart(2, "0")}.mkv`,
+    ),
+  );
+  let requests = 0;
+  await page.clock.install();
+  await signIn(page, (request, route, url) => {
+    if (request !== "GET /v1/files") return route.fulfill({ json: { items: [] } });
+    requests++;
+    const start = Number(url.searchParams.get("cursor") ?? 0);
+    return route.fulfill({
+      json: {
+        items: files.slice(start, start + 30),
+        nextCursor: start + 30 < files.length ? String(start + 30) : undefined,
+      },
+    });
+  });
+  const returnAfter = async (seconds: number) => {
+    requests = 0;
+    await page.clock.fastForward(seconds * 1000);
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await page.clock.runFor(500);
+    await page.waitForTimeout(300);
+  };
+  await page.goto("/files");
+  const list = page.getByRole("grid", { name: "Files and folders" });
+  const first = list.getByRole("row", { name: "film 00.mkv" });
+  await expect(first).toBeVisible();
+
+  await returnAfter(5);
+  expect(requests).toBe(0);
+  files[1].name = "renamed elsewhere.mkv";
+  await returnAfter(20);
+  await expect(list.getByRole("row", { name: "renamed elsewhere.mkv" })).toBeVisible();
+  expect(requests).toBe(1);
+
+  await first.click();
+  await first.press("F2");
+  const dialog = page.getByRole("dialog", { name: "Rename item" });
+  await expect(dialog).toBeVisible();
+  await returnAfter(60);
+  expect(requests).toBe(0);
+  await dialog.getByRole("textbox").press("Escape");
+  await expect(dialog).toBeHidden();
+
+  // Each loaded page is a request of its own, and a long list has many.
+  await expect(async () => {
+    await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await page.clock.runFor(100);
+    await expect(list.getByRole("row", { name: "film 89.mkv" })).toBeInViewport({ timeout: 200 });
+  }).toPass({ timeout: 15_000 });
+  await returnAfter(30);
+  expect(requests).toBe(0);
+  await returnAfter(20);
+  expect(requests).toBe(3);
+});
+
 test("a failed refresh keeps the list and shows a hint", async ({ page }) => {
   let failing = false;
   await signIn(page, (request, route) => {

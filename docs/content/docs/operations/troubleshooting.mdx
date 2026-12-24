@@ -157,9 +157,11 @@ security.data-key
 
 Also verify PostgreSQL data is persistent.
 
-## Live progress updates only after refresh
+## A mount shows changes late or not at all
 
-SSE is being interrupted or buffered. Check proxy response buffering, read/idle timeouts, CDN/load-balancer timeouts, and repeated EventSource reconnects in browser developer tools.
+SSE is being interrupted or buffered. Check proxy response buffering, read/idle timeouts, CDN/load-balancer timeouts, and repeated reconnects in the log of the client.
+
+The UI does not use SSE; see [Live events](/configuration/uploads-and-events#live-events) for when it loads a list again.
 
 ## Upload fails at a fixed duration
 
