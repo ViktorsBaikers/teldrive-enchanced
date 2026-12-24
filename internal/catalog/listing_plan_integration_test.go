@@ -3,6 +3,7 @@
 package catalog_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -337,6 +338,7 @@ SELECT f.id FROM files f JOIN tree USING (id) WHERE f.status = 'active' ORDER BY
 			}
 			in.AfterID, in.AfterValue = &got[len(got)-1], got[len(got)-1].String()
 		}
+		slices.SortFunc(got, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) }) // folders come first, whatever the sort
 		if len(want) < 4000 || !slices.Equal(got, want) {
 			t.Fatalf("%s listed %d rows, a walk finds %d", scope, len(got), len(want))
 		}

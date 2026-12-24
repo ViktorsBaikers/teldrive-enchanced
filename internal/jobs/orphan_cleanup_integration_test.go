@@ -251,9 +251,11 @@ func TestSweepAsksBeforeItMarksAndLeavesAnUnreadableChannelAlone(t *testing.T) {
 	f := newCleanupFixture(t)
 	ctx := context.Background()
 	files := catalog.NewService(f.pool, nil)
-	if _, err := f.pool.Exec(ctx, `WITH f AS (INSERT INTO files(id,user_id,name,kind,size,status,mod_time) SELECT gen_random_uuid(),1001,'film-'||n,'file',5,'active',now() FROM generate_series(1,1001) n RETURNING id,name)
-INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,substr(name,6)::bigint FROM f`); err != nil {
-		t.Fatal(err)
+	for _, numbers := range [][2]int{{1, 500}, {501, 1000}, {1001, 1001}} { // a transaction may write 512 events
+		if _, err := f.pool.Exec(ctx, `WITH f AS (INSERT INTO files(id,user_id,name,kind,size,status,mod_time) SELECT gen_random_uuid(),1001,'film-'||n,'file',5,'active',now() FROM generate_series($1::int,$2::int) n RETURNING id,name)
+INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,substr(name,6)::bigint FROM f`, numbers[0], numbers[1]); err != nil {
+			t.Fatal(err)
+		}
 	}
 	sweep := func(listed func(int64) bool) (health string, asked int) {
 		t.Helper()
