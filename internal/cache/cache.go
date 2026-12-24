@@ -42,11 +42,6 @@ func NewMemoryCache(size int) *MemoryCache {
 	return &MemoryCache{cache: c, prefix: "teldrive:"}
 }
 
-// NewCache is compatibility helper from v1.8.3. Now only memory is supported.
-func NewCache(_ context.Context, maxSize int) Cacher {
-	return NewMemoryCache(maxSize)
-}
-
 func (m *MemoryCache) Get(_ context.Context, key string, value any) error {
 	key = m.prefix + key
 	data, ok := m.cache.Get(key)
@@ -98,12 +93,6 @@ func Fetch[T any](ctx context.Context, c Cacher, key string, expiration time.Dur
 	}
 	_ = c.Set(ctx, key, &value, expiration)
 	return value, nil
-}
-
-func FetchArg[T any, A any](ctx context.Context, c Cacher, key string, expiration time.Duration, fn func(a A) (T, error), a A) (T, error) {
-	return Fetch(ctx, c, key, expiration, func() (T, error) {
-		return fn(a)
-	})
 }
 
 // Key builds a colon-joined cache key from arbitrary args, sorted for maps.

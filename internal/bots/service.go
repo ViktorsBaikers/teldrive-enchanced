@@ -33,10 +33,6 @@ type Verifier interface {
 	Verify(context.Context, string) (Identity, error)
 }
 
-type Provisioner interface {
-	ProvisionBot(context.Context, int64, Identity) error
-}
-
 type ListInput struct {
 	UserID         int64
 	AfterCreatedAt *time.Time
