@@ -33,3 +33,21 @@ func TestServerProblemsWithAnotherStatusOrSQLStateAreOtherProblems(t *testing.T)
 		t.Errorf("%d lines with %d IDs, want 4 and 4", len(items), len(seen))
 	}
 }
+
+// Only bot_id is surely a bot: the other two can be the account of a user.
+func TestServerProblemsNameTheBot(t *testing.T) {
+	logger, journal := logging.WithJournal(slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	logger.Warn("telegram.download_stream_account_dropped", "bot_id", int64(555))
+	logger.Warn("telegram.short_answer", "account_id", int64(1))
+	logger.Warn("telegram.rpc_retry_exhausted", "client_id", int64(1))
+	ctx := principal.WithIdentity(context.Background(), principal.Identity{UserID: 1, Roles: []string{"owner"}})
+	items, err := (&Handler{Journal: journal}).serverProblems(ctx, 1, time.Now())
+	if err != nil || len(items) != 3 {
+		t.Fatalf("items = %+v, error %v", items, err)
+	}
+	for _, item := range items {
+		if want := item.Event == "telegram.download_stream_account_dropped"; item.BotId.Set != want || want && item.BotId.Value != 555 {
+			t.Errorf("bot of %s = %+v", item.Event, item.BotId)
+		}
+	}
+}

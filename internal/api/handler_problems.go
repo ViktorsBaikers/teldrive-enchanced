@@ -280,6 +280,9 @@ func (h *Handler) serverProblems(ctx context.Context, userID int64, _ time.Time)
 		if fault.JobID != 0 {
 			item.JobId = gen.NewOptString(strconv.FormatInt(fault.JobID, 10))
 		}
+		if fault.BotID != 0 {
+			item.BotId = gen.NewOptInt64(fault.BotID)
+		}
 		if fault.ChannelID != 0 {
 			item.ChannelId = gen.NewOptInt64(fault.ChannelID)
 		}

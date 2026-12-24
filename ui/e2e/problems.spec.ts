@@ -307,6 +307,7 @@ test("each warning and error of the server log says what is true and what helps"
       firstAt: at(5),
       lastAt: at(5),
       until: event === "telegram.flood_wait" ? at(30) : undefined,
+      botId: event === "telegram.download_stream_account_dropped" ? 555 : undefined,
     })),
   );
   await page.goto("/problems");
@@ -317,6 +318,8 @@ test("each warning and error of the server log says what is true and what helps"
     await expect(rows.nth(index)).toContainText(name);
     await expect(rows.nth(index)).toContainText(says);
     await expect(rows.nth(index)).toContainText(helps);
+    if (name === "telegram.download_stream_account_dropped")
+      await expect(rows.nth(index)).toContainText("Bot ID: 555");
     if (helps !== "continues by itself")
       await expect(rows.nth(index)).not.toContainText("continues by itself");
   }

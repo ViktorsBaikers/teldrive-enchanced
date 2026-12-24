@@ -291,6 +291,7 @@ type gotdDownloadSession struct {
 	downloadReadParallel int
 	clientID             int64
 	accountID            int64           // of a pooled session
+	userID               int64           // of a pooled session
 	accounts             *streamAccounts // nil when the session may use only its own account
 	documents            *documentLookup
 }

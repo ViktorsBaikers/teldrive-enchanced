@@ -200,6 +200,7 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 		return &gotdDownloadSession{
 			clientID:             entry.clientID,
 			accountID:            entry.key.accountID,
+			userID:               entry.key.userID,
 			clientFn:             func() (*tg.Client, error) { return p.client(entry, api) },
 			closeFn:              func() error { release(); return nil },
 			downloadReadBuffers:  p.config.ReadBuffers,

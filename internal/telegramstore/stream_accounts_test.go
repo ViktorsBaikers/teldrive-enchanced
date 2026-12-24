@@ -470,6 +470,13 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 				if got := strings.Count(log.String(), "telegram.download_stream_account_dropped"); got != 1 && !cannotJoin {
 					t.Errorf("dropped accounts in the log = %d, want 1", got)
 				}
+				bot := "bot_id=102"
+				if strings.HasPrefix(tt.name, "first") || strings.HasPrefix(tt.name, "only") {
+					bot = "bot_id=101"
+				}
+				if !strings.Contains(log.String(), bot) && !cannotJoin {
+					t.Errorf("log = %s, want %s", log, bot)
+				}
 			}()
 			inSim(t, 40*telegramReadChunk, 3, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 				tt.fail(sim)

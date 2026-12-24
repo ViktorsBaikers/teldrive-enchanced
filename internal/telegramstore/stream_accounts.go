@@ -125,7 +125,13 @@ func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause
 	}
 	a.live = slices.Delete(a.live, index, index+1)
 	a.leave(account)
-	slog.LogAttrs(a.ctx, slog.LevelWarn, "telegram.download_stream_account_dropped", append([]slog.Attr{slog.Int("accounts_left", len(a.live))}, logging.ErrorAttrs(cause)...)...)
+	kind := "bot_id"
+	if account.session.accountID == account.session.userID {
+		kind = "account_id"
+	}
+	slog.LogAttrs(a.ctx, slog.LevelWarn, "telegram.download_stream_account_dropped", append([]slog.Attr{
+		slog.Int64(kind, account.session.accountID), slog.Int("accounts_left", len(a.live)),
+	}, logging.ErrorAttrs(cause)...)...)
 	return true
 }
 

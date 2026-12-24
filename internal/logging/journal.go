@@ -30,7 +30,7 @@ type Fault struct {
 	Until       time.Time // end of the last flood wait
 
 	RequestID, FileID, UploadID string
-	JobID, ChannelID            int64
+	JobID, ChannelID, BotID     int64
 	User, Account               int64 // 0 is unknown; Account is a Telegram account, also of a bot
 }
 
@@ -262,7 +262,10 @@ func (f *Fault) take(attr slog.Attr) {
 		setNumber(&f.ChannelID, attr.Value)
 	case "user_id":
 		setNumber(&f.User, attr.Value)
-	case "account_id", "client_id", "bot_id":
+	case "bot_id":
+		setNumber(&f.BotID, attr.Value)
+		setNumber(&f.Account, attr.Value)
+	case "account_id", "client_id":
 		setNumber(&f.Account, attr.Value)
 	case "wait_seconds":
 		var seconds int64
