@@ -79,7 +79,7 @@ At `info` one event makes one line, and successful routine requests make none:
 | `api.stream_failed` | A download ended early. `backend_error` and `idle_timeout` are failed reads from Telegram, `server_shutdown` is a restart of Teldrive. A player that skips or closes the file (`client_cancel`) has this line only at `debug`. |
 | `telegram.flood_wait` | Telegram told an account to wait. Written once per wait, with the first `wait_seconds`. |
 | `job.failed` | One attempt of a background job failed. `job_kind`, `job_id` and `queue` find it in **Tasks**. `WARN` means that it is tried again, `ERROR` that `attempt` reached `max_attempts`. A crash in a job is `job.panicked`. |
-| `telegram.media_only_failed` | The connections for downloads failed or stalled. Downloads use the regular connections until the next attempt, and `telegram.media_only_restored` tells that they work again. |
+| `telegram.media_only_failed` | The connections for file content failed or stalled; `method` is `upload.getFile` for downloads and `upload.saveBigFilePart` for uploads. These requests use the regular connections until the next attempt, and `telegram.media_only_restored` tells that they work again. |
 
 Failures are named by `error_kind`, `error_types`, `sqlstate` and `telegram_error`. The full text of a PostgreSQL error is left out because it can name the host and the user.
 

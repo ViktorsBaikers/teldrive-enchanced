@@ -62,10 +62,11 @@ type FactoryConfig struct {
 	Logger              log.Logger
 	NTP                 bool
 	NTPServer           string
-	// DownloadMediaOnly sends upload.getFile and upload.saveBigFilePart of PooledAPI
-	// over the media-only addresses of a DC, and over the regular ones while those
-	// do not work.
+	// DownloadMediaOnly sends upload.getFile, and UploadMediaOnly upload.saveBigFilePart,
+	// of PooledAPI over the media-only addresses of a DC, and over the regular ones
+	// while those do not work.
 	DownloadMediaOnly bool
+	UploadMediaOnly   bool
 	// PublicKeys are those of a test server. Empty means those of Telegram.
 	PublicKeys []telegram.PublicKey
 }
@@ -268,8 +269,8 @@ type dcPoolClient interface {
 // PooledAPI opens up to size connections per DC and charges their requests to
 // the rate-limit budget of accountID. File/stats redirects follow gotd's
 // invokeDirect/invokeSub flow with size connections instead of one. With
-// DownloadMediaOnly, file reads and the parts of big uploads use further pools of
-// size connections.
+// DownloadMediaOnly file reads, and with UploadMediaOnly the parts of big uploads,
+// use further pools of size connections.
 func (f *Factory) PooledAPI(client *telegram.Client, accountID int64, size int) (*tg.Client, func() error, error) {
 	if f == nil || client == nil || accountID <= 0 || size < 1 {
 		return nil, nil, ErrTelegramConfiguration
@@ -309,25 +310,28 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 		}
 		return pool, nil
 	}, func(invoker tg.Invoker) tg.Invoker { return wrap(countRegularRoute(invoker)) })
-	if f.config.DownloadMediaOnly {
-		routes := func(method string, count func(string), failures *mediaFailures, flooded func(int64) bool) *mediaRoutes {
-			media := &mediaRoutes{
-				method: method, count: count,
-				home: client.Config().ThisDC, limit: min(f.config.DialTimeout, mediaOpenLimit),
-				pacer: pacer, failures: failures, regular: router.regular, wrap: wrap,
-				open: func(ctx context.Context, dc int) (*cancelSafePool, error) {
-					return open(ctx, dc, client.MediaOnly)
-				},
-				routes:  make(map[int]*mediaRoute),
-				flooded: func() bool { return flooded(accountID) },
-				noteFlood: func(ctx context.Context, input bin.Encoder, err error) error {
-					return f.floodGate(accountID).noteAnswer(ctx, input, err, slog.Default())
-				},
-			}
-			media.ctx, media.cancel = context.WithCancel(context.Background())
-			return media
+	router.homeDC = client.Config().ThisDC
+	routes := func(method string, count func(string), failures *mediaFailures, flooded func(int64) bool) *mediaRoutes {
+		media := &mediaRoutes{
+			method: method, count: count,
+			home: router.homeDC, limit: min(f.config.DialTimeout, mediaOpenLimit),
+			pacer: pacer, failures: failures, regular: router.regular, wrap: wrap,
+			open: func(ctx context.Context, dc int) (*cancelSafePool, error) {
+				return open(ctx, dc, client.MediaOnly)
+			},
+			routes:  make(map[int]*mediaRoute),
+			flooded: func() bool { return flooded(accountID) },
+			noteFlood: func(ctx context.Context, input bin.Encoder, err error) error {
+				return f.floodGate(accountID).noteAnswer(ctx, input, err, slog.Default())
+			},
 		}
+		media.ctx, media.cancel = context.WithCancel(context.Background())
+		return media
+	}
+	if f.config.DownloadMediaOnly {
 		router.media = routes("upload.getFile", metrics.AddTelegramDownloadRequest, &f.mediaFailures, f.DownloadFlooded)
+	}
+	if f.config.UploadMediaOnly {
 		router.saves = routes("upload.saveBigFilePart", metrics.AddTelegramUploadRequest, &f.mediaSaveFailures, f.UploadFlooded)
 	}
 	return tg.NewClient(router), router.Close, nil

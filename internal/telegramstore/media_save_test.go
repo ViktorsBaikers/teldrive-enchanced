@@ -88,6 +88,29 @@ func TestMediaRouteSavesParts(t *testing.T) {
 	}
 }
 
+func TestMediaRouteForUploadsOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, false)
+		sim.factory.config.UploadMediaOnly = true
+		sim.refuse = func(dc int) error { return fmt.Errorf("%w: DC %d", telegram.ErrNoMediaOnly, dc) }
+		for _, want := range [][2]int{{0, 24}, {24, 0}} { // without the addresses the home pool takes over
+			api, closePool := sim.client(8)
+			defer closePool()
+			sim.upload(api)
+			sim.expectSaves(want[0], want[1])
+			sim.parts = nil
+			asked := sim.asked.Load()
+			if _, err := api.UploadGetFile(t.Context(), &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}, Limit: telegramReadChunk}); err != nil {
+				t.Error(err)
+			}
+			if sim.asked.Load() != asked {
+				t.Error("a read opened the media-only addresses")
+			}
+			sim.refuse = nil
+		}
+	})
+}
+
 func TestMediaRouteKeepsSmallFilesOnRegularAddresses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, true)
@@ -228,7 +251,7 @@ func TestMediaRouteSaveLostDuringFlood(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, true)
 		var err error
-		if sim.factory, err = NewFactory(FactoryConfig{AppID: 1, AppHash: "test", DownloadMediaOnly: true, FloodWaitMaxWait: time.Second, MaxRetries: 1}); err != nil {
+		if sim.factory, err = NewFactory(FactoryConfig{AppID: 1, AppHash: "test", UploadMediaOnly: true, FloodWaitMaxWait: time.Second, MaxRetries: 1}); err != nil {
 			t.Fatal(err)
 		}
 		api, closePool := sim.client(2)

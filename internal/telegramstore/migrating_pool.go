@@ -29,6 +29,7 @@ type dcPoolEntry struct {
 // With media, file reads start on the DC of the file and use its media-only pool.
 type migratingPool struct {
 	home   telegram.CloseInvoker
+	homeDC int // zero if unknown
 	api    tg.Invoker
 	open   func(context.Context, int) (telegram.CloseInvoker, error)
 	wrap   func(tg.Invoker) tg.Invoker
@@ -36,7 +37,7 @@ type migratingPool struct {
 	pools  map[int]*dcPoolEntry
 	closed bool
 	media  *mediaRoutes // nil: file reads use the regular pools
-	saves  *mediaRoutes // the same for the parts of uploads, which go to the home DC
+	saves  *mediaRoutes // nil: the parts of uploads do; they go to the home DC
 }
 
 func newMigratingPool(home telegram.CloseInvoker, open func(context.Context, int) (telegram.CloseInvoker, error), wrap func(tg.Invoker) tg.Invoker) *migratingPool {
@@ -56,8 +57,8 @@ func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bi
 		return p.invokeMedia(ctx, input, output, &migrated)
 	}
 	// The parts of files up to 10 MiB are not worth another connection.
-	if _, part := input.(*tg.UploadSaveBigFilePartRequest); part && p.saves != nil && p.saves.home > 0 {
-		return p.saves.invoke(ctx, p.saves.home, input, output)
+	if _, part := input.(*tg.UploadSaveBigFilePartRequest); part && p.saves != nil && p.homeDC > 0 {
+		return p.saves.invoke(ctx, p.homeDC, input, output)
 	}
 	err = p.api.Invoke(ctx, input, output)
 	rpcErr, ok := tgerr.As(err)
@@ -95,7 +96,7 @@ func (p *migratingPool) invokeSub(ctx context.Context, dc int, input bin.Encoder
 
 // regular returns the pool to the regular addresses of dc, without middleware.
 func (p *migratingPool) regular(ctx context.Context, dc int) (tg.Invoker, error) {
-	if dc == p.media.home {
+	if dc == p.homeDC {
 		return p.home, nil
 	}
 	entry, err := p.target(ctx, dc)
@@ -170,7 +171,10 @@ func (p *migratingPool) Close() error {
 	p.mu.Unlock()
 	var mediaErr error
 	if p.media != nil {
-		mediaErr = errors.Join(p.media.close(), p.saves.close())
+		mediaErr = p.media.close()
+	}
+	if p.saves != nil {
+		mediaErr = errors.Join(mediaErr, p.saves.close())
 	}
 	err := errors.Join(mediaErr, p.home.Close())
 	for _, pool := range pools {

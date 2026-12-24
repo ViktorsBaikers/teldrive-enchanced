@@ -74,7 +74,7 @@ func (s *mediaSim) save(route string, request *bin.Buffer, output bin.Decoder) e
 }
 
 func newMediaSim(t *testing.T, option bool) *mediaSim {
-	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", DownloadMediaOnly: option, FloodWaitMaxWait: time.Second})
+	factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", DownloadMediaOnly: option, UploadMediaOnly: option, FloodWaitMaxWait: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
