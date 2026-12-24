@@ -330,6 +330,9 @@ type Querier interface {
 	// Several copies of a name can lie in a trashed folder. The one deleted last comes back; the
 	// others stay trashed and get a new deletion time, because the clean-up skipped them until now. It
 	// keeps their order.
+	// The cast on the child's status keeps files_trashed_scan_idx out of the plan: its cost is close to
+	// that of files_list_idx while the statistics know no trash, and it reads all of the trash for
+	// each folder.
 	RestoreFileSubtree(ctx context.Context, arg RestoreFileSubtreeParams) ([]*File, error)
 	RetireCompletedUploadPartAliases(ctx context.Context, arg RetireCompletedUploadPartAliasesParams) (int64, error)
 	RevokeAPIKey(ctx context.Context, arg RevokeAPIKeyParams) (int64, error)

@@ -167,6 +167,9 @@ WHERE id = sqlc.arg(file_id) AND user_id = sqlc.arg(user_id);
 -- Several copies of a name can lie in a trashed folder. The one deleted last comes back; the
 -- others stay trashed and get a new deletion time, because the clean-up skipped them until now. It
 -- keeps their order.
+-- The cast on the child's status keeps files_trashed_scan_idx out of the plan: its cost is close to
+-- that of files_list_idx while the statistics know no trash, and it reads all of the trash for
+-- each folder.
 -- name: RestoreFileSubtree :many
 WITH RECURSIVE target AS (
   SELECT root.id, root.kind, 1::bigint AS copy
@@ -192,7 +195,7 @@ WITH RECURSIVE target AS (
     FROM /* TEMPLATE: schema */files f
     WHERE f.parent_id = parent.id
       AND f.user_id = sqlc.arg(user_id)
-      AND f.status = 'trashed'
+      AND f.status::text = 'trashed'
   ) child ON parent.kind = 'folder' AND parent.copy = 1
 )
 UPDATE /* TEMPLATE: schema */files AS target_file

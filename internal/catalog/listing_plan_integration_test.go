@@ -302,6 +302,47 @@ func TestLargeTrashKeepsThePlansOfTheFolders(t *testing.T) {
 	}
 }
 
+// The index of the trash knows no parent. The planner takes it for the children when the statistics
+// see an empty trash, and then a restore reads the whole trash for each folder.
+func TestRestoreCannotReadTheTrashForEachFolder(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedTree(t, db.Pool)
+	last := &lastStatement{}
+	config := db.Pool.Config()
+	config.ConnConfig.Tracer = last
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := sqlcgen.New(pool).RestoreFileSubtree(ctx, sqlcgen.RestoreFileSubtreeParams{UserID: 1001, FileID: dbtypes.UUID(uuid.New())}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	// Without its rival the index would be taken for certain.
+	for _, sql := range []string{"SET LOCAL enable_seqscan = off", "DROP INDEX files_list_idx"} {
+		if _, err := tx.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := tx.Query(ctx, "EXPLAIN "+last.sql, last.args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(lines, "\n"); strings.Contains(text, "files_trashed_scan_idx") {
+		t.Errorf("the restore can read the whole trash for each folder:\n%s", text)
+	}
+}
+
 // The listing of the whole drive does not walk the tree: it has to name the same rows as a walk.
 func TestDriveListingEqualsAWalkFromTheRoot(t *testing.T) {
 	db := testpostgres.New(t)
