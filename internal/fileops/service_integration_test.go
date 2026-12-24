@@ -491,9 +491,9 @@ CREATE TRIGGER slow_adoption AFTER INSERT ON remote_write_receipts REFERENCING N
 	if count, err := f.service.CleanTrash(ctx, 1001); err != nil || count != 2 {
 		t.Fatalf("CleanTrash() = %d %v, want 2", count, err)
 	}
-	// Once together with its folder and once alone; then its status is committed first.
-	if refused := f.sequence(t, "refused_adoptions"); refused != 2 {
-		t.Fatalf("parts refused beside the status = %d times, want 2", refused)
+	// Once together with its folder. Below a folder that is deleted, a file has no event and so no bound.
+	if refused := f.sequence(t, "refused_adoptions"); refused != 1 {
+		t.Fatalf("parts refused beside the status = %d times, want 1", refused)
 	}
 	if err := f.service.Purge(ctx, 1001, parent); err != nil {
 		t.Fatalf("Purge(parent) error = %v", err)
@@ -504,6 +504,24 @@ CREATE TRIGGER slow_adoption AFTER INSERT ON remote_write_receipts REFERENCING N
 	}
 	if deleted := f.deleted(); deleted != 70 || files != 0 || parts != 0 {
 		t.Fatalf("deleted messages = %d, want 70; left %d files and %d parts", deleted, files, parts)
+	}
+
+	// A file that is its own root has an event: its parts are refused beside it, so its status is committed first.
+	single := uuid.New()
+	seedBulkRows(t, ctx, f.pool, `INSERT INTO files (id,user_id,name,kind,size,status,mod_time,deleted_at) VALUES ($1,1001,'single','file',30,'trashed',now(),now())`, single)
+	seedBulkRows(t, ctx, f.pool, `INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size)
+SELECT $1, part_no, 9001, 100000 + part_no, 1, 1 FROM generate_series(1, 30) AS part_no`, single)
+	if count, err := f.service.CleanTrash(ctx, 1001); err != nil || count != 1 {
+		t.Fatalf("CleanTrash(single) = %d %v, want 1", count, err)
+	}
+	if refused := f.sequence(t, "refused_adoptions"); refused != 2 {
+		t.Fatalf("parts refused beside the event of their file = %d times, want 1 more", refused-1)
+	}
+	if err := f.service.Purge(ctx, 1001, single); err != nil {
+		t.Fatalf("Purge(single) error = %v", err)
+	}
+	if deleted := f.deleted(); deleted != 100 {
+		t.Fatalf("deleted messages = %d, want 100", deleted)
 	}
 
 	// Smaller transactions do not help a slow database or a purge that waited for its owner.
