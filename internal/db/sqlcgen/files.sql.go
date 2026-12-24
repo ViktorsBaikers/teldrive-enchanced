@@ -1102,10 +1102,11 @@ WHERE f.user_id = $1
   AND f.status = $5::/* TEMPLATE: schema */file_status
   AND (
     NOT $6::boolean
-    OR EXISTS (
-      SELECT 1 FROM /* TEMPLATE: schema */file_bookmarks bookmark
-      WHERE bookmark.user_id = f.user_id AND bookmark.file_id = f.id
-    )
+    -- An array instead of EXISTS, so that the marked entries are looked up by id.
+    OR f.id = ANY(ARRAY(
+      SELECT bookmark.file_id FROM /* TEMPLATE: schema */file_bookmarks bookmark
+      WHERE bookmark.user_id = $1
+    ))
   )
   AND ($7::/* TEMPLATE: schema */file_kind IS NULL OR f.kind = $7::/* TEMPLATE: schema */file_kind)
   AND ($8::boolean IS NULL OR f.encryption = $8::boolean)

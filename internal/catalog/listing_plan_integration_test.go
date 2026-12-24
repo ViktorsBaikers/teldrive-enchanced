@@ -155,6 +155,61 @@ func TestFolderLookupsDoNotScanAllFiles(t *testing.T) {
 	}
 }
 
+// The bookmarks may not read the whole drive, and their price may not move a connection to the generic plan,
+// which then reads the whole drive for every folder it lists.
+func TestBookmarksReadOnlyTheMarkedEntries(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedTree(t, db.Pool)
+	var folder uuid.UUID
+	if err := db.Pool.QueryRow(ctx, "SELECT id FROM files WHERE name='folder 100'").Scan(&folder); err != nil {
+		t.Fatal(err)
+	}
+	// Ten files, their folder, and an entry in the trash that must stay hidden.
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO file_bookmarks (user_id, file_id)
+SELECT user_id, id FROM files WHERE id = $1 OR parent_id = $1 OR name IN ('folder 7', 'foreign')`, folder); err != nil {
+		t.Fatal(err)
+	}
+	last := &lastStatement{}
+	config := db.Pool.Config()
+	config.MaxConns, config.ConnConfig.Tracer = 1, last
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	svc := catalog.NewService(pool, nil)
+	for range 10 {
+		items, err := svc.List(ctx, catalog.ListInput{UserID: 1001, Bookmarked: true, Limit: 100})
+		if err != nil || len(items) != 11 || uuid.UUID(items[0].ID.Bytes) != folder {
+			t.Fatalf("got %d bookmarks, want the folder and its ten files: %v", len(items), err)
+		}
+	}
+	rows, err := db.Pool.Query(ctx, "EXPLAIN "+last.sql, last.args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(plan, "\n"); !strings.Contains(text, "Index Cond: (id = ANY") {
+		t.Errorf("the bookmarks are not looked up by id:\n%s", text)
+	}
+	for range 10 {
+		if _, err := svc.List(ctx, catalog.ListInput{UserID: 1001, ParentID: &folder, Sort: "size", Limit: 100}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var generic, custom int64
+	if err := pool.QueryRow(ctx, "SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE statement = $1", last.sql).Scan(&generic, &custom); err != nil {
+		t.Fatal(err)
+	}
+	if generic != 0 || custom != 20 {
+		t.Errorf("%d generic and %d custom plans, want 0 and 20", generic, custom)
+	}
+}
+
 // The listing of the whole drive does not walk the tree: it has to name the same rows as a walk.
 func TestDriveListingEqualsAWalkFromTheRoot(t *testing.T) {
 	db := testpostgres.New(t)
