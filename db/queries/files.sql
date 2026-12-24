@@ -83,7 +83,7 @@ WHERE files.user_id = sqlc.arg(user_id)
     OR (
       (kind <> 'folder', name COLLATE /* TEMPLATE: schema */natural_name, id) >
       (
-        (SELECT cursor.kind <> 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = sqlc.narg(after_id)::uuid AND cursor.user_id = sqlc.arg(user_id)),
+        NOT sqlc.narg(after_folder)::boolean,
         sqlc.narg(after_name)::text COLLATE /* TEMPLATE: schema */natural_name,
         sqlc.narg(after_id)::uuid
       )
@@ -377,16 +377,16 @@ WHERE f.user_id = sqlc.arg(user_id)
   AND (
     sqlc.narg(after_id)::uuid IS NULL
     OR (
-      (SELECT cursor.kind = 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = sqlc.narg(after_id)::uuid AND cursor.user_id = sqlc.arg(user_id))
+      sqlc.narg(after_folder)::boolean
       AND (
         f.kind <> 'folder'
         OR (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) >
-          (SELECT cursor.name COLLATE /* TEMPLATE: schema */natural_name, cursor.id FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = sqlc.narg(after_id)::uuid AND cursor.user_id = sqlc.arg(user_id))
+          (sqlc.narg(after_name)::text COLLATE /* TEMPLATE: schema */natural_name, sqlc.narg(after_id)::uuid)
       )
     )
     OR (
       f.kind <> 'folder'
-      AND (SELECT cursor.kind <> 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = sqlc.narg(after_id)::uuid AND cursor.user_id = sqlc.arg(user_id))
+      AND NOT sqlc.narg(after_folder)::boolean
       AND (
         (
       sqlc.arg(sort_by)::text = 'name'

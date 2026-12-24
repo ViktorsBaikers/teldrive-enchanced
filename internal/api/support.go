@@ -565,6 +565,7 @@ type fileCursor struct {
 	Scope       string    `json:"scope,omitempty"`
 	Fingerprint string    `json:"fingerprint,omitempty"`
 	FolderID    string    `json:"folder_id,omitempty"`
+	Folder      *bool     `json:"folder,omitempty"` // whether ID is a folder; absent in old cursors
 }
 type uploadCursor struct {
 	CreatedAt time.Time `json:"created_at"`

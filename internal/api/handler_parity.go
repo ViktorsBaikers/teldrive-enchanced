@@ -206,7 +206,7 @@ func (h *Handler) ListPublicShareFiles(ctx context.Context, params gen.ListPubli
 		Search: params.Search.Or(""), Limit: limit,
 	}
 	if cursor.ID != uuid.Nil {
-		input.AfterID, input.AfterName = &cursor.ID, cursor.Name
+		input.AfterID, input.AfterName, input.AfterFolder = &cursor.ID, cursor.Name, cursor.Folder
 	}
 	files, err := h.Shares.ListPublicFiles(ctx, input)
 	if err != nil {
@@ -220,7 +220,7 @@ func (h *Handler) ListPublicShareFiles(ctx context.Context, params gen.ListPubli
 	if len(files) == int(limit) && len(files) > 0 {
 		last := files[len(files)-1]
 		lastID, _ := dbtypes.GoogleUUID(last.ID)
-		response.NextCursor = encodeCursor(fileCursor{Name: last.Name, Sort: "name", Order: "asc", Value: last.Name, ID: lastID})
+		response.NextCursor = encodeCursor(fileCursor{Name: last.Name, Sort: "name", Order: "asc", Value: last.Name, ID: lastID, Folder: new(last.Kind == sqlcgen.FileKindFolder)})
 	}
 	return &response, nil
 }

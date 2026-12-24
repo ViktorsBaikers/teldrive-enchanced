@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -310,6 +311,7 @@ type ListInput struct {
 	AfterName     string
 	AfterValue    string
 	AfterID       *uuid.UUID
+	AfterFolder   *bool // whether AfterID is a folder; if nil, that row must still exist
 	Limit         int32
 	Bookmarked    bool
 	Encrypted     *bool
@@ -369,6 +371,17 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.File, erro
 	if in.Order == "" {
 		in.Order = "asc"
 	}
+	if in.AfterID != nil && in.AfterFolder == nil {
+		last, err := s.queries.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{FileID: dbtypes.UUID(*in.AfterID), UserID: in.UserID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrInvalidParent
+		}
+		if err != nil {
+			return nil, fmt.Errorf("find the last listed file: %w", err)
+		}
+		in.AfterFolder = new(last.Kind == sqlcgen.FileKindFolder)
+		in.AfterName = cmp.Or(in.AfterName, last.Name)
+	}
 	if in.Bookmarked || in.Encrypted != nil || in.Scope != "folder" || len(in.Categories) > 0 || in.UpdatedAfter != nil || in.UpdatedBefore != nil || in.SearchType != "text" || in.Sort != "name" || in.Order != "asc" || in.AfterValue != "" {
 		return s.listAdvanced(ctx, in)
 	}
@@ -387,14 +400,15 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.File, erro
 		afterID = dbtypes.UUID(*in.AfterID)
 	}
 	items, err := s.listQueries(in.Status).ListFiles(ctx, sqlcgen.ListFilesParams{
-		UserID:    in.UserID,
-		ParentID:  dbtypes.OptionalUUID(in.ParentID),
-		Status:    in.Status,
-		Kind:      kind,
-		Search:    search,
-		AfterName: afterName,
-		AfterID:   afterID,
-		PageSize:  in.Limit,
+		UserID:      in.UserID,
+		ParentID:    dbtypes.OptionalUUID(in.ParentID),
+		Status:      in.Status,
+		Kind:        kind,
+		Search:      search,
+		AfterName:   afterName,
+		AfterID:     afterID,
+		AfterFolder: dbtypes.OptionalBool(in.AfterFolder),
+		PageSize:    in.Limit,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list files: %w", err)

@@ -207,6 +207,7 @@ func (h *Handler) ListFiles(ctx context.Context, params gen.ListFilesParams) (ge
 		input.AfterID = &cursor.ID
 		input.AfterName = cursor.Name
 		input.AfterValue = cursor.Value
+		input.AfterFolder = cursor.Folder
 	}
 	files, err := h.Catalog.List(ctx, input)
 	if err != nil {
@@ -251,7 +252,7 @@ func (h *Handler) ListFiles(ctx context.Context, params gen.ListFilesParams) (ge
 				}
 				return ""
 			}(),
-			Fingerprint: cursor.Fingerprint,
+			Fingerprint: cursor.Fingerprint, Folder: new(last.Kind == sqlcgen.FileKindFolder),
 		})
 	}
 	return &response, nil
