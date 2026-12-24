@@ -1396,7 +1396,7 @@ func TestB2PeriodicConcurrentCapacity(t *testing.T) {
 	}
 	receiptEventually(t, func() bool {
 		var waiting int
-		return f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE relation='teldrive.river_periodic_job'::regclass AND mode='ShareRowExclusiveLock' AND NOT granted").Scan(&waiting) == nil && waiting == 2
+		return f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND relation='teldrive.river_periodic_job'::regclass AND mode='ShareRowExclusiveLock' AND NOT granted").Scan(&waiting) == nil && waiting == 2
 	})
 	if err = barrier.Commit(ctx); err != nil {
 		t.Fatal(err)
