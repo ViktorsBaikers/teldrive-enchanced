@@ -72,6 +72,12 @@ var (
 		Help:      "upload.getFile requests handed to a connection pool, by route: media_only for the media-only addresses of a DC, regular for the others. A request that changes the route or is sent again after a lost connection counts each time. Clients with one connection have no pool and are not counted.",
 	}, []string{"route"})
 
+	telegramUploadRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "teldrive",
+		Name:      "telegram_upload_requests_total",
+		Help:      "upload.saveBigFilePart and upload.saveFilePart requests (parts of 512 KiB) handed to a connection pool, by route, counted like telegram_download_requests_total.",
+	}, []string{"route"})
+
 	telegramPreciseLimitRejected = prometheus.NewCounter(prometheus.CounterOpts{
 		Namespace: "teldrive",
 		Name:      "telegram_precise_limit_rejected_total",
@@ -98,6 +104,7 @@ func init() {
 		telegramRPCDuration,
 		telegramDownloadBytes,
 		telegramDownloadRequests,
+		telegramUploadRequests,
 		telegramPreciseLimitRejected,
 		telegramDownloadStreamsWidened,
 	)
@@ -153,6 +160,12 @@ func AddTelegramDownloadBytes(n int) {
 // pool. Route is media_only or regular.
 func AddTelegramDownloadRequest(route string) {
 	telegramDownloadRequests.WithLabelValues(route).Inc()
+}
+
+// AddTelegramUploadRequest records an uploaded part handed to a
+// connection pool. Route is media_only or regular.
+func AddTelegramUploadRequest(route string) {
+	telegramUploadRequests.WithLabelValues(route).Inc()
 }
 
 // AddTelegramDownloadStreamWidened records a stream that uses its first further account.

@@ -1,11 +1,13 @@
 package telegramstore
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"runtime"
 	"slices"
@@ -63,9 +65,13 @@ type FactoryConfig struct {
 	Logger              log.Logger
 	NTP                 bool
 	NTPServer           string
-	// DownloadMediaOnly sends upload.getFile of PooledAPI over the media-only
-	// addresses of a DC, and over the regular ones while those do not work.
+	// DownloadMediaOnly sends upload.getFile, and UploadMediaOnly the parts of uploads,
+	// of PooledAPI over the media-only addresses of a DC, and over the regular ones
+	// while those do not work.
 	DownloadMediaOnly bool
+	UploadMediaOnly   bool
+	// PublicKeys are those of a test server. Empty means those of Telegram.
+	PublicKeys []telegram.PublicKey
 }
 
 // Factory creates unstarted gotd clients. Each caller must execute the client
@@ -85,7 +91,10 @@ type Factory struct {
 	transfersMu sync.Mutex
 	transfers   map[int64]*semaphore.Weighted
 
-	mediaFailures mediaFailures
+	mediaFailures     mediaFailures
+	mediaSaveFailures mediaFailures // of uploads: a busy uplink says nothing about reads
+
+	sessionLimits sync.Map // tmp_sessions already logged
 
 	pacers sync.Map // weak.Pointer[telegram.Client] to *redialPacer
 }
@@ -166,7 +175,7 @@ func resolverFromConfig(config FactoryConfig) (dcs.Resolver, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: decode MTProxy secret: %v", ErrTelegramConfiguration, err)
 		}
-		resolver, err := dcs.MTProxy(mtAddress, secret, dcs.MTProxyOptions{})
+		resolver, err := dcs.MTProxy(mtAddress, secret, dcs.MTProxyOptions{Dial: tellSentBytes(new(net.Dialer).DialContext)})
 		if err != nil {
 			return nil, fmt.Errorf("%w: create MTProxy resolver: %v", ErrTelegramConfiguration, err)
 		}
@@ -180,12 +189,7 @@ func resolverFromConfig(config FactoryConfig) (dcs.Resolver, error) {
 			return nil, fmt.Errorf("%w: proxy URL is invalid", ErrTelegramConfiguration) // the cause quotes the URL with its password
 		}
 		if parsed.Scheme == "http" || parsed.Scheme == "https" {
-			dialer, err = connectproxy.NewWithConfig(parsed, proxy.Direct, &connectproxy.Config{
-				DialTimeout: config.DialTimeout,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("%w: create HTTP proxy dialer: %v", ErrTelegramConfiguration, err)
-			}
+			dialer = connectDialer{proxy: parsed, timeout: config.DialTimeout}
 		} else {
 			created, err := proxy.FromURL(parsed, proxy.Direct)
 			if err != nil {
@@ -198,7 +202,73 @@ func resolverFromConfig(config FactoryConfig) (dcs.Resolver, error) {
 			dialer = contextDialer
 		}
 	}
-	return ipv4Resolver{resolver: dcs.Plain(dcs.PlainOptions{Dial: dialer.DialContext})}, nil
+	return ipv4Resolver{resolver: dcs.Plain(dcs.PlainOptions{Dial: tellSentBytes(dialer.DialContext)})}, nil
+}
+
+// tellSentBytes makes the connections of dial call the function of bytesSentKey, if any.
+func tellSentBytes(dial dcs.DialFunc) dcs.DialFunc {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if sent, ok := ctx.Value(bytesSentKey{}).(func()); ok && err == nil {
+			conn = &tellingConn{Conn: conn, sent: sent}
+		}
+		return conn, err
+	}
+}
+
+type tellingConn struct {
+	net.Conn
+	sent func()
+}
+
+// Write hands over a file part in pieces: one call would return only after all of it.
+func (c *tellingConn) Write(b []byte) (written int, err error) {
+	for piece := range slices.Chunk(b, 32<<10) {
+		n, err := c.Conn.Write(piece)
+		written += n
+		if err != nil {
+			return written, err
+		}
+		c.sent()
+	}
+	return written, nil
+}
+
+// connectDialer dials through an HTTP proxy. Unlike connectproxy alone it ends with
+// its context, and after timeout, also while the proxy does not answer.
+type connectDialer struct {
+	proxy   *url.URL
+	timeout time.Duration
+}
+
+type dialFunc func(ctx context.Context, network, address string) (net.Conn, error)
+
+func (f dialFunc) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return f(ctx, network, address)
+}
+
+func (d connectDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+	stop := func() bool { return true }
+	dialer, err := connectproxy.NewWithConfig(d.proxy, dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := proxy.Direct.DialContext(ctx, network, address)
+		if err == nil {
+			stop = context.AfterFunc(ctx, func() { _ = conn.Close() })
+		}
+		return conn, err
+	}), nil)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := dialer.DialContext(ctx, network, address)
+	if stop() && err == nil {
+		return conn, nil
+	}
+	if err == nil {
+		_ = conn.Close()
+	}
+	return nil, cmp.Or(ctx.Err(), err)
 }
 
 // ipv4Resolver excludes IPv6 DCs before gotd races candidates. Disabling IPv6
@@ -231,25 +301,26 @@ func ipv4DCList(list dcs.List) dcs.List {
 // New creates a client that is not bound to a known Telegram account, such as
 // a login or token verification client. It gets its own rate-limit budget.
 func (f *Factory) New(storage telegram.SessionStorage) (*telegram.Client, error) {
-	return f.newClient(storage, 0, nil, nil)
+	return f.newClient(storage, 0, nil, nil, nil)
 }
 
 // NewForAccount creates a client for an existing Telegram user or bot account.
 // All clients and connection pools for the same account share one rate-limit
 // budget, because Telegram enforces flood limits per account. A non-nil
-// onConnectionState observes the primary connection; it must not block.
-func (f *Factory) NewForAccount(storage telegram.SessionStorage, accountID int64, onConnectionState func(telegram.ConnectionState)) (*telegram.Client, error) {
+// onConnectionState observes the primary connection, a non-nil onConnDead the end of
+// every connection; they must not block.
+func (f *Factory) NewForAccount(storage telegram.SessionStorage, accountID int64, onConnectionState func(telegram.ConnectionState), onConnDead func(telegram.ConnDeadEvent)) (*telegram.Client, error) {
 	if accountID <= 0 {
 		return nil, ErrTelegramConfiguration
 	}
-	return f.newClient(storage, accountID, nil, onConnectionState)
+	return f.newClient(storage, accountID, nil, onConnectionState, onConnDead)
 }
 
 func (f *Factory) NewWithUpdates(storage telegram.SessionStorage, handler telegram.UpdateHandler) (*telegram.Client, error) {
 	if handler == nil {
 		return nil, ErrTelegramConfiguration
 	}
-	return f.newClient(storage, 0, handler, nil)
+	return f.newClient(storage, 0, handler, nil, nil)
 }
 
 type dcPoolClient interface {
@@ -262,7 +333,8 @@ type dcPoolClient interface {
 // PooledAPI opens up to size connections per DC and charges their requests to
 // the rate-limit budget of accountID. File/stats redirects follow gotd's
 // invokeDirect/invokeSub flow with size connections instead of one. With
-// DownloadMediaOnly, file reads use further pools of size connections.
+// DownloadMediaOnly file reads, and with UploadMediaOnly the parts of uploads,
+// use further pools of size connections.
 func (f *Factory) PooledAPI(client *telegram.Client, accountID int64, size int) (*tg.Client, func() error, error) {
 	if f == nil || client == nil || accountID <= 0 || size < 1 {
 		return nil, nil, ErrTelegramConfiguration
@@ -281,6 +353,7 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Telegram connection pool: %w", err)
 	}
+	f.logSessionLimit(client.Config())
 	// DC and MediaOnly use gotd's own connection setup and authorization
 	// transfer, the same path as invokeSub, but preserve our multi-connection
 	// pool size. The transfer needs the primary connection and the first one to dc.
@@ -291,7 +364,9 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 		if err != nil {
 			return nil, err
 		}
-		return newCancelSafePool(pool, size, pacer), nil
+		safe := newCancelSafePool(pool, size, pacer)
+		safe.otherDC = dc != client.Config().ThisDC
+		return safe, nil
 	}
 	wrap := func(invoker tg.Invoker) tg.Invoker { return f.wrapInvoker(accountID, invoker) }
 	router := newMigratingPool(newCancelSafePool(invoker, size, pacer), func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
@@ -300,23 +375,41 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 			return nil, err // not a typed nil in the interface
 		}
 		return pool, nil
-	}, func(invoker tg.Invoker) tg.Invoker { return wrap(countDownloadRoute(invoker, "regular")) })
-	if f.config.DownloadMediaOnly {
-		router.media = &mediaRoutes{
-			home: client.Config().ThisDC, limit: min(f.config.DialTimeout, mediaOpenLimit),
-			pacer: pacer, failures: &f.mediaFailures, regular: router.regular, wrap: wrap,
+	}, func(invoker tg.Invoker) tg.Invoker { return wrap(countRegularRoute(invoker)) })
+	router.homeDC = client.Config().ThisDC
+	routes := func(method string, count func(string), failures *mediaFailures, flooded func(int64) bool) *mediaRoutes {
+		media := &mediaRoutes{
+			method: method, count: count,
+			home: router.homeDC, limit: min(f.config.DialTimeout, mediaOpenLimit),
+			pacer: pacer, failures: failures, regular: router.regular, wrap: wrap,
 			open: func(ctx context.Context, dc int) (*cancelSafePool, error) {
 				return open(ctx, dc, client.MediaOnly)
 			},
 			routes:  make(map[int]*mediaRoute),
-			flooded: func() bool { return f.DownloadFlooded(accountID) },
+			flooded: func() bool { return flooded(accountID) },
 			noteFlood: func(ctx context.Context, input bin.Encoder, err error) error {
 				return f.floodGate(accountID).noteAnswer(ctx, input, err, slog.Default())
 			},
 		}
-		router.media.ctx, router.media.cancel = context.WithCancel(context.Background())
+		media.ctx, media.cancel = context.WithCancel(context.Background())
+		return media
+	}
+	if f.config.DownloadMediaOnly {
+		router.media = routes("upload.getFile", metrics.AddTelegramDownloadRequest, &f.mediaFailures, f.DownloadFlooded)
+	}
+	if f.config.UploadMediaOnly {
+		router.saves = routes("upload.saveBigFilePart", metrics.AddTelegramUploadRequest, &f.mediaSaveFailures, f.UploadFlooded)
 	}
 	return tg.NewClient(router), router.Close, nil
+}
+
+// logSessionLimit shows how many sessions of one login key Telegram allows at a time
+// on the regular addresses of the home DC, each value once. Not sent, it is one.
+func (f *Factory) logSessionLimit(config tg.Config) {
+	limit, sent := config.GetTmpSessions()
+	if _, logged := f.sessionLimits.LoadOrStore(limit, true); !logged {
+		slog.Debug("telegram.session_limit", "tmp_sessions", limit, "sent", sent, "dc", config.ThisDC)
+	}
 }
 
 // accountMiddleware returns a fresh invoke middleware chain for one Telegram
@@ -484,16 +577,27 @@ func (f *Factory) AppCredentials() (int, string, bool) {
 	}
 	return f.config.AppID, f.config.AppHash, true
 }
-func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, handler telegram.UpdateHandler, onConnectionState func(telegram.ConnectionState)) (*telegram.Client, error) {
+func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, handler telegram.UpdateHandler, onConnectionState func(telegram.ConnectionState), onConnDead func(telegram.ConnDeadEvent)) (*telegram.Client, error) {
 	if f == nil || f.config.AppID <= 0 || f.config.AppHash == "" || storage == nil {
 		return nil, ErrTelegramConfiguration
 	}
 	pacer := newRedialPacer(f.resolver)
 	pacer.start()
+	var client *telegram.Client
+	connDead := func(event telegram.ConnDeadEvent) {
+		if onConnDead == nil {
+			return
+		}
+		if event.Kind != telegram.ConnKindPrimary && event.DC != client.Config().ThisDC {
+			event.Err = lostAtOtherDC(event.Err)
+		}
+		onConnDead(event)
+	}
 	options := telegram.Options{
 		SessionStorage: storage,
 		UpdateHandler:  handler,
 		NoUpdates:      handler == nil,
+		PublicKeys:     f.config.PublicKeys,
 		DialTimeout:    f.config.DialTimeout,
 		MaxRetries:     f.config.MaxRetries,
 		Device:         f.config.Device,
@@ -510,9 +614,10 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 			return value
 		},
 		OnConnectionState: onConnectionState,
+		OnConnDead:        connDead,
 		OnTransfer:        f.authTransferHandler(accountID),
 	}
-	client := telegram.NewClient(f.config.AppID, f.config.AppHash, options)
+	client = telegram.NewClient(f.config.AppID, f.config.AppHash, options)
 	key := weak.Make(client)
 	f.pacers.Store(key, pacer)
 	runtime.AddCleanup(client, func(key weak.Pointer[telegram.Client]) { f.pacers.Delete(key) }, key)
@@ -569,7 +674,7 @@ func (p *DatabaseClientProvider) Client(ctx context.Context, userID int64, _ Ope
 		queries: p.queries, cipher: p.cipher, sessionID: stored.ID, userID: userID,
 		readOnly: p.readOnly,
 	}
-	return p.factory.NewForAccount(storage, userID, nil)
+	return p.factory.NewForAccount(storage, userID, nil, nil)
 }
 
 type databaseSessionStorage struct {

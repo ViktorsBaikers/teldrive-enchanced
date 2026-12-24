@@ -479,7 +479,7 @@ func runFailingClient(t *testing.T, resolver dcs.Resolver, size int, fn func(api
 	factory.resolver = resolver
 	var once sync.Once
 	connecting := make(chan struct{})
-	client, err := factory.NewForAccount(&session.StorageMemory{}, 42, func(telegram.ConnectionState) { once.Do(func() { close(connecting) }) })
+	client, err := factory.NewForAccount(&session.StorageMemory{}, 42, func(telegram.ConnectionState) { once.Do(func() { close(connecting) }) }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +835,7 @@ func TestClientAPIRequestCountsAsWaiting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := factory.NewForAccount(&session.StorageMemory{}, 42, nil)
+	client, err := factory.NewForAccount(&session.StorageMemory{}, 42, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

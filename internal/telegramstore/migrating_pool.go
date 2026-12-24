@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gotd/td/bin"
@@ -29,6 +30,7 @@ type dcPoolEntry struct {
 // With media, file reads start on the DC of the file and use its media-only pool.
 type migratingPool struct {
 	home   telegram.CloseInvoker
+	homeDC int // zero if unknown
 	api    tg.Invoker
 	open   func(context.Context, int) (telegram.CloseInvoker, error)
 	wrap   func(tg.Invoker) tg.Invoker
@@ -36,6 +38,9 @@ type migratingPool struct {
 	pools  map[int]*dcPoolEntry
 	closed bool
 	media  *mediaRoutes // nil: file reads use the regular pools
+	// smallPart is set while the home pool sends a part of a small file.
+	smallPart atomic.Bool
+	saves     *mediaRoutes // nil: the parts of uploads do; they go to the home DC
 }
 
 func newMigratingPool(home telegram.CloseInvoker, open func(context.Context, int) (telegram.CloseInvoker, error), wrap func(tg.Invoker) tg.Invoker) *migratingPool {
@@ -53,6 +58,19 @@ func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bi
 	}
 	if _, file := output.(*tg.UploadFileBox); file && p.media != nil {
 		return p.invokeMedia(ctx, input, output, &migrated)
+	}
+	if p.saves != nil && p.homeDC > 0 {
+		switch input.(type) {
+		case *tg.UploadSaveBigFilePartRequest:
+			return p.saves.invoke(ctx, p.homeDC, input, output)
+		case *tg.UploadSaveFilePartRequest:
+			// The connection of the home pool is open already. A file up to 10 MiB with
+			// one part needs no other, and with more they start while that one works.
+			if !p.smallPart.CompareAndSwap(false, true) {
+				return p.saves.invoke(ctx, p.homeDC, input, output)
+			}
+			defer p.smallPart.Store(false)
+		}
 	}
 	err = p.api.Invoke(ctx, input, output)
 	rpcErr, ok := tgerr.As(err)
@@ -90,7 +108,7 @@ func (p *migratingPool) invokeSub(ctx context.Context, dc int, input bin.Encoder
 
 // regular returns the pool to the regular addresses of dc, without middleware.
 func (p *migratingPool) regular(ctx context.Context, dc int) (tg.Invoker, error) {
-	if dc == p.media.home {
+	if dc == p.homeDC {
 		return p.home, nil
 	}
 	entry, err := p.target(ctx, dc)
@@ -166,6 +184,9 @@ func (p *migratingPool) Close() error {
 	var mediaErr error
 	if p.media != nil {
 		mediaErr = p.media.close()
+	}
+	if p.saves != nil {
+		mediaErr = errors.Join(mediaErr, p.saves.close())
 	}
 	err := errors.Join(mediaErr, p.home.Close())
 	for _, pool := range pools {

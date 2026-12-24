@@ -9,6 +9,13 @@ test("an expired share or sign-in is not reported as an expired upload", () => {
   expect(text("login_expired")).toContain("sign-in attempt has expired");
 });
 
+test("a lost Telegram login asks to sign in again", () => {
+  const text = (status: number, code: string) =>
+    userMessage(new ApiError({ status, code, message: "" }));
+  expect(text(503, "telegram_login_lost")).toBe(text(401, "unauthorized"));
+  expect(text(503, "telegram_login_lost")).toContain("Sign in again");
+});
+
 test("a server error does not promise that nothing changed", () => {
   const text = userMessage(new ApiError({ status: 503, code: "", message: "" }));
   expect(text).toContain("check the result before you try again");

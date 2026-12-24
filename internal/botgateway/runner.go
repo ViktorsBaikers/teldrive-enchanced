@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
@@ -41,6 +45,7 @@ type UploadAwareRunner struct {
 	queries       *sqlcgen.Queries
 	selector      botSelector
 	load          botLoad
+	logins        botLogins
 	cipher        *secureblob.Cipher
 	factory       *telegramstore.Factory
 	fallback      telegramstore.Runner
@@ -215,6 +220,7 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 	if err != nil {
 		return nil, fmt.Errorf("list %s bots: %w", operation, err)
 	}
+	bots = slices.DeleteFunc(bots, func(bot *sqlcgen.Bot) bool { return r.logins.waiting(userBot{userID, bot.BotID}) })
 	flooded := r.flooded
 	if operation == telegramstore.OperationUpload {
 		flooded = r.uploadFlooded
@@ -232,10 +238,11 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 	if err != nil {
 		return nil, fmt.Errorf("select %s bot: %w", operation, err)
 	}
-	return r.load.acquire(bots, selection, connections), nil
+	return r.load.acquire(bots, selection, connections, operation == telegramstore.OperationUpload), nil
 }
 
 func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, fn func(context.Context, *tg.Client) error) error {
+	defer r.load.running(bot.BotID)()
 	if r.runBotFunc != nil {
 		return r.runBotFunc(ctx, userID, bot, connections, fn)
 	}
@@ -247,13 +254,59 @@ func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operatio
 // errBotUnreachable. Otherwise gotd keeps reconnecting until ctx is done or the
 // reconnect timeout (five minutes by default) passes, so callers that give up
 // sooner would never learn that the bot is unreachable.
+//
+// Telegram drops the login key of a bot after AUTH_KEY_DUPLICATED: every client
+// with the stored session would fail from then on, so the bot logs in once more
+// by its token, with a new key, unless it has to wait before (see botLogins) or
+// another client has done it.
 func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
 	storage := &botSessionStorage{
 		queries: r.queries, cipher: r.cipher, userID: userID, botID: bot.BotID,
 		stored: append([]byte(nil), bot.Session...),
 	}
+	login := &loginUse{bot: userBot{userID, bot.BotID}, since: time.Now()}
+	started := false
+	run := func() error {
+		return r.runBotClient(ctx, bot, storage, login, connections, failFast, func(runCtx context.Context, api *tg.Client) error {
+			started = true
+			return fn(runCtx, api)
+		})
+	}
+	for loggedOut := false; ; loggedOut = true {
+		err := run()
+		if session := r.logins.newer(login, storage); session != nil && !started && (telegramstore.IsLoginLost(err) || errors.Is(err, errOtherLogin)) {
+			storage.setSession(session)
+			login.since = time.Now()
+			continue
+		}
+		if loggedOut || !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || !telegramstore.IsLoginLost(err) {
+			return err
+		}
+		if waitErr := r.mayLogIn(ctx, login, err); waitErr != nil {
+			return waitErr
+		}
+		slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_login_lost", append([]slog.Attr{
+			slog.Int64("client_id", bot.BotID), slog.Bool("in_use", started),
+			slog.String("consequence", "the bot logs in again by its token"),
+		}, logging.ErrorAttrs(err)...)...)
+		if started {
+			return err // the next run logs in: fn may have changed something already
+		}
+		storage.setSession(nil)
+	}
+}
+
+// runBotClient runs one client of runBot. The client ends when Telegram answers on
+// any of its connections that the login is lost: a warm client would otherwise go
+// on, and fail every request.
+func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, storage *botSessionStorage, login *loginUse, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
 	clientCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	endIfLost := func(err error) {
+		if telegram.IsAuthLost(err) {
+			cancel(err)
+		}
+	}
 	var connected atomic.Bool
 	var onConnectionState func(telegram.ConnectionState)
 	if failFast {
@@ -263,7 +316,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			}
 		}
 	}
-	client, err := r.factory.NewForAccount(storage, bot.BotID, onConnectionState)
+	client, err := r.factory.NewForAccount(storage, bot.BotID, onConnectionState, func(event telegram.ConnDeadEvent) { endIfLost(event.Err) })
 	if err != nil {
 		return fmt.Errorf("create client: %w", err)
 	}
@@ -274,6 +327,17 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			return fmt.Errorf("check authorization: %w", err)
 		}
 		if !status.Authorized {
+			release, err := r.logins.turn(runCtx, login.bot)
+			if err != nil {
+				return err
+			}
+			defer release()
+			if r.logins.newer(login, storage) != nil {
+				return errOtherLogin
+			}
+			if err := r.mayLogIn(ctx, login, nil); err != nil {
+				return err
+			}
 			token, err := r.cipher.Open("bot-token", bot.TokenCiphertext)
 			if err != nil {
 				return fmt.Errorf("decrypt token: %w", err)
@@ -281,6 +345,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			if _, err := client.Auth().Bot(runCtx, string(token)); err != nil {
 				return fmt.Errorf("authenticate: %w", err)
 			}
+			r.logins.loggedIn(login, len(bot.Session) > 0, storage)
 		}
 		api := client.API()
 		if connections > 1 {
@@ -291,11 +356,36 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			defer closePool()
 			api = pooled
 		}
-		return fn(telegramstore.WithClientID(runCtx, bot.BotID), api)
+		return fn(telegramstore.WithClientID(runCtx, bot.BotID), tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+			err := api.Invoker().Invoke(ctx, input, output)
+			endIfLost(err)
+			return err
+		})))
 	})
 	// gotd returns nil when its context is cancelled, so check the cause.
-	if errors.Is(context.Cause(clientCtx), errBotUnreachable) {
-		return errBotUnreachable
+	cause := context.Cause(clientCtx)
+	if errors.Is(cause, errBotUnreachable) || err != nil && telegram.IsAuthLost(cause) {
+		return cause
+	}
+	return err
+}
+
+// mayLogIn returns an error while the bot must wait before its next login. cause is
+// the answer of Telegram with which the login key was lost, if known.
+func (r *UploadAwareRunner) mayLogIn(ctx context.Context, login *loginUse, cause error) error {
+	wait, lasted, first := r.logins.lost(login)
+	if wait <= 0 {
+		return nil
+	}
+	err := fmt.Errorf("%w, the next one is in %s", errLoginWait, wait.Round(time.Second))
+	if cause != nil {
+		err = fmt.Errorf("%w: %w", err, cause)
+	}
+	if first {
+		slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_login_dropped_again", append([]slog.Attr{
+			slog.Int64("client_id", login.bot.botID), slog.Duration("login_lasted", lasted), slog.Duration("retry_in", wait),
+			slog.String("consequence", "the bot is not used until then; the wait doubles each time, up to an hour"),
+		}, logging.ErrorAttrs(err)...)...)
 	}
 	return err
 }
@@ -309,18 +399,46 @@ func (r *UploadAwareRunner) runFallback(ctx context.Context, userID int64, opera
 
 // botLoad counts the Telegram connections of active work on each bot in this
 // process: running calls and leased download sessions. Idle warm clients are
-// not counted. Counts are keyed by bot ID, so a bot registered by several users
-// is one load.
+// not counted there, only in clients. Counts are keyed by bot ID, so a bot
+// registered by several users is one load.
 type botLoad struct {
 	mu          sync.Mutex
 	connections map[int64]int
+	clients     map[int64]int
+}
+
+// running counts a client of the bot until the returned function is called.
+func (l *botLoad) running(botID int64) (ended func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.clients == nil {
+		l.clients = make(map[int64]int)
+	}
+	l.clients[botID]++
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.clients[botID]--; l.clients[botID] == 0 {
+			delete(l.clients, botID)
+		}
+	}
 }
 
 // acquire reserves connections on the least-loaded bot. The scan starts at the
-// rotation offset, so equally loaded bots are chosen in round-robin order.
-func (l *botLoad) acquire(bots []*sqlcgen.Bot, rotation uint64, connections int) *sqlcgen.Bot {
+// rotation offset, so equally loaded bots are chosen in round-robin order. With
+// preferUnused, bots without a client come first: two clients of a bot open more
+// sessions of one login key at a time.
+func (l *botLoad) acquire(bots []*sqlcgen.Bot, rotation uint64, connections int, preferUnused bool) *sqlcgen.Bot {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if preferUnused {
+		unused := slices.DeleteFunc(slices.Clone(bots), func(bot *sqlcgen.Bot) bool {
+			return l.clients[bot.BotID] > 0 || l.connections[bot.BotID] > 0
+		})
+		if len(unused) > 0 {
+			bots = unused
+		}
+	}
 	if l.connections == nil {
 		l.connections = make(map[int64]int)
 	}

@@ -1,9 +1,11 @@
 package telegramstore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -49,7 +51,7 @@ func TestFactoryNTPIsOptInAndShared(t *testing.T) {
 				if _, err := factory.New(new(session.StorageMemory)); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := factory.NewForAccount(new(session.StorageMemory), 42, nil); err != nil {
+				if _, err := factory.NewForAccount(new(session.StorageMemory), 42, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -376,7 +378,7 @@ func TestTelegramRPCMetricsCoverFactoryClients(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // the flood gate rejects the request before any network access
-	bound, err := factory.NewForAccount(&session.StorageMemory{}, 1, nil)
+	bound, err := factory.NewForAccount(&session.StorageMemory{}, 1, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,5 +444,22 @@ func TestFactoryProxyErrorHidesPassword(t *testing.T) {
 		if _, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", Proxy: address}); !errors.Is(err, ErrTelegramConfiguration) || strings.Contains(err.Error(), "nted") {
 			t.Errorf("NewFactory() = %v, want an error without the password", err)
 		}
+	}
+}
+
+func TestSessionLimitIsLoggedOncePerValue(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	factory := &Factory{}
+	limited := tg.Config{ThisDC: 4}
+	limited.SetTmpSessions(3)
+	for _, config := range []tg.Config{{ThisDC: 2}, limited, {ThisDC: 2}, limited} {
+		factory.logSessionLimit(config)
+	}
+	got := out.String()
+	if strings.Count(got, "\n") != 2 || !strings.Contains(got, "tmp_sessions=0 sent=false dc=2") || !strings.Contains(got, "tmp_sessions=3 sent=true dc=4") {
+		t.Fatalf("log:\n%s", got)
 	}
 }

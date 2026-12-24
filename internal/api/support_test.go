@@ -28,6 +28,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/events"
 	"github.com/tgdrive/teldrive/v2/internal/fileops"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
+	"github.com/tgdrive/teldrive/v2/internal/principal"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
@@ -537,5 +538,18 @@ func TestListExactNameRejectsOtherFilters(t *testing.T) {
 	var p *Problem
 	if !errors.As(err, &p) || p.Status != http.StatusUnprocessableEntity {
 		t.Fatalf("listExactName() = %v, want 422", err)
+	}
+}
+
+// The owner has to sign in again. A visitor of a share cannot, and must not be told to.
+func TestLostTelegramLoginIsToldToItsUser(t *testing.T) {
+	lost := &telegramstore.LoginLostError{UserID: 7}
+	user := func(id int64) context.Context {
+		return principal.WithIdentity(t.Context(), principal.Identity{UserID: id})
+	}
+	for _, err := range []error{mapServiceError(fmt.Errorf("sync channels: %w", lost)), mapStreamError(fmt.Errorf("open stream: %w", lost))} {
+		assertErrorResponse(t, user(7), err, http.StatusServiceUnavailable, "telegram_login_lost", "")
+		assertErrorResponse(t, user(8), err, http.StatusServiceUnavailable, "service_unavailable", "")
+		assertErrorResponse(t, t.Context(), err, http.StatusServiceUnavailable, "service_unavailable", "")
 	}
 }

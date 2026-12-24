@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/gotd/td/session"
 
@@ -20,18 +21,32 @@ type botSessionStorage struct {
 	cipher  *secureblob.Cipher
 	userID  int64
 	botID   int64
-	stored  []byte
+
+	mu     sync.Mutex // gotd saves the session on a goroutine of its own
+	stored []byte
+}
+
+func (s *botSessionStorage) session() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stored
+}
+
+func (s *botSessionStorage) setSession(stored []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stored = stored
 }
 
 func (s *botSessionStorage) HasSession() bool {
-	return s != nil && len(s.stored) > 0
+	return s != nil && len(s.session()) > 0
 }
 
 func (s *botSessionStorage) LoadSession(ctx context.Context) ([]byte, error) {
 	if !s.HasSession() {
 		return nil, session.ErrNotFound
 	}
-	plain, err := s.cipher.Open("bot-session", s.stored)
+	plain, err := s.cipher.Open("bot-session", s.session())
 	if err != nil {
 		return nil, fmt.Errorf("decrypt bot session: %w", err)
 	}
@@ -61,6 +76,6 @@ func (s *botSessionStorage) StoreSession(ctx context.Context, raw []byte) error 
 	if count == 0 {
 		return errors.New("bot session row no longer exists")
 	}
-	s.stored = append(s.stored[:0], ciphertext...)
+	s.setSession(ciphertext)
 	return nil
 }

@@ -27,8 +27,9 @@ type cancelSafePool struct {
 	pacer *redialPacer
 	// slots admits as many calls as the pool has connections. It bounds the
 	// abandoned calls, and lets further requests wait here, where a cancel is safe.
-	slots *semaphore.Weighted
-	size  int64
+	slots   *semaphore.Weighted
+	size    int64
+	otherDC bool // its connections use the login key of another DC than that of the account
 	// onReady, if set, is called for every connection that is ready for a call.
 	onReady func()
 
@@ -80,6 +81,9 @@ func (p *cancelSafePool) Invoke(ctx context.Context, input bin.Encoder, output b
 			close(call.done)
 		}()
 		call.err = p.pool.Invoke(call, call, output)
+		if p.otherDC {
+			call.err = lostAtOtherDC(call.err)
+		}
 	}()
 	select {
 	case <-call.done:

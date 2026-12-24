@@ -212,6 +212,7 @@ func TestAFailedPageIsRepeatedFromItsPlace(t *testing.T) {
 		"no end":                     {[]error{lost, lost, lost, lost, lost, lost}, time.Hour, lost, 5, 12*time.Minute + 35*time.Second},
 		"refused":                    {[]error{private}, time.Hour, private, 1, 0},
 		"signed out":                 {[]error{fmt.Errorf("run: %w", telegramstore.ErrSignedOut)}, time.Hour, telegramstore.ErrSignedOut, 1, 0},
+		"login lost":                 {[]error{fmt.Errorf("run: %w", &telegramstore.LoginLostError{UserID: 7})}, time.Hour, telegramstore.ErrSignedOut, 1, 0},
 		"session revoked":            {[]error{&tgerr.Error{Code: 401, Type: "SESSION_REVOKED"}}, time.Hour, telegramstore.ErrSignedOut, 1, 0},
 		"no such channel":            {[]error{telegramstore.ErrInvalidChannel}, time.Hour, telegramstore.ErrInvalidChannel, 1, 0},
 		"longer than the job has":    {[]error{long}, time.Hour, long, 1, 0},

@@ -117,6 +117,8 @@ export function userMessage(error: unknown): string {
       return "This share has expired or reached its download limit.";
     case "login_expired":
       return "This sign-in attempt has expired. Start again.";
+    case "telegram_login_lost":
+      return translate(currentLocale(), "errors.signInExpired");
     case "request_too_large":
       return "The request is larger than the server allows.";
   }
