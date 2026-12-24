@@ -42,7 +42,8 @@ SELECT *
 FROM /* TEMPLATE: schema */files
 WHERE files.user_id = sqlc.arg(user_id)
   AND (
-    files.parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
+    files.parent_id = sqlc.narg(parent_id)::uuid
+    OR (files.parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL)
     OR (
       sqlc.arg(status)::/* TEMPLATE: schema */file_status = 'trashed'
       AND sqlc.narg(parent_id)::uuid IS NULL
@@ -294,7 +295,7 @@ SELECT f.*
 FROM /* TEMPLATE: schema */files f
 WHERE f.user_id = sqlc.arg(user_id)
   AND (
-    (sqlc.arg(scope)::text = 'folder' AND f.parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid)
+    (sqlc.arg(scope)::text = 'folder' AND (f.parent_id = sqlc.narg(parent_id)::uuid OR (f.parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL)))
     OR (sqlc.arg(scope)::text <> 'folder' AND f.id IN (SELECT id FROM scope_files))
     OR (
       sqlc.arg(status)::/* TEMPLATE: schema */file_status = 'trashed'
@@ -512,7 +513,7 @@ FOR UPDATE;
 SELECT id, name
 FROM /* TEMPLATE: schema */files
 WHERE user_id = sqlc.arg(user_id)
-  AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
+  AND (parent_id = sqlc.narg(parent_id)::uuid OR (parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL))
   AND status = 'active'
 FOR UPDATE;
 
@@ -624,7 +625,7 @@ WHERE share.owner_id = sqlc.arg(user_id)
 SELECT name
 FROM /* TEMPLATE: schema */files
 WHERE user_id = sqlc.arg(user_id)
-  AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
+  AND (parent_id = sqlc.narg(parent_id)::uuid OR (parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL))
   AND status = 'active'
   AND (sqlc.narg(exclude_id)::uuid IS NULL OR id <> sqlc.narg(exclude_id)::uuid);
 
@@ -1024,7 +1025,7 @@ ORDER BY id;
 -- name: ListActiveDestinationEntries :many
 SELECT id,name,kind FROM /* TEMPLATE: schema */files
 WHERE user_id=sqlc.arg(user_id)::bigint
- AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid AND status='active'
+ AND (parent_id = sqlc.narg(parent_id)::uuid OR (parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL)) AND status='active'
 ORDER BY id;
 
 -- name: LockCatalogRowsForLifecycle :exec

@@ -574,7 +574,7 @@ func (q *Queries) InsertCopiedFiles(ctx context.Context, files []byte) ([]*File,
 const listActiveDestinationEntries = `-- name: ListActiveDestinationEntries :many
 SELECT id,name,kind FROM /* TEMPLATE: schema */files
 WHERE user_id=$1::bigint
- AND parent_id IS NOT DISTINCT FROM $2::uuid AND status='active'
+ AND (parent_id = $2::uuid OR (parent_id IS NULL AND $2::uuid IS NULL)) AND status='active'
 ORDER BY id
 `
 
@@ -662,7 +662,7 @@ const listActiveNames = `-- name: ListActiveNames :many
 SELECT name
 FROM /* TEMPLATE: schema */files
 WHERE user_id = $1
-  AND parent_id IS NOT DISTINCT FROM $2::uuid
+  AND (parent_id = $2::uuid OR (parent_id IS NULL AND $2::uuid IS NULL))
   AND status = 'active'
   AND ($3::uuid IS NULL OR id <> $3::uuid)
 `
@@ -955,7 +955,8 @@ SELECT id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash
 FROM /* TEMPLATE: schema */files
 WHERE files.user_id = $1
   AND (
-    files.parent_id IS NOT DISTINCT FROM $2::uuid
+    files.parent_id = $2::uuid
+    OR (files.parent_id IS NULL AND $2::uuid IS NULL)
     OR (
       $3::/* TEMPLATE: schema */file_status = 'trashed'
       AND $2::uuid IS NULL
@@ -1089,7 +1090,7 @@ SELECT f.id, f.user_id, f.parent_id, f.name, f.kind, f.mime_type, f.size, f.hash
 FROM /* TEMPLATE: schema */files f
 WHERE f.user_id = $1
   AND (
-    ($2::text = 'folder' AND f.parent_id IS NOT DISTINCT FROM $3::uuid)
+    ($2::text = 'folder' AND (f.parent_id = $3::uuid OR (f.parent_id IS NULL AND $3::uuid IS NULL)))
     OR ($2::text <> 'folder' AND f.id IN (SELECT id FROM scope_files))
     OR (
       $4::/* TEMPLATE: schema */file_status = 'trashed'
@@ -1881,7 +1882,7 @@ const lockActiveDestinationEntries = `-- name: LockActiveDestinationEntries :man
 SELECT id, name
 FROM /* TEMPLATE: schema */files
 WHERE user_id = $1
-  AND parent_id IS NOT DISTINCT FROM $2::uuid
+  AND (parent_id = $2::uuid OR (parent_id IS NULL AND $2::uuid IS NULL))
   AND status = 'active'
 FOR UPDATE
 `
