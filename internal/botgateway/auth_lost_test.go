@@ -69,6 +69,8 @@ type loginServer struct {
 	dcs      map[[8]byte]int
 	loggedIn map[[8]byte]bool
 	logins   int
+	// loginTime is how long a login takes.
+	loginTime time.Duration
 	// lost is the answer to a request of a logged-in key, if any.
 	lost func(method uint32, key [8]byte) *tgerr.Error
 }
@@ -198,6 +200,9 @@ func method(body []byte) uint32 {
 }
 
 func (s *loginServer) answer(key [8]byte, method uint32) bin.Encoder {
+	if method == tg.AuthImportBotAuthorizationRequestTypeID {
+		time.Sleep(s.loginTime)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.lost != nil && s.loggedIn[key] {
@@ -573,20 +578,56 @@ func TestLoginWaitGrowsAndEnds(t *testing.T) {
 	})
 }
 
-// Clients that lose one key together need one new login between them.
+// The same when another client of the bot has logged in before this one notices the loss.
+func TestBotWorkRunsOnceAfterAnotherLogin(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	server, runner, bot := startLoginServer(t)
+	runs := 0
+	err := runner.runBot(ctx, 1001, bot(), 2, false, func(ctx context.Context, api *tg.Client) error {
+		if runs++; runs > 1 {
+			return nil
+		}
+		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID)
+		if err := runner.runBot(ctx, 1001, bot(), 2, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+			t.Errorf("the other client: %v", err)
+		}
+		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+		return err
+	})
+	if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || runs != 1 || server.count() != 2 {
+		t.Fatalf("%d runs, %d logins, err = %v; want one run, two logins and the reason", runs, server.count(), err)
+	}
+}
+
+// Clients that lose one key together need one new login between them, and work side
+// by side after it.
 func TestBotClientsLogInOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	server, runner, bot := startLoginServer(t)
+	server.loginTime = 300 * time.Millisecond
 	round := func(want int) {
 		t.Helper()
 		row := bot() // all of them have read it before the login
-		var clients sync.WaitGroup
+		var clients, working sync.WaitGroup
+		working.Add(8)
+		together := make(chan struct{})
+		go func() { working.Wait(); close(together) }()
 		for range 8 {
 			clients.Go(func() {
 				if err := runner.runBot(ctx, 1001, row, 2, false, func(ctx context.Context, api *tg.Client) error {
-					_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
-					return err
+					if _, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}}); err != nil {
+						return err
+					}
+					working.Done()
+					select {
+					case <-together:
+						return nil
+					case <-ctx.Done():
+						return errors.New("the other clients wait for the end of this one")
+					}
 				}); err != nil {
 					t.Error(err)
 				}
