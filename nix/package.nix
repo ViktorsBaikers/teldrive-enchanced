@@ -17,6 +17,7 @@ buildGoModule {
   vendorHash = "sha256-/IerFBkXImnMW21aNDEOQcaXw3bEUpfTwrD4qcwk5wo=";
   subPackages = [ "cmd/teldrive" ];
   env.CGO_ENABLED = "0";
+  tags = [ "validator_novalidatefn" ];
   ldflags = [
     "-s"
     "-w"
