@@ -23,6 +23,7 @@ export const queryClient = new QueryClient({
         return Math.min(1000 * 2 ** attempt, 8000);
       },
     },
-    mutations: { retry: false },
+    // Never paused and never repeated: each change is sent once, at once, or fails with a message.
+    mutations: { networkMode: "always", retry: false },
   },
 });

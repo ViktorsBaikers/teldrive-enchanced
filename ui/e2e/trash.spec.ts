@@ -217,6 +217,26 @@ test("the rest of the trash follows when all loaded rows came back", async ({ pa
   await expect(list(page).getByRole("row", { name: "Film 3.mkv", exact: true })).toBeVisible();
 });
 
+for (const failRestore of [false, true]) {
+  test(`a change made while the browser says offline is sent once, failing: ${failRestore}`, async ({
+    page,
+  }) => {
+    const state = await installTrash(page);
+    state.failRestore = failRestore;
+    await page.goto("/trash");
+    const row = list(page).getByRole("row", { name: "Film 1.mkv", exact: true });
+    await expect(row).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await row.getByRole("button", { name: "Restore" }).click();
+    await expect(
+      page.getByText(failRestore ? "File could not be restored" : "Film 1.mkv restored"),
+    ).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.waitForTimeout(500);
+    expect(state.restores).toEqual([[id(1)]]);
+  });
+}
+
 test("a failed restore keeps the selection", async ({ page }) => {
   const state = await installTrash(page);
   state.failRestore = true;
