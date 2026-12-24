@@ -955,6 +955,29 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} token had an invalid format",
     "bots.invalidMany": "{count} tokens had an invalid format",
     "bots.addedAt": "Added {date}",
+    "bots.summary": "{working} work, {stopped} stopped",
+    "bots.summaryWaiting": "{working} work, {waiting} waiting, {stopped} stopped",
+    "bots.waiting": "Waiting",
+    "bots.waitingUntil": "Waiting until {date}",
+    "bots.lastUpload": "Last upload {date}",
+    "bots.failures": "Failures since the last success: {count}",
+    "bots.retry": "Retry",
+    "bots.retryAria": "Retry bot {name}",
+    "bots.reason.token_rejected":
+      "Telegram does not accept the token. Add the bot again with a valid token.",
+    "bots.reason.too_many_admins":
+      "A channel has reached Telegram's limit for admins or bots. Remove one there, then retry.",
+    "bots.reason.admin_rights_missing":
+      "Admin rights are missing in a channel. Your account must be allowed to add admins there.",
+    "bots.reason.admin_change_too_early":
+      "Telegram does not let a new sign-in change admins yet. Retry later.",
+    "bots.reason.channel_unavailable":
+      "A channel is private, deleted or not known to your account.",
+    "bots.reason.rate_limited": "Telegram asked the bot to wait.",
+    "bots.reason.signed_out":
+      "The Telegram sign-in is no longer valid. Retry; if that fails, sign in to Teldrive again.",
+    "bots.reason.connection_failed": "Telegram could not be reached.",
+    "bots.reason.other": "An unexpected error occurred.",
     "users.updated": "User updated",
     "users.updateFailed": "User could not be updated",
     "users.title": "Users & roles",
@@ -2049,6 +2072,28 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} token tenía formato inválido",
     "bots.invalidMany": "{count} tokens tenían formato inválido",
     "bots.addedAt": "Añadido el {date}",
+    "bots.summary": "{working} funcionan, {stopped} detenidos",
+    "bots.summaryWaiting": "{working} funcionan, {waiting} en espera, {stopped} detenidos",
+    "bots.waiting": "En espera",
+    "bots.waitingUntil": "En espera hasta el {date}",
+    "bots.lastUpload": "Última subida: {date}",
+    "bots.failures": "Fallos desde el último éxito: {count}",
+    "bots.retry": "Reintentar",
+    "bots.retryAria": "Reintentar el bot {name}",
+    "bots.reason.token_rejected":
+      "Telegram no acepta el token. Añade el bot de nuevo con un token válido.",
+    "bots.reason.too_many_admins":
+      "Un canal alcanzó el límite de Telegram de administradores o bots. Quita uno y reintenta.",
+    "bots.reason.admin_rights_missing":
+      "Faltan permisos de administrador en un canal. Tu cuenta debe poder añadir administradores.",
+    "bots.reason.admin_change_too_early":
+      "Telegram aún no permite que un inicio de sesión nuevo cambie administradores. Reintenta más tarde.",
+    "bots.reason.channel_unavailable": "Un canal es privado, se eliminó o tu cuenta no lo conoce.",
+    "bots.reason.rate_limited": "Telegram pidió al bot que espere.",
+    "bots.reason.signed_out":
+      "La sesión de Telegram ya no es válida. Reintenta; si falla, inicia sesión en Teldrive de nuevo.",
+    "bots.reason.connection_failed": "No se pudo conectar con Telegram.",
+    "bots.reason.other": "Se produjo un error inesperado.",
     "users.updated": "Usuario actualizado",
     "users.updateFailed": "No se pudo actualizar el usuario",
     "users.title": "Usuarios y roles",
@@ -3138,6 +3183,29 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} token tinha formato inválido",
     "bots.invalidMany": "{count} tokens tinham formato inválido",
     "bots.addedAt": "Adicionado em {date}",
+    "bots.summary": "{working} funcionam, {stopped} parados",
+    "bots.summaryWaiting": "{working} funcionam, {waiting} aguardando, {stopped} parados",
+    "bots.waiting": "Aguardando",
+    "bots.waitingUntil": "Aguardando até {date}",
+    "bots.lastUpload": "Último envio: {date}",
+    "bots.failures": "Falhas desde o último sucesso: {count}",
+    "bots.retry": "Tentar novamente",
+    "bots.retryAria": "Tentar novamente o bot {name}",
+    "bots.reason.token_rejected":
+      "O Telegram não aceita o token. Adicione o bot novamente com um token válido.",
+    "bots.reason.too_many_admins":
+      "Um canal atingiu o limite do Telegram de administradores ou bots. Remova um e tente novamente.",
+    "bots.reason.admin_rights_missing":
+      "Faltam direitos de administrador em um canal. Sua conta precisa poder adicionar administradores.",
+    "bots.reason.admin_change_too_early":
+      "O Telegram ainda não permite que um novo login altere administradores. Tente mais tarde.",
+    "bots.reason.channel_unavailable":
+      "Um canal é privado, foi excluído ou não é conhecido pela sua conta.",
+    "bots.reason.rate_limited": "O Telegram pediu que o bot aguarde.",
+    "bots.reason.signed_out":
+      "O login do Telegram não é mais válido. Tente de novo; se falhar, entre no Teldrive novamente.",
+    "bots.reason.connection_failed": "Não foi possível acessar o Telegram.",
+    "bots.reason.other": "Ocorreu um erro inesperado.",
     "users.updated": "Usuário atualizado",
     "users.updateFailed": "Não foi possível atualizar o usuário",
     "users.title": "Usuários e papéis",
@@ -4227,6 +4295,28 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "Неверный формат: {count}",
     "bots.invalidMany": "Неверный формат: {count}",
     "bots.addedAt": "Добавлен {date}",
+    "bots.summary": "Работают: {working}, остановлены: {stopped}",
+    "bots.summaryWaiting": "Работают: {working}, ждут: {waiting}, остановлены: {stopped}",
+    "bots.waiting": "Ждёт",
+    "bots.waitingUntil": "Ждёт до {date}",
+    "bots.lastUpload": "Последняя загрузка: {date}",
+    "bots.failures": "Сбоев после последнего успеха: {count}",
+    "bots.retry": "Повторить",
+    "bots.retryAria": "Повторить для бота {name}",
+    "bots.reason.token_rejected":
+      "Telegram не принимает токен. Добавьте бота снова с действующим токеном.",
+    "bots.reason.too_many_admins":
+      "В канале достигнут лимит Telegram на администраторов или ботов. Удалите одного и повторите.",
+    "bots.reason.admin_rights_missing":
+      "Не хватает прав администратора в канале. Ваш аккаунт должен иметь право добавлять администраторов.",
+    "bots.reason.admin_change_too_early":
+      "Telegram пока не разрешает новому входу менять администраторов. Повторите позже.",
+    "bots.reason.channel_unavailable": "Канал закрыт, удалён или неизвестен вашему аккаунту.",
+    "bots.reason.rate_limited": "Telegram попросил бота подождать.",
+    "bots.reason.signed_out":
+      "Вход в Telegram больше не действует. Повторите; если не поможет, войдите в Teldrive снова.",
+    "bots.reason.connection_failed": "Не удалось связаться с Telegram.",
+    "bots.reason.other": "Произошла непредвиденная ошибка.",
     "users.updated": "Пользователь обновлён",
     "users.updateFailed": "Не удалось обновить пользователя",
     "users.title": "Пользователи и роли",
@@ -5322,6 +5412,28 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} jeton au format invalide",
     "bots.invalidMany": "{count} jetons au format invalide",
     "bots.addedAt": "Ajouté le {date}",
+    "bots.summary": "{working} fonctionnent, {stopped} arrêtés",
+    "bots.summaryWaiting": "{working} fonctionnent, {waiting} en attente, {stopped} arrêtés",
+    "bots.waiting": "En attente",
+    "bots.waitingUntil": "En attente jusqu'au {date}",
+    "bots.lastUpload": "Dernier envoi : {date}",
+    "bots.failures": "Échecs depuis le dernier succès : {count}",
+    "bots.retry": "Réessayer",
+    "bots.retryAria": "Réessayer le bot {name}",
+    "bots.reason.token_rejected":
+      "Telegram n'accepte pas le jeton. Ajoutez à nouveau le bot avec un jeton valide.",
+    "bots.reason.too_many_admins":
+      "Un canal a atteint la limite Telegram d'administrateurs ou de bots. Retirez-en un, puis réessayez.",
+    "bots.reason.admin_rights_missing":
+      "Il manque des droits d'administrateur dans un canal. Votre compte doit pouvoir y ajouter des administrateurs.",
+    "bots.reason.admin_change_too_early":
+      "Telegram n'autorise pas encore une nouvelle session à modifier les administrateurs. Réessayez plus tard.",
+    "bots.reason.channel_unavailable": "Un canal est privé, supprimé ou inconnu de votre compte.",
+    "bots.reason.rate_limited": "Telegram a demandé au bot d'attendre.",
+    "bots.reason.signed_out":
+      "La session Telegram n'est plus valide. Réessayez ; en cas d'échec, reconnectez-vous à Teldrive.",
+    "bots.reason.connection_failed": "Impossible de joindre Telegram.",
+    "bots.reason.other": "Une erreur inattendue s'est produite.",
     "users.updated": "Utilisateur mis à jour",
     "users.updateFailed": "Impossible de mettre à jour l’utilisateur",
     "users.title": "Utilisateurs et rôles",
@@ -6421,6 +6533,29 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} Token hatte ungültiges Format",
     "bots.invalidMany": "{count} Token hatten ungültiges Format",
     "bots.addedAt": "Hinzugefügt {date}",
+    "bots.summary": "{working} arbeiten, {stopped} gestoppt",
+    "bots.summaryWaiting": "{working} arbeiten, {waiting} warten, {stopped} gestoppt",
+    "bots.waiting": "Wartet",
+    "bots.waitingUntil": "Wartet bis {date}",
+    "bots.lastUpload": "Letzter Upload: {date}",
+    "bots.failures": "Fehler seit dem letzten Erfolg: {count}",
+    "bots.retry": "Erneut versuchen",
+    "bots.retryAria": "Bot {name} erneut versuchen",
+    "bots.reason.token_rejected":
+      "Telegram akzeptiert das Token nicht. Füge den Bot mit einem gültigen Token neu hinzu.",
+    "bots.reason.too_many_admins":
+      "Ein Kanal hat Telegrams Grenze für Admins oder Bots erreicht. Entferne dort einen und versuche es erneut.",
+    "bots.reason.admin_rights_missing":
+      "In einem Kanal fehlen Adminrechte. Dein Konto muss dort Admins hinzufügen dürfen.",
+    "bots.reason.admin_change_too_early":
+      "Telegram lässt eine neue Anmeldung noch keine Admins ändern. Versuche es später erneut.",
+    "bots.reason.channel_unavailable":
+      "Ein Kanal ist privat, gelöscht oder deinem Konto nicht bekannt.",
+    "bots.reason.rate_limited": "Telegram hat den Bot gebeten zu warten.",
+    "bots.reason.signed_out":
+      "Die Telegram-Anmeldung ist nicht mehr gültig. Versuche es erneut; hilft das nicht, melde dich neu bei Teldrive an.",
+    "bots.reason.connection_failed": "Telegram war nicht erreichbar.",
+    "bots.reason.other": "Ein unerwarteter Fehler ist aufgetreten.",
     "users.updated": "Benutzer aktualisiert",
     "users.updateFailed": "Benutzer konnte nicht aktualisiert werden",
     "users.title": "Benutzer & Rollen",
@@ -7486,6 +7621,25 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} 个令牌格式无效",
     "bots.invalidMany": "{count} 个令牌格式无效",
     "bots.addedAt": "添加于 {date}",
+    "bots.summary": "{working} 个正常，{stopped} 个已停止",
+    "bots.summaryWaiting": "{working} 个正常，{waiting} 个等待中，{stopped} 个已停止",
+    "bots.waiting": "等待中",
+    "bots.waitingUntil": "等待至 {date}",
+    "bots.lastUpload": "上次上传：{date}",
+    "bots.failures": "上次成功后的失败次数：{count}",
+    "bots.retry": "重试",
+    "bots.retryAria": "重试机器人 {name}",
+    "bots.reason.token_rejected": "Telegram 不接受该令牌。请使用有效令牌重新添加机器人。",
+    "bots.reason.too_many_admins":
+      "某个频道已达到 Telegram 的管理员或机器人数量上限。请移除一个后重试。",
+    "bots.reason.admin_rights_missing":
+      "某个频道缺少管理员权限。您的账号必须能够在该频道添加管理员。",
+    "bots.reason.admin_change_too_early": "Telegram 暂不允许新登录的会话更改管理员。请稍后重试。",
+    "bots.reason.channel_unavailable": "某个频道是私有的、已被删除或您的账号无法识别。",
+    "bots.reason.rate_limited": "Telegram 要求该机器人等待。",
+    "bots.reason.signed_out": "Telegram 登录已失效。请重试；如果仍然失败，请重新登录 Teldrive。",
+    "bots.reason.connection_failed": "无法连接到 Telegram。",
+    "bots.reason.other": "发生意外错误。",
     "users.updated": "用户已更新",
     "users.updateFailed": "无法更新用户",
     "users.title": "用户与角色",

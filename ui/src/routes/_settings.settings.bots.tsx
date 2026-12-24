@@ -5,7 +5,9 @@ import { toast } from "sonner";
 import TrashIcon from "~icons/gravity-ui/trash-bin";
 import { $api } from "@/api/client";
 import { userMessage } from "@/api/errors";
+import type { BotSummary } from "@/api/types";
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
+import { StaleHint, useLoadRetry } from "@/components/page";
 import { SettingsPageHeader, SettingsRow, SettingsSection } from "@/components/settings-layout";
 import { newIdempotencyKey } from "@/features/shared/idempotency";
 import { getQueryClient } from "@/lib/queryClient";
@@ -21,6 +23,17 @@ export const Route = createFileRoute("/_settings/settings/bots")({
   ),
 });
 
+function botState(bot: BotSummary) {
+  if (!bot.enabled) return "stopped";
+  return bot.retryAfter && Date.parse(bot.retryAfter) > Date.now() ? "waiting" : "working";
+}
+
+const STATE_CHIP = {
+  working: { color: "success", label: "bots.enabled" },
+  waiting: { color: "warning", label: "bots.waiting" },
+  stopped: { color: "warning", label: "bots.disabled" },
+} as const;
+
 function BotsSettings() {
   const [token, setToken] = useState("");
   const [isAddingBots, setIsAddingBots] = useState(false);
@@ -34,7 +47,25 @@ function BotsSettings() {
     { params: { query: { limit: 200 } } },
     { staleTime: 20_000 },
   );
+  const load = useLoadRetry(query);
+  const count = { working: 0, waiting: 0, stopped: 0 };
+  for (const bot of query.data.items) count[botState(bot)]++;
   const create = $api.useMutation("post", "/v1/bots");
+  const [retryingIds, setRetryingIds] = useState<ReadonlySet<number>>(new Set());
+  const provision = $api.useMutation("post", "/v1/bots/{botId}/provision");
+  const retryBot = async (botId: number) => {
+    setRetryingIds((ids) => new Set(ids).add(botId));
+    try {
+      await provision.mutateAsync({
+        params: { path: { botId }, header: { "Idempotency-Key": newIdempotencyKey() } },
+      });
+      toast.success(t("bots.provisionQueued"), { description: t("bots.provisionQueuedDesc") });
+    } catch (error) {
+      toast.error(t("bots.provisionFailed"), { description: userMessage(error) });
+    } finally {
+      setRetryingIds((ids) => new Set([...ids].filter((id) => id !== botId)));
+    }
+  };
   const provisionAll = $api.useMutation("post", "/v1/bots/provision", {
     onSuccess: (result) => {
       setProvisionAllOpen(false);
@@ -155,19 +186,69 @@ function BotsSettings() {
           </Button>
         }
       >
+        {load.stale ? (
+          <StaleHint isRetrying={load.isRetrying} onRetry={() => load.retry()} />
+        ) : null}
+        {/* The server returns up to 200 bots: with more, a count of this page would be wrong. */}
+        {query.data.items.length && !query.data.nextCursor ? (
+          <p className="border-border border-b px-5 py-3 text-sm font-medium">
+            {t(count.waiting > 0 ? "bots.summaryWaiting" : "bots.summary", count)}
+          </p>
+        ) : null}
         {query.data.items.length ? (
           query.data.items.map((bot) => (
             <SettingsRow
               key={bot.id}
               label={`@${bot.username || `bot-${bot.id}`}`}
-              description={t("bots.addedAt", {
-                date: formatDateTime.format(new Date(bot.createdAt)),
-              })}
+              description={
+                <>
+                  {bot.lastFailureReason ? (
+                    <span className="block text-foreground">
+                      {t(`bots.reason.${bot.lastFailureReason}`)}
+                    </span>
+                  ) : null}
+                  {bot.consecutiveFailures > 0 ? (
+                    <span className="block">
+                      {t("bots.failures", { count: bot.consecutiveFailures })}
+                    </span>
+                  ) : null}
+                  {bot.retryAfter && botState(bot) === "waiting" ? (
+                    <span className="block">
+                      {t("bots.waitingUntil", {
+                        date: formatDateTime.format(new Date(bot.retryAfter)),
+                      })}
+                    </span>
+                  ) : null}
+                  {bot.lastUsedAt ? (
+                    <span className="block">
+                      {t("bots.lastUpload", {
+                        date: formatDateTime.format(new Date(bot.lastUsedAt)),
+                      })}
+                    </span>
+                  ) : null}
+                  <span className="block">
+                    {t("bots.addedAt", {
+                      date: formatDateTime.format(new Date(bot.createdAt)),
+                    })}
+                  </span>
+                </>
+              }
             >
               <div className="flex items-center justify-end gap-2">
-                <Chip color={bot.enabled ? "success" : "warning"} variant="tertiary">
-                  {t(bot.enabled ? "bots.enabled" : "bots.disabled")}
+                <Chip color={STATE_CHIP[botState(bot)].color} variant="tertiary">
+                  {t(STATE_CHIP[botState(bot)].label)}
                 </Chip>
+                {!bot.enabled || bot.lastFailureReason ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    aria-label={t("bots.retryAria", { name: bot.username || bot.id })}
+                    isPending={retryingIds.has(bot.id)}
+                    onPress={() => void retryBot(bot.id)}
+                  >
+                    {t("bots.retry")}
+                  </Button>
+                ) : null}
                 <Button
                   isIconOnly
                   size="sm"
