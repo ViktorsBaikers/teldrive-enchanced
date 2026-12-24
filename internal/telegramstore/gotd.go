@@ -870,6 +870,9 @@ func deletionUndecided(ctx context.Context, err error) bool {
 		errors.Is(err, rpc.ErrEngineClosed) || errors.Is(err, pool.ErrConnDead)
 }
 
+// emptyHistoryProbes is how many pages below an empty one are asked for before a channel counts as ended.
+const emptyHistoryProbes = 5
+
 func (s *GotdStorage) ListDocumentMessages(ctx context.Context, request ListDocumentMessagesRequest) (DocumentMessagePage, error) {
 	if s.runner == nil || request.UserID <= 0 || request.ChannelID == 0 || request.BeforeID < 0 || request.Limit <= 0 || request.Limit > 100 {
 		return DocumentMessagePage{}, ErrInvalidRequest
@@ -880,18 +883,26 @@ func (s *GotdStorage) ListDocumentMessages(ctx context.Context, request ListDocu
 		if err != nil {
 			return err
 		}
-		result, err := api.MessagesGetHistory(runCtx, &tg.MessagesGetHistoryRequest{
-			Peer:     &tg.InputPeerChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash},
-			OffsetID: int(request.BeforeID), Limit: request.Limit,
-		})
-		if err != nil {
-			return fmt.Errorf("list Telegram channel history: %w", err)
+		var messages []tg.MessageClass
+		// Telegram may leave out a whole page of messages. Below it there can be others, if the ID is not used up.
+		for offset, tries := int(request.BeforeID), 0; ; tries++ {
+			result, err := api.MessagesGetHistory(runCtx, &tg.MessagesGetHistoryRequest{
+				Peer:     &tg.InputPeerChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash},
+				OffsetID: offset, Limit: request.Limit,
+			})
+			if err != nil {
+				return fmt.Errorf("list Telegram channel history: %w", err)
+			}
+			modified, ok := result.AsModified()
+			if !ok {
+				return errors.New("list Telegram channel history: unexpected unmodified response")
+			}
+			messages = modified.GetMessages()
+			offset -= request.Limit
+			if len(messages) > 0 || offset <= 1 || tries == emptyHistoryProbes {
+				break
+			}
 		}
-		modified, ok := result.AsModified()
-		if !ok {
-			return errors.New("list Telegram channel history: unexpected unmodified response")
-		}
-		messages := modified.GetMessages()
 		for _, item := range messages {
 			if id := int64(item.GetID()); page.BeforeID == 0 || id < page.BeforeID {
 				page.BeforeID = id

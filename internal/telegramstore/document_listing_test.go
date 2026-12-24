@@ -71,6 +71,8 @@ func TestListingGoesOnAfterAShortPage(t *testing.T) {
 			return map[bool]tg.MessageClass{true: created(id), false: film(id)}[id == 1]
 		}, 100, 2},
 		"nothing in the channel": {0, film, 0, 1},
+		"a whole page withheld":  {1000, func(id int) tg.MessageClass { return map[bool]tg.MessageClass{true: film(id)}[id <= 400 || id > 600] }, 800, 10},
+		"nothing below 1,000":    {1100, func(id int) tg.MessageClass { return map[bool]tg.MessageClass{true: film(id)}[id > 1000] }, 100, 7},
 	} {
 		t.Run(name, func(t *testing.T) {
 			history := &channelHistory{size: test.size, message: test.message}
