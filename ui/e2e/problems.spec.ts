@@ -289,6 +289,10 @@ const logLines: Record<string, { says: string; helps: string }> = {
     says: "The database did not answer",
     helps: "continues by itself",
   },
+  "images.decoder_panic": {
+    says: "An error in the program of the server",
+    helps: "Look in the log of the server",
+  },
   "jobs.purge_not_queued": {
     says: "could not be cleared away at once",
     helps: "continues by itself",

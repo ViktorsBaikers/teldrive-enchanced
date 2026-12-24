@@ -539,7 +539,14 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	// Stop cache fetchers before closing the Telegram clients they use.
 	if a.images != nil {
-		result = errors.Join(result, a.images.Close())
+		closed := make(chan error, 1)
+		go func() { closed <- a.images.Close() }()
+		select {
+		case err := <-closed:
+			result = errors.Join(result, err)
+		case <-time.After(time.Second):
+			result = errors.Join(result, errors.New("an image decoder is still running")) // only the end of the process stops it
+		}
 	}
 	if a.downloadCache != nil {
 		result = errors.Join(result, a.downloadCache.Close())

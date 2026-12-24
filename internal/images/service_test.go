@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/divyam234/gimg/process"
@@ -160,6 +162,39 @@ func TestJPEGOrientationAndNoUpscaling(t *testing.T) {
 			t.Fatalf("size=%d config=%+v err=%v", tc.size, cfg, err)
 		}
 	}
+}
+
+type stuckReader func()
+
+func (r stuckReader) Read([]byte) (int, error) { r(); return 0, io.EOF }
+
+func TestTransformLeavesAStuckDecoder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, err := New("", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		source := func(read stuckReader) process.Source {
+			return process.Source{Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(read), nil }}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		begin := time.Now()
+		err = s.Transform(ctx, io.Discard, source(func() { <-release }), 8, 8, 85)
+		if left := time.Since(begin); !errors.Is(err, context.DeadlineExceeded) || left > 32*time.Second || len(s.requests) != 1 {
+			t.Fatalf("Transform() = %v after %v with %d slots in use; want the deadline, at once, and the slot of the decoder", err, left, len(s.requests))
+		}
+		close(release)
+		synctest.Wait()
+		err = s.Transform(t.Context(), io.Discard, source(func() { panic("broken codec") }), 8, 8, 85)
+		if err == nil || !strings.Contains(err.Error(), "broken codec") {
+			t.Fatalf("Transform() = %v, want the panic as an error", err)
+		}
+		if err := s.Close(); err != nil || len(s.requests) != 0 {
+			t.Fatalf("Close() = %v with %d slots in use", err, len(s.requests))
+		}
+	})
 }
 
 func TestCMYKJPEGKeepsItsColours(t *testing.T) {

@@ -50,6 +50,7 @@ const LOG_EVENTS: Record<string, Advice> = {
   },
   "channels.bot_provision_not_queued": { event: "botsNotQueued", step: "runBots", target: BOTS },
   "events.listener_disconnected": DATABASE_AUTO,
+  "images.decoder_panic": { event: "serverFault", step: "log" },
   "jobs.purge_not_queued": { event: "deletionLate", step: "auto" },
   "lost_parts.recheck_failed": TELEGRAM_AUTO,
   "orphan_cleanup.listing_interrupted": TELEGRAM_AUTO,
