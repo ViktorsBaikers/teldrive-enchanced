@@ -357,7 +357,7 @@ func (f *periodicHTTPFixture) observeCrash(t *testing.T) {
 }
 func periodicHTTPEventually(t *testing.T, check func() bool) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second) // the scheduler looks every 5 s
 	defer cancel()
 	for !check() {
 		if ctx.Err() != nil {
