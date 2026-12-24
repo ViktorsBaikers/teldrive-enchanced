@@ -717,7 +717,8 @@ func (s *Server) handleBulkMoveFilesRequest(args [0]string, argsEscaped bool, w 
 //
 // Restore multiple trashed files or folders. Each entry is restored on its own: an entry that cannot
 // be restored stays in the trash, with the reason in its result, and does not stop the others. After
-// an error answer some entries may be restored; the request can be repeated.
+// an error answer some entries may be restored; the request can be repeated. Of several entries with
+// one name in one folder, the one deleted last is restored.
 //
 // POST /v1/files/bulk/restore
 func (s *Server) handleBulkRestoreFilesRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -14892,7 +14893,8 @@ func (s *Server) handleResetPeriodicJobsRequest(args [0]string, argsEscaped bool
 
 // handleRestoreFileRequest handles restoreFile operation.
 //
-// Restore a trashed file or folder.
+// Restore a trashed file or folder with its content. Of several entries with one name in a folder, the
+// one deleted last is restored; the others stay in the trash as olderCopies.
 //
 // POST /v1/files/{fileId}/restore
 func (s *Server) handleRestoreFileRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {

@@ -17,6 +17,7 @@ async function installTrash(page: Page) {
     failList: false,
     failFrom: Number.POSITIVE_INFINITY,
     failRestore: false,
+    olderCopies: {} as Record<string, ReturnType<typeof fileEntry>[]>,
   };
   await signIn(page, (request, route, url) => {
     if (request === "GET /v1/files") {
@@ -39,9 +40,22 @@ async function installTrash(page: Page) {
       );
       return route.fulfill({
         json: {
-          results: fileIds.map((fileId) => ({ fileId, status: refusals[fileId] ?? "restored" })),
+          results: fileIds.map((fileId) => ({
+            fileId,
+            status: refusals[fileId] ?? "restored",
+            olderCopies: state.olderCopies[fileId],
+          })),
         },
       });
+    }
+    const single = request.match(/^POST \/v1\/files\/(.+)\/restore$/)?.[1];
+    if (single) {
+      state.restores.push([single]);
+      if (state.failRestore) return failRequest(route, 500);
+      const olderCopies = state.olderCopies[single] ?? [];
+      const file = state.trashed.find((entry) => entry.id === single);
+      state.trashed = [...olderCopies, ...state.trashed.filter((entry) => entry !== file)];
+      return route.fulfill({ json: { ...file, status: "active", olderCopies } });
     }
     return route.fulfill({ status: 404, json: {} });
   });
@@ -132,6 +146,31 @@ test("Select all selects nothing when a page of the trash fails", async ({ page 
   await expect(page.getByText("More results could not be loaded.")).toHaveCount(0);
   await page.getByRole("button", { name: "Select all" }).click();
   await expect(page.getByRole("button", { name: "Restore selected (300)" })).toBeVisible();
+});
+
+test("a restored folder names the older copies that stay in the trash", async ({ page }) => {
+  const state = await installTrash(page);
+  state.olderCopies = {
+    [id(1)]: [fileEntry(id(901), "older film.mkv", { status: "trashed" })],
+    [id(2)]: [fileEntry(id(902), "older episode.mkv", { status: "trashed" })],
+  };
+  await page.goto("/trash");
+  await list(page)
+    .getByRole("row", { name: "Film 1.mkv", exact: true })
+    .getByRole("button", { name: "Restore" })
+    .click();
+  const kept = page.getByRole("alert");
+  await expect(kept.getByRole("listitem")).toHaveText(["older film.mkv"]);
+  await expect(kept).toContainText("An older copy");
+  const row = list(page).getByRole("row", { name: "older film.mkv", exact: true });
+  await expect(row.getByRole("button", { name: "Delete forever" })).toBeVisible();
+
+  await list(page)
+    .getByRole("row", { name: "Film 2.mkv", exact: true })
+    .locator('[data-slot="checkbox-control"]')
+    .click();
+  await page.getByRole("button", { name: "Restore selected (1)" }).click();
+  await expect(kept.getByRole("listitem")).toHaveText(["older episode.mkv"]);
 });
 
 test("a failed restore keeps the selection", async ({ page }) => {

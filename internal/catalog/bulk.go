@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -107,12 +108,14 @@ func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUI
 // RestoreResult says for one entry why it stayed in the trash: ErrConflict, ErrParentUnavailable
 // or ErrNotFound. Err is nil when the entry is active.
 type RestoreResult struct {
-	FileID uuid.UUID
-	Err    error
+	FileID      uuid.UUID
+	Err         error
+	OlderCopies []*sqlcgen.File // see RestoreSubtree
 }
 
 // BulkRestore restores each entry in its own transaction, so that a refused entry does not stop the
 // others and a large selection does not share one event budget. Another error ends the request.
+// Of entries with one name in one folder, the one deleted last is restored.
 func (s *Service) BulkRestore(ctx context.Context, userID int64, rawIDs []uuid.UUID) ([]RestoreResult, error) {
 	ids, err := normalizeBulkIDs(rawIDs)
 	if err != nil {
@@ -123,10 +126,19 @@ func (s *Service) BulkRestore(ctx context.Context, userID int64, rawIDs []uuid.U
 	for i, id := range ids {
 		results[i].FileID, pending[i] = id, i
 	}
+	rows, err := s.queries.ListPurgeCandidates(ctx, sqlcgen.ListPurgeCandidatesParams{UserID: userID, FileIds: pgUUIDs(ids)})
+	if err != nil {
+		return nil, fmt.Errorf("load deletion times: %w", err)
+	}
+	deletedAt := make(map[uuid.UUID]time.Time, len(rows))
+	for _, row := range rows {
+		deletedAt[row.ID.Bytes] = row.DeletedAt.Time
+	}
+	slices.SortStableFunc(pending, func(a, b int) int { return deletedAt[ids[b]].Compare(deletedAt[ids[a]]) })
 	for len(pending) > 0 {
 		var waiting []int // their folder may be restored after them
 		for _, i := range pending {
-			_, err := s.Restore(ctx, userID, ids[i])
+			_, olderCopies, err := s.RestoreSubtree(ctx, userID, ids[i])
 			if errors.Is(err, ErrNotFound) {
 				// Restored before, with its folder or by a request whose answer was lost.
 				file, getErr := s.getFile(ctx, userID, ids[i])
@@ -143,7 +155,7 @@ func (s *Service) BulkRestore(ctx context.Context, userID int64, rawIDs []uuid.U
 			case err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrConflict):
 				return nil, err
 			}
-			results[i].Err = err
+			results[i].Err, results[i].OlderCopies = err, olderCopies
 		}
 		if len(waiting) == len(pending) {
 			break

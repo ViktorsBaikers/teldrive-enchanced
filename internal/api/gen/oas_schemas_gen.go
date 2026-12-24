@@ -5142,6 +5142,9 @@ type FileEntry struct {
 	UpdatedAt  time.Time   `json:"updatedAt"`
 	// Location path, included for drive and recursive listings.
 	ParentPath OptString `json:"parentPath"`
+	// Included only in the answer to a restore: entries of the restored folders that stay in the trash,
+	// because one with the same name was deleted after them and is back.
+	OlderCopies []FileEntry `json:"olderCopies"`
 }
 
 // GetID returns the value of ID.
@@ -5214,6 +5217,11 @@ func (s *FileEntry) GetParentPath() OptString {
 	return s.ParentPath
 }
 
+// GetOlderCopies returns the value of OlderCopies.
+func (s *FileEntry) GetOlderCopies() []FileEntry {
+	return s.OlderCopies
+}
+
 // SetID sets the value of ID.
 func (s *FileEntry) SetID(val UUID) {
 	s.ID = val
@@ -5282,6 +5290,11 @@ func (s *FileEntry) SetUpdatedAt(val time.Time) {
 // SetParentPath sets the value of ParentPath.
 func (s *FileEntry) SetParentPath(val OptString) {
 	s.ParentPath = val
+}
+
+// SetOlderCopies sets the value of OlderCopies.
+func (s *FileEntry) SetOlderCopies(val []FileEntry) {
+	s.OlderCopies = val
 }
 
 func (*FileEntry) createPublicShareFolderRes() {}
@@ -5710,6 +5723,8 @@ func (s *FileMoveRequestConflictPolicy) UnmarshalText(data []byte) error {
 type FileRestoreResult struct {
 	FileId UUID              `json:"fileId"`
 	Status FileRestoreStatus `json:"status"`
+	// Entries of the restored folder that stay in the trash, as in FileEntry.
+	OlderCopies []FileEntry `json:"olderCopies"`
 }
 
 // GetFileId returns the value of FileId.
@@ -5722,6 +5737,11 @@ func (s *FileRestoreResult) GetStatus() FileRestoreStatus {
 	return s.Status
 }
 
+// GetOlderCopies returns the value of OlderCopies.
+func (s *FileRestoreResult) GetOlderCopies() []FileEntry {
+	return s.OlderCopies
+}
+
 // SetFileId sets the value of FileId.
 func (s *FileRestoreResult) SetFileId(val UUID) {
 	s.FileId = val
@@ -5730,6 +5750,11 @@ func (s *FileRestoreResult) SetFileId(val UUID) {
 // SetStatus sets the value of Status.
 func (s *FileRestoreResult) SetStatus(val FileRestoreStatus) {
 	s.Status = val
+}
+
+// SetOlderCopies sets the value of OlderCopies.
+func (s *FileRestoreResult) SetOlderCopies(val []FileEntry) {
+	s.OlderCopies = val
 }
 
 // Ref: #/components/schemas/FileRestoreStatus
@@ -6459,8 +6484,11 @@ type GuardedFileEntry struct {
 	CreatedAt  time.Time   `json:"createdAt"`
 	UpdatedAt  time.Time   `json:"updatedAt"`
 	// Location path, included for drive and recursive listings.
-	ParentPath     OptString `json:"parentPath"`
-	ParentSegments []string  `json:"parentSegments"`
+	ParentPath OptString `json:"parentPath"`
+	// Included only in the answer to a restore: entries of the restored folders that stay in the trash,
+	// because one with the same name was deleted after them and is back.
+	OlderCopies    []FileEntry `json:"olderCopies"`
+	ParentSegments []string    `json:"parentSegments"`
 }
 
 // GetID returns the value of ID.
@@ -6531,6 +6559,11 @@ func (s *GuardedFileEntry) GetUpdatedAt() time.Time {
 // GetParentPath returns the value of ParentPath.
 func (s *GuardedFileEntry) GetParentPath() OptString {
 	return s.ParentPath
+}
+
+// GetOlderCopies returns the value of OlderCopies.
+func (s *GuardedFileEntry) GetOlderCopies() []FileEntry {
+	return s.OlderCopies
 }
 
 // GetParentSegments returns the value of ParentSegments.
@@ -6606,6 +6639,11 @@ func (s *GuardedFileEntry) SetUpdatedAt(val time.Time) {
 // SetParentPath sets the value of ParentPath.
 func (s *GuardedFileEntry) SetParentPath(val OptString) {
 	s.ParentPath = val
+}
+
+// SetOlderCopies sets the value of OlderCopies.
+func (s *GuardedFileEntry) SetOlderCopies(val []FileEntry) {
+	s.OlderCopies = val
 }
 
 // SetParentSegments sets the value of ParentSegments.

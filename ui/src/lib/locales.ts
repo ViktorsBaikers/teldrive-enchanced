@@ -375,6 +375,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.reasonName":
       "Another item has this name in the original folder. Rename it, then restore again.",
     "trash.reasonFolder": "The original folder is in the trash or deleted.",
+    "trash.reasonOlder":
+      "An older copy with the same name. The one deleted last is back; this one can be restored when its name is free.",
     "trash.reasonGone": "No longer in the trash.",
     "trash.deleteForever": "Delete forever",
     "trash.purgeTitle": "Permanently delete this item?",
@@ -1488,6 +1490,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.reasonName":
       "Otro elemento tiene este nombre en la carpeta original. Cámbiale el nombre y restaura de nuevo.",
     "trash.reasonFolder": "La carpeta original está en la papelera o se eliminó.",
+    "trash.reasonOlder":
+      "Una copia anterior con el mismo nombre. Ha vuelto la que se eliminó en último lugar; esta se puede restaurar cuando el nombre quede libre.",
     "trash.reasonGone": "Ya no está en la papelera.",
     "trash.deleteForever": "Eliminar para siempre",
     "trash.purgeTitle": "¿Eliminar este elemento para siempre?",
@@ -2602,6 +2606,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.reasonName":
       "Outro item tem este nome na pasta original. Renomeie-o e restaure novamente.",
     "trash.reasonFolder": "A pasta original está na lixeira ou foi excluída.",
+    "trash.reasonOlder":
+      "Uma cópia mais antiga com o mesmo nome. Voltou a que foi excluída por último; esta pode ser restaurada quando o nome estiver livre.",
     "trash.reasonGone": "Não está mais na lixeira.",
     "trash.deleteForever": "Excluir para sempre",
     "trash.purgeTitle": "Excluir este item permanentemente?",
@@ -3714,6 +3720,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.reasonName":
       "В исходной папке есть другой элемент с таким именем. Переименуйте его и повторите восстановление.",
     "trash.reasonFolder": "Исходная папка в корзине или удалена.",
+    "trash.reasonOlder":
+      "Более старая копия с тем же именем. Вернулась та, что удалена последней; эту можно восстановить, когда имя освободится.",
     "trash.reasonGone": "Больше нет в корзине.",
     "trash.deleteForever": "Удалить навсегда",
     "trash.purgeTitle": "Удалить этот элемент навсегда?",
@@ -4827,6 +4835,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.reasonName":
       "Un autre élément porte ce nom dans le dossier d'origine. Renommez-le, puis restaurez à nouveau.",
     "trash.reasonFolder": "Le dossier d'origine est dans la corbeille ou supprimé.",
+    "trash.reasonOlder":
+      "Une copie plus ancienne du même nom. Celle supprimée en dernier est revenue ; celle-ci peut être restaurée quand le nom sera libre.",
     "trash.reasonGone": "N'est plus dans la corbeille.",
     "trash.deleteForever": "Supprimer définitivement",
     "trash.purgeTitle": "Supprimer définitivement cet élément ?",
@@ -5951,6 +5961,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.reasonName":
       "Im ursprünglichen Ordner hat ein anderes Element diesen Namen. Benenne es um und stelle dann erneut wieder her.",
     "trash.reasonFolder": "Der ursprüngliche Ordner ist im Papierkorb oder gelöscht.",
+    "trash.reasonOlder":
+      "Eine ältere Kopie mit demselben Namen. Die zuletzt gelöschte ist zurück; diese lässt sich wiederherstellen, sobald der Name frei ist.",
     "trash.reasonGone": "Nicht mehr im Papierkorb.",
     "trash.deleteForever": "Endgültig löschen",
     "trash.purgeTitle": "Dieses Element endgültig löschen?",
@@ -7054,6 +7066,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.notRestored": "未恢复：{count}",
     "trash.reasonName": "原文件夹中已有同名项目。请先重命名该项目，然后再次恢复。",
     "trash.reasonFolder": "原文件夹在回收站中或已被删除。",
+    "trash.reasonOlder": "同名的较旧副本。最后删除的那个已恢复；名称空出后可以恢复此副本。",
     "trash.reasonGone": "已不在回收站中。",
     "trash.deleteForever": "永久删除",
     "trash.purgeTitle": "永久删除此项目？",

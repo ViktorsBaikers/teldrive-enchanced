@@ -724,7 +724,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Restore a trashed file or folder. */
+        /**
+         * @description Restore a trashed file or folder with its content. Of several entries with one name in a
+         *     folder, the one deleted last is restored; the others stay in the trash as olderCopies.
+         */
         post: operations["restoreFile"];
         delete?: never;
         options?: never;
@@ -868,6 +871,7 @@ export interface paths {
          * @description Restore multiple trashed files or folders. Each entry is restored on its own: an entry that
          *     cannot be restored stays in the trash, with the reason in its result, and does not stop the
          *     others. After an error answer some entries may be restored; the request can be repeated.
+         *     Of several entries with one name in one folder, the one deleted last is restored.
          */
         post: operations["bulkRestoreFiles"];
         delete?: never;
@@ -2204,6 +2208,11 @@ export interface components {
             updatedAt: string;
             /** @description Location path, included for drive and recursive listings. */
             parentPath?: string;
+            /**
+             * @description Included only in the answer to a restore: entries of the restored folders that stay in the
+             *     trash, because one with the same name was deleted after them and is back.
+             */
+            olderCopies?: components["schemas"]["FileEntry"][];
         };
         BookmarkFilesRequest: {
             fileIds: components["schemas"]["Uuid"][];
@@ -2277,6 +2286,8 @@ export interface components {
         FileRestoreResult: {
             fileId: components["schemas"]["Uuid"];
             status: components["schemas"]["FileRestoreStatus"];
+            /** @description Entries of the restored folder that stay in the trash, as in FileEntry. */
+            olderCopies?: components["schemas"]["FileEntry"][];
         };
         FileBulkRestoreResult: {
             /** @description One result for each requested entry. */

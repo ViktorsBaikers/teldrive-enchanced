@@ -429,12 +429,15 @@ func (h *Handler) RestoreFile(ctx context.Context, params gen.RestoreFileParams)
 	if h.Catalog == nil {
 		return nil, mapServiceError(ErrOperationUnavailable)
 	}
-	file, err := h.Catalog.Restore(ctx, userID, googleUUID(params.FileId))
+	file, olderCopies, err := h.Catalog.RestoreSubtree(ctx, userID, googleUUID(params.FileId))
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
 	entry, err := fileEntry(file)
 	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	if entry.OlderCopies, err = fileEntries(olderCopies); err != nil {
 		return nil, mapServiceError(err)
 	}
 	return &gen.FileEntryHeaders{Etag: generationETag(file.Generation), Response: entry}, nil

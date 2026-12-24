@@ -2283,7 +2283,12 @@ paths:
   /v1/files/{fileId}/restore:
     post:
       operationId: restoreFile
-      description: Restore a trashed file or folder.
+      description: >-
+        Restore a trashed file or folder with its content. Of several entries
+        with one name in a
+
+        folder, the one deleted last is restored; the others stay in the trash
+        as olderCopies.
       parameters:
         - $ref: "#/components/parameters/IdempotencyHeader"
         - name: fileId
@@ -3043,6 +3048,9 @@ paths:
 
         others. After an error answer some entries may be restored; the request
         can be repeated.
+
+        Of several entries with one name in one folder, the one deleted last is
+        restored.
       parameters:
         - $ref: "#/components/parameters/IdempotencyHeader"
       responses:
@@ -8415,6 +8423,16 @@ components:
         parentPath:
           type: string
           description: Location path, included for drive and recursive listings.
+        olderCopies:
+          description: >-
+            Included only in the answer to a restore: entries of the restored
+            folders that stay in the
+
+            trash, because one with the same name was deleted after them and is
+            back.
+          type: array
+          items:
+            $ref: "#/components/schemas/FileEntry"
     BookmarkFilesRequest:
       type: object
       required:
@@ -8579,6 +8597,12 @@ components:
           $ref: "#/components/schemas/Uuid"
         status:
           $ref: "#/components/schemas/FileRestoreStatus"
+        olderCopies:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileEntry"
+          description: Entries of the restored folder that stay in the trash, as in
+            FileEntry.
     FileBulkRestoreResult:
       type: object
       required:

@@ -500,77 +500,87 @@ func (s *Service) Trash(ctx context.Context, userID int64, fileID uuid.UUID) (*s
 }
 
 func (s *Service) Restore(ctx context.Context, userID int64, fileID uuid.UUID) (*sqlcgen.File, error) {
+	file, _, err := s.RestoreSubtree(ctx, userID, fileID)
+	return file, err
+}
+
+// RestoreSubtree also returns the older copies of a name that stay in the trash: a folder can take
+// only one of them, and that is the one deleted last. Each is an entry of its own in the trash now.
+func (s *Service) RestoreSubtree(ctx context.Context, userID int64, fileID uuid.UUID) (*sqlcgen.File, []*sqlcgen.File, error) {
 	if userID <= 0 {
-		return nil, ErrInvalidOwner
+		return nil, nil, ErrInvalidOwner
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer tx.Rollback(ctx)
 	// RestoreFileSubtree emits one event per restored row; lift only the row cap.
 	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
-		return nil, fmt.Errorf("select bulk event lane: %w", err)
+		return nil, nil, fmt.Errorf("select bulk event lane: %w", err)
 	}
 	if err = lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	q := s.queries.WithTx(tx)
 	current, err := q.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{UserID: userID, FileID: dbtypes.UUID(fileID)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if current.ParentID.Valid {
 		parent := uuid.UUID(current.ParentID.Bytes)
 		if err = checkActiveParent(ctx, q, userID, &parent); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	subtree, err := q.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: userID, RootIds: []pgtype.UUID{dbtypes.UUID(fileID)}})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = q.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: subtree}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files, err := q.RestoreFileSubtree(ctx, sqlcgen.RestoreFileSubtreeParams{FileID: dbtypes.UUID(fileID), UserID: userID})
 	if err != nil {
-		return nil, classifyWriteError("restore file subtree", err)
+		return nil, nil, classifyWriteError("restore file subtree", err)
 	}
 	if len(files) == 0 {
 		file, err := q.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{
 			FileID: dbtypes.UUID(fileID), UserID: userID,
 		})
 		if err == nil && file.Status == sqlcgen.FileStatusTrashed {
-			return nil, ErrConflict
+			return nil, nil, ErrConflict
 		}
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("load restore root: %w", err)
+			return nil, nil, fmt.Errorf("load restore root: %w", err)
 		}
-		return nil, ErrNotFound
+		return nil, nil, ErrNotFound
 	}
 	var root *sqlcgen.File
+	var olderCopies []*sqlcgen.File
 	ids := make([]uuid.UUID, 0, len(files))
 	for _, file := range files {
 		id, ok := fileUUID(file)
 		if !ok {
-			return nil, ErrNotFound
+			return nil, nil, ErrNotFound
 		}
 		ids = append(ids, id)
 		if id == fileID {
 			root = file
+		} else if file.Status == sqlcgen.FileStatusTrashed {
+			olderCopies = append(olderCopies, file)
 		}
 	}
 	if root == nil {
-		return nil, ErrNotFound
+		return nil, nil, ErrNotFound
 	}
 	if err = s.CommitFiles(ctx, tx, userID, ids...); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return root, nil
+	return root, olderCopies, nil
 }
 
 // CommitFiles commits a change of these files and drops their cache entries even when the

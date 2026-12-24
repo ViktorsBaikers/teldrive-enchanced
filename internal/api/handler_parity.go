@@ -111,6 +111,9 @@ func (h *Handler) BulkRestoreFiles(ctx context.Context, req *gen.FileBulkRestore
 			status = gen.FileRestoreStatusNotFound
 		}
 		results[i] = gen.FileRestoreResult{FileId: apiUUID(entry.FileID), Status: status}
+		if results[i].OlderCopies, err = fileEntries(entry.OlderCopies); err != nil {
+			return nil, mapServiceError(err)
+		}
 	}
 	return &gen.FileBulkRestoreResult{Results: results}, nil
 }

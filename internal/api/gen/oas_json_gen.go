@@ -14285,9 +14285,19 @@ func (s *FileEntry) encodeFields(e *jx.Encoder) {
 			s.ParentPath.Encode(e)
 		}
 	}
+	{
+		if s.OlderCopies != nil {
+			e.FieldStart("olderCopies")
+			e.ArrStart()
+			for _, elem := range s.OlderCopies {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfFileEntry = [14]string{
+var jsonFieldsNameOfFileEntry = [15]string{
 	0:  "id",
 	1:  "parentId",
 	2:  "name",
@@ -14302,6 +14312,7 @@ var jsonFieldsNameOfFileEntry = [14]string{
 	11: "createdAt",
 	12: "updatedAt",
 	13: "parentPath",
+	14: "olderCopies",
 }
 
 // Decode decodes FileEntry from json.
@@ -14464,6 +14475,23 @@ func (s *FileEntry) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"parentPath\"")
+			}
+		case "olderCopies":
+			if err := func() error {
+				s.OlderCopies = make([]FileEntry, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem FileEntry
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.OlderCopies = append(s.OlderCopies, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"olderCopies\"")
 			}
 		default:
 			return d.Skip()
@@ -14813,11 +14841,22 @@ func (s *FileRestoreResult) encodeFields(e *jx.Encoder) {
 		e.FieldStart("status")
 		s.Status.Encode(e)
 	}
+	{
+		if s.OlderCopies != nil {
+			e.FieldStart("olderCopies")
+			e.ArrStart()
+			for _, elem := range s.OlderCopies {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfFileRestoreResult = [2]string{
+var jsonFieldsNameOfFileRestoreResult = [3]string{
 	0: "fileId",
 	1: "status",
+	2: "olderCopies",
 }
 
 // Decode decodes FileRestoreResult from json.
@@ -14848,6 +14887,23 @@ func (s *FileRestoreResult) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"status\"")
+			}
+		case "olderCopies":
+			if err := func() error {
+				s.OlderCopies = make([]FileEntry, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem FileEntry
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.OlderCopies = append(s.OlderCopies, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"olderCopies\"")
 			}
 		default:
 			return d.Skip()
@@ -17308,6 +17364,16 @@ func (s *GuardedFileEntry) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.OlderCopies != nil {
+			e.FieldStart("olderCopies")
+			e.ArrStart()
+			for _, elem := range s.OlderCopies {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
 		if s.ParentSegments != nil {
 			e.FieldStart("parentSegments")
 			e.ArrStart()
@@ -17319,7 +17385,7 @@ func (s *GuardedFileEntry) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfGuardedFileEntry = [15]string{
+var jsonFieldsNameOfGuardedFileEntry = [16]string{
 	0:  "id",
 	1:  "parentId",
 	2:  "name",
@@ -17334,7 +17400,8 @@ var jsonFieldsNameOfGuardedFileEntry = [15]string{
 	11: "createdAt",
 	12: "updatedAt",
 	13: "parentPath",
-	14: "parentSegments",
+	14: "olderCopies",
+	15: "parentSegments",
 }
 
 // Decode decodes GuardedFileEntry from json.
@@ -17497,6 +17564,23 @@ func (s *GuardedFileEntry) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"parentPath\"")
+			}
+		case "olderCopies":
+			if err := func() error {
+				s.OlderCopies = make([]FileEntry, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem FileEntry
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.OlderCopies = append(s.OlderCopies, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"olderCopies\"")
 			}
 		case "parentSegments":
 			if err := func() error {

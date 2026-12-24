@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -535,6 +536,109 @@ func TestBulkRestoreNamesTheEntriesThatStayInTheTrash(t *testing.T) {
 	}
 	if file, err := svc.Get(ctx, 1001, orphan); err != nil || file.Status != sqlcgen.FileStatusActive {
 		t.Fatalf("entry of the restored folder = %+v, %v", file, err)
+	}
+}
+
+// A film deleted, uploaded again and deleted with its folder lies twice in that folder.
+func TestRestoreOfAFolderKeepsOlderCopiesInTheTrash(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		t.Run(fmt.Sprintf("bulk=%t", bulk), func(t *testing.T) {
+			db := testpostgres.New(t)
+			ctx := context.Background()
+			seedUser(t, db.Pool, 1001)
+			svc := catalog.NewService(db.Pool, nil)
+			bindCatalogMutationFixture(t, db.Pool, svc)
+			trash := func(ids ...uuid.UUID) {
+				if _, err := svc.BulkTrash(ctx, 1001, ids); err != nil {
+					t.Fatal(err)
+				}
+			}
+			folder := func(name string, parent *uuid.UUID) uuid.UUID {
+				row, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: name, ParentID: parent})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return mustUUID(t, row.ID)
+			}
+			film := func(parent uuid.UUID, name string) uuid.UUID {
+				return seedFile(t, db.Pool, 1001, &parent, name, "video/x-matroska", 10, time.Now())
+			}
+			status := func(id uuid.UUID) sqlcgen.FileStatus {
+				var status sqlcgen.FileStatus
+				if err := db.Pool.QueryRow(ctx, "SELECT status FROM files WHERE id=$1", id).Scan(&status); err != nil {
+					t.Fatal(err)
+				}
+				return status
+			}
+			films := folder("films", nil)
+			first := film(films, "film.mkv")
+			trash(first)
+			second := film(films, "film.mkv")
+			trash(second)
+			oldSeason := folder("season", &films)
+			oldEpisode := film(oldSeason, "episode.mkv")
+			trash(oldSeason)
+			season := folder("season", &films)
+			oldCut := film(season, "episode.mkv")
+			trash(oldCut)
+			last, episode := film(films, "film.mkv"), film(season, "episode.mkv")
+			if _, err := db.Pool.Exec(ctx, "UPDATE files SET deleted_at=now()-interval '90 days' WHERE status='trashed'"); err != nil {
+				t.Fatal(err)
+			}
+			trash(films)
+
+			var copies []*sqlcgen.File
+			if bulk {
+				results, err := svc.BulkRestore(ctx, 1001, []uuid.UUID{films})
+				if err != nil || results[0].Err != nil {
+					t.Fatalf("BulkRestore() = %+v, %v", results, err)
+				}
+				copies = results[0].OlderCopies
+			} else {
+				root, older, err := svc.RestoreSubtree(ctx, 1001, films)
+				if err != nil || mustUUID(t, root.ID) != films {
+					t.Fatalf("RestoreSubtree() = %+v, %v", root, err)
+				}
+				copies = older
+			}
+			kept := []uuid.UUID{first, second, oldSeason, oldCut}
+			for _, id := range []uuid.UUID{films, last, season, episode} {
+				if got := status(id); got != sqlcgen.FileStatusActive {
+					t.Errorf("entry deleted last is %s", got)
+				}
+			}
+			ids := catalog.StableIDs(copies)
+			if len(ids) != len(kept) {
+				t.Errorf("answer names %d copies, want %d", len(ids), len(kept))
+			}
+			for _, id := range kept {
+				if !slices.Contains(ids, id) || status(id) != sqlcgen.FileStatusTrashed {
+					t.Errorf("older copy %s is %s, named %t", id, status(id), slices.Contains(ids, id))
+				}
+			}
+			listed, err := svc.List(ctx, catalog.ListInput{UserID: 1001, Status: sqlcgen.FileStatusTrashed, Limit: 10})
+			if err != nil || len(listed) != len(kept) {
+				t.Fatalf("trash lists %d entries, %v; want %d", len(listed), err, len(kept))
+			}
+			var expired int
+			if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM files WHERE id=ANY($1) AND deleted_at < now()-interval '1 hour'", kept).Scan(&expired); err != nil || expired != 0 {
+				t.Errorf("%d older copies would leave at the next clean-up, %v", expired, err)
+			}
+
+			// Each copy can come back once its name is free; of two, the one deleted last.
+			if _, _, err := svc.RestoreSubtree(ctx, 1001, first); !errors.Is(err, catalog.ErrConflict) {
+				t.Errorf("restore beside the active film = %v", err)
+			}
+			trash(last)
+			results, err := svc.BulkRestore(ctx, 1001, []uuid.UUID{first, last, oldSeason})
+			if err != nil || !errors.Is(results[0].Err, catalog.ErrConflict) || results[1].Err != nil || !errors.Is(results[2].Err, catalog.ErrConflict) {
+				t.Errorf("BulkRestore() of two copies = %+v, %v", results, err)
+			}
+			trash(season)
+			if _, _, err := svc.RestoreSubtree(ctx, 1001, oldSeason); err != nil || status(oldEpisode) != sqlcgen.FileStatusActive {
+				t.Errorf("restore of the older folder = %v, its episode is %s", err, status(oldEpisode))
+			}
+		})
 	}
 }
 

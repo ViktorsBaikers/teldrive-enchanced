@@ -23,12 +23,9 @@ enum NameConflictPolicy {
 /** Move conflicts are resolved consistently throughout a folder merge. */
 enum MoveConflictPolicy {
   fail: "fail",
-
   /** Merge folders; move replaced files to Trash. */
   replace: "replace",
-
   rename: "rename",
-
   /** Merge folders; leave matching source files in their original location. */
   skip: "skip",
 }
@@ -79,9 +76,13 @@ model FileEntry {
   generation: int64;
   createdAt: utcDateTime;
   updatedAt: utcDateTime;
-
   /** Location path, included for drive and recursive listings. */
   parentPath?: string;
+  /**
+   * Included only in the answer to a restore: entries of the restored folders that stay in the
+   * trash, because one with the same name was deleted after them and is back.
+   */
+  olderCopies?: FileEntry[];
 }
 
 enum ViewerKind {
@@ -215,6 +216,9 @@ enum FileRestoreStatus {
 model FileRestoreResult {
   fileId: Uuid;
   status: FileRestoreStatus;
+
+  /** Entries of the restored folder that stay in the trash, as in FileEntry. */
+  olderCopies?: FileEntry[];
 }
 
 model FileBulkRestoreResult {
@@ -530,7 +534,10 @@ namespace Files {
     | ErrorResponse<404>
     | ErrorResponse<409>;
 
-  /** Restore a trashed file or folder. */
+  /**
+   * Restore a trashed file or folder with its content. Of several entries with one name in a
+   * folder, the one deleted last is restored; the others stay in the trash as olderCopies.
+   */
   @post
   @route("/{fileId}/restore")
   @operationId("restoreFile")
@@ -670,6 +677,7 @@ namespace Files {
    * Restore multiple trashed files or folders. Each entry is restored on its own: an entry that
    * cannot be restored stays in the trash, with the reason in its result, and does not stop the
    * others. After an error answer some entries may be restored; the request can be repeated.
+   * Of several entries with one name in one folder, the one deleted last is restored.
    */
   @post
   @route("/bulk/restore")

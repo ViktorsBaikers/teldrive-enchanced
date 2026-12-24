@@ -2464,7 +2464,7 @@ func (q *Queries) ResolveActiveChildFolder(ctx context.Context, arg ResolveActiv
 
 const restoreFileSubtree = `-- name: RestoreFileSubtree :many
 WITH RECURSIVE target AS (
-  SELECT root.id
+  SELECT root.id, 1::bigint AS copy
   FROM /* TEMPLATE: schema */files root
   WHERE root.id = $2
     AND root.user_id = $1
@@ -2480,19 +2480,24 @@ WITH RECURSIVE target AS (
       )
     )
   UNION ALL
-  SELECT child.id
-  FROM /* TEMPLATE: schema */files child
-  JOIN target parent ON child.parent_id = parent.id
-  WHERE child.user_id = $1
-    AND child.status = 'trashed'
+  SELECT child.id, child.copy
+  FROM target parent
+  JOIN LATERAL (
+    SELECT f.id, row_number() OVER (PARTITION BY f.name ORDER BY f.deleted_at DESC, f.created_at DESC, f.id DESC) AS copy
+    FROM /* TEMPLATE: schema */files f
+    WHERE f.parent_id = parent.id
+      AND f.user_id = $1
+      AND f.status = 'trashed'
+  ) child ON parent.copy = 1
 )
 UPDATE /* TEMPLATE: schema */files AS target_file
-SET status = 'active',
-    deleted_at = NULL,
+SET status = CASE WHEN target.copy = 1 THEN 'active' ELSE target_file.status END,
+    deleted_at = CASE WHEN target.copy = 1 THEN NULL ELSE now() END,
     generation = target_file.generation + 1,
     updated_at = now()
+FROM target
 WHERE target_file.user_id = $1
-  AND target_file.id IN (SELECT target.id FROM target)
+  AND target_file.id = target.id
 RETURNING target_file.id, target_file.user_id, target_file.parent_id, target_file.name, target_file.kind, target_file.mime_type, target_file.size, target_file.hash_algorithm, target_file.hash_value, target_file.encryption, target_file.encryption_key_version, target_file.status, target_file.mod_time, target_file.generation, target_file.created_at, target_file.updated_at, target_file.deleted_at
 `
 
@@ -2501,6 +2506,8 @@ type RestoreFileSubtreeParams struct {
 	FileID pgtype.UUID `json:"file_id"`
 }
 
+// Several copies of a name can lie in a trashed folder. The one deleted last comes back; the
+// others stay trashed and get a new deletion time, because the clean-up skipped them until now.
 func (q *Queries) RestoreFileSubtree(ctx context.Context, arg RestoreFileSubtreeParams) ([]*File, error) {
 	rows, err := q.db.Query(ctx, restoreFileSubtree, arg.UserID, arg.FileID)
 	if err != nil {

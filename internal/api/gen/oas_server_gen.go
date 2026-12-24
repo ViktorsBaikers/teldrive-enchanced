@@ -41,7 +41,8 @@ type Handler interface {
 	//
 	// Restore multiple trashed files or folders. Each entry is restored on its own: an entry that cannot
 	// be restored stays in the trash, with the reason in its result, and does not stop the others. After
-	// an error answer some entries may be restored; the request can be repeated.
+	// an error answer some entries may be restored; the request can be repeated. Of several entries with
+	// one name in one folder, the one deleted last is restored.
 	//
 	// POST /v1/files/bulk/restore
 	BulkRestoreFiles(ctx context.Context, req *FileBulkRestoreRequest, params BulkRestoreFilesParams) (BulkRestoreFilesRes, error)
@@ -562,7 +563,8 @@ type Handler interface {
 	ResetPeriodicJobs(ctx context.Context) (ResetPeriodicJobsRes, error)
 	// RestoreFile implements restoreFile operation.
 	//
-	// Restore a trashed file or folder.
+	// Restore a trashed file or folder with its content. Of several entries with one name in a folder, the
+	// one deleted last is restored; the others stay in the trash as olderCopies.
 	//
 	// POST /v1/files/{fileId}/restore
 	RestoreFile(ctx context.Context, params RestoreFileParams) (RestoreFileRes, error)

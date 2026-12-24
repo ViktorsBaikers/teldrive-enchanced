@@ -157,9 +157,11 @@ WHERE id = sqlc.arg(file_id)
   AND status = 'active'
 RETURNING *;
 
+-- Several copies of a name can lie in a trashed folder. The one deleted last comes back; the
+-- others stay trashed and get a new deletion time, because the clean-up skipped them until now.
 -- name: RestoreFileSubtree :many
 WITH RECURSIVE target AS (
-  SELECT root.id
+  SELECT root.id, root.kind, 1::bigint AS copy
   FROM /* TEMPLATE: schema */files root
   WHERE root.id = sqlc.arg(file_id)
     AND root.user_id = sqlc.arg(user_id)
@@ -175,19 +177,24 @@ WITH RECURSIVE target AS (
       )
     )
   UNION ALL
-  SELECT child.id
-  FROM /* TEMPLATE: schema */files child
-  JOIN target parent ON child.parent_id = parent.id
-  WHERE child.user_id = sqlc.arg(user_id)
-    AND child.status = 'trashed'
+  SELECT child.id, child.kind, child.copy
+  FROM target parent
+  JOIN LATERAL (
+    SELECT f.id, f.kind, row_number() OVER (PARTITION BY f.name ORDER BY f.deleted_at DESC, f.created_at DESC, f.id DESC) AS copy
+    FROM /* TEMPLATE: schema */files f
+    WHERE f.parent_id = parent.id
+      AND f.user_id = sqlc.arg(user_id)
+      AND f.status = 'trashed'
+  ) child ON parent.kind = 'folder' AND parent.copy = 1
 )
 UPDATE /* TEMPLATE: schema */files AS target_file
-SET status = 'active',
-    deleted_at = NULL,
+SET status = CASE WHEN target.copy = 1 THEN 'active' ELSE target_file.status END,
+    deleted_at = CASE WHEN target.copy = 1 THEN NULL ELSE now() END,
     generation = target_file.generation + 1,
     updated_at = now()
+FROM target
 WHERE target_file.user_id = sqlc.arg(user_id)
-  AND target_file.id IN (SELECT target.id FROM target)
+  AND target_file.id = target.id
 RETURNING target_file.*;
 
 -- name: MarkFileDeletionPending :one

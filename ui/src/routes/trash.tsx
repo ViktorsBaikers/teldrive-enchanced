@@ -40,7 +40,10 @@ export const Route = createFileRoute("/trash")({
 
 const MAX_BULK_FILES = 500;
 
-const REFUSALS: { status: FileRestoreStatus; reason: string }[] = [
+type Kept = { file: FileEntry; status: FileRestoreStatus | "older_copy" };
+
+const REFUSALS: { status: Kept["status"]; reason: string }[] = [
+  { status: "older_copy", reason: "trash.reasonOlder" },
   { status: "name_conflict", reason: "trash.reasonName" },
   { status: "parent_unavailable", reason: "trash.reasonFolder" },
   { status: "not_found", reason: "trash.reasonGone" },
@@ -61,7 +64,7 @@ function TrashPage() {
   const actions = useFileActions();
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [selectingAll, setSelectingAll] = useState(false);
-  const [refused, setRefused] = useState<{ file: FileEntry; status: FileRestoreStatus }[]>([]);
+  const [refused, setRefused] = useState<Kept[]>([]);
   const selectAllRef = useRef<HTMLButtonElement>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
   const selected = files.filter((file) => selectedIds.has(file.id));
@@ -72,7 +75,8 @@ function TrashPage() {
 
   const restore = async (file: FileEntry) => {
     try {
-      await actions.restore(file.id);
+      const { olderCopies = [] } = await actions.restore(file.id);
+      setRefused(olderCopies.map((copy) => ({ file: copy, status: "older_copy" })));
       toast.success(t("trash.restored", { name: file.name }));
     } catch (error) {
       toast.error(t("trash.restoreFailed"), { description: userMessage(error) });
@@ -99,7 +103,7 @@ function TrashPage() {
   const restoreSelected = async () => {
     const byId = new Map(selected.map((file) => [file.id, file]));
     const ids = [...byId.keys()];
-    const failed: typeof refused = [];
+    const failed: Kept[] = [];
     let restored = 0;
     try {
       for (let start = 0; start < ids.length; start += MAX_BULK_FILES) {
@@ -107,6 +111,8 @@ function TrashPage() {
           const file = byId.get(result.fileId);
           if (result.status === "restored") restored++;
           else if (file) failed.push({ file, status: result.status });
+          for (const copy of result.olderCopies ?? [])
+            failed.push({ file: copy, status: "older_copy" });
         }
       }
       setSelectedIds(new Set());
