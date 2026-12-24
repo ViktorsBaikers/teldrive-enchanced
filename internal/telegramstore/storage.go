@@ -124,6 +124,14 @@ type DownloadSessionOpener interface {
 type Channel struct {
 	ID   int64
 	Name string
+	Bots *ChannelBots // nil where the storage adds none
+}
+
+// ChannelBots are the upload bots that Telegram accepted as admins of a new channel, and those
+// that it refused, with the reason.
+type ChannelBots struct {
+	Members []int64
+	Refused map[int64]error
 }
 
 // ChannelCreationError retains a positively known allocation when provisioning

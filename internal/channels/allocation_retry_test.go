@@ -22,6 +22,7 @@ type retryCreator struct {
 	created, finished []int64
 	refusals          int
 	gone              int64
+	refused           map[int64]error
 }
 
 func (c *retryCreator) bots(id int64) (RemoteChannel, error) {
@@ -29,7 +30,7 @@ func (c *retryCreator) bots(id int64) (RemoteChannel, error) {
 		c.refusals--
 		return RemoteChannel{ID: id, Name: "storage"}, &telegramstore.ChannelBotError{BotID: 12, Err: tgerr.New(406, "FRESH_CHANGE_ADMINS_FORBIDDEN")}
 	}
-	return RemoteChannel{ID: id, Name: "storage"}, nil
+	return RemoteChannel{ID: id, Name: "storage", Bots: &telegramstore.ChannelBots{Members: []int64{11}, Refused: c.refused}}, nil
 }
 
 func (c *retryCreator) Create(context.Context, int64, string) (RemoteChannel, error) {
@@ -47,6 +48,13 @@ func (c *retryCreator) Finish(_ context.Context, _, channelID int64) (RemoteChan
 }
 
 func (*retryCreator) Delete(context.Context, int64, int64) error { return errors.New("never deletes") }
+
+type requeuedBots struct{ ids []int64 }
+
+func (r *requeuedBots) InsertBotProvision(_ context.Context, _ int64, ids []int64) ([]string, error) {
+	r.ids = append(r.ids, ids...)
+	return nil, nil
+}
 
 func captureLog(t *testing.T) *bytes.Buffer {
 	t.Helper()
@@ -118,6 +126,38 @@ func TestFailedAllocationGoesOnWithTheSameChannel(t *testing.T) {
 			}
 			if lines[0]["bot_id"] != float64(12) || lines[0]["telegram_error"] != "FRESH_CHANGE_ADMINS_FORBIDDEN" || lines[0]["level"] != "WARN" {
 				t.Fatalf("line without the bot or the reason: %v", lines[0])
+			}
+		})
+	}
+}
+
+func TestABotOutsideTheNewChannelIsSwitchedOffNamedAndTriedAgain(t *testing.T) {
+	for name, refused := range map[string]map[int64]error{
+		"refused":                            {12: tgerr.New(400, "ADMINS_TOO_MUCH")},
+		"enabled while the channel was made": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := captureLog(t)
+			channel := &sqlcgen.Channel{ChannelID: 9001, UserID: 1001, Name: "storage"}
+			pool := onepool.New(t, map[string]any{
+				"ReleaseAdvisoryLock": &unlocked{true}, "ListEnabledBots": &sqlcgen.Bot{UserID: 1001, BotID: 12, Enabled: true},
+				"CreateChannel": channel, "SelectChannel": channel,
+			})
+			service := NewService(pool, &retryCreator{refused: refused}, Config{AutoCreate: true})
+			requeued := &requeuedBots{}
+			service.SetBotProvisioner(requeued)
+			if id, err := service.Resolve(t.Context(), 1001, 0); err != nil || id != 9001 {
+				t.Fatalf("Resolve() = %d, %v", id, err)
+			}
+			lines := logged(t, out, "telegram.bot_disabled")
+			if len(lines) != 1 || lines[0]["bot_id"] != float64(12) || lines[0]["channel_id"] != float64(9001) || lines[0]["level"] != "WARN" {
+				t.Fatalf("lines about the bot: %v", lines)
+			}
+			if refused != nil && lines[0]["telegram_error"] != "ADMINS_TOO_MUCH" {
+				t.Fatalf("line without the reason: %v", lines[0])
+			}
+			if !slices.Equal(requeued.ids, []int64{12}) {
+				t.Fatalf("bots to try again = %v, want 12", requeued.ids)
 			}
 		})
 	}

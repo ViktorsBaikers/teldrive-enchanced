@@ -7,10 +7,12 @@ import (
 
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
@@ -52,6 +54,8 @@ func (v *GotdVerifier) Verify(ctx context.Context, token string) (bots.Identity,
 	return identity, nil
 }
 
+const errBotWithoutUsername = logging.Reason("bot_without_username")
+
 type ChannelBotProvider struct {
 	queries *sqlcgen.Queries
 }
@@ -63,22 +67,29 @@ func NewChannelBotProvider(pool *pgxpool.Pool) (*ChannelBotProvider, error) {
 	return &ChannelBotProvider{queries: sqlcgen.New(pool)}, nil
 }
 
-func (p *ChannelBotProvider) ChannelBots(ctx context.Context, userID int64, api *tg.Client) ([]*tg.InputUser, error) {
+func (p *ChannelBotProvider) ChannelBots(ctx context.Context, userID int64, api *tg.Client) ([]*tg.InputUser, map[int64]error, error) {
 	if p == nil || p.queries == nil || userID <= 0 || api == nil {
-		return nil, bots.ErrInvalidInput
+		return nil, nil, bots.ErrInvalidInput
 	}
 	rows, err := p.queries.ListEnabledBots(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("list enabled bots: %w", err)
+		return nil, nil, fmt.Errorf("list enabled bots: %w", err)
 	}
 	users := make([]*tg.InputUser, 0, len(rows))
+	refused := make(map[int64]error)
 	for _, row := range rows {
 		if !row.Username.Valid || strings.TrimSpace(row.Username.String) == "" {
+			refused[row.BotID] = &telegramstore.ChannelBotError{BotID: row.BotID, Err: errBotWithoutUsername}
 			continue
 		}
 		resolved, err := api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: strings.TrimPrefix(row.Username.String, "@")})
 		if err != nil {
-			return nil, &telegramstore.ChannelBotError{BotID: row.BotID, Err: err}
+			err = &telegramstore.ChannelBotError{BotID: row.BotID, Err: err}
+			if tgerr.Is(err, "USERNAME_NOT_OCCUPIED", "USERNAME_INVALID") {
+				refused[row.BotID] = err
+				continue
+			}
+			return nil, nil, err
 		}
 		found := false
 		for _, item := range resolved.Users {
@@ -91,10 +102,10 @@ func (p *ChannelBotProvider) ChannelBots(ctx context.Context, userID int64, api 
 			break
 		}
 		if !found {
-			return nil, &telegramstore.ChannelBotError{BotID: row.BotID, Err: bots.ErrNotFound}
+			refused[row.BotID] = &telegramstore.ChannelBotError{BotID: row.BotID, Err: bots.ErrNotFound}
 		}
 	}
-	return users, nil
+	return users, refused, nil
 }
 
 var (

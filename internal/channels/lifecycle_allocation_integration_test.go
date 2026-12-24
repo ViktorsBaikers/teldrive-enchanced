@@ -873,17 +873,17 @@ type allocationBots struct {
 	cause            error
 }
 
-func (b *allocationBots) ChannelBots(ctx context.Context, _ int64, _ *tg.Client) ([]*tg.InputUser, error) {
+func (b *allocationBots) ChannelBots(ctx context.Context, _ int64, _ *tg.Client) ([]*tg.InputUser, map[int64]error, error) {
 	if b.lookup {
 		close(b.entered)
 		select {
 		case <-b.release:
-			return nil, b.cause
+			return nil, nil, b.cause
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 	}
-	return []*tg.InputUser{{UserID: 11, AccessHash: 12}}, nil
+	return []*tg.InputUser{{UserID: 11, AccessHash: 12}}, nil, nil
 }
 
 type allocationProvisionInvoker struct {

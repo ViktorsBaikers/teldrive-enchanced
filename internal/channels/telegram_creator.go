@@ -19,7 +19,7 @@ func (c TelegramCreator) Create(ctx context.Context, userID int64, name string) 
 		return RemoteChannel{}, errors.New("Telegram storage is not configured")
 	}
 	channel, err := c.Storage.CreateChannel(ctx, userID, name)
-	return RemoteChannel{ID: channel.ID, Name: channel.Name}, err
+	return remoteChannel(channel), err
 }
 
 func (c TelegramCreator) Finish(ctx context.Context, userID, channelID int64) (RemoteChannel, error) {
@@ -28,7 +28,11 @@ func (c TelegramCreator) Finish(ctx context.Context, userID, channelID int64) (R
 		return RemoteChannel{}, errors.New("Telegram storage cannot finish a channel")
 	}
 	channel, err := finisher.FinishChannel(ctx, userID, channelID)
-	return RemoteChannel{ID: channel.ID, Name: channel.Name}, err
+	return remoteChannel(channel), err
+}
+
+func remoteChannel(channel telegramstore.Channel) RemoteChannel {
+	return RemoteChannel{ID: channel.ID, Name: channel.Name, Bots: channel.Bots}
 }
 
 func (c TelegramCreator) Delete(ctx context.Context, userID, channelID int64) error {

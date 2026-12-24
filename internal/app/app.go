@@ -254,6 +254,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 		return nil, fmt.Errorf("create job runtime: %w", err)
 	}
 	jobRuntime.SetEventRetention(cfg.Events.Retention)
+	channelService.SetBotProvisioner(jobRuntime)
 	if err := receiptPolicy.BindReceiptEnqueuer(jobRuntime); err != nil {
 		return nil, fmt.Errorf("bind receipt recovery enqueuer: %w", err)
 	}

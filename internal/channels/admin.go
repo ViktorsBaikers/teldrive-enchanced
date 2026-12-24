@@ -87,6 +87,10 @@ func (s *Service) Create(ctx context.Context, userID int64, name string, selecte
 		return nil, s.retainAllocation(nil, userID, remote.ID, tx, err)
 	}
 	q := s.queries.WithTx(tx)
+	missing, err := disableMissingBots(ctx, q, userID, remote)
+	if err != nil {
+		return nil, s.retainAllocation(nil, userID, remote.ID, tx, err)
+	}
 	if selected {
 		if err := q.ClearSelectedChannel(ctx, userID); err != nil {
 			return nil, s.retainAllocation(nil, userID, remote.ID, tx, fmt.Errorf("clear selected channel: %w", err))
@@ -105,6 +109,8 @@ func (s *Service) Create(ctx context.Context, userID int64, name string, selecte
 	if err := tx.Commit(ctx); err != nil {
 		return nil, s.retainAllocation(nil, userID, remote.ID, nil, fmt.Errorf("commit created channel: %w", err))
 	}
+	logMissingBots(ctx, userID, remote, missing)
+	s.provisionLater(ctx, userID, missing)
 	return row, nil
 }
 

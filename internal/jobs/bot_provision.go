@@ -58,7 +58,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		return nil
 	}
 	slog.InfoContext(ctx, "Starting bot provisioning job", "job_id", job.ID, "user_id", job.Args.UserID, "bot_count", len(botIDs))
-	channels, err := w.queries.ListChannels(ctx, sqlcgen.ListChannelsParams{UserID: job.Args.UserID, PageSize: 200})
+	channels, err := w.queries.ListChannels(ctx, sqlcgen.ListChannelsParams{UserID: job.Args.UserID, PageSize: bots.ProvisionChannels})
 	if err != nil {
 		return fmt.Errorf("list channels for bot provisioning: %w", err)
 	}
@@ -108,7 +108,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 			failures = append(failures, fmt.Errorf("provision bot %d: %w", botID, inviteErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, inviteErr, false))
 			continue
 		}
-		if _, err := w.bots.Activate(ctx, job.Args.UserID, botID, username); err != nil {
+		if err := w.bots.ActivateMember(ctx, job.Args.UserID, botID, username, channels); err != nil {
 			failures = append(failures, err)
 			continue
 		}

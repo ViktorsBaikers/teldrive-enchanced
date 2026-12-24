@@ -30,12 +30,16 @@ func (provisionVerifier) Verify(_ context.Context, token string) (bots.Identity,
 }
 
 type provisionInviter struct {
-	err   error
-	calls map[string]int
+	err    error
+	calls  map[string]int
+	during func()
 }
 
 func (i *provisionInviter) InviteBot(_ context.Context, _, _ int64, username string) error {
 	i.calls[username]++
+	if i.during != nil {
+		i.during()
+	}
 	if username == "bot777" {
 		return i.err
 	}
@@ -219,5 +223,46 @@ func TestBotReprovisionRepairsEnabledLegacyBot(t *testing.T) {
 	}
 	if inviter.calls["bot777"] != 1 {
 		t.Fatal("manual provisioning crossed user ownership boundary")
+	}
+}
+
+// A bot that is enabled may get an upload to every channel, so it must be in all of them.
+func TestBotStaysOffWhenAChannelAppearsWhileItIsAdded(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001); INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9001, 'storage')"); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secureblob.NewWithKey(bytes.Repeat([]byte{2}, 32), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := bots.NewService(db.Pool, cipher, provisionVerifier{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.InsertPending(ctx, 1001, []string{"778:secret"}); err != nil {
+		t.Fatal(err)
+	}
+	inviter := &provisionInviter{calls: map[string]int{}}
+	inviter.during = func() {
+		inviter.during = nil
+		if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9002, 'new')"); err != nil {
+			t.Error(err)
+		}
+	}
+	worker := jobs.NewBotProvisionWorker(db.Pool, svc, inviter)
+	job := &river.Job[jobs.BotProvisionArgs]{JobRow: &rivertype.JobRow{CreatedAt: time.Now()}, Args: jobs.BotProvisionArgs{UserID: 1001, BotIDs: []int64{778}}}
+	if err := worker.Work(ctx, job); !errors.Is(err, bots.ErrChannelsChanged) {
+		t.Fatalf("Work() = %v, want ErrChannelsChanged", err)
+	}
+	if row, err := svc.Get(ctx, 1001, 778); err != nil || row.Enabled {
+		t.Fatalf("bot = %+v, %v; it is enabled without being in the new channel", row, err)
+	}
+	if err := worker.Work(ctx, job); err != nil || inviter.calls["bot778"] != 3 {
+		t.Fatalf("second Work() = %v after %d invitations, want 3", err, inviter.calls["bot778"])
+	}
+	if row, err := svc.Get(ctx, 1001, 778); err != nil || !row.Enabled {
+		t.Fatalf("bot = %+v, %v; want it enabled", row, err)
 	}
 }
