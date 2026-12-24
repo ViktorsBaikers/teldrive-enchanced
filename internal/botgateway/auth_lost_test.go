@@ -71,11 +71,14 @@ type loginServer struct {
 	logins   int
 	// loginTime is how long a login takes.
 	loginTime time.Duration
+	// lostOnMedia is the method whose requests the media-only address of DC 2 refuses,
+	// as the key is lost. Without it there is no such address.
+	lostOnMedia uint32
 	// lost is the answer to a request of a logged-in key, if any.
 	lost func(method uint32, key [8]byte) *tgerr.Error
 }
 
-func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int) error {
+func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int, media bool) error {
 	defer conn.Close()
 	for created := false; ; {
 		var b bin.Buffer
@@ -127,7 +130,7 @@ func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int) er
 				return err
 			}
 		}
-		if err := s.message(reply, key.ID, message.MessageID, message.Data()); err != nil {
+		if err := s.message(reply, key.ID, media, message.MessageID, message.Data()); err != nil {
 			return err
 		}
 	}
@@ -148,7 +151,7 @@ func (c *replayConn) Recv(ctx context.Context, b *bin.Buffer) error {
 	return nil
 }
 
-func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, messageID int64, body []byte) error {
+func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, media bool, messageID int64, body []byte) error {
 	b := &bin.Buffer{Buf: body}
 	id, err := b.PeekID()
 	if err != nil {
@@ -161,7 +164,7 @@ func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, messag
 			return err
 		}
 		for _, message := range container.Messages {
-			if err := s.message(reply, key, message.ID, message.Body); err != nil {
+			if err := s.message(reply, key, media, message.ID, message.Body); err != nil {
 				return err
 			}
 		}
@@ -171,7 +174,7 @@ func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, messag
 		if err := content.Decode(b); err != nil {
 			return err
 		}
-		return s.message(reply, key, messageID, content.Data)
+		return s.message(reply, key, media, messageID, content.Data)
 	case mt.PingDelayDisconnectRequestTypeID:
 		var ping mt.PingDelayDisconnectRequest
 		if err := ping.Decode(b); err != nil {
@@ -182,7 +185,7 @@ func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, messag
 		return nil
 	}
 	var result bin.Buffer
-	if err := s.answer(key, method(body)).Encode(&result); err != nil {
+	if err := s.answer(key, media, method(body)).Encode(&result); err != nil {
 		return err
 	}
 	return reply(&proto.Result{RequestMessageID: messageID, Result: result.Raw()})
@@ -199,7 +202,7 @@ func method(body []byte) uint32 {
 	return 0
 }
 
-func (s *loginServer) answer(key [8]byte, method uint32) bin.Encoder {
+func (s *loginServer) answer(key [8]byte, media bool, method uint32) bin.Encoder {
 	if method == tg.AuthImportBotAuthorizationRequestTypeID {
 		time.Sleep(s.loginTime)
 	}
@@ -210,10 +213,17 @@ func (s *loginServer) answer(key [8]byte, method uint32) bin.Encoder {
 			return &mt.RPCError{ErrorCode: failure.Code, ErrorMessage: failure.Message}
 		}
 	}
+	if media && method == s.lostOnMedia {
+		return &mt.RPCError{ErrorCode: 406, ErrorMessage: "AUTH_KEY_DUPLICATED"}
+	}
 	bot := &tg.User{ID: lostBotID, Bot: true, Self: true}
 	switch method {
 	case tg.HelpGetConfigRequestTypeID:
-		return &tg.Config{ThisDC: s.dcs[key], DCOptions: []tg.DCOption{{ID: 2, IPAddress: "192.0.2.1", Port: 443}, {ID: 4, IPAddress: "192.0.2.4", Port: 443}}}
+		config := &tg.Config{ThisDC: s.dcs[key], DCOptions: []tg.DCOption{{ID: 2, IPAddress: "192.0.2.1", Port: 443}, {ID: 4, IPAddress: "192.0.2.4", Port: 443}}}
+		if s.lostOnMedia != 0 {
+			config.DCOptions = append(config.DCOptions, tg.DCOption{ID: 2, IPAddress: "192.0.2.2", Port: 443, MediaOnly: true})
+		}
+		return config
 	case tg.AuthImportBotAuthorizationRequestTypeID:
 		s.logins++
 		s.loggedIn[key] = true
@@ -270,7 +280,7 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 	ctx, cancel := context.WithCancel(context.Background())
 	var served sync.WaitGroup
 	listeners := make(map[string]net.Listener)
-	for address, dc := range map[string]int{"192.0.2.1:443": 2, "192.0.2.4:443": 4} {
+	for address, dc := range map[string]int{"192.0.2.1:443": 2, "192.0.2.2:443": 2, "192.0.2.4:443": 4} {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -283,7 +293,7 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 					return
 				}
 				if err == nil {
-					served.Go(func() { _ = server.serve(ctx, conn, dc) })
+					served.Go(func() { _ = server.serve(ctx, conn, dc, address == "192.0.2.2:443") })
 				}
 			}
 		})
@@ -319,7 +329,7 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 	})
 
 	factory, err := telegramstore.NewFactory(telegramstore.FactoryConfig{
-		AppID: 1, AppHash: "test", Proxy: proxy.URL, PublicKeys: []telegram.PublicKey{server.private.Public()},
+		AppID: 1, AppHash: "test", Proxy: proxy.URL, PublicKeys: []telegram.PublicKey{server.private.Public()}, DownloadMediaOnly: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -672,5 +682,31 @@ func TestKeyLostAtAnotherDCIsNoLostLogin(t *testing.T) {
 	err := user.RunPooled(ctx, 1001, telegramstore.OperationDownload, 2, read)
 	if _, lost := errors.AsType[*telegramstore.LoginLostError](err); lost || !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
 		t.Fatalf("err = %v, want the answer of DC 4 and no lost login", err)
+	}
+}
+
+// All connections to the home DC use the login key of the account, so a loss that only
+// a further one of them reports is a lost login.
+func TestKeyLostOnFurtherHomeConnection(t *testing.T) {
+	for name, method := range map[string]uint32{"connection refused": tg.HelpGetConfigRequestTypeID, "request refused": tg.UploadGetFileRequestTypeID} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			server, runner, bot := startLoginServer(t)
+			server.lostOnMedia = method
+			err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+				_, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}, Limit: 4096})
+				select {
+				case <-ctx.Done():
+				case <-time.After(5 * time.Second):
+					t.Error("the client goes on with a lost key")
+				}
+				return err
+			})
+			if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || !telegramstore.IsLoginLost(err) {
+				t.Fatalf("err = %v, want a lost login", err)
+			}
+		})
 	}
 }
