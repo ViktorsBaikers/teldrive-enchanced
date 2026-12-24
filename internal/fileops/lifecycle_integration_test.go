@@ -719,9 +719,9 @@ func TestB2CompletedUploadPurge(t *testing.T) {
 		if err = f.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM upload_sessions WHERE id=$1),(SELECT count(*) FROM upload_completion_receipts WHERE upload_id=$1)", session.ID).Scan(&sessions, &receipts); err != nil || sessions != 0 || receipts != 0 {
 			t.Fatalf("zero-byte completed purge left sessions=%d receipts=%d %v", sessions, receipts, err)
 		}
-		var events int
-		if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM user_events WHERE event_type='file.purged' AND resource_id IN ($1,$2)", uuid.UUID(file.ID.Bytes).String(), f.parent.String()).Scan(&events); err != nil || events != 1 {
-			t.Fatalf("zero-byte purge events=%d %v, want one of the folder", events, err)
+		var purged string
+		if err = f.pool.QueryRow(ctx, "SELECT string_agg(resource_id, ',') FROM user_events WHERE event_type='file.purged' AND resource_id IN ($1,$2)", uuid.UUID(file.ID.Bytes).String(), f.parent.String()).Scan(&purged); err != nil || purged != f.parent.String() {
+			t.Fatalf("zero-byte purge has events of %q %v, want one of the folder %s", purged, err, f.parent)
 		}
 		if len(f.storage.Deletes()) != 0 {
 			t.Fatal("zero-byte purge guessed remote deletion")
