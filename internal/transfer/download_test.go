@@ -743,3 +743,50 @@ func TestLostPartIsRecordedOnlyIfTelegramConfirmsIt(t *testing.T) {
 		}
 	}
 }
+
+// messageRecorder keeps the requests for ranges.
+type messageRecorder struct {
+	*downloadStorage
+	requests []telegramstore.RangeRequest
+}
+
+func (s *messageRecorder) OpenDownloadSession(context.Context, int64) (telegramstore.DownloadSession, error) {
+	return storageDownloadSession{storage: s}, nil
+}
+
+func (s *messageRecorder) OpenRange(ctx context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+	s.requests = append(s.requests, request)
+	return s.downloadStorage.OpenRange(ctx, request)
+}
+
+func TestRangeNamesTheMessagesOfTheFileInItsChannel(t *testing.T) {
+	const partSize = 1000
+	storage := &messageRecorder{downloadStorage: &downloadStorage{data: map[int64][]byte{}}}
+	catalog := &downloadCatalog{file: &sqlcgen.File{
+		UserID: 7, Name: "film.mkv", Kind: sqlcgen.FileKindFile, Status: sqlcgen.FileStatusActive, Size: pgtype.Int8{Int64: 4 * partSize, Valid: true},
+	}}
+	var want []byte
+	for i, place := range [][2]int64{{11, 104}, {12, 101}, {11, 102}, {12, 103}} {
+		size := pgtype.Int8{Int64: partSize, Valid: true}
+		catalog.parts = append(catalog.parts, &sqlcgen.FilePart{PartNo: int32(i + 1), ChannelID: place[0], MessageID: place[1], PlainSize: size, StoredSize: size})
+		storage.data[place[1]] = bytes.Repeat([]byte{byte(i)}, partSize)
+		want = append(want, storage.data[place[1]]...)
+	}
+	download, err := NewDownloader(catalog, storage, nil).Open(t.Context(), DownloadRequest{UserID: 7, FileID: uuid.New(), Offset: partSize + 1, Length: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.Reader.Close()
+	if got, err := io.ReadAll(download.Reader); err != nil || !bytes.Equal(got, want[partSize+1:]) {
+		t.Fatalf("read %d bytes, %v", len(got), err)
+	}
+	siblings := map[int64][]int64{11: {104, 102}, 12: {101, 103}}
+	for _, request := range storage.requests {
+		if !slices.Equal(request.Siblings, siblings[request.ChannelID]) {
+			t.Errorf("channel %d, message %d: siblings %v, want %v", request.ChannelID, request.MessageID, request.Siblings, siblings[request.ChannelID])
+		}
+	}
+	if len(storage.requests) != 3 {
+		t.Errorf("ranges = %d, want 3", len(storage.requests))
+	}
+}

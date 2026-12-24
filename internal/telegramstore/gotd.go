@@ -17,10 +17,12 @@ import (
 
 	"github.com/gotd/td/pool"
 	"github.com/gotd/td/rpc"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
@@ -41,6 +43,7 @@ const (
 	defaultTelegramReadTimeout  = 20 * time.Second
 	defaultTelegramReadAttempts = 2
 	deleteBatchSize             = 100
+	messageBatchSize            = 100
 )
 
 // Runner owns Telegram authentication, client lifetime, bot selection, retry,
@@ -63,6 +66,7 @@ type GotdStorage struct {
 	downloadReadBuffers  int
 	downloadReadParallel int
 	globalCache          cache.Cacher
+	documents            *documentLookup
 }
 
 type GotdStorageOption func(*GotdStorage)
@@ -92,7 +96,7 @@ func WithDownloadReadParallel(parallel int) GotdStorageOption {
 }
 
 func NewGotdStorage(runner Runner, c cache.Cacher, options ...GotdStorageOption) *GotdStorage {
-	storage := &GotdStorage{runner: runner, globalCache: c, downloadReadBuffers: defaultTelegramReadBuffers, downloadReadParallel: defaultTelegramReadParallel}
+	storage := &GotdStorage{runner: runner, globalCache: c, documents: &documentLookup{cache: c}, downloadReadBuffers: defaultTelegramReadBuffers, downloadReadParallel: defaultTelegramReadParallel}
 	for _, option := range options {
 		if option != nil {
 			option(storage)
@@ -189,7 +193,7 @@ func (s *GotdStorage) Metadata(ctx context.Context, request MetadataRequest) (St
 	}
 	var stored StoredPart
 	err := s.runner.Run(ctx, request.UserID, OperationDownload, func(runCtx context.Context, api *tg.Client) error {
-		document, err := fetchDocumentLocation(runCtx, api, request.ChannelID, request.MessageID, s.globalCache)
+		document, err := s.documents.locate(runCtx, api, request.ChannelID, request.MessageID, nil)
 		if err != nil {
 			return err
 		}
@@ -226,12 +230,12 @@ func (s *GotdStorage) OpenRange(ctx context.Context, request RangeRequest) (io.R
 	reader := newTelegramRangeReader(streamCtx, cancel, s.downloadReadBuffers, s.downloadReadParallel)
 	go func() {
 		err := runWithConnections(streamCtx, s.runner, request.UserID, OperationDownload, s.downloadReadParallel, func(runCtx context.Context, api *tg.Client) error {
-			document, err := fetchDocumentLocation(runCtx, api, request.ChannelID, request.MessageID, s.globalCache)
+			document, err := s.documents.locate(runCtx, api, request.ChannelID, request.MessageID, request.Siblings)
 			if err != nil {
 				return err
 			}
 			refresh := func(refreshCtx context.Context) (*tg.InputDocumentFileLocation, error) {
-				refreshed, refreshErr := refreshDocumentLocation(refreshCtx, api, request.ChannelID, request.MessageID, document.Location.ID, s.globalCache)
+				refreshed, refreshErr := s.documents.refresh(refreshCtx, api, request, document.Location.ID)
 				return refreshed.Location, refreshErr
 			}
 			return fillRangeWithLocation(runCtx, request, reader, document, reader.fetchFrom(newRangeSource(api, document, refresh)))
@@ -269,8 +273,7 @@ type gotdDownloadSession struct {
 	clientID             int64
 	accountID            int64           // of a pooled session
 	accounts             *streamAccounts // nil when the session may use only its own account
-
-	globalCache cache.Cacher
+	documents            *documentLookup
 }
 
 type cachedDocumentLocation struct {
@@ -279,30 +282,110 @@ type cachedDocumentLocation struct {
 	DC       int                           `msgpack:"dc"`
 }
 
-func fetchDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (cachedDocumentLocation, error) {
-	clientID, ok := ClientID(ctx)
-	if c == nil || !ok {
-		return documentLocation(ctx, api, channelID, messageID)
-	}
-	gk := cache.Key("telegram", "document", clientID, channelID, messageID)
-	return cache.Fetch(ctx, c, gk, 4*time.Hour, func() (cachedDocumentLocation, error) {
-		return documentLocationCached(ctx, api, channelID, messageID, c)
-	})
+// locatedDocument is the answer for one message.
+type locatedDocument struct {
+	document cachedDocumentLocation
+	err      error // ErrMessageNotFound or ErrDocumentNotFound
 }
 
-// refreshDocumentLocation refuses another document than documentID: its bytes do not
-// belong to the stream that asks.
-func refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID, documentID int64, c cache.Cacher) (cachedDocumentLocation, error) {
+// documentLookup knows where the documents of messages are. Each account gets its own answer
+// from Telegram, so answers are kept for each client.
+type documentLookup struct {
+	cache  cache.Cacher
+	asking singleflight.Group
+}
+
+func documentKey(clientID, channelID, messageID int64) string {
+	return cache.Key("telegram", "document", clientID, channelID, messageID)
+}
+
+// locate also learns the places of the siblings, which the client most likely needs next.
+func (l *documentLookup) locate(ctx context.Context, api *tg.Client, channelID, messageID int64, siblings []int64) (cachedDocumentLocation, error) {
 	clientID, ok := ClientID(ctx)
-	if c != nil && ok {
-		_ = c.Delete(ctx, cache.Key("telegram", "document", clientID, channelID, messageID))
+	if l == nil || l.cache == nil || !ok {
+		return documentLocation(ctx, api, channelID, messageID)
 	}
-	refreshed, err := fetchDocumentLocation(ctx, api, channelID, messageID, c)
+	var document cachedDocumentLocation
+	if err := l.cache.Get(ctx, documentKey(clientID, channelID, messageID), &document); err == nil || !errors.Is(err, cache.ErrNotFound) {
+		return document, err
+	}
+	ids := messageBatch(messageID, siblings)
+	var answer singleflight.Result
+	select {
+	case answer = <-l.asking.DoChan(cache.Key(clientID, channelID, ids), func() (any, error) {
+		// Others may wait for the answer when the caller has gone.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTelegramReadTimeout)
+		defer cancel()
+		return l.ask(ctx, api, clientID, channelID, ids)
+	}):
+	case <-ctx.Done():
+		return cachedDocumentLocation{}, ctx.Err()
+	}
+	if answer.Err == nil {
+		documents := answer.Val.(map[int64]locatedDocument)
+		if _, ok := documents[messageID]; ok || len(ids) == 1 {
+			return documentOf(documents, messageID)
+		}
+	} else if _, refused := tgerr.As(answer.Err); refused && !telegram.IsAuthLost(answer.Err) && (len(ids) == 1 || !tgerr.Is(answer.Err, "MSG_ID_INVALID")) {
+		return cachedDocumentLocation{}, answer.Err
+	}
+	// The shared request had no answer in time or none for this message, or its client has lost the login.
+	documents, err := l.ask(ctx, api, clientID, channelID, []int64{messageID})
+	if err != nil {
+		return cachedDocumentLocation{}, err
+	}
+	return documentOf(documents, messageID)
+}
+
+func (l *documentLookup) ask(ctx context.Context, api *tg.Client, clientID, channelID int64, ids []int64) (map[int64]locatedDocument, error) {
+	documents := make(map[int64]locatedDocument, len(ids))
+	for _, id := range ids {
+		var document cachedDocumentLocation
+		if l.cache.Get(ctx, documentKey(clientID, channelID, id), &document) != nil {
+			break
+		}
+		documents[id] = locatedDocument{document: document}
+	}
+	if len(documents) == len(ids) {
+		return documents, nil // another call got them after the caller looked
+	}
+	documents, err := documentLocations(ctx, api, channelID, ids, l.cache)
+	if err != nil {
+		return nil, err
+	}
+	for id, located := range documents {
+		if located.err == nil {
+			_ = l.cache.Set(ctx, documentKey(clientID, channelID, id), &located.document, 4*time.Hour)
+		}
+	}
+	return documents, nil
+}
+
+// refresh refuses another document than documentID: its bytes do not belong to the stream
+// that asks.
+func (l *documentLookup) refresh(ctx context.Context, api *tg.Client, request RangeRequest, documentID int64) (cachedDocumentLocation, error) {
+	clientID, ok := ClientID(ctx)
+	if l != nil && l.cache != nil && ok {
+		_ = l.cache.Delete(ctx, documentKey(clientID, request.ChannelID, request.MessageID))
+	}
+	refreshed, err := l.locate(ctx, api, request.ChannelID, request.MessageID, request.Siblings)
 	if err == nil && refreshed.Location.ID != documentID {
 		return cachedDocumentLocation{}, errDocumentReplaced
 	}
 	return refreshed, err
 }
+
+// messageBatch returns the messages to ask for in one request: messageID and the siblings
+// around it. The groups are fixed, so that streams from different places ask for the same one.
+func messageBatch(messageID int64, siblings []int64) []int64 {
+	for batch := range slices.Chunk(siblings, messageBatchSize) {
+		if slices.Contains(batch, messageID) {
+			return batch
+		}
+	}
+	return []int64{messageID}
+}
+
 func (s *GotdStorage) OpenDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
 	if s == nil || s.runner == nil || userID <= 0 {
 		return nil, ErrInvalidRequest
@@ -315,7 +398,7 @@ func (s *GotdStorage) OpenDownloadSession(ctx context.Context, userID int64) (Do
 		ctx: sessionCtx, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}),
 		downloadReadBuffers:  s.downloadReadBuffers,
 		downloadReadParallel: s.downloadReadParallel,
-		globalCache:          s.globalCache,
+		documents:            s.documents,
 	}
 	go func() {
 		err := runWithConnections(sessionCtx, s.runner, userID, OperationDownload, s.downloadReadParallel, func(runCtx context.Context, api *tg.Client) error {
@@ -355,7 +438,7 @@ func (s *gotdDownloadSession) Metadata(ctx context.Context, request MetadataRequ
 	if err != nil {
 		return StoredPart{}, err
 	}
-	document, err := s.documentLocation(ctx, api, request.ChannelID, request.MessageID)
+	document, err := s.documentLocation(ctx, api, request.ChannelID, request.MessageID, nil)
 	if err != nil {
 		return StoredPart{}, err
 	}
@@ -391,7 +474,7 @@ func (s *gotdDownloadSession) OpenRange(ctx context.Context, request RangeReques
 			reader.finish(s.accounts.fillRange(streamCtx, request, reader))
 			return
 		}
-		document, locationErr := s.documentLocation(streamCtx, api, request.ChannelID, request.MessageID)
+		document, locationErr := s.documentLocation(streamCtx, api, request.ChannelID, request.MessageID, request.Siblings)
 		if locationErr != nil {
 			reader.finish(locationErr)
 			return
@@ -403,17 +486,13 @@ func (s *gotdDownloadSession) OpenRange(ctx context.Context, request RangeReques
 
 func (s *gotdDownloadSession) rangeSource(api *tg.Client, request RangeRequest, document cachedDocumentLocation) *rangeSource {
 	return newRangeSource(api, document, func(ctx context.Context) (*tg.InputDocumentFileLocation, error) {
-		refreshed, err := s.refreshDocumentLocation(ctx, api, request.ChannelID, request.MessageID, document.Location.ID)
+		refreshed, err := s.documents.refresh(WithClientID(ctx, s.clientID), api, request, document.Location.ID)
 		return refreshed.Location, err
 	})
 }
 
-func (s *gotdDownloadSession) documentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64) (cachedDocumentLocation, error) {
-	return fetchDocumentLocation(WithClientID(ctx, s.clientID), api, channelID, messageID, s.globalCache)
-}
-
-func (s *gotdDownloadSession) refreshDocumentLocation(ctx context.Context, api *tg.Client, channelID, messageID, documentID int64) (cachedDocumentLocation, error) {
-	return refreshDocumentLocation(WithClientID(ctx, s.clientID), api, channelID, messageID, documentID, s.globalCache)
+func (s *gotdDownloadSession) documentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64, siblings []int64) (cachedDocumentLocation, error) {
+	return s.documents.locate(WithClientID(ctx, s.clientID), api, channelID, messageID, siblings)
 }
 
 func (s *gotdDownloadSession) client() (*tg.Client, error) {
@@ -682,9 +761,11 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 
 // planTelegramStart plans the first request of a stream small, so its first bytes do not wait for
 // a large answer, and a second one for the rest of what planTelegramRead would ask for.
+// A stream from a later block is one of the parallel ranges of a client that reads on, and nobody
+// waits for its first bytes.
 func planTelegramStart(offset, remaining int64, precise bool) []telegramReadPlan {
 	full := planTelegramRead(offset, remaining, precise)
-	if full.limit <= telegramFirstRead {
+	if full.limit <= telegramFirstRead || offset > 0 && offset%telegramReadChunk == 0 {
 		return []telegramReadPlan{full}
 	}
 	first := telegramReadPlan{offset: full.offset, limit: telegramFirstRead, skip: full.skip, length: telegramFirstRead - full.skip}
@@ -1219,69 +1300,79 @@ func documentLocation(ctx context.Context, api *tg.Client, channelID, messageID 
 }
 
 func documentLocationCached(ctx context.Context, api *tg.Client, channelID, messageID int64, c cache.Cacher) (cachedDocumentLocation, error) {
-	if messageID <= 0 || messageID > math.MaxInt32 {
-		return cachedDocumentLocation{}, ErrMessageNotFound // Telegram has no such ID; the cast below would name another message
-	}
-	channel, err := inputChannelCached(ctx, api, channelID, c)
+	documents, err := documentLocations(ctx, api, channelID, []int64{messageID}, c)
 	if err != nil {
 		return cachedDocumentLocation{}, err
 	}
-	response, err := api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
-		Channel: channel,
-		ID:      []tg.InputMessageClass{&tg.InputMessageID{ID: int(messageID)}},
-	})
-	if err != nil {
-		return cachedDocumentLocation{}, fmt.Errorf("get Telegram document message: %w", err)
-	}
-	modified, ok := response.AsModified()
-	if !ok || len(modified.GetMessages()) == 0 {
-		return cachedDocumentLocation{}, ErrMessageNotFound
-	}
-	msg, ok := modified.GetMessages()[0].(*tg.Message)
-	if !ok {
-		return cachedDocumentLocation{}, ErrMessageNotFound
-	}
-	document, ok := messageDocument(msg)
-	if !ok {
-		return cachedDocumentLocation{}, ErrDocumentNotFound
-	}
-	return cachedDocumentLocation{Location: document.AsInputDocumentFileLocation(""), Size: document.Size, DC: document.DCID}, nil
+	return documentOf(documents, messageID)
 }
 
-func batchDocumentSizes(ctx context.Context, api *tg.Client, channelID int64, messageIDs []int64) (map[int64]int64, error) {
-	if len(messageIDs) == 0 {
-		return map[int64]int64{}, nil
+func documentOf(documents map[int64]locatedDocument, messageID int64) (cachedDocumentLocation, error) {
+	if located, ok := documents[messageID]; ok {
+		return located.document, located.err
 	}
-	channel, err := inputChannel(ctx, api, channelID)
+	return cachedDocumentLocation{}, ErrMessageNotFound
+}
+
+// documentLocations leaves out the messages that are not in the answer of Telegram.
+func documentLocations(ctx context.Context, api *tg.Client, channelID int64, messageIDs []int64, c cache.Cacher) (map[int64]locatedDocument, error) {
+	documents := make(map[int64]locatedDocument, len(messageIDs))
+	ids := make([]tg.InputMessageClass, 0, len(messageIDs))
+	for _, id := range messageIDs {
+		if id <= 0 || id > math.MaxInt32 { // Telegram has no such ID; the cast would name another message
+			documents[id] = locatedDocument{err: ErrMessageNotFound}
+			continue
+		}
+		ids = append(ids, &tg.InputMessageID{ID: int(id)})
+	}
+	if len(ids) == 0 {
+		return documents, nil
+	}
+	channel, err := inputChannelCached(ctx, api, channelID, c)
 	if err != nil {
 		return nil, err
 	}
-	inputIDs := make([]tg.InputMessageClass, len(messageIDs))
-	for i, id := range messageIDs {
-		inputIDs[i] = &tg.InputMessageID{ID: int(id)}
-	}
-	response, err := api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
-		Channel: channel,
-		ID:      inputIDs,
-	})
+	response, err := api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{Channel: channel, ID: ids})
 	if err != nil {
-		return nil, fmt.Errorf("get Telegram messages: %w", err)
+		return nil, fmt.Errorf("get Telegram document messages: %w", err)
 	}
 	modified, ok := response.AsModified()
 	if !ok {
 		return nil, ErrMessageNotFound
 	}
-	sizes := make(map[int64]int64, len(modified.GetMessages()))
-	for _, m := range modified.GetMessages() {
-		msg, ok := m.(*tg.Message)
+	for _, item := range modified.GetMessages() {
+		id := int64(item.GetID())
+		if !slices.Contains(messageIDs, id) {
+			continue
+		}
+		msg, ok := item.(*tg.Message)
 		if !ok {
+			documents[id] = locatedDocument{err: ErrMessageNotFound}
+			continue
+		}
+		if peer, ok := msg.PeerID.(*tg.PeerChannel); ok && peer.ChannelID != channelID {
 			continue
 		}
 		document, ok := messageDocument(msg)
 		if !ok {
+			documents[id] = locatedDocument{err: ErrDocumentNotFound}
 			continue
 		}
-		sizes[int64(msg.ID)] = document.Size
+		documents[id] = locatedDocument{document: cachedDocumentLocation{Location: document.AsInputDocumentFileLocation(""), Size: document.Size, DC: document.DCID}}
+	}
+	return documents, nil
+}
+
+func batchDocumentSizes(ctx context.Context, api *tg.Client, channelID int64, messageIDs []int64) (map[int64]int64, error) {
+	documents, err := documentLocations(ctx, api, channelID, messageIDs, nil)
+	if err != nil {
+		return nil, err
+	}
+	sizes := make(map[int64]int64, len(documents))
+	for id, located := range documents {
+		if located.err == nil {
+			sizes[id] = located.document.Size
+		}
 	}
 	return sizes, nil
 }

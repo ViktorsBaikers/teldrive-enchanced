@@ -3,6 +3,7 @@ package telegramstore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,8 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+
+	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 )
 
 func TestPlanTelegramReadsAlignsShortTail(t *testing.T) {
@@ -160,6 +163,7 @@ func TestPlanTelegramStart(t *testing.T) {
 		{"96 KiB before the end of a block", block - 96*kib + 17, 4 * block,
 			[]telegramReadPlan{{block - 96*kib, 96 * kib, 17, 96*kib - 17}},
 			[]telegramReadPlan{{block - 96*kib, 64 * kib, 17, 64*kib - 17}}},
+		{"later block", 3 * block, 4 * block, []telegramReadPlan{{3 * block, block, 0, block}}, nil},
 		{"short range", 0, 1000, []telegramReadPlan{{0, 4 * kib, 0, 1000}}, nil},
 		{"exactly one small request", 17, 128*kib - 17, []telegramReadPlan{{0, 128 * kib, 17, 128*kib - 17}}, nil},
 		{"one byte more", 17, 128*kib - 16,
@@ -710,5 +714,87 @@ func TestTelegramRangeReaderSendsNothingAfterCancel(t *testing.T) {
 	case <-sent:
 		t.Fatal("a cancelled read-ahead still sent a request")
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// rclone reads a film as ranges of 4 MiB that start on a block, which must not cost a fifth request.
+func TestRangesOnBlocksCostOneRequestPerBlock(t *testing.T) {
+	const ranges, length = 8, 4 * telegramReadChunk
+	inSim(t, ranges*length, 1, DownloadClientPoolConfig{}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		sim.bots[0].burst, sim.bots[0].tokens = 1<<40, 1<<40
+		session, err := pool.OpenDownloadSession(t.Context(), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		for i := range int64(ranges) {
+			reader, err := session.OpenRange(t.Context(), RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: simMessage, Offset: i * length, Length: length})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(reader)
+			_ = reader.Close()
+			if err != nil || !bytes.Equal(got, sim.source[i*length:(i+1)*length]) {
+				t.Fatalf("range %d: %d bytes, error %v", i, len(got), err)
+			}
+		}
+		if want := ranges*4 + 1; sim.bots[0].sent != want {
+			t.Errorf("upload.getFile = %d, want %d: one per block and one for the start of the file", sim.bots[0].sent, want)
+		}
+	})
+}
+
+func TestRangesGiveTheSourceAtEveryOffset(t *testing.T) {
+	const kib, block, size = 1024, telegramReadChunk, 5*telegramReadChunk + 777
+	plain := make([]byte, size)
+	rand.NewChaCha8([32]byte{16}).Read(plain)
+	cipher, err := contentcrypto.NewCipher("key", "salt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := cipher.EncryptData(bytes.NewReader(plain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := io.ReadAll(encrypted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offsets := []int64{0, 1, 4 * kib, 64 * kib, 128 * kib, size - 1}
+	for i := range int64(5) {
+		offsets = append(offsets, (i+1)*block-64*kib, (i+1)*block-1, (i+1)*block, (i+1)*block+1)
+	}
+	for _, source := range [][]byte{plain, stored} {
+		inSim(t, 0, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			sim.source = source
+			session, err := pool.OpenDownloadSession(t.Context(), 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			open := func(ctx context.Context, offset, length int64) (io.ReadCloser, error) {
+				return session.OpenRange(ctx, RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: simMessage, Offset: offset, Length: length})
+			}
+			if len(source) != size {
+				inner := open
+				open = func(ctx context.Context, offset, length int64) (io.ReadCloser, error) {
+					return cipher.DecryptDataSeek(ctx, inner, offset, length)
+				}
+			}
+			for _, offset := range offsets {
+				for _, length := range []int64{1, 128 * kib, block, 4 * block, size} {
+					length = min(length, size-offset)
+					reader, err := open(t.Context(), offset, length)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, err := io.ReadAll(reader)
+					_ = reader.Close()
+					if err != nil || sha256.Sum256(got) != sha256.Sum256(plain[offset:offset+length]) {
+						t.Errorf("stored size %d, offset %d, length %d: %d other bytes, error %v", len(source), offset, length, len(got), err)
+					}
+				}
+			}
+		})
 	}
 }

@@ -176,6 +176,11 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 		}
 	}
 
+	messages := make(map[int64][]int64)
+	for _, part := range parts {
+		messages[part.ChannelID] = append(messages[part.ChannelID], part.MessageID)
+	}
+
 	keepSession = true
 	return &Download{
 		Reader: &downloadReader{
@@ -185,6 +190,7 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 			userID:       request.UserID,
 			file:         file,
 			parts:        segments,
+			messages:     messages,
 			length:       length,
 			key:          encryptionKey,
 			headers:      d.headers,
@@ -323,6 +329,7 @@ type downloadReader struct {
 	userID       int64
 	file         *sqlcgen.File
 	parts        []downloadSegment
+	messages     map[int64][]int64 // of the whole file, by channel
 	length       int64
 	key          string
 	headers      cache.Cacher
@@ -554,7 +561,7 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 	} else {
 		reader, err = r.session.OpenRange(r.ctx, telegramstore.RangeRequest{
 			UserID: r.userID, ChannelID: segment.part.ChannelID, MessageID: segment.part.MessageID,
-			Offset: partOffset, Length: span,
+			Offset: partOffset, Length: span, Siblings: r.messages[segment.part.ChannelID],
 		})
 	}
 	if err != nil {
@@ -569,7 +576,7 @@ func (r *downloadReader) openEncryptedPart(cipher *contentcrypto.Cipher, part *s
 	open := func(ctx context.Context, offset, limit int64) (io.ReadCloser, error) {
 		return r.session.OpenRange(ctx, telegramstore.RangeRequest{
 			UserID: r.userID, ChannelID: part.ChannelID, MessageID: part.MessageID,
-			Offset: offset, Length: limit,
+			Offset: offset, Length: limit, Siblings: r.messages[part.ChannelID],
 		})
 	}
 	var header [contentcrypto.FileHeaderSize]byte

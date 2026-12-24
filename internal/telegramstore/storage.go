@@ -89,6 +89,9 @@ type RangeRequest struct {
 	MessageID int64
 	Offset    int64
 	Length    int64 // -1 reads through the end of the document.
+	// Siblings are the messages of the whole file in the channel, in its order. They are looked
+	// up together with MessageID. It may be empty.
+	Siblings []int64
 }
 
 // DownloadSession reuses one authenticated Telegram client for all metadata and

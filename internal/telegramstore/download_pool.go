@@ -65,11 +65,11 @@ type DownloadClientPoolConfig struct {
 // AccountLeaser, so account selection happens per session, and reuses the warm
 // client for that account or starts one.
 type DownloadClientPool struct {
-	leaser      AccountLeaser
-	config      DownloadClientPoolConfig
-	globalCache cache.Cacher
-	ctx         context.Context
-	cancel      context.CancelFunc
+	leaser    AccountLeaser
+	config    DownloadClientPoolConfig
+	documents *documentLookup
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	mu      sync.Mutex
 	entries map[downloadClientKey]*downloadClientEntry
@@ -113,7 +113,7 @@ func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	pool := &DownloadClientPool{
-		leaser: leaser, config: config, globalCache: c, ctx: ctx, cancel: cancel,
+		leaser: leaser, config: config, documents: &documentLookup{cache: c}, ctx: ctx, cancel: cancel,
 		entries: make(map[downloadClientKey]*downloadClientEntry), done: make(chan struct{}),
 	}
 	go pool.reap()
@@ -184,7 +184,7 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 			closeFn:              func() error { release(); return nil },
 			downloadReadBuffers:  p.config.ReadBuffers,
 			downloadReadParallel: p.config.ReadParallel,
-			globalCache:          p.globalCache,
+			documents:            p.documents,
 		}, nil
 	case <-ctx.Done():
 		release()
