@@ -351,6 +351,15 @@ WHERE enabled
 ORDER BY user_id, bot_id
 LIMIT sqlc.arg(page_size);
 
+-- A bot can be renamed, and one from a version 1 database has no name yet.
+-- name: UpdateBotUsername :execrows
+UPDATE /* TEMPLATE: schema */bots
+SET username = sqlc.arg(username),
+    updated_at = now()
+WHERE user_id = sqlc.arg(user_id)
+  AND bot_id = sqlc.arg(bot_id)
+  AND username IS DISTINCT FROM sqlc.arg(username);
+
 -- name: DisableUnhealthyBot :execrows
 UPDATE /* TEMPLATE: schema */bots
 SET enabled = FALSE,

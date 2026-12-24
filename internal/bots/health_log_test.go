@@ -62,3 +62,31 @@ func TestHealthCheckSaysWhichBotAndWhy(t *testing.T) {
 		})
 	}
 }
+
+type namedVerifier string
+
+func (v namedVerifier) Verify(context.Context, string) (Identity, error) {
+	return Identity{ID: 7, Username: string(v)}, nil
+}
+
+func TestHealthCheckStoresTheNameOfTheBot(t *testing.T) {
+	cipher, err := secureblob.NewWithKey(bytes.Repeat([]byte{2}, 32), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := cipher.Seal("bot-token", []byte("7:secret-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"storage_bot", ""} {
+		service, err := NewService(onepool.New(t, map[string]any{
+			"GetBot": &sqlcgen.Bot{UserID: 1001, BotID: 7, Enabled: true, TokenCiphertext: token}, "UpdateBotUsername": errors.New("the name is written"),
+		}), cipher, namedVerifier(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := service.CheckHealth(t.Context(), 1001, 7); (err != nil) != (name != "") {
+			t.Fatalf("CheckHealth() with the name %q = %v", name, err)
+		}
+	}
+}

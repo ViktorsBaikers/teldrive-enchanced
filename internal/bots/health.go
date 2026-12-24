@@ -9,6 +9,7 @@ import (
 	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
@@ -58,6 +59,13 @@ func (s *Service) CheckHealth(ctx context.Context, userID, botID int64) error {
 	if verifyErr == nil {
 		if identity.ID != botID {
 			return ErrNotBot
+		}
+		if name := nonEmpty(identity.Username); name != nil {
+			if _, err := s.queries.UpdateBotUsername(ctx, sqlcgen.UpdateBotUsernameParams{
+				Username: dbtypes.Text(*name), UserID: userID, BotID: botID,
+			}); err != nil {
+				return fmt.Errorf("store bot username: %w", err)
+			}
 		}
 		return nil
 	}

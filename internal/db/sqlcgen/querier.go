@@ -374,6 +374,8 @@ type Querier interface {
 	TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	TryAdvisoryLocks(ctx context.Context, lockIds []int64) ([]*TryAdvisoryLocksRow, error)
 	UpdateBotSession(ctx context.Context, arg UpdateBotSessionParams) (int64, error)
+	// A bot can be renamed, and one from a version 1 database has no name yet.
+	UpdateBotUsername(ctx context.Context, arg UpdateBotUsernameParams) (int64, error)
 	UpdateChannelHealth(ctx context.Context, arg UpdateChannelHealthParams) (*Channel, error)
 	UpdateFileAccessGrant(ctx context.Context, arg UpdateFileAccessGrantParams) (*FileAccessGrant, error)
 	UpdateFileMetadata(ctx context.Context, arg UpdateFileMetadataParams) (*File, error)

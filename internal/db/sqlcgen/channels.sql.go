@@ -1097,6 +1097,30 @@ func (q *Queries) UpdateBotSession(ctx context.Context, arg UpdateBotSessionPara
 	return result.RowsAffected(), nil
 }
 
+const updateBotUsername = `-- name: UpdateBotUsername :execrows
+UPDATE /* TEMPLATE: schema */bots
+SET username = $1,
+    updated_at = now()
+WHERE user_id = $2
+  AND bot_id = $3
+  AND username IS DISTINCT FROM $1
+`
+
+type UpdateBotUsernameParams struct {
+	Username pgtype.Text `json:"username"`
+	UserID   int64       `json:"user_id"`
+	BotID    int64       `json:"bot_id"`
+}
+
+// A bot can be renamed, and one from a version 1 database has no name yet.
+func (q *Queries) UpdateBotUsername(ctx context.Context, arg UpdateBotUsernameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateBotUsername, arg.Username, arg.UserID, arg.BotID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateChannelHealth = `-- name: UpdateChannelHealth :one
 UPDATE /* TEMPLATE: schema */channels
 SET health = $1,
