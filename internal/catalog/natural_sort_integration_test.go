@@ -160,7 +160,7 @@ VALUES ($1,1001,$2,$3,'file',1,'active',now())`, ids[i], folderIDs[i%2], name); 
 				if len(page) != 1 || page[0].ID != dbtypes.UUID(wantID) {
 					t.Fatalf("page = %#v, want ID %s", page, wantID)
 				}
-				input.AfterID = &wantID
+				input.AfterID, input.AfterName = &wantID, page[0].Name
 				input.AfterValue = catalog.FileCursorValue(page[0], "name")
 			}
 			if page, err := svc.List(ctx, input); err != nil || len(page) != 0 {

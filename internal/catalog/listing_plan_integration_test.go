@@ -335,7 +335,7 @@ SELECT f.id FROM files f JOIN tree USING (id) WHERE f.status = 'active' ORDER BY
 			if len(items) < int(in.Limit) {
 				break
 			}
-			in.AfterID, in.AfterValue = &got[len(got)-1], got[len(got)-1].String()
+			in.AfterID, in.AfterName, in.AfterValue = &got[len(got)-1], items[len(items)-1].Name, got[len(got)-1].String()
 		}
 		if len(want) < 4000 || !slices.Equal(got, want) {
 			t.Fatalf("%s listed %d rows, a walk finds %d", scope, len(got), len(want))
