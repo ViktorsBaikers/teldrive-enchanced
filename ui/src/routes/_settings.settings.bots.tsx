@@ -1,10 +1,11 @@
 import { Button, Chip, Label, Spinner, TextArea, TextField } from "@heroui/react";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import TrashIcon from "~icons/gravity-ui/trash-bin";
-import { $api } from "@/api/client";
-import { userMessage } from "@/api/errors";
+import { $api, fetchClient } from "@/api/client";
+import { unwrap, userMessage } from "@/api/errors";
 import type { BotSummary } from "@/api/types";
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { StaleHint, useLoadRetry } from "@/components/page";
@@ -26,6 +27,25 @@ export const Route = createFileRoute("/_settings/settings/bots")({
 function botState(bot: BotSummary) {
   if (!bot.enabled) return "stopped";
   return bot.retryAfter && Date.parse(bot.retryAfter) > Date.now() ? "waiting" : "working";
+}
+
+/** Stopped bots first, then those with a problem: the owner looks for them. */
+function rankOf(bot: BotSummary) {
+  if (!bot.enabled) return 0;
+  return bot.lastFailureReason || bot.failedChannels > 0 || botState(bot) === "waiting" ? 1 : 2;
+}
+
+async function loadBots(signal: AbortSignal) {
+  const bots: BotSummary[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await unwrap(
+      fetchClient.GET("/v1/bots", { params: { query: { limit: 200, cursor } }, signal }),
+    );
+    bots.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return bots;
 }
 
 const STATE_CHIP = {
@@ -206,23 +226,27 @@ function BotsSettings() {
   const doneIn = (bots: BotSummary[]) =>
     bots.filter((bot) => allRun?.tried.has(bot.id) && allRun.tried.get(bot.id) !== bot.lastTriedAt)
       .length;
-  const query = $api.useSuspenseQuery(
-    "get",
-    "/v1/bots",
-    { params: { query: { limit: 200 } } },
-    {
-      staleTime: 20_000,
-      refetchInterval: ({ state }) =>
-        allRun &&
-        Date.now() < allRun.end &&
-        (doneIn(state.data?.items ?? []) < allRun.tried.size || state.data?.items.some(isRunning))
-          ? 5_000
-          : false,
-    },
-  );
+  const query = useSuspenseQuery({
+    queryKey: ["get", "/v1/bots"],
+    queryFn: ({ signal }) => loadBots(signal),
+    staleTime: 20_000,
+    refetchInterval: ({ state }) =>
+      allRun &&
+      Date.now() < allRun.end &&
+      (doneIn(state.data ?? []) < allRun.tried.size || state.data?.some(isRunning))
+        ? 5_000
+        : false,
+  });
+  // A bot that gets well keeps its place until the page is opened again: no row slips away under the
+  // finger, and the result of its run stays in sight.
+  const [ranks, setRanks] = useState<ReadonlyMap<number, number>>(new Map());
+  const worse = query.data.filter((bot) => rankOf(bot) < (ranks.get(bot.id) ?? 3));
+  if (worse.length > 0)
+    setRanks(new Map([...ranks, ...worse.map((bot) => [bot.id, rankOf(bot)] as const)]));
+  const bots = [...query.data].sort((a, b) => (ranks.get(a.id) ?? 3) - (ranks.get(b.id) ?? 3));
   const load = useLoadRetry(query);
   const count = { working: 0, waiting: 0, stopped: 0 };
-  for (const bot of query.data.items) count[botState(bot)]++;
+  for (const bot of query.data) count[botState(bot)]++;
   const create = $api.useMutation("post", "/v1/bots");
   const provisionAll = $api.useMutation("post", "/v1/bots/provision", {
     onSuccess: (result) => {
@@ -232,7 +256,7 @@ function BotsSettings() {
         return;
       }
       setAllRun({
-        tried: new Map(query.data.items.map((bot) => [bot.id, bot.lastTriedAt])),
+        tried: new Map(query.data.map((bot) => [bot.id, bot.lastTriedAt])),
         end: Date.now() + 10 * 60_000,
       });
       toast.success(
@@ -265,7 +289,7 @@ function BotsSettings() {
       client.invalidateQueries({ queryKey: ["get", "/v1/bots/{botId}/channels"] }),
     ]);
   };
-  const allDone = doneIn(query.data.items);
+  const allDone = doneIn(query.data);
   useEffect(() => {
     if (allDone > 0)
       void getQueryClient().invalidateQueries({ queryKey: ["get", "/v1/bots/{botId}/channels"] });
@@ -346,7 +370,7 @@ function BotsSettings() {
           <Button
             size="sm"
             variant="secondary"
-            isDisabled={!query.data.items.length || provisionAll.isPending || remove.isPending}
+            isDisabled={!bots.length || provisionAll.isPending || remove.isPending}
             isPending={provisionAll.isPending}
             onPress={() => setProvisionAllOpen(true)}
           >
@@ -357,19 +381,18 @@ function BotsSettings() {
         {load.stale ? (
           <StaleHint isRetrying={load.isRetrying} onRetry={() => load.retry()} />
         ) : null}
-        {/* The server returns up to 200 bots: with more, a count of this page would be wrong. */}
-        {query.data.items.length && !query.data.nextCursor ? (
+        {bots.length ? (
           <p className="border-border border-b px-5 py-3 text-sm font-medium">
             {t(count.waiting > 0 ? "bots.summaryWaiting" : "bots.summary", count)}
           </p>
         ) : null}
-        {allRun && !query.data.nextCursor ? (
+        {allRun ? (
           <p role="status" className="border-border border-b px-5 py-3 text-xs text-muted">
             {t("bots.allProgress", { done: allDone, total: allRun.tried.size })}
           </p>
         ) : null}
-        {query.data.items.length ? (
-          query.data.items.map((bot) => (
+        {bots.length ? (
+          bots.map((bot) => (
             <div key={bot.id} className="border-border border-b last:border-b-0">
               <SettingsRow
                 label={`@${bot.username || `bot-${bot.id}`}`}
