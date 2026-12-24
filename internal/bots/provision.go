@@ -1,6 +1,7 @@
 package bots
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -37,7 +38,8 @@ type ChannelResult struct {
 // ProvisionReport is the column provision_report of a bot.
 type ProvisionReport struct {
 	At       time.Time               `json:"at"`
-	RetryAt  time.Time               `json:"retryAt,omitzero"` // of the sign-in of the bot
+	JobID    int64                   `json:"jobId,omitempty"`  // of the run that asked
+	SignIn   *ChannelResult          `json:"signIn,omitempty"` // why the run did not come to the channels
 	Channels map[int64]ChannelResult `json:"channels,omitempty"`
 }
 
@@ -45,8 +47,9 @@ type ProvisionReport struct {
 // channel: nil for a bot that became an administrator.
 func NewProvisionReport(at time.Time, signIn error, answers map[int64]error) ProvisionReport {
 	report := ProvisionReport{At: at.UTC(), Channels: make(map[int64]ChannelResult, len(answers))}
-	if wait, ok := tgerr.AsFloodWait(signIn); ok {
-		report.RetryAt = report.At.Add(wait)
+	if signIn != nil {
+		result := channelResult(report.At, signIn)
+		report.SignIn = &result
 	}
 	for channelID, err := range answers {
 		report.Channels[channelID] = channelResult(report.At, err)
@@ -119,16 +122,6 @@ func (r ProvisionReport) Failed() (count int32) {
 	return count
 }
 
-// LastFailure returns the newest answer that is not an administrator.
-func (r ProvisionReport) LastFailure() (last ChannelResult) {
-	for _, result := range r.Channels {
-		if result.State != ChannelAdministrator && !result.At.Before(last.At) {
-			last = result
-		}
-	}
-	return last
-}
-
 // telegramCode finds the names of Telegram's answers in the text of a tgerr.Error.
 var telegramCode = regexp.MustCompile(`rpc error code \d+: ([A-Z][A-Z0-9_]{2,63})\b`)
 
@@ -159,54 +152,89 @@ const (
 	AdviceNewToken    Advice = "new_token"
 	AdviceAllowGroups Advice = "allow_groups"
 	AdviceWait        Advice = "wait"
+	// For an answer without a known reason: where to look.
+	AdviceCheckChannels Advice = "check_channels"
+	AdviceTryAgain      Advice = "try_again"
 )
 
 // freshAdminLimit is the longest time for which Telegram keeps a new sign-in from changing admins.
 const freshAdminLimit = 48 * time.Hour
 
-// Advise returns no advice where the answer leaves more than one cause. until is the end of a wait
-// that Telegram named.
-func Advise(row *sqlcgen.Bot, report ProvisionReport, now time.Time) (advice Advice, until time.Time) {
-	code := StoredTelegramError(row.LastError.String)
-	fromChannel := false
-	var waits []time.Time
-	if report.RetryAt.After(now) {
-		waits = append(waits, report.RetryAt)
+// Failure is one answer that a bot failed with: reason, code and advice belong together.
+type Failure struct {
+	Reason FailureReason // empty without a failure
+	Error  string
+	At     time.Time
+	JobID  int64 // of the run that got the answer, 0 for a transfer
+	Advice Advice
+	Until  time.Time // end of a wait that Telegram named
+}
+
+// LastFailure returns the last finished answer. RecordBotProvision and the marks of the transfers
+// keep last_error at least as new as the report, so an error that the report does not have is newer.
+func LastFailure(row *sqlcgen.Bot, report ProvisionReport, now time.Time) Failure {
+	last := Failure{At: row.UpdatedAt.Time}
+	if row.LastError.Valid {
+		last.Reason, last.Error = ClassifyFailure(row.LastError.String), StoredTelegramError(row.LastError.String)
 	}
-	open := false // a wait whose end Telegram does not name
-	found := map[Advice]bool{}
+	same := func(result ChannelResult) bool { return result.Reason == last.Reason && result.Error == last.Error }
+
+	// An upload of a bot that is on clears last_error, and with it a failure of the sign-in.
+	if signIn := report.SignIn; signIn != nil && (row.LastError.Valid && same(*signIn) || !row.LastError.Valid && !row.Enabled) {
+		last.Reason, last.Error, last.At, last.JobID = signIn.Reason, signIn.Error, signIn.At, report.JobID
+		last.Advice, last.Until = adviseSignIn(row, *signIn, now)
+		return last
+	}
+	var results []ChannelResult
 	for _, result := range report.Channels {
-		fromChannel = fromChannel || result.Error != "" && result.Error == code
-		switch {
-		case result.Error == "INPUT_USER_DEACTIVATED":
-			found[AdviceRemove] = true
-		case result.Error == "BOT_GROUPS_BLOCKED":
-			found[AdviceAllowGroups] = true
-		case result.RetryAt.After(now):
-			waits = append(waits, result.RetryAt)
-		case result.Error == "FRESH_CHANGE_ADMINS_FORBIDDEN" && now.Before(result.At.Add(freshAdminLimit)):
-			open = true
+		if result.State != ChannelAdministrator && (!row.LastError.Valid || same(result)) {
+			results = append(results, result)
 		}
 	}
-	// The same answers to a request about a channel would be about the account of the owner. Only
-	// the sign-in of the bot itself switches it off for them.
-	if !row.Enabled && !fromChannel {
-		switch code {
-		case "USER_DEACTIVATED", "USER_DEACTIVATED_BAN":
-			found[AdviceRemove] = true
-		case "ACCESS_TOKEN_INVALID", "ACCESS_TOKEN_EXPIRED":
-			found[AdviceNewToken] = true
+	if len(results) == 0 {
+		if row.LastError.Valid {
+			last.Advice, last.Until = adviseSignIn(row, ChannelResult{Reason: last.Reason, Error: last.Error}, now)
 		}
+		return last
 	}
-	for _, advice := range []Advice{AdviceRemove, AdviceNewToken, AdviceAllowGroups} {
-		if found[advice] {
-			return advice, time.Time{}
-		}
+	shown := slices.MinFunc(results, func(a, b ChannelResult) int {
+		return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.Reason.rank(), b.Reason.rank()), strings.Compare(a.Error, b.Error), b.RetryAt.Compare(a.RetryAt))
+	})
+	last.Reason, last.Error, last.At = shown.Reason, shown.Error, shown.At
+	if shown.At.Equal(report.At) {
+		last.JobID = report.JobID
 	}
-	if len(waits) > 0 && !open {
-		return AdviceWait, slices.MaxFunc(waits, time.Time.Compare)
+	last.Advice, last.Until = adviseChannel(shown, now)
+	return last
+}
+
+// adviseSignIn is for the sign-in of the bot and for its transfers. The same answers to a request
+// about a channel would be about the account of the owner; only those to the bot itself switch it off.
+func adviseSignIn(row *sqlcgen.Bot, answer ChannelResult, now time.Time) (Advice, time.Time) {
+	switch {
+	case answer.Reason == FailureOther:
+		return AdviceTryAgain, time.Time{}
+	case !row.Enabled && (answer.Error == "USER_DEACTIVATED" || answer.Error == "USER_DEACTIVATED_BAN"):
+		return AdviceRemove, time.Time{}
+	case !row.Enabled && (answer.Error == "ACCESS_TOKEN_INVALID" || answer.Error == "ACCESS_TOKEN_EXPIRED"):
+		return AdviceNewToken, time.Time{}
+	case answer.RetryAt.After(now):
+		return AdviceWait, answer.RetryAt
 	}
-	if open {
+	return "", time.Time{}
+}
+
+func adviseChannel(answer ChannelResult, now time.Time) (Advice, time.Time) {
+	switch {
+	case answer.Reason == FailureOther:
+		return AdviceCheckChannels, time.Time{}
+	case answer.Error == "INPUT_USER_DEACTIVATED":
+		return AdviceRemove, time.Time{}
+	case answer.Error == "BOT_GROUPS_BLOCKED":
+		return AdviceAllowGroups, time.Time{}
+	case answer.RetryAt.After(now):
+		return AdviceWait, answer.RetryAt
+	case answer.Error == "FRESH_CHANGE_ADMINS_FORBIDDEN" && now.Before(answer.At.Add(freshAdminLimit)):
 		return AdviceWait, time.Time{}
 	}
 	return "", time.Time{}

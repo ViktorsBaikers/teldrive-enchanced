@@ -1072,6 +1072,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.signed_out":
       "The Telegram sign-in is no longer valid. Retry; if that fails, sign in to Teldrive again.",
     "bots.reason.connection_failed": "Telegram could not be reached.",
+    "bots.reason.database_failed": "The database of the server did not answer.",
     "bots.reason.other": "An unexpected error occurred.",
     "bots.reason.account_deleted": "Telegram says that the account was deleted or banned.",
     "bots.reason.groups_blocked": "A setting at BotFather keeps the bot out of channels.",
@@ -1088,6 +1089,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.advice.allow_groups":
       "Allow the bot in channels: in @BotFather send /setjoingroups, choose the bot, then Enable. Then retry.",
     "bots.advice.remove": "Remove this bot: it does not come back.",
+    "bots.advice.check_channels":
+      "Look at the channels of this bot: the list shows where it failed.",
+    "bots.advice.try_again": "Try again: run this bot once more.",
     "bots.channels": "Channels",
     "bots.channelsAria": "Channels of bot {name}",
     "bots.channelsEmpty": "No channels are registered.",
@@ -1098,6 +1102,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.channelState.failed": "No answer",
     "bots.channelState.untried": "Not tried yet",
     "bots.checkedAt": "Checked {date}",
+    "bots.lastFinished":
+      "This is the result of the last finished check. A new check is not finished yet.",
+    "bots.lastFinishedNext":
+      "This is the result of the last finished check. The next check starts at {date}.",
     "bots.lastTried": "Last try {date}",
     "bots.checkDone": "Done. The bot is an administrator in every channel.",
     "bots.allProgress": "{done} of {total} bots checked",
@@ -2313,6 +2321,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.signed_out":
       "La sesión de Telegram ya no es válida. Reintenta; si falla, inicia sesión en Teldrive de nuevo.",
     "bots.reason.connection_failed": "No se pudo conectar con Telegram.",
+    "bots.reason.database_failed": "La base de datos del servidor no respondió.",
     "bots.reason.other": "Se produjo un error inesperado.",
     "bots.reason.account_deleted": "Telegram dice que la cuenta se eliminó o se bloqueó.",
     "bots.reason.groups_blocked": "Un ajuste de BotFather impide que el bot entre en canales.",
@@ -2329,6 +2338,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.advice.allow_groups":
       "Permite el bot en canales: en @BotFather envía /setjoingroups, elige el bot y luego Enable. Después, reintenta.",
     "bots.advice.remove": "Elimina este bot: no volverá a funcionar.",
+    "bots.advice.check_channels": "Mira los canales de este bot: la lista muestra dónde falló.",
+    "bots.advice.try_again": "Inténtalo de nuevo: ejecuta este bot otra vez.",
     "bots.channels": "Canales",
     "bots.channelsAria": "Canales del bot {name}",
     "bots.channelsEmpty": "No hay canales registrados.",
@@ -2339,6 +2350,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.channelState.failed": "Sin respuesta",
     "bots.channelState.untried": "Aún sin probar",
     "bots.checkedAt": "Comprobado el {date}",
+    "bots.lastFinished":
+      "Este es el resultado de la última comprobación terminada. Una nueva aún no ha terminado.",
+    "bots.lastFinishedNext":
+      "Este es el resultado de la última comprobación terminada. La próxima empieza el {date}.",
     "bots.lastTried": "Último intento: {date}",
     "bots.checkDone": "Listo. El bot es administrador en todos los canales.",
     "bots.allProgress": "{done} de {total} bots comprobados",
@@ -3551,6 +3566,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.signed_out":
       "O login do Telegram não é mais válido. Tente de novo; se falhar, entre no Teldrive novamente.",
     "bots.reason.connection_failed": "Não foi possível acessar o Telegram.",
+    "bots.reason.database_failed": "O banco de dados do servidor não respondeu.",
     "bots.reason.other": "Ocorreu um erro inesperado.",
     "bots.reason.account_deleted": "O Telegram informa que a conta foi excluída ou banida.",
     "bots.reason.groups_blocked": "Uma configuração no BotFather impede o bot de entrar em canais.",
@@ -3567,6 +3583,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.advice.allow_groups":
       "Permita o bot em canais: no @BotFather, envie /setjoingroups, escolha o bot e depois Enable. Em seguida, tente novamente.",
     "bots.advice.remove": "Remova este bot: ele não voltará a funcionar.",
+    "bots.advice.check_channels": "Veja os canais deste bot: a lista mostra onde ele falhou.",
+    "bots.advice.try_again": "Tente de novo: execute este bot mais uma vez.",
     "bots.channels": "Canais",
     "bots.channelsAria": "Canais do bot {name}",
     "bots.channelsEmpty": "Nenhum canal registrado.",
@@ -3577,6 +3595,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.channelState.failed": "Sem resposta",
     "bots.channelState.untried": "Ainda não testado",
     "bots.checkedAt": "Verificado em {date}",
+    "bots.lastFinished":
+      "Este é o resultado da última verificação concluída. Uma nova ainda não terminou.",
+    "bots.lastFinishedNext":
+      "Este é o resultado da última verificação concluída. A próxima começa em {date}.",
     "bots.lastTried": "Última tentativa: {date}",
     "bots.checkDone": "Pronto. O bot é administrador em todos os canais.",
     "bots.allProgress": "{done} de {total} bots verificados",
@@ -4786,6 +4808,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.signed_out":
       "Вход в Telegram больше не действует. Повторите; если не поможет, войдите в Teldrive снова.",
     "bots.reason.connection_failed": "Не удалось связаться с Telegram.",
+    "bots.reason.database_failed": "База данных сервера не ответила.",
     "bots.reason.other": "Произошла непредвиденная ошибка.",
     "bots.reason.account_deleted": "Telegram сообщает, что аккаунт удалён или заблокирован.",
     "bots.reason.groups_blocked": "Настройка в BotFather не пускает бота в каналы.",
@@ -4802,6 +4825,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.advice.allow_groups":
       "Разрешите боту каналы: в @BotFather отправьте /setjoingroups, выберите бота, затем Enable. После этого повторите.",
     "bots.advice.remove": "Удалите этого бота: он больше не заработает.",
+    "bots.advice.check_channels":
+      "Посмотрите каналы этого бота: в списке видно, где произошла ошибка.",
+    "bots.advice.try_again": "Попробуйте ещё раз: запустите проверку этого бота снова.",
     "bots.channels": "Каналы",
     "bots.channelsAria": "Каналы бота {name}",
     "bots.channelsEmpty": "Нет зарегистрированных каналов.",
@@ -4812,6 +4838,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.channelState.failed": "Нет ответа",
     "bots.channelState.untried": "Ещё не проверялся",
     "bots.checkedAt": "Проверено {date}",
+    "bots.lastFinished":
+      "Это результат последней завершённой проверки. Новая проверка ещё не закончена.",
+    "bots.lastFinishedNext":
+      "Это результат последней завершённой проверки. Следующая проверка начнётся {date}.",
     "bots.lastTried": "Последняя попытка: {date}",
     "bots.checkDone": "Готово. Бот — администратор во всех каналах.",
     "bots.allProgress": "Проверено ботов: {done} из {total}",
@@ -6030,6 +6060,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.signed_out":
       "La session Telegram n'est plus valide. Réessayez ; en cas d'échec, reconnectez-vous à Teldrive.",
     "bots.reason.connection_failed": "Impossible de joindre Telegram.",
+    "bots.reason.database_failed": "La base de données du serveur n'a pas répondu.",
     "bots.reason.other": "Une erreur inattendue s'est produite.",
     "bots.reason.account_deleted": "Telegram indique que le compte a été supprimé ou banni.",
     "bots.reason.groups_blocked":
@@ -6047,6 +6078,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.advice.allow_groups":
       "Autorisez le bot dans les canaux : dans @BotFather, envoyez /setjoingroups, choisissez le bot, puis Enable. Réessayez ensuite.",
     "bots.advice.remove": "Supprimez ce bot : il ne fonctionnera plus.",
+    "bots.advice.check_channels": "Regardez les canaux de ce bot : la liste montre où il a échoué.",
+    "bots.advice.try_again": "Réessayez : relancez ce bot.",
     "bots.channels": "Canaux",
     "bots.channelsAria": "Canaux du bot {name}",
     "bots.channelsEmpty": "Aucun canal enregistré.",
@@ -6057,6 +6090,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.channelState.failed": "Aucune réponse",
     "bots.channelState.untried": "Pas encore essayé",
     "bots.checkedAt": "Vérifié le {date}",
+    "bots.lastFinished":
+      "Voici le résultat de la dernière vérification terminée. Une nouvelle n'est pas encore terminée.",
+    "bots.lastFinishedNext":
+      "Voici le résultat de la dernière vérification terminée. La prochaine commence le {date}.",
     "bots.lastTried": "Dernier essai : {date}",
     "bots.checkDone": "Terminé. Le bot est administrateur dans tous les canaux.",
     "bots.allProgress": "{done} bots vérifiés sur {total}",
@@ -7278,6 +7315,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.signed_out":
       "Die Telegram-Anmeldung ist nicht mehr gültig. Versuche es erneut; hilft das nicht, melde dich neu bei Teldrive an.",
     "bots.reason.connection_failed": "Telegram war nicht erreichbar.",
+    "bots.reason.database_failed": "Die Datenbank des Servers hat nicht geantwortet.",
     "bots.reason.other": "Ein unerwarteter Fehler ist aufgetreten.",
     "bots.reason.account_deleted": "Telegram meldet, dass das Konto gelöscht oder gesperrt wurde.",
     "bots.reason.groups_blocked": "Eine Einstellung bei BotFather hält den Bot von Kanälen fern.",
@@ -7295,6 +7333,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.advice.allow_groups":
       "Erlaube dem Bot Kanäle: Sende @BotFather /setjoingroups, wähle den Bot und dann Enable. Versuche es danach erneut.",
     "bots.advice.remove": "Entferne diesen Bot: Er wird nicht wieder funktionieren.",
+    "bots.advice.check_channels":
+      "Sieh dir die Kanäle dieses Bots an: Die Liste zeigt, wo er gescheitert ist.",
+    "bots.advice.try_again": "Versuche es noch einmal: Starte diesen Bot erneut.",
     "bots.channels": "Kanäle",
     "bots.channelsAria": "Kanäle von Bot {name}",
     "bots.channelsEmpty": "Keine Kanäle registriert.",
@@ -7305,6 +7346,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.channelState.failed": "Keine Antwort",
     "bots.channelState.untried": "Noch nicht versucht",
     "bots.checkedAt": "Geprüft am {date}",
+    "bots.lastFinished":
+      "Das ist das Ergebnis der letzten beendeten Prüfung. Eine neue ist noch nicht beendet.",
+    "bots.lastFinishedNext":
+      "Das ist das Ergebnis der letzten beendeten Prüfung. Die nächste beginnt am {date}.",
     "bots.lastTried": "Letzter Versuch: {date}",
     "bots.checkDone": "Fertig. Der Bot ist in jedem Kanal Administrator.",
     "bots.allProgress": "{done} von {total} Bots geprüft",
@@ -8477,6 +8522,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.rate_limited": "Telegram 要求该机器人等待。",
     "bots.reason.signed_out": "Telegram 登录已失效。请重试；如果仍然失败，请重新登录 Teldrive。",
     "bots.reason.connection_failed": "无法连接到 Telegram。",
+    "bots.reason.database_failed": "服务器的数据库没有响应。",
     "bots.reason.other": "发生意外错误。",
     "bots.reason.account_deleted": "Telegram 表示该账号已被删除或封禁。",
     "bots.reason.groups_blocked": "BotFather 中的一项设置禁止该机器人加入频道。",
@@ -8492,6 +8538,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.advice.allow_groups":
       "允许机器人加入频道：在 @BotFather 中发送 /setjoingroups，选择该机器人，然后选择 Enable，之后重试。",
     "bots.advice.remove": "请移除此机器人：它不会再恢复工作。",
+    "bots.advice.check_channels": "请查看此机器人的频道：列表会显示失败的位置。",
+    "bots.advice.try_again": "请重试：再次运行此机器人。",
     "bots.channels": "频道",
     "bots.channelsAria": "机器人 {name} 的频道",
     "bots.channelsEmpty": "没有已注册的频道。",
@@ -8502,6 +8550,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.channelState.failed": "没有答复",
     "bots.channelState.untried": "尚未尝试",
     "bots.checkedAt": "检查于 {date}",
+    "bots.lastFinished": "这是上次已完成检查的结果。新的检查尚未完成。",
+    "bots.lastFinishedNext": "这是上次已完成检查的结果。下次检查将于 {date} 开始。",
     "bots.lastTried": "上次尝试：{date}",
     "bots.checkDone": "完成。该机器人在每个频道中都是管理员。",
     "bots.allProgress": "已检查 {done}/{total} 个机器人",

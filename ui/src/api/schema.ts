@@ -2157,12 +2157,13 @@ export interface components {
          * @description Why a bot failed last. The stored error text can name accounts and channels and is not returned.
          * @enum {string}
          */
-        BotFailureReason: "token_rejected" | "account_deleted" | "groups_blocked" | "removed_from_channel" | "too_many_channels" | "too_many_admins" | "admin_rights_missing" | "admin_change_too_early" | "channel_unavailable" | "rate_limited" | "signed_out" | "connection_failed" | "other";
+        BotFailureReason: "token_rejected" | "account_deleted" | "groups_blocked" | "removed_from_channel" | "too_many_channels" | "too_many_admins" | "admin_rights_missing" | "admin_change_too_early" | "channel_unavailable" | "rate_limited" | "signed_out" | "connection_failed" | "database_failed" | "other";
         /**
-         * @description What the answer of Telegram proves about the next step. Without a proof there is no advice.
+         * @description What the answer in lastFailureReason proves about the next step. A known reason without a proof
+         *     has no advice.
          * @enum {string}
          */
-        BotAdvice: "wait" | "new_token" | "allow_groups" | "remove";
+        BotAdvice: "wait" | "new_token" | "allow_groups" | "remove" | "check_channels" | "try_again";
         BotSummary: {
             /** Format: int64 */
             id: number;
@@ -2180,6 +2181,8 @@ export interface components {
             lastFailureReason?: components["schemas"]["BotFailureReason"];
             /** @description Telegram's name for the last failure, such as FLOOD_WAIT. */
             telegramError?: string;
+            /** @description Provisioning task that ended with this failure. Not set for a failure of a transfer. */
+            failedJobId?: string;
             advice?: components["schemas"]["BotAdvice"];
             /**
              * Format: date-time
@@ -2196,6 +2199,13 @@ export interface components {
              * @description Channels in which the last try failed.
              */
             failedChannels: number;
+            /** @description Provisioning task that is not finished. The other fields tell the last finished answer. */
+            openJobId?: string;
+            /**
+             * Format: date-time
+             * @description Next try of that task, if it waits for one.
+             */
+            nextTryAt?: string;
             /**
              * Format: date-time
              * @description The bot takes no transfers before this time. Can be in the past.
@@ -2989,6 +2999,13 @@ export interface components {
              * @description End of a wait or of a login, or the next try of a task.
              */
             until?: string;
+            /** @description Task that runs a bot again. The other fields tell the last finished answer. */
+            openJobId?: string;
+            /**
+             * Format: date-time
+             * @description Next try of that task, if it waits for one.
+             */
+            nextTryAt?: string;
             requestId?: string;
             jobId?: string;
             /** Format: int64 */

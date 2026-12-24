@@ -37,9 +37,10 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 			`INSERT INTO users (user_id) VALUES ($1)`,
 			`INSERT INTO channels (channel_id,user_id,name,selected,health) VALUES ($1+7,$1,$1||' films',true,'degraded')`,
 			`INSERT INTO sessions (user_id,telegram_session,refresh_token_hash,expires_at) VALUES ($1,'x',sha256($1::text::bytea),now()+interval '2 days')`,
-			`INSERT INTO bots (user_id,bot_id,username,token_ciphertext,enabled,last_error) VALUES
-				($1,$1+5,$1||'_gone','x',false,'verify bot: rpc error code 401: USER_DEACTIVATED: ` + secret + `'),
-				($1,$1+6,$1||'_works','x',true,NULL)`,
+			`INSERT INTO bots (user_id,bot_id,username,token_ciphertext,enabled,last_error,provision_report) VALUES
+				($1,$1+5,$1||'_gone','x',false,'verify bot: rpc error code 401: USER_DEACTIVATED: ` + secret + `',jsonb_build_object('at',now(),'jobId',71,
+					'signIn',jsonb_build_object('state','failed','reason','account_deleted','error','USER_DEACTIVATED','at',now()))),
+				($1,$1+6,$1||'_works','x',true,NULL,jsonb_build_object('at',now()))`,
 			`WITH f AS (INSERT INTO files (user_id,name,kind,size,encryption,status,mod_time)
 				SELECT $1,$1||' film '||n,'file',4,false,'active',now() FROM generate_series(1,3) n RETURNING id,name)
 				INSERT INTO file_parts (file_id,part_no,channel_id,message_id,lost_at)
@@ -54,6 +55,11 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 				('teldrive_upload_source','discarded',jsonb_build_object('user_id',$1),1,1,now(),now(),ARRAY[jsonb_build_object('error','rpc error code 420: FLOOD_WAIT_9 (9)')]),
 				('teldrive_provision_bots','retryable',jsonb_build_object('user_id',$1),9,1,now(),NULL,ARRAY[jsonb_build_object('error','rpc error code 420: FLOOD_WAIT (9)')]),
 				('teldrive_upload_source','completed',jsonb_build_object('user_id',$1),1,1,now(),now(),NULL)`,
+			// The bot tells the end of these runs itself, or a later run has repaired it, or it is deleted.
+			`INSERT INTO river_job (kind,state,args,metadata,max_attempts,attempt,attempted_at,finalized_at,scheduled_at,errors)
+				SELECT 'teldrive_provision_bots',CASE WHEN n=5 THEN 'retryable' ELSE 'discarded' END::river_job_state,'{}',jsonb_build_object('user_id',$1,'bot_id',$1+n),9,1,
+					now()-interval '1 minute',CASE WHEN n<>5 THEN now() END,now()+interval '1 hour',ARRAY[jsonb_build_object('error','bot provisioning failed: other')]
+				FROM unnest(ARRAY[5,6,9]) n`,
 		} {
 			if _, err := db.Pool.Exec(ctx, strings.ReplaceAll(statement, "$1", "$1::bigint"), user); err != nil {
 				t.Fatalf("%s: %v", statement, err)
@@ -125,6 +131,9 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 
 	own := list(principal.Identity{UserID: 1001}, 100)
 	got := index(own)
+	if bot := got["bot_off"]; bot.JobId.Value != "71" || !bot.OpenJobId.Set || !bot.NextTryAt.Value.After(time.Now()) {
+		t.Errorf("the line of the bot does not name its runs: %+v", bot)
+	}
 	for name, want := range map[string]gen.Problem{
 		"task_failed":                          {Count: 2},
 		"task_retrying":                        {Count: 1, Reason: gen.NewOptString("rate_limited"), TelegramError: gen.NewOptString("FLOOD_WAIT")},
@@ -158,8 +167,15 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 		t.Errorf("limited list has %d of %d, want 3 of %d", len(short.Items), short.Total, own.Total)
 	}
 
-	admin := index(list(principal.Identity{UserID: 1001, Roles: []string{"owner"}}, 100))
-	if len(admin) != len(own.Items)+3 || admin["task_failed"].Count != 4 || admin["files_lost"].Count != 2 || admin["http.request nobody"].Count != 1 {
+	all := list(principal.Identity{UserID: 1001, Roles: []string{"owner"}}, 100)
+	admin := index(all)
+	var failedRuns int64 // of the other user, whose bots are not in this list
+	for _, item := range all.Items {
+		if item.Event == "task_failed" && item.Kind.Value == jobs.BotProvisionKind {
+			failedRuns = item.Count
+		}
+	}
+	if len(all.Items) != len(own.Items)+4 || failedRuns != 2 || admin["task_retrying"].Count != 3 || admin["files_lost"].Count != 2 || admin["http.request nobody"].Count != 1 {
 		t.Errorf("an administrator sees %+v", admin)
 	}
 	if _, err := handler.ListProblems(ctx, gen.ListProblemsParams{}); err == nil {

@@ -229,6 +229,10 @@ func (s BotAdvice) Validate() error {
 		return nil
 	case "remove":
 		return nil
+	case "check_channels":
+		return nil
+	case "try_again":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
@@ -473,6 +477,8 @@ func (s BotFailureReason) Validate() error {
 	case "signed_out":
 		return nil
 	case "connection_failed":
+		return nil
+	case "database_failed":
 		return nil
 	case "other":
 		return nil

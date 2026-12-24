@@ -46,6 +46,8 @@ func TestAdviceNeedsAProof(t *testing.T) {
 		"account of the owner":           {invite: answer(401, "USER_DEACTIVATED"), state: ChannelFailed, reason: FailureAccountDeleted, code: "USER_DEACTIVATED"},
 		"token revoked":                  {signIn: tgerr.New(400, "ACCESS_TOKEN_EXPIRED"), reason: FailureTokenRejected, code: "ACCESS_TOKEN_EXPIRED", advice: AdviceNewToken},
 		"banned bot":                     {signIn: tgerr.New(401, "USER_DEACTIVATED_BAN"), reason: FailureAccountDeleted, code: "USER_DEACTIVATED_BAN", advice: AdviceRemove},
+		"PostgreSQL is away":             {signIn: errors.New("get bot: failed to connect to `user=teldrive database=x`: connection refused"), reason: FailureDatabase},
+		"cut connection":                 {signIn: errors.New("read: EOF"), enabled: true, reason: FailureConnection},
 		"token of another account":       {signIn: ErrNotBot, reason: FailureTokenRejected},
 		"flood wait of the sign-in":      {signIn: tgerr.New(420, "FLOOD_WAIT_600"), enabled: true, reason: FailureRateLimited, code: "FLOOD_WAIT", advice: AdviceWait, until: true},
 		"the same answer while it is on": {signIn: tgerr.New(401, "USER_DEACTIVATED"), enabled: true, reason: FailureAccountDeleted, code: "USER_DEACTIVATED"},
@@ -76,9 +78,9 @@ func TestAdviceNeedsAProof(t *testing.T) {
 			if failed := tc.invite != nil; (report.Failed() == 1) != failed {
 				t.Errorf("%d failed channels, want only the registered one", report.Failed())
 			}
-			advice, until := Advise(row, report, now)
-			if advice != tc.advice || until.IsZero() == tc.until {
-				t.Errorf("Advise() = %q until %v, want %q", advice, until, tc.advice)
+			last := LastFailure(row, report, now)
+			if last.Reason != tc.reason || last.Error != tc.code || last.Advice != tc.advice || last.Until.IsZero() == tc.until {
+				t.Errorf("LastFailure() = %+v, want %s %s %q", last, tc.reason, tc.code, tc.advice)
 			}
 		})
 	}

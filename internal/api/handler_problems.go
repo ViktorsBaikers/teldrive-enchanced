@@ -68,12 +68,12 @@ func problemID(p gen.Problem) string {
 	return strconv.FormatUint(hash.Sum64(), 16)
 }
 
-func (h *Handler) taskProblems(ctx context.Context, _ int64, _ time.Time) ([]gen.Problem, error) {
+func (h *Handler) taskProblems(ctx context.Context, userID int64, _ time.Time) ([]gen.Problem, error) {
 	scope, err := jobScopeUserID(ctx)
 	if err != nil {
 		return nil, err
 	}
-	failures, err := h.Jobs.Failures(ctx, scope)
+	failures, err := h.Jobs.Failures(ctx, scope, userID)
 	if errors.Is(err, jobs.ErrRuntimeNotConfigured) {
 		return nil, nil
 	}
@@ -91,10 +91,8 @@ func (h *Handler) taskProblems(ctx context.Context, _ int64, _ time.Time) ([]gen
 			item.Severity, item.Event = gen.ProblemSeverityWarning, "task_retrying"
 			item.Until = gen.NewOptDateTime(failure.NextTry)
 		}
-		item.TelegramError = optionalName(bots.StoredTelegramError(failure.LastError))
-		if failure.Kind == jobs.BotProvisionKind {
-			item.Reason = gen.NewOptString(string(bots.ClassifyFailure(failure.LastError)))
-		}
+		reason, telegramError := failure.Cause()
+		item.Reason, item.TelegramError = optionalName(reason), optionalName(telegramError)
 		items = append(items, item)
 	}
 	return items, nil
@@ -141,36 +139,33 @@ func (h *Handler) botProblems(ctx context.Context, userID int64, now time.Time) 
 	if err != nil {
 		return nil, err
 	}
+	open, err := h.Jobs.OpenBotRuns(ctx, userID)
+	if err != nil && !errors.Is(err, jobs.ErrRuntimeNotConfigured) {
+		return nil, err
+	}
 	found := make(map[string]*gen.Problem)
 	var items []*gen.Problem
 	for _, row := range rows {
 		report := bots.Report(row, registered)
-		if row.Enabled && report.Failed() == 0 && row.ConsecutiveFailures < problemBotFailures || !row.Enabled && !bots.WasOn(row) && !row.LastError.Valid && report.Failed() == 0 {
+		last := bots.LastFailure(row, report, now)
+		if row.Enabled && report.Failed() == 0 && last.JobID == 0 && row.ConsecutiveFailures < problemBotFailures || !row.Enabled && !bots.WasOn(row) && last.Reason == "" {
 			continue // healthy, or still being set up
 		}
-		at := row.UpdatedAt.Time
-		if !report.At.IsZero() {
-			at = report.At
-		}
+		at := last.At
 		item := gen.Problem{
 			Source: gen.ProblemSourceBot, Severity: gen.ProblemSeverityWarning, Event: "bot_failing", Count: 1, FirstAt: at, LastAt: at,
-			Subject: optionalName(row.Username.String), BotId: gen.NewOptInt64(row.BotID),
+			Subject: gen.NewOptString(cmp.Or(row.Username.String, fmt.Sprintf("bot-%d", row.BotID))), BotId: gen.NewOptInt64(row.BotID),
 		}
 		if !row.Enabled {
 			item.Severity, item.Event = gen.ProblemSeverityError, "bot_off"
 		}
-		if row.LastError.Valid {
-			item.Reason = gen.NewOptString(string(bots.ClassifyFailure(row.LastError.String)))
-			item.TelegramError = optionalName(bots.StoredTelegramError(row.LastError.String))
-		} else {
-			last := report.LastFailure()
-			item.Reason, item.TelegramError = optionalName(string(last.Reason)), optionalName(last.Error)
+		item.Reason, item.TelegramError, item.JobId = optionalName(string(last.Reason)), optionalName(last.Error), optionalID(last.JobID)
+		item.OpenJobId, item.NextTryAt = openRun(open, row.BotID)
+		if last.Advice != "" {
+			item.Advice = gen.NewOptBotAdvice(gen.BotAdvice(last.Advice))
 		}
-		if advice, until := bots.Advise(row, report, now); advice != "" {
-			item.Advice = gen.NewOptBotAdvice(gen.BotAdvice(advice))
-			if !until.IsZero() {
-				item.Until = gen.NewOptDateTime(until)
-			}
+		if !last.Until.IsZero() {
+			item.Until = gen.NewOptDateTime(last.Until)
 		}
 		key := problemID(item)
 		same := found[key]

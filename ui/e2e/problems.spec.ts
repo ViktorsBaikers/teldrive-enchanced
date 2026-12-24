@@ -57,6 +57,21 @@ const problems: Problem[] = [
     reason: "account_deleted",
     telegramError: "INPUT_USER_DEACTIVATED",
     advice: "remove",
+    jobId: "78",
+    openJobId: "79",
+    nextTryAt: at(40),
+  },
+  {
+    id: "a7",
+    source: "bot",
+    severity: "error",
+    event: "bot_off",
+    count: 1,
+    firstAt: at(6),
+    lastAt: at(6),
+    subject: "bot-556",
+    botId: 556,
+    reason: "token_rejected",
   },
   {
     id: "a5",
@@ -106,7 +121,9 @@ test("problems say what happened, how often, what it concerns and what helps", a
   await page.goto("/problems");
   const rows = page.getByRole("list", { name: "Problems" }).locator(":scope > li");
   await expect(rows).toHaveCount(problems.length);
-  const [request, lost, task, bot, flood, unknown] = problems.map((_, index) => rows.nth(index));
+  const [request, lost, task, bot, token, flood, unknown] = problems.map((_, index) =>
+    rows.nth(index),
+  );
 
   await expect(request).toContainText("The server could not carry out a request.");
   await expect(request).toContainText("Count: 4");
@@ -121,10 +138,14 @@ test("problems say what happened, how often, what it concerns and what helps", a
   await expect(task).toContainText("Telegram asked the bot to wait.");
   await expect(task.getByRole("link", { name: "Open task" })).toHaveAttribute("href", "/tasks/77");
   await expect(bot).toContainText("Remove this bot: it does not come back.");
+  await expect(bot).toContainText("last finished check. The next check starts at");
+  await expect(bot.getByRole("link", { name: "78" })).toHaveAttribute("href", "/tasks/78");
   await expect(bot.getByRole("link", { name: "Open bots" })).toHaveAttribute(
     "href",
     "/settings/bots",
   );
+  await expect(token).toContainText("Add the bot again with a valid token.");
+  await expect(token).not.toContainText("Run this bot alone");
   await expect(flood).toContainText("The server continues by itself after");
   await expect(unknown).toContainText("The server reported a problem.");
   await expect(unknown).toContainText("something.new_in_the_server");
@@ -138,12 +159,12 @@ test("the navigation counts new problems until the page was open", async ({ page
   await page.goto("/shared");
   if (isMobile)
     await expect(
-      page.getByRole("button", { name: "Open navigation. New problems: 6" }),
+      page.getByRole("button", { name: "Open navigation. New problems: 7" }),
     ).toBeVisible();
   await openMenu(page, isMobile);
-  await expect(page.getByRole("img", { name: "New problems: 6" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "New problems: 7" })).toBeVisible();
   await page.getByRole("link", { name: /^Problems/ }).click();
-  await expect(page.getByText("New", { exact: true })).toHaveCount(6);
+  await expect(page.getByText("New", { exact: true })).toHaveCount(7);
   await openMenu(page, isMobile);
   await expect(page.getByRole("img", { name: /New problems/ })).toHaveCount(0);
 

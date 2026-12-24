@@ -79,10 +79,16 @@ enum BotFailureReason {
   /** Telegram could not be reached in time. */
   connection_failed,
 
+  /** The database of the server did not answer. */
+  database_failed,
+
   other,
 }
 
-/** What the answer of Telegram proves about the next step. Without a proof there is no advice. */
+/**
+ * What the answer in lastFailureReason proves about the next step. A known reason without a proof
+ * has no advice.
+ */
 enum BotAdvice {
   /** Telegram refuses for a while only: a flood wait, or a sign-in that is too new. */
   wait,
@@ -95,6 +101,12 @@ enum BotAdvice {
 
   /** The bot was deleted or banned. */
   remove,
+
+  /** The reason is not known: the list of the channels shows where it failed. */
+  check_channels,
+
+  /** The reason is not known, and the run did not come as far as the channels. */
+  try_again,
 }
 
 /** Why a bot is off. Only the server switches bots on and off. */
@@ -158,6 +170,9 @@ model BotSummary {
   /** Telegram's name for the last failure, such as FLOOD_WAIT. */
   telegramError?: string;
 
+  /** Provisioning task that ended with this failure. Not set for a failure of a transfer. */
+  failedJobId?: string;
+
   advice?: BotAdvice;
 
   /** End of the wait that Telegram asked for, if it named one. */
@@ -168,6 +183,12 @@ model BotSummary {
 
   /** Channels in which the last try failed. */
   failedChannels: int32;
+
+  /** Provisioning task that is not finished. The other fields tell the last finished answer. */
+  openJobId?: string;
+
+  /** Next try of that task, if it waits for one. */
+  nextTryAt?: utcDateTime;
 
   /** The bot takes no transfers before this time. Can be in the past. */
   retryAfter?: utcDateTime;

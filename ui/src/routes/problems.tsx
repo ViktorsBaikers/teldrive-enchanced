@@ -49,7 +49,7 @@ const STORAGE: Target = { label: "storage", link: linkOptions({ to: "/storage" }
 const BOTS: Target = { label: "bots", link: linkOptions({ to: "/settings/bots" }) };
 
 /** What helps, and where: only what the event proves. */
-function nextStep(problem: Problem, event: string): { step: string; target?: Target } {
+function nextStep(problem: Problem, event: string): { step?: string; target?: Target } {
   switch (event) {
     case "task_failed":
     case "task_retrying":
@@ -81,7 +81,11 @@ function nextStep(problem: Problem, event: string): { step: string; target?: Tar
       return { step: event };
     case "bot_off":
     case "bot_failing":
-      return { step: problem.advice === "new_token" ? "new_token" : "bot", target: BOTS };
+      // A known reason without an advice says itself what helps.
+      return {
+        step: problem.advice === "new_token" ? "new_token" : problem.reason ? undefined : "bot",
+        target: BOTS,
+      };
     case "channel_full":
     case "channel_not_selected":
       return { step: event, target: CHANNELS };
@@ -155,13 +159,22 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
           {problem.subject ? ` ${problem.subject}` : ""}
         </p>
         {ofBot && problem.reason ? <p>{t(`bots.reason.${problem.reason}`)}</p> : null}
-        <p className="text-foreground">
-          {problem.advice && problem.advice !== "new_token"
-            ? problem.advice === "wait" && !until
-              ? t("bots.advice.waitOpen")
-              : t(`bots.advice.${problem.advice}`, { date: until })
-            : t(`problems.next.${step}`, { date: until })}
-        </p>
+        {problem.advice || step ? (
+          <p className="text-foreground">
+            {problem.advice && problem.advice !== "new_token"
+              ? problem.advice === "wait" && !until
+                ? t("bots.advice.waitOpen")
+                : t(`bots.advice.${problem.advice}`, { date: until })
+              : t(`problems.next.${step}`, { date: until })}
+          </p>
+        ) : null}
+        {problem.openJobId ? (
+          <p>
+            {problem.nextTryAt
+              ? t("bots.lastFinishedNext", { date: date(problem.nextTryAt) })
+              : t("bots.lastFinished")}
+          </p>
+        ) : null}
         <p className="text-xs text-muted">
           {t("problems.count", { count: formatCount.format(problem.count) })}
           {problem.count > 1 ? ` · ${t("problems.first", { date: date(problem.firstAt) })}` : ""}
@@ -175,7 +188,18 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
           <ul className="flex select-text flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
             {ids.map(([name, id]) => (
               <li key={name} className="min-w-0 break-all">
-                {t(`problems.id.${name}`)}: <code>{id}</code>
+                {t(`problems.id.${name}`)}:{" "}
+                {name === "task" ? (
+                  <Link
+                    to="/tasks/$id"
+                    params={{ id: String(id) }}
+                    className="text-accent underline"
+                  >
+                    <code>{id}</code>
+                  </Link>
+                ) : (
+                  <code>{id}</code>
+                )}
               </li>
             ))}
           </ul>

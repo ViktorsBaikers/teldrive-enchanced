@@ -548,15 +548,18 @@ type BookmarkFilesUnprocessableEntity ErrorEnvelope
 
 func (*BookmarkFilesUnprocessableEntity) bookmarkFilesRes() {}
 
-// What the answer of Telegram proves about the next step. Without a proof there is no advice.
+// What the answer in lastFailureReason proves about the next step. A known reason without a proof has
+// no advice.
 // Ref: #/components/schemas/BotAdvice
 type BotAdvice string
 
 const (
-	BotAdviceWait        BotAdvice = "wait"
-	BotAdviceNewToken    BotAdvice = "new_token"
-	BotAdviceAllowGroups BotAdvice = "allow_groups"
-	BotAdviceRemove      BotAdvice = "remove"
+	BotAdviceWait          BotAdvice = "wait"
+	BotAdviceNewToken      BotAdvice = "new_token"
+	BotAdviceAllowGroups   BotAdvice = "allow_groups"
+	BotAdviceRemove        BotAdvice = "remove"
+	BotAdviceCheckChannels BotAdvice = "check_channels"
+	BotAdviceTryAgain      BotAdvice = "try_again"
 )
 
 // AllValues returns all BotAdvice values.
@@ -566,6 +569,8 @@ func (BotAdvice) AllValues() []BotAdvice {
 		BotAdviceNewToken,
 		BotAdviceAllowGroups,
 		BotAdviceRemove,
+		BotAdviceCheckChannels,
+		BotAdviceTryAgain,
 	}
 }
 
@@ -579,6 +584,10 @@ func (s BotAdvice) MarshalText() ([]byte, error) {
 	case BotAdviceAllowGroups:
 		return []byte(s), nil
 	case BotAdviceRemove:
+		return []byte(s), nil
+	case BotAdviceCheckChannels:
+		return []byte(s), nil
+	case BotAdviceTryAgain:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -599,6 +608,12 @@ func (s *BotAdvice) UnmarshalText(data []byte) error {
 		return nil
 	case BotAdviceRemove:
 		*s = BotAdviceRemove
+		return nil
+	case BotAdviceCheckChannels:
+		*s = BotAdviceCheckChannels
+		return nil
+	case BotAdviceTryAgain:
+		*s = BotAdviceTryAgain
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -859,6 +874,7 @@ const (
 	BotFailureReasonRateLimited         BotFailureReason = "rate_limited"
 	BotFailureReasonSignedOut           BotFailureReason = "signed_out"
 	BotFailureReasonConnectionFailed    BotFailureReason = "connection_failed"
+	BotFailureReasonDatabaseFailed      BotFailureReason = "database_failed"
 	BotFailureReasonOther               BotFailureReason = "other"
 )
 
@@ -877,6 +893,7 @@ func (BotFailureReason) AllValues() []BotFailureReason {
 		BotFailureReasonRateLimited,
 		BotFailureReasonSignedOut,
 		BotFailureReasonConnectionFailed,
+		BotFailureReasonDatabaseFailed,
 		BotFailureReasonOther,
 	}
 }
@@ -907,6 +924,8 @@ func (s BotFailureReason) MarshalText() ([]byte, error) {
 	case BotFailureReasonSignedOut:
 		return []byte(s), nil
 	case BotFailureReasonConnectionFailed:
+		return []byte(s), nil
+	case BotFailureReasonDatabaseFailed:
 		return []byte(s), nil
 	case BotFailureReasonOther:
 		return []byte(s), nil
@@ -953,6 +972,9 @@ func (s *BotFailureReason) UnmarshalText(data []byte) error {
 		return nil
 	case BotFailureReasonConnectionFailed:
 		*s = BotFailureReasonConnectionFailed
+		return nil
+	case BotFailureReasonDatabaseFailed:
+		*s = BotFailureReasonDatabaseFailed
 		return nil
 	case BotFailureReasonOther:
 		*s = BotFailureReasonOther
@@ -1034,14 +1056,20 @@ type BotSummary struct {
 	ConsecutiveFailures int32               `json:"consecutiveFailures"`
 	LastFailureReason   OptBotFailureReason `json:"lastFailureReason"`
 	// Telegram's name for the last failure, such as FLOOD_WAIT.
-	TelegramError OptString    `json:"telegramError"`
-	Advice        OptBotAdvice `json:"advice"`
+	TelegramError OptString `json:"telegramError"`
+	// Provisioning task that ended with this failure. Not set for a failure of a transfer.
+	FailedJobId OptString    `json:"failedJobId"`
+	Advice      OptBotAdvice `json:"advice"`
 	// End of the wait that Telegram asked for, if it named one.
 	AdviceUntil OptDateTime `json:"adviceUntil"`
 	// Last time the server tried to add the bot to channels.
 	LastTriedAt OptDateTime `json:"lastTriedAt"`
 	// Channels in which the last try failed.
 	FailedChannels int32 `json:"failedChannels"`
+	// Provisioning task that is not finished. The other fields tell the last finished answer.
+	OpenJobId OptString `json:"openJobId"`
+	// Next try of that task, if it waits for one.
+	NextTryAt OptDateTime `json:"nextTryAt"`
 	// The bot takes no transfers before this time. Can be in the past.
 	RetryAfter OptDateTime `json:"retryAfter"`
 	// Last successful upload with this bot.
@@ -1088,6 +1116,11 @@ func (s *BotSummary) GetTelegramError() OptString {
 	return s.TelegramError
 }
 
+// GetFailedJobId returns the value of FailedJobId.
+func (s *BotSummary) GetFailedJobId() OptString {
+	return s.FailedJobId
+}
+
 // GetAdvice returns the value of Advice.
 func (s *BotSummary) GetAdvice() OptBotAdvice {
 	return s.Advice
@@ -1106,6 +1139,16 @@ func (s *BotSummary) GetLastTriedAt() OptDateTime {
 // GetFailedChannels returns the value of FailedChannels.
 func (s *BotSummary) GetFailedChannels() int32 {
 	return s.FailedChannels
+}
+
+// GetOpenJobId returns the value of OpenJobId.
+func (s *BotSummary) GetOpenJobId() OptString {
+	return s.OpenJobId
+}
+
+// GetNextTryAt returns the value of NextTryAt.
+func (s *BotSummary) GetNextTryAt() OptDateTime {
+	return s.NextTryAt
 }
 
 // GetRetryAfter returns the value of RetryAfter.
@@ -1158,6 +1201,11 @@ func (s *BotSummary) SetTelegramError(val OptString) {
 	s.TelegramError = val
 }
 
+// SetFailedJobId sets the value of FailedJobId.
+func (s *BotSummary) SetFailedJobId(val OptString) {
+	s.FailedJobId = val
+}
+
 // SetAdvice sets the value of Advice.
 func (s *BotSummary) SetAdvice(val OptBotAdvice) {
 	s.Advice = val
@@ -1176,6 +1224,16 @@ func (s *BotSummary) SetLastTriedAt(val OptDateTime) {
 // SetFailedChannels sets the value of FailedChannels.
 func (s *BotSummary) SetFailedChannels(val int32) {
 	s.FailedChannels = val
+}
+
+// SetOpenJobId sets the value of OpenJobId.
+func (s *BotSummary) SetOpenJobId(val OptString) {
+	s.OpenJobId = val
+}
+
+// SetNextTryAt sets the value of NextTryAt.
+func (s *BotSummary) SetNextTryAt(val OptDateTime) {
+	s.NextTryAt = val
 }
 
 // SetRetryAfter sets the value of RetryAfter.
@@ -12642,7 +12700,11 @@ type Problem struct {
 	Kind   OptString    `json:"kind"`
 	Advice OptBotAdvice `json:"advice"`
 	// End of a wait or of a login, or the next try of a task.
-	Until     OptDateTime `json:"until"`
+	Until OptDateTime `json:"until"`
+	// Task that runs a bot again. The other fields tell the last finished answer.
+	OpenJobId OptString `json:"openJobId"`
+	// Next try of that task, if it waits for one.
+	NextTryAt OptDateTime `json:"nextTryAt"`
 	RequestId OptString   `json:"requestId"`
 	JobId     OptString   `json:"jobId"`
 	BotId     OptInt64    `json:"botId"`
@@ -12724,6 +12786,16 @@ func (s *Problem) GetAdvice() OptBotAdvice {
 // GetUntil returns the value of Until.
 func (s *Problem) GetUntil() OptDateTime {
 	return s.Until
+}
+
+// GetOpenJobId returns the value of OpenJobId.
+func (s *Problem) GetOpenJobId() OptString {
+	return s.OpenJobId
+}
+
+// GetNextTryAt returns the value of NextTryAt.
+func (s *Problem) GetNextTryAt() OptDateTime {
+	return s.NextTryAt
 }
 
 // GetRequestId returns the value of RequestId.
@@ -12829,6 +12901,16 @@ func (s *Problem) SetAdvice(val OptBotAdvice) {
 // SetUntil sets the value of Until.
 func (s *Problem) SetUntil(val OptDateTime) {
 	s.Until = val
+}
+
+// SetOpenJobId sets the value of OpenJobId.
+func (s *Problem) SetOpenJobId(val OptString) {
+	s.OpenJobId = val
+}
+
+// SetNextTryAt sets the value of NextTryAt.
+func (s *Problem) SetNextTryAt(val OptDateTime) {
+	s.NextTryAt = val
 }
 
 // SetRequestId sets the value of RequestId.

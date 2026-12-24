@@ -262,6 +262,55 @@ test("each bot shows its channels, the code of Telegram and only a proven advice
   expect(state.channelRequests).toBe(1);
 });
 
+test("an unknown reason names its code or its task, and a new run marks the old answer", async ({
+  page,
+}) => {
+  const state = await installBots(page);
+  const bot = state.bots[last];
+  Object.assign(bot, { failedJobId: "71", advice: "try_again" });
+  Object.assign(state.bots[0], {
+    lastFailureReason: "other",
+    telegramError: "INTERNAL",
+    failedJobId: "72",
+    advice: "check_channels",
+  });
+  Object.assign(state.bots[1], {
+    lastFailureReason: "database_failed",
+    failedJobId: "73",
+    openJobId: "74",
+    nextTryAt: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+  await page.goto("/settings/bots");
+  await expect(page.getByRole("link", { name: /^Task ID/ })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Task ID: 71" })).toHaveAttribute(
+    "href",
+    "/tasks/71",
+  );
+  await expect(page.getByText("INTERNAL", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Look at the channels of this bot/)).toHaveCount(1);
+  await expect(page.getByText("Try again: run this bot once more.")).toHaveCount(1);
+  await expect(page.getByText("The database of the server did not answer.")).toBeVisible();
+  await expect(page.getByText(/last finished check\. The next check starts at/)).toHaveCount(1);
+
+  // The old answer stays and is marked while the new run goes on.
+  bot.openJobId = "5";
+  await page.getByRole("button", { name: "Retry bot stopped_other" }).click();
+  await expect(page.getByText(/A new check is not finished yet/)).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Task ID: 71" })).toBeVisible();
+  Object.assign(bot, {
+    enabled: true,
+    lastFailureReason: undefined,
+    advice: undefined,
+    openJobId: undefined,
+  });
+  state.job = { status: "completed", attempt: 1, scheduledAt: createdAt };
+  await expect(page.getByText(/A new check is not finished yet/)).toHaveCount(0, {
+    timeout: 10_000,
+  });
+  await expect(page.getByText("Try again: run this bot once more.")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("the run of all bots shows its progress without a reload", async ({ page }) => {
   const state = await installBots(page);
   await page.goto("/settings/bots");

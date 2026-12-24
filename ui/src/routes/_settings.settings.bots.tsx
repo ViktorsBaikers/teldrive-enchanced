@@ -1,5 +1,5 @@
 import { Button, Chip, Label, Spinner, TextArea, TextField } from "@heroui/react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import TrashIcon from "~icons/gravity-ui/trash-bin";
@@ -44,13 +44,20 @@ const CHANNEL_CHIP = {
   untried: "default",
 } as const;
 
-/** A reason in plain words with Telegram's name for it. */
-function FailureText({ reason, code }: { reason: string; code?: string }) {
+/** A reason in plain words with Telegram's name for it, or else the task that knows more. */
+function FailureText({ reason, code, jobId }: { reason: string; code?: string; jobId?: string }) {
   const { t } = useAppLocale();
   return (
     <span className="block text-foreground">
       {t(`bots.reason.${reason}`)}
-      {code ? <code className="ml-1 inline-block max-w-full break-words text-muted">{code}</code> : null}
+      {code ? (
+        <code className="ml-1 inline-block max-w-full break-words text-muted">{code}</code>
+      ) : null}
+      {jobId && !code && reason === "other" ? (
+        <Link to="/tasks/$id" params={{ id: jobId }} className="ml-1 text-accent underline">
+          {t("problems.id.task")}: {jobId}
+        </Link>
+      ) : null}
     </span>
   );
 }
@@ -120,6 +127,7 @@ function BotRetry({ bot, onChange }: { bot: BotSummary; onChange: () => void }) 
   const provision = $api.useMutation("post", "/v1/bots/{botId}/provision", {
     onSuccess: () => {
       toast.success(t("bots.provisionQueued"), { description: t("bots.provisionQueuedDesc") });
+      onChange(); // the old answer is marked from now on
     },
     onError: (error) => {
       toast.error(t("bots.provisionFailed"), { description: userMessage(error) });
@@ -194,6 +202,7 @@ function BotsSettings() {
   const [allRun, setAllRun] = useState<{ tried: Map<number, string | undefined>; end: number }>();
   const { t } = useAppLocale();
   const formatDateTime = useDateTimeFormatter();
+  const isRunning = (bot: BotSummary) => bot.openJobId !== undefined && !bot.nextTryAt;
   const doneIn = (bots: BotSummary[]) =>
     bots.filter((bot) => allRun?.tried.has(bot.id) && allRun.tried.get(bot.id) !== bot.lastTriedAt)
       .length;
@@ -204,7 +213,9 @@ function BotsSettings() {
     {
       staleTime: 20_000,
       refetchInterval: ({ state }) =>
-        allRun && Date.now() < allRun.end && doneIn(state.data?.items ?? []) < allRun.tried.size
+        allRun &&
+        Date.now() < allRun.end &&
+        (doneIn(state.data?.items ?? []) < allRun.tried.size || state.data?.items.some(isRunning))
           ? 5_000
           : false,
     },
@@ -365,7 +376,11 @@ function BotsSettings() {
                 description={
                   <>
                     {bot.lastFailureReason ? (
-                      <FailureText reason={bot.lastFailureReason} code={bot.telegramError} />
+                      <FailureText
+                        reason={bot.lastFailureReason}
+                        code={bot.telegramError}
+                        jobId={bot.failedJobId}
+                      />
                     ) : null}
                     {bot.advice ? (
                       <strong className="block font-medium text-foreground">
@@ -377,6 +392,15 @@ function BotsSettings() {
                                 : "",
                             })}
                       </strong>
+                    ) : null}
+                    {bot.lastFailureReason && bot.openJobId ? (
+                      <span className="block">
+                        {bot.nextTryAt
+                          ? t("bots.lastFinishedNext", {
+                              date: formatDateTime.format(new Date(bot.nextTryAt)),
+                            })
+                          : t("bots.lastFinished")}
+                      </span>
                     ) : null}
                     {bot.offReason ? (
                       <span className="block">{t(`bots.off.${bot.offReason}`)}</span>

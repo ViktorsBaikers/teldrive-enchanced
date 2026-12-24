@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
+	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
@@ -81,6 +82,9 @@ type unfinishedKey struct {
 	name   string
 }
 
+// fullChannelAge is how long a page can miss that a channel became full or has room again.
+const fullChannelAge = 5 * time.Minute
+
 type allocationGate struct {
 	token chan struct{}
 	refs  int
@@ -93,6 +97,7 @@ type Service struct {
 	config  Config
 	now     func() time.Time
 	bots    BotProvisioner
+	cache   cache.Cacher
 
 	allocationMu    sync.Mutex
 	allocationLocks map[int64]*allocationGate
@@ -120,6 +125,9 @@ func NewService(pool *pgxpool.Pool, creator Creator, cfg Config) *Service {
 
 // SetBotProvisioner names who tries the bots again that a new channel was made without.
 func (s *Service) SetBotProvisioner(bots BotProvisioner) { s.bots = bots }
+
+// SetCache lets UploadsBlocked keep the number of parts for a while. Uploads count each time.
+func (s *Service) SetCache(c cache.Cacher) { s.cache = c }
 
 // Resolve returns an owned channel suitable for one more uploaded part.
 // Explicit channel requests never roll over silently.
@@ -592,11 +600,22 @@ func (s *Service) UploadsBlocked(ctx context.Context, userID int64) (selected *s
 		return nil, nil, fmt.Errorf("get selected channel: %w", err)
 	}
 	if selected.Health != sqlcgen.ChannelHealthUnavailable {
-		if full, err := s.limitReached(ctx, selected.ChannelID); err != nil || !full {
+		if full, err := s.limitReachedRecently(ctx, selected.ChannelID); err != nil || !full {
 			return selected, nil, err
 		}
 	}
 	return selected, ErrAutoCreateOff, nil
+}
+
+// limitReachedRecently is for a page that asks every minute: near the limit a count takes PostgreSQL
+// 0.4 seconds.
+func (s *Service) limitReachedRecently(ctx context.Context, channelID int64) (bool, error) {
+	if s.cache == nil {
+		return s.limitReached(ctx, channelID)
+	}
+	return cache.Fetch(ctx, s.cache, cache.Key("channels", "full", channelID), fullChannelAge, func() (bool, error) {
+		return s.limitReached(ctx, channelID)
+	})
 }
 
 // Unreadable returns the channels of which Telegram did not show the content at the last check.

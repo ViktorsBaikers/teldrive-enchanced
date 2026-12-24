@@ -544,8 +544,8 @@ func (r *Runtime) insertBotProvision(ctx context.Context, userID int64, botIDs [
 	for _, botID := range botIDs {
 		params = append(params, river.InsertManyParams{
 			Args: BotProvisionArgs{UserID: userID, BotIDs: []int64{botID}, Force: force, Known: known},
-			// Arguments are encrypted; retain server-controlled ownership for task views.
-			InsertOpts: &river.InsertOpts{Metadata: []byte(fmt.Sprintf(`{"user_id":%d}`, userID))},
+			// Arguments are encrypted; retain server-controlled ownership for task views, and the bot for its page.
+			InsertOpts: &river.InsertOpts{Metadata: []byte(fmt.Sprintf(`{"user_id":%d,"bot_id":%d}`, userID, botID))},
 		})
 	}
 	tx, err := r.pool.Begin(ctx)

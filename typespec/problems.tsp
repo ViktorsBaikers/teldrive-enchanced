@@ -58,6 +58,12 @@ model Problem {
   /** End of a wait or of a login, or the next try of a task. */
   until?: utcDateTime;
 
+  /** Task that runs a bot again. The other fields tell the last finished answer. */
+  openJobId?: string;
+
+  /** Next try of that task, if it waits for one. */
+  nextTryAt?: utcDateTime;
+
   requestId?: string;
   jobId?: string;
   botId?: int64;

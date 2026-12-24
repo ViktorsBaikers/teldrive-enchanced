@@ -81,7 +81,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 			continue
 		}
 		if verifyErr != nil {
-			w.record(ctx, job.Args.UserID, botID, verifyErr, nil)
+			w.record(ctx, job, botID, verifyErr, nil)
 			failures = append(failures, fmt.Errorf("verify pending bot %d: %w", botID, verifyErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, verifyErr, bots.TokenRejected(verifyErr)))
 			continue
 		}
@@ -118,7 +118,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 			})
 		}
 		wg.Wait()
-		w.record(ctx, job.Args.UserID, botID, nil, answers)
+		w.record(ctx, job, botID, nil, answers)
 		if inviteErr != nil {
 			if freshAdminRestriction && time.Since(job.CreatedAt) < 48*time.Hour {
 				waiting = true
@@ -131,7 +131,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 			continue
 		}
 		if err := w.bots.ActivateMember(ctx, job.Args.UserID, botID, username, channels); err != nil {
-			failures = append(failures, err)
+			failures = append(failures, err, w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, err, false))
 			continue
 		}
 		slog.InfoContext(ctx, "Telegram bot provisioned", "job_id", job.ID, "user_id", job.Args.UserID, "bot_id", botID, "bot_username", username, "channel_count", len(channels))
@@ -150,20 +150,28 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 
 // record keeps the answers of Telegram for the page of the bots. They cost requests, so a failure
 // here does not end the run.
-func (w *BotProvisionWorker) record(ctx context.Context, userID, botID int64, signIn error, answers map[int64]error) {
-	report := map[int64]bots.ProvisionReport{botID: bots.NewProvisionReport(time.Now(), signIn, answers)}
-	if err := bots.RecordProvision(ctx, w.queries, userID, report); err != nil {
+func (w *BotProvisionWorker) record(ctx context.Context, job *river.Job[BotProvisionArgs], botID int64, signIn error, answers map[int64]error) {
+	userID, report := job.Args.UserID, bots.NewProvisionReport(time.Now(), signIn, answers)
+	report.JobID = job.ID
+	if err := bots.RecordProvision(ctx, w.queries, userID, map[int64]bots.ProvisionReport{botID: report}); err != nil {
 		slog.LogAttrs(ctx, slog.LevelWarn, "bots.provision_not_recorded", append([]slog.Attr{
 			slog.Int64("user_id", userID), slog.Int64("bot_id", botID),
 		}, logging.ErrorAttrs(err)...)...)
 	}
 }
 
+const provisionFailedText = "bot provisioning failed: "
+
 // provisionFailure keeps bots, channels and usernames out of the text, which the Tasks page shows.
 type provisionFailure struct{ cause error }
 
 func (f provisionFailure) Error() string {
-	return "bot provisioning failed: " + string(bots.ClassifyFailure(f.cause.Error()))
+	text := f.cause.Error()
+	reason, code := bots.ClassifyFailure(text), bots.StoredTelegramError(text)
+	if reason == bots.FailureOther && code == "" {
+		code = logging.ErrorKind(f.cause) + " " + logging.ErrorTypes(f.cause) // all that is known
+	}
+	return strings.TrimSuffix(provisionFailedText+string(reason)+": "+code, ": ")
 }
 
 func (f provisionFailure) Unwrap() error { return f.cause }

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
@@ -216,6 +217,36 @@ VALUES ($1, 1, 9001, 2, 1, 1, 'stored'), ($1, 2, 9001, 3, 1, 1, 'stored'), ($1, 
 	svc := channels.NewService(db.Pool, creator, channels.Config{PartLimit: 4, AutoCreate: true})
 	if resolved, err := svc.ResolveMany(ctx, 1001, 2); err != nil || !slices.Equal(resolved, []int64{9001, 9101}) {
 		t.Fatalf("ResolveMany() = %v, %v, want one part in 9001 and one in 9101", resolved, err)
+	}
+}
+
+// Near the limit a count is dear, and an open page asks every minute. An upload must count each time.
+func TestUploadsBlockedKeepsTheCountForAWhile(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedChannelOwner(t, db.Pool, 1001)
+	insertChannel(t, db.Pool, 1001, 9001, true)
+	insertChannel(t, db.Pool, 1001, 9002, false)
+	insertStoredPart(t, db.Pool, 1001, 9002, 1)
+	svc := channels.NewService(db.Pool, &fakeCreator{}, channels.Config{PartLimit: 1})
+	memory := cache.NewMemoryCache(1 << 20)
+	defer memory.Close()
+	svc.SetCache(memory)
+	if _, blocked, err := svc.UploadsBlocked(ctx, 1001); blocked != nil || err != nil {
+		t.Fatalf("an empty channel: %v, %v", blocked, err)
+	}
+	insertStoredPart(t, db.Pool, 1001, 9001, 2)
+	if _, blocked, err := svc.UploadsBlocked(ctx, 1001); blocked != nil || err != nil {
+		t.Errorf("the page counted again: %v, %v", blocked, err)
+	}
+	if _, err := svc.Resolve(ctx, 1001, 0); !errors.Is(err, channels.ErrAutoCreateOff) {
+		t.Errorf("an upload got an old count: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE channels SET selected = false; UPDATE channels SET selected = true WHERE channel_id = 9002"); err != nil {
+		t.Fatal(err)
+	}
+	if _, blocked, err := svc.UploadsBlocked(ctx, 1001); !errors.Is(blocked, channels.ErrAutoCreateOff) || err != nil {
+		t.Errorf("another channel got the count of the first: %v, %v", blocked, err)
 	}
 }
 

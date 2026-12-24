@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/fileops"
+	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
@@ -355,9 +357,17 @@ func (h *Handler) ListBots(ctx context.Context, params gen.ListBotsParams) (gen.
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
+	var open map[int64]jobs.OpenRun
+	if h.Jobs != nil {
+		if open, err = h.Jobs.OpenBotRuns(ctx, userID); err != nil {
+			return nil, mapServiceError(err)
+		}
+	}
 	items := make([]gen.BotSummary, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, botSummary(row, channels))
+		item := botSummary(row, channels)
+		item.OpenJobId, item.NextTryAt = openRun(open, row.BotID)
+		items = append(items, item)
 	}
 	response := gen.ListBotsOK{Items: items}
 	if len(rows) == int(input.Limit) && len(rows) > 0 {
@@ -1002,11 +1012,15 @@ func botSummary(row *sqlcgen.Bot, channels []*sqlcgen.Channel) gen.BotSummary {
 	if row.Username.Valid {
 		out.Username = gen.NewOptString(row.Username.String)
 	}
-	if row.LastError.Valid {
-		out.LastFailureReason = gen.NewOptBotFailureReason(gen.BotFailureReason(bots.ClassifyFailure(row.LastError.String)))
-	}
-	if code := bots.StoredTelegramError(row.LastError.String); code != "" {
-		out.TelegramError = gen.NewOptString(code)
+	if last := bots.LastFailure(row, report, time.Now()); last.Reason != "" {
+		out.LastFailureReason = gen.NewOptBotFailureReason(gen.BotFailureReason(last.Reason))
+		out.TelegramError, out.FailedJobId = optionalName(last.Error), optionalID(last.JobID)
+		if last.Advice != "" {
+			out.Advice = gen.NewOptBotAdvice(gen.BotAdvice(last.Advice))
+		}
+		if !last.Until.IsZero() {
+			out.AdviceUntil = gen.NewOptDateTime(last.Until)
+		}
 	}
 	if !row.Enabled {
 		reason := gen.BotOffReasonNotSetUp
@@ -1018,12 +1032,6 @@ func botSummary(row *sqlcgen.Bot, channels []*sqlcgen.Channel) gen.BotSummary {
 	if !report.At.IsZero() {
 		out.LastTriedAt = gen.NewOptDateTime(report.At)
 	}
-	if advice, until := bots.Advise(row, report, time.Now()); advice != "" {
-		out.Advice = gen.NewOptBotAdvice(gen.BotAdvice(advice))
-		if !until.IsZero() {
-			out.AdviceUntil = gen.NewOptDateTime(until)
-		}
-	}
 	if row.RetryAfter.Valid {
 		out.RetryAfter = gen.NewOptDateTime(row.RetryAfter.Time)
 	}
@@ -1031,6 +1039,21 @@ func botSummary(row *sqlcgen.Bot, channels []*sqlcgen.Channel) gen.BotSummary {
 		out.LastUsedAt = gen.NewOptDateTime(row.LastUsedAt.Time)
 	}
 	return out
+}
+
+func openRun(open map[int64]jobs.OpenRun, botID int64) (jobID gen.OptString, next gen.OptDateTime) {
+	run := open[botID]
+	if !run.NextTry.IsZero() {
+		next = gen.NewOptDateTime(run.NextTry)
+	}
+	return optionalID(run.JobID), next
+}
+
+func optionalID(id int64) gen.OptString {
+	if id == 0 {
+		return gen.OptString{}
+	}
+	return gen.NewOptString(strconv.FormatInt(id, 10))
 }
 
 func channelSummary(row *sqlcgen.Channel) gen.ChannelSummary {

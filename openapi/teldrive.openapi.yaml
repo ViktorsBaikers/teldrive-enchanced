@@ -8308,6 +8308,7 @@ components:
         - rate_limited
         - signed_out
         - connection_failed
+        - database_failed
         - other
       description: Why a bot failed last. The stored error text can name accounts and
         channels and is not returned.
@@ -8318,8 +8319,13 @@ components:
         - new_token
         - allow_groups
         - remove
-      description: What the answer of Telegram proves about the next step. Without a
-        proof there is no advice.
+        - check_channels
+        - try_again
+      description: >-
+        What the answer in lastFailureReason proves about the next step. A known
+        reason without a proof
+
+        has no advice.
     BotSummary:
       type: object
       required:
@@ -8352,6 +8358,10 @@ components:
         telegramError:
           type: string
           description: Telegram's name for the last failure, such as FLOOD_WAIT.
+        failedJobId:
+          type: string
+          description: Provisioning task that ended with this failure. Not set for a
+            failure of a transfer.
         advice:
           $ref: "#/components/schemas/BotAdvice"
         adviceUntil:
@@ -8366,6 +8376,14 @@ components:
           type: integer
           format: int32
           description: Channels in which the last try failed.
+        openJobId:
+          type: string
+          description: Provisioning task that is not finished. The other fields tell the
+            last finished answer.
+        nextTryAt:
+          type: string
+          format: date-time
+          description: Next try of that task, if it waits for one.
         retryAfter:
           type: string
           format: date-time
@@ -10082,6 +10100,14 @@ components:
           type: string
           format: date-time
           description: End of a wait or of a login, or the next try of a task.
+        openJobId:
+          type: string
+          description: Task that runs a bot again. The other fields tell the last finished
+            answer.
+        nextTryAt:
+          type: string
+          format: date-time
+          description: Next try of that task, if it waits for one.
         requestId:
           type: string
         jobId:

@@ -1679,6 +1679,10 @@ func (s *BotAdvice) Decode(d *jx.Decoder) error {
 		*s = BotAdviceAllowGroups
 	case BotAdviceRemove:
 		*s = BotAdviceRemove
+	case BotAdviceCheckChannels:
+		*s = BotAdviceCheckChannels
+	case BotAdviceTryAgain:
+		*s = BotAdviceTryAgain
 	default:
 		*s = BotAdvice(v)
 	}
@@ -2467,6 +2471,8 @@ func (s *BotFailureReason) Decode(d *jx.Decoder) error {
 		*s = BotFailureReasonSignedOut
 	case BotFailureReasonConnectionFailed:
 		*s = BotFailureReasonConnectionFailed
+	case BotFailureReasonDatabaseFailed:
+		*s = BotFailureReasonDatabaseFailed
 	case BotFailureReasonOther:
 		*s = BotFailureReasonOther
 	default:
@@ -2675,6 +2681,12 @@ func (s *BotSummary) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.FailedJobId.Set {
+			e.FieldStart("failedJobId")
+			s.FailedJobId.Encode(e)
+		}
+	}
+	{
 		if s.Advice.Set {
 			e.FieldStart("advice")
 			s.Advice.Encode(e)
@@ -2697,6 +2709,18 @@ func (s *BotSummary) encodeFields(e *jx.Encoder) {
 		e.Int32(s.FailedChannels)
 	}
 	{
+		if s.OpenJobId.Set {
+			e.FieldStart("openJobId")
+			s.OpenJobId.Encode(e)
+		}
+	}
+	{
+		if s.NextTryAt.Set {
+			e.FieldStart("nextTryAt")
+			s.NextTryAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		if s.RetryAfter.Set {
 			e.FieldStart("retryAfter")
 			s.RetryAfter.Encode(e, json.EncodeDateTime)
@@ -2710,7 +2734,7 @@ func (s *BotSummary) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfBotSummary = [14]string{
+var jsonFieldsNameOfBotSummary = [17]string{
 	0:  "id",
 	1:  "username",
 	2:  "enabled",
@@ -2719,12 +2743,15 @@ var jsonFieldsNameOfBotSummary = [14]string{
 	5:  "consecutiveFailures",
 	6:  "lastFailureReason",
 	7:  "telegramError",
-	8:  "advice",
-	9:  "adviceUntil",
-	10: "lastTriedAt",
-	11: "failedChannels",
-	12: "retryAfter",
-	13: "lastUsedAt",
+	8:  "failedJobId",
+	9:  "advice",
+	10: "adviceUntil",
+	11: "lastTriedAt",
+	12: "failedChannels",
+	13: "openJobId",
+	14: "nextTryAt",
+	15: "retryAfter",
+	16: "lastUsedAt",
 }
 
 // Decode decodes BotSummary from json.
@@ -2732,7 +2759,7 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode BotSummary to nil")
 	}
-	var requiredBitSet [2]uint8
+	var requiredBitSet [3]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -2824,6 +2851,16 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"telegramError\"")
 			}
+		case "failedJobId":
+			if err := func() error {
+				s.FailedJobId.Reset()
+				if err := s.FailedJobId.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"failedJobId\"")
+			}
 		case "advice":
 			if err := func() error {
 				s.Advice.Reset()
@@ -2855,7 +2892,7 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"lastTriedAt\"")
 			}
 		case "failedChannels":
-			requiredBitSet[1] |= 1 << 3
+			requiredBitSet[1] |= 1 << 4
 			if err := func() error {
 				v, err := d.Int32()
 				s.FailedChannels = int32(v)
@@ -2865,6 +2902,26 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"failedChannels\"")
+			}
+		case "openJobId":
+			if err := func() error {
+				s.OpenJobId.Reset()
+				if err := s.OpenJobId.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"openJobId\"")
+			}
+		case "nextTryAt":
+			if err := func() error {
+				s.NextTryAt.Reset()
+				if err := s.NextTryAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"nextTryAt\"")
 			}
 		case "retryAfter":
 			if err := func() error {
@@ -2895,9 +2952,10 @@ func (s *BotSummary) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [2]uint8{
+	for i, mask := range [3]uint8{
 		0b00110101,
-		0b00001000,
+		0b00010000,
+		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -28286,6 +28344,18 @@ func (s *Problem) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.OpenJobId.Set {
+			e.FieldStart("openJobId")
+			s.OpenJobId.Encode(e)
+		}
+	}
+	{
+		if s.NextTryAt.Set {
+			e.FieldStart("nextTryAt")
+			s.NextTryAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		if s.RequestId.Set {
 			e.FieldStart("requestId")
 			s.RequestId.Encode(e)
@@ -28323,7 +28393,7 @@ func (s *Problem) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfProblem = [21]string{
+var jsonFieldsNameOfProblem = [23]string{
 	0:  "id",
 	1:  "source",
 	2:  "severity",
@@ -28339,12 +28409,14 @@ var jsonFieldsNameOfProblem = [21]string{
 	12: "kind",
 	13: "advice",
 	14: "until",
-	15: "requestId",
-	16: "jobId",
-	17: "botId",
-	18: "channelId",
-	19: "fileId",
-	20: "uploadId",
+	15: "openJobId",
+	16: "nextTryAt",
+	17: "requestId",
+	18: "jobId",
+	19: "botId",
+	20: "channelId",
+	21: "fileId",
+	22: "uploadId",
 }
 
 // Decode decodes Problem from json.
@@ -28515,6 +28587,26 @@ func (s *Problem) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"until\"")
+			}
+		case "openJobId":
+			if err := func() error {
+				s.OpenJobId.Reset()
+				if err := s.OpenJobId.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"openJobId\"")
+			}
+		case "nextTryAt":
+			if err := func() error {
+				s.NextTryAt.Reset()
+				if err := s.NextTryAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"nextTryAt\"")
 			}
 		case "requestId":
 			if err := func() error {

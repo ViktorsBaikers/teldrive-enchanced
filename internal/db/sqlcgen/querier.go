@@ -296,7 +296,8 @@ type Querier interface {
 	NextBotSelectionValue(ctx context.Context, arg NextBotSelectionValueParams) (int64, error)
 	ObserveMessageReceipt(ctx context.Context, arg ObserveMessageReceiptParams) (*RemoteWriteReceipt, error)
 	PublishCopyOperation(ctx context.Context, arg PublishCopyOperationParams) (int64, error)
-	// Keeps the channels that the new report does not name.
+	// Keeps the channels that the new report does not name. A run answers for the whole bot, so an older
+	// error goes: a last_error is never older than the report of a run.
 	RecordBotProvision(ctx context.Context, arg RecordBotProvisionParams) error
 	RecordChannelDeletionFailure(ctx context.Context, arg RecordChannelDeletionFailureParams) (int64, error)
 	// The waits are 5 s, 30 s and 3 min, so that a short fault at Telegram does not use up the four attempts.

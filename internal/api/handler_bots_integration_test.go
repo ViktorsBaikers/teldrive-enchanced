@@ -120,6 +120,15 @@ func TestProvisionBotRequiresOwnershipAndQueuesManualJob(t *testing.T) {
 	if stats := jobStatistics(t, handler, ownerCtx); stats.Available != 1 {
 		t.Fatalf("provisioning statistics=%+v", stats)
 	}
+	if list, err := handler.ListBots(ownerCtx, gen.ListBotsParams{Limit: gen.NewOptInt32(10)}); err != nil || list.(*gen.ListBotsOK).Items[0].OpenJobId.Value != result.JobId || list.(*gen.ListBotsOK).Items[0].NextTryAt.Set {
+		t.Fatalf("the bot does not name its open run: %+v, %v", list, err)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state = 'retryable', scheduled_at = now() + interval '1 hour'"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := handler.ListBots(ownerCtx, gen.ListBotsParams{Limit: gen.NewOptInt32(10)}); err != nil || !list.(*gen.ListBotsOK).Items[0].NextTryAt.Value.After(time.Now()) {
+		t.Fatalf("the bot does not tell the next try: %+v, %v", list, err)
+	}
 	if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9001, 'storage')"); err != nil {
 		t.Fatal(err)
 	}

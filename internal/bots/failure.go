@@ -23,6 +23,7 @@ const (
 	FailureRateLimited         FailureReason = "rate_limited"
 	FailureSignedOut           FailureReason = "signed_out"
 	FailureConnection          FailureReason = "connection_failed"
+	FailureDatabase            FailureReason = "database_failed"
 	FailureOther               FailureReason = "other"
 )
 
@@ -43,7 +44,12 @@ var failureMarks = []struct {
 	{FailureChannelUnavailable, []string{"CHANNEL_PRIVATE", "CHANNEL_INVALID"}},
 	{FailureSignedOut, []string{"AUTH_KEY_UNREGISTERED", "AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "SESSION_EXPIRED", new(telegramstore.LoginLostError).Error()}},
 	{FailureRateLimited, []string{"FLOOD_WAIT", "FLOOD_PREMIUM_WAIT", "PEER_FLOOD"}},
-	{FailureConnection, []string{"could not connect to Telegram", "deadline exceeded", "connection refused", "connection reset", "i/o timeout", "no such host", "network is unreachable"}},
+	// Before the network: PostgreSQL can be the one that refused the connection.
+	{FailureDatabase, []string{"SQLSTATE ", "failed to connect to `", "conn closed", "closed pool"}},
+	{FailureConnection, []string{
+		"could not connect to Telegram", "deadline exceeded", "connection refused", "connection reset", "i/o timeout", "no such host", "network is unreachable",
+		"broken pipe", "EOF", "use of closed network connection", "no route to host", "TLS handshake", "connection dead", "engine was closed", "engine closed",
+	}},
 }
 
 func ClassifyFailure(lastError string) FailureReason {
@@ -55,4 +61,14 @@ func ClassifyFailure(lastError string) FailureReason {
 		}
 	}
 	return FailureOther
+}
+
+// rank is the place of the reason in failureMarks.
+func (r FailureReason) rank() int {
+	for i, failure := range failureMarks {
+		if failure.reason == r {
+			return i
+		}
+	}
+	return len(failureMarks)
 }

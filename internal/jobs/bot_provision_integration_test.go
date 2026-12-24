@@ -181,6 +181,77 @@ func TestFailedReprovisionStopsAWorkingBotOnlyForItsToken(t *testing.T) {
 	}
 }
 
+// What a page tells between the runs comes from one answer, also when Telegram refused the bot before.
+func TestLastFailureOfABotIsOneAnswer(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001); INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9001, 'storage')"); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secureblob.NewWithKey(bytes.Repeat([]byte{2}, 32), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := &failingVerifier{}
+	svc, err := bots.NewService(db.Pool, cipher, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.InsertPending(ctx, 1001, []string{"777:secret"}); err != nil {
+		t.Fatal(err)
+	}
+	inviter := &provisionInviter{calls: map[string]int{}}
+	worker := jobs.NewBotProvisionWorker(db.Pool, svc, inviter)
+	refused := &tgerr.Error{Code: 400, Message: "BOT_GROUPS_BLOCKED", Type: "BOT_GROUPS_BLOCKED"}
+	for i, step := range []struct {
+		name            string
+		verify, invite  error
+		during          bool
+		reason, code    string
+		advice          bots.Advice
+		taskText        string
+		snoozed, worked bool
+	}{
+		{name: "refused for groups", invite: refused, reason: "groups_blocked", code: "BOT_GROUPS_BLOCKED", advice: bots.AdviceAllowGroups, taskText: "bot provisioning failed: groups_blocked: BOT_GROUPS_BLOCKED"},
+		{name: "unknown error", verify: errors.New("strange 777:secret"), reason: "other", advice: bots.AdviceTryAgain, taskText: "bot provisioning failed: other: upstream *"},
+		{name: "new sign-in", invite: &tgerr.Error{Code: 406, Message: "FRESH_CHANGE_ADMINS_FORBIDDEN", Type: "FRESH_CHANGE_ADMINS_FORBIDDEN"}, snoozed: true, reason: "admin_change_too_early", code: "FRESH_CHANGE_ADMINS_FORBIDDEN", advice: bots.AdviceWait},
+		{name: "a channel came in between", during: true, reason: "other", advice: bots.AdviceTryAgain, taskText: "bot provisioning failed: other: upstream *"},
+		{name: "success", worked: true},
+	} {
+		job := &river.Job[jobs.BotProvisionArgs]{JobRow: &rivertype.JobRow{ID: int64(70 + i), CreatedAt: time.Now()}, Args: jobs.BotProvisionArgs{UserID: 1001, BotIDs: []int64{777}, Force: true}}
+		verifier.err, inviter.err, inviter.during = step.verify, step.invite, nil
+		if step.during {
+			inviter.during = func() {
+				if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9002, 'new')"); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		workErr := worker.Work(ctx, job)
+		if snoozed := errors.As(workErr, new(*river.JobSnoozeError)); (workErr == nil) != step.worked || snoozed != step.snoozed {
+			t.Fatalf("%s: Work() = %v", step.name, workErr)
+		}
+		if step.taskText != "" && (!strings.HasPrefix(workErr.Error(), step.taskText) || strings.Contains(workErr.Error(), "777")) {
+			t.Errorf("%s: the task says %q, want %q", step.name, workErr, step.taskText)
+		}
+		row, err := svc.Get(ctx, 1001, 777)
+		if err != nil {
+			t.Fatal(err)
+		}
+		channels, err := svc.Channels(ctx, 1001)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := bots.LastFailure(row, bots.Report(row, channels), time.Now())
+		if string(last.Reason) != step.reason || last.Error != step.code || last.Advice != step.advice || row.Enabled != step.worked {
+			t.Errorf("%s: %+v, enabled %t; want %s %s %q", step.name, last, row.Enabled, step.reason, step.code, step.advice)
+		}
+		if wantJob := job.ID; !step.worked && !step.during && last.JobID != wantJob {
+			t.Errorf("%s: task %d, want %d", step.name, last.JobID, wantJob)
+		}
+	}
+}
+
 // A single run must bring back a bot that the server switched off, and tell what it found out.
 func TestSingleRunBringsBackASwitchedOffBotAndKeepsTheAnswers(t *testing.T) {
 	db := testpostgres.New(t)

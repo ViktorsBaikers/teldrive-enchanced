@@ -183,10 +183,12 @@ SET enabled = enabled AND NOT sqlc.arg(token_rejected)::boolean,
 WHERE user_id = sqlc.arg(user_id)
   AND bot_id = sqlc.arg(bot_id);
 
--- Keeps the channels that the new report does not name.
+-- Keeps the channels that the new report does not name. A run answers for the whole bot, so an older
+-- error goes: a last_error is never older than the report of a run.
 -- name: RecordBotProvision :exec
 UPDATE /* TEMPLATE: schema */bots AS bot
-SET provision_report = input.report || jsonb_build_object('channels',
+SET last_error = CASE WHEN input.report ? 'jobId' THEN NULL ELSE bot.last_error END,
+    provision_report = input.report || jsonb_build_object('channels',
         COALESCE(bot.provision_report->'channels', '{}'::jsonb) || COALESCE(input.report->'channels', '{}'::jsonb))
 FROM jsonb_to_recordset(sqlc.arg(reports)::jsonb) AS input(bot_id bigint, report jsonb)
 WHERE bot.user_id = sqlc.arg(user_id)
