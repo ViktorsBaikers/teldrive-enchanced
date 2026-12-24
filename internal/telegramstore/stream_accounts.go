@@ -309,7 +309,7 @@ func (r *accountRange) locate(ctx context.Context, account *streamAccount, limit
 		located.err = err
 		return located
 	}
-	located.document, located.err = session.documentLocation(ctx, api, r.request.ChannelID, r.request.MessageID)
+	located.document, located.err = session.documentLocation(ctx, api, r.request.ChannelID, r.request.MessageID, r.request.Siblings)
 	located.source = session.rangeSource(api, r.request, located.document)
 	located.source.slot = account.slot
 	return located
