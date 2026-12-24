@@ -2451,6 +2451,8 @@ func (s *BotFailureReason) Decode(d *jx.Decoder) error {
 		*s = BotFailureReasonTokenRejected
 	case BotFailureReasonAccountDeleted:
 		*s = BotFailureReasonAccountDeleted
+	case BotFailureReasonOwnerAccount:
+		*s = BotFailureReasonOwnerAccount
 	case BotFailureReasonGroupsBlocked:
 		*s = BotFailureReasonGroupsBlocked
 	case BotFailureReasonRemovedFromChannel:

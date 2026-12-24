@@ -458,6 +458,8 @@ func (s BotFailureReason) Validate() error {
 		return nil
 	case "account_deleted":
 		return nil
+	case "owner_account":
+		return nil
 	case "groups_blocked":
 		return nil
 	case "removed_from_channel":

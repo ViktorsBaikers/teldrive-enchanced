@@ -13,6 +13,9 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
+// healthRejected starts the stored error of a bot that failed its own sign-in at the health check.
+const healthRejected = "Telegram bot token revoked or account deactivated"
+
 type HealthVerifier interface {
 	VerifyHealth(context.Context, *sqlcgen.Bot) (Identity, error)
 }
@@ -77,7 +80,7 @@ func (s *Service) CheckHealth(ctx context.Context, userID, botID int64) error {
 		return errors.New("bot health check inconclusive")
 	}
 	disabled, err := s.queries.DisableUnhealthyBot(ctx, sqlcgen.DisableUnhealthyBotParams{
-		LastError: "Telegram bot token revoked or account deactivated: rpc error code 401: " + TelegramError(verifyErr),
+		LastError: healthRejected + ": rpc error code 401: " + TelegramError(verifyErr),
 		UserID:    userID, BotID: botID, TokenCiphertext: row.TokenCiphertext,
 	})
 	if err != nil {

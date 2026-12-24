@@ -52,6 +52,9 @@ func NewProvisionReport(at time.Time, signIn error, answers map[int64]error) Pro
 		report.SignIn = &result
 	}
 	for channelID, err := range answers {
+		if err != nil {
+			err = fmt.Errorf("%w: %w", ErrInvite, err)
+		}
 		report.Channels[channelID] = channelResult(report.At, err)
 	}
 	return report
@@ -135,9 +138,9 @@ func TelegramError(err error) string {
 
 // StoredTelegramError returns the name of the answer that ClassifyFailure chose from the same text.
 func StoredTelegramError(lastError string) string {
-	reason := ClassifyFailure(lastError)
+	reason := classify(lastError)
 	for _, match := range telegramCode.FindAllStringSubmatch(lastError, -1) {
-		if ClassifyFailure(match[1]) == reason {
+		if classify(match[1]) == reason {
 			return match[1]
 		}
 	}
@@ -182,7 +185,7 @@ func LastFailure(row *sqlcgen.Bot, report ProvisionReport, now time.Time) Failur
 	// An upload of a bot that is on clears last_error, and with it a failure of the sign-in.
 	if signIn := report.SignIn; signIn != nil && (row.LastError.Valid && same(*signIn) || !row.LastError.Valid && !row.Enabled) {
 		last.Reason, last.Error, last.At, last.JobID = signIn.Reason, signIn.Error, signIn.At, report.JobID
-		last.Advice, last.Until = adviseSignIn(row, *signIn, now)
+		last.Advice, last.Until = adviseSignIn(row, *signIn, true, now)
 		return last
 	}
 	var results []ChannelResult
@@ -193,7 +196,8 @@ func LastFailure(row *sqlcgen.Bot, report ProvisionReport, now time.Time) Failur
 	}
 	if len(results) == 0 {
 		if row.LastError.Valid {
-			last.Advice, last.Until = adviseSignIn(row, ChannelResult{Reason: last.Reason, Error: last.Error}, now)
+			proven := strings.HasPrefix(row.LastError.String, healthRejected)
+			last.Advice, last.Until = adviseSignIn(row, ChannelResult{Reason: last.Reason, Error: last.Error}, proven, now)
 		}
 		return last
 	}
@@ -208,13 +212,16 @@ func LastFailure(row *sqlcgen.Bot, report ProvisionReport, now time.Time) Failur
 	return last
 }
 
-// adviseSignIn is for the sign-in of the bot and for its transfers. The same answers to a request
-// about a channel would be about the account of the owner; only those to the bot itself switch it off.
-func adviseSignIn(row *sqlcgen.Bot, answer ChannelResult, now time.Time) (Advice, time.Time) {
+// adviseSignIn is for the sign-in of the bot and for its transfers. USER_DEACTIVATED is about the
+// account that asked: only a proven answer to the bot itself is about the bot. The codes for a token
+// need no proof, because only bots have one.
+func adviseSignIn(row *sqlcgen.Bot, answer ChannelResult, proven bool, now time.Time) (Advice, time.Time) {
 	switch {
-	case answer.Reason == FailureOther:
+	case answer.Error == "INPUT_USER_DEACTIVATED":
+		return AdviceRemove, time.Time{}
+	case answer.Reason == FailureOther, answer.Reason == FailureAccountDeleted && !proven:
 		return AdviceTryAgain, time.Time{}
-	case !row.Enabled && (answer.Error == "USER_DEACTIVATED" || answer.Error == "USER_DEACTIVATED_BAN"):
+	case !row.Enabled && answer.Reason == FailureAccountDeleted:
 		return AdviceRemove, time.Time{}
 	case !row.Enabled && (answer.Error == "ACCESS_TOKEN_INVALID" || answer.Error == "ACCESS_TOKEN_EXPIRED"):
 		return AdviceNewToken, time.Time{}

@@ -1,6 +1,8 @@
 package bots
 
 import (
+	"errors"
+	"slices"
 	"strings"
 
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -24,8 +26,15 @@ const (
 	FailureSignedOut           FailureReason = "signed_out"
 	FailureConnection          FailureReason = "connection_failed"
 	FailureDatabase            FailureReason = "database_failed"
+	FailureOwnerAccount        FailureReason = "owner_account"
 	FailureOther               FailureReason = "other"
 )
+
+// ErrInvite marks an error of the account of the owner while it added a bot to channels.
+var ErrInvite = errors.New("bot not added to every channel")
+
+// The other marks are in errors that servers before ErrInvite stored.
+var ownerRequests = []string{ErrInvite.Error(), " as admin in channel ", "resolve Telegram bot "}
 
 // A bot that failed in several channels has several errors in one text: the first match wins, so
 // causes that need the owner come before those that pass on their own.
@@ -33,6 +42,7 @@ var failureMarks = []struct {
 	reason FailureReason
 	marks  []string
 }{
+	{FailureOwnerAccount, nil}, // see ClassifyFailure
 	{FailureAccountDeleted, []string{"USER_DEACTIVATED"}},
 	{FailureTokenRejected, []string{"ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_INVALID", "token revoked", ErrNotBot.Error()}},
 	{FailureGroupsBlocked, []string{"BOT_GROUPS_BLOCKED"}},
@@ -53,6 +63,17 @@ var failureMarks = []struct {
 }
 
 func ClassifyFailure(lastError string) FailureReason {
+	reason := classify(lastError)
+	// The account of the owner adds a bot, so an answer about the sender of that request is not about
+	// the bot. INPUT_USER_DEACTIVATED is.
+	if reason == FailureAccountDeleted && !strings.Contains(lastError, "INPUT_USER_DEACTIVATED") &&
+		slices.ContainsFunc(ownerRequests, func(mark string) bool { return strings.Contains(lastError, mark) }) {
+		return FailureOwnerAccount
+	}
+	return reason
+}
+
+func classify(lastError string) FailureReason {
 	for _, failure := range failureMarks {
 		for _, mark := range failure.marks {
 			if strings.Contains(lastError, mark) {

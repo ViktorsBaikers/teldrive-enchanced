@@ -40,7 +40,9 @@ The page gives an advice only if the error code proves it:
 | Try again later | `FLOOD_WAIT`, `FRESH_CHANGE_ADMINS_FORBIDDEN` |
 | Renew the token at BotFather | `ACCESS_TOKEN_INVALID`, `ACCESS_TOKEN_EXPIRED` |
 | Allow the bot in channels at BotFather | `BOT_GROUPS_BLOCKED` |
-| Remove the bot | `USER_DEACTIVATED`, `USER_DEACTIVATED_BAN`, `INPUT_USER_DEACTIVATED` |
+| Remove the bot | `INPUT_USER_DEACTIVATED`; `USER_DEACTIVATED` and `USER_DEACTIVATED_BAN` only if the bot itself got them |
+
+`USER_DEACTIVATED` in answer to a request of your own account is about that account, not about the bot. The page then says so: check the account in Telegram and sign in to TelDrive again.
 
 If the reason is not known, the page shows Telegram's error code. Without a code, it links to the task of the run, which names the kind of the error. The advice is then only to look at the channels or to try again.
 

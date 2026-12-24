@@ -43,7 +43,7 @@ func TestAdviceNeedsAProof(t *testing.T) {
 		"full channel":                   {invite: answer(400, "ADMINS_TOO_MUCH"), state: ChannelRefused, reason: FailureTooManyAdmins, code: "ADMINS_TOO_MUCH"},
 		"kicked":                         {invite: answer(400, "USER_KICKED"), state: ChannelNotMember, reason: FailureRemovedFromChannel, code: "USER_KICKED"},
 		"no connection":                  {invite: errors.New("could not connect to Telegram"), state: ChannelFailed, reason: FailureConnection},
-		"account of the owner":           {invite: answer(401, "USER_DEACTIVATED"), state: ChannelFailed, reason: FailureAccountDeleted, code: "USER_DEACTIVATED"},
+		"account of the owner":           {invite: answer(401, "USER_DEACTIVATED"), state: ChannelFailed, reason: FailureOwnerAccount, code: "USER_DEACTIVATED"},
 		"token revoked":                  {signIn: tgerr.New(400, "ACCESS_TOKEN_EXPIRED"), reason: FailureTokenRejected, code: "ACCESS_TOKEN_EXPIRED", advice: AdviceNewToken},
 		"banned bot":                     {signIn: tgerr.New(401, "USER_DEACTIVATED_BAN"), reason: FailureAccountDeleted, code: "USER_DEACTIVATED_BAN", advice: AdviceRemove},
 		"PostgreSQL is away":             {signIn: errors.New("get bot: failed to connect to `user=teldrive database=x`: connection refused"), reason: FailureDatabase},
@@ -83,6 +83,24 @@ func TestAdviceNeedsAProof(t *testing.T) {
 				t.Errorf("LastFailure() = %+v, want %s %s %q", last, tc.reason, tc.code, tc.advice)
 			}
 		})
+	}
+}
+
+// A server without reports left only the text. It proves something about the bot only if the bot
+// itself got the answer.
+func TestAdviceForAStoredTextNeedsAProof(t *testing.T) {
+	for text, want := range map[string]Failure{
+		"add Telegram bot x as admin in channel 1: rpc error code 401: USER_DEACTIVATED":          {Reason: FailureOwnerAccount, Error: "USER_DEACTIVATED"},
+		"resolve Telegram bot x: rpc error code 401: USER_DEACTIVATED_BAN":                        {Reason: FailureOwnerAccount, Error: "USER_DEACTIVATED_BAN"},
+		"rpc error code 401: USER_DEACTIVATED":                                                    {Reason: FailureAccountDeleted, Error: "USER_DEACTIVATED", Advice: AdviceTryAgain},
+		"Telegram bot token revoked or account deactivated: rpc error code 401: USER_DEACTIVATED": {Reason: FailureAccountDeleted, Error: "USER_DEACTIVATED", Advice: AdviceRemove},
+		"rpc error code 400: ACCESS_TOKEN_EXPIRED":                                                {Reason: FailureTokenRejected, Error: "ACCESS_TOKEN_EXPIRED", Advice: AdviceNewToken},
+		"add Telegram bot x as admin in channel 1: rpc error code 400: INPUT_USER_DEACTIVATED: x": {Reason: FailureAccountDeleted, Error: "INPUT_USER_DEACTIVATED", Advice: AdviceRemove},
+	} {
+		row := &sqlcgen.Bot{LastError: pgtype.Text{String: text, Valid: true}}
+		if got := LastFailure(row, Report(row, nil), time.Now()); got != want {
+			t.Errorf("%q: %+v, want %+v", text, got, want)
+		}
 	}
 }
 

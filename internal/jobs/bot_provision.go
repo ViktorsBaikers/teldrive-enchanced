@@ -120,6 +120,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		wg.Wait()
 		w.record(ctx, job, botID, nil, answers)
 		if inviteErr != nil {
+			inviteErr = fmt.Errorf("%w: %w", bots.ErrInvite, inviteErr)
 			if freshAdminRestriction && time.Since(job.CreatedAt) < 48*time.Hour {
 				waiting = true
 				continue

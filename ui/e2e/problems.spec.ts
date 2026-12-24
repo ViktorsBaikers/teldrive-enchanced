@@ -74,6 +74,19 @@ const problems: Problem[] = [
     reason: "token_rejected",
   },
   {
+    id: "a8",
+    source: "bot",
+    severity: "warning",
+    event: "bot_failing",
+    count: 48,
+    firstAt: at(5),
+    lastAt: at(6),
+    subject: "pool_1",
+    botId: 557,
+    reason: "owner_account",
+    telegramError: "USER_DEACTIVATED",
+  },
+  {
     id: "a5",
     source: "server",
     severity: "warning",
@@ -121,7 +134,7 @@ test("problems say what happened, how often, what it concerns and what helps", a
   await page.goto("/problems");
   const rows = page.getByRole("list", { name: "Problems" }).locator(":scope > li");
   await expect(rows).toHaveCount(problems.length);
-  const [request, lost, task, bot, token, flood, unknown] = problems.map((_, index) =>
+  const [request, lost, task, bot, token, owner, flood, unknown] = problems.map((_, index) =>
     rows.nth(index),
   );
 
@@ -146,6 +159,11 @@ test("problems say what happened, how often, what it concerns and what helps", a
   );
   await expect(token).toContainText("Add the bot again with a valid token.");
   await expect(token).not.toContainText("Run this bot alone");
+  await expect(owner).toContainText("Telegram refuses your own account, not the bot.");
+  await expect(owner.getByRole("link", { name: "Open sessions" })).toHaveAttribute(
+    "href",
+    "/settings/sessions",
+  );
   await expect(flood).toContainText("The server continues by itself after");
   await expect(unknown).toContainText("The server reported a problem.");
   await expect(unknown).toContainText("something.new_in_the_server");
@@ -159,12 +177,12 @@ test("the navigation counts new problems until the page was open", async ({ page
   await page.goto("/shared");
   if (isMobile)
     await expect(
-      page.getByRole("button", { name: "Open navigation. New problems: 7" }),
+      page.getByRole("button", { name: "Open navigation. New problems: 8" }),
     ).toBeVisible();
   await openMenu(page, isMobile);
-  await expect(page.getByRole("img", { name: "New problems: 7" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "New problems: 8" })).toBeVisible();
   await page.getByRole("link", { name: /^Problems/ }).click();
-  await expect(page.getByText("New", { exact: true })).toHaveCount(7);
+  await expect(page.getByText("New", { exact: true })).toHaveCount(8);
   await openMenu(page, isMobile);
   await expect(page.getByRole("img", { name: /New problems/ })).toHaveCount(0);
 

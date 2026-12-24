@@ -49,6 +49,9 @@ enum BotFailureReason {
   /** Telegram says that the account was deleted or banned. */
   account_deleted,
 
+  /** Telegram answers that the account of the owner was deleted or banned. It says nothing about the bot. */
+  owner_account,
+
   /** A setting of the bot at BotFather keeps it out of groups and channels. */
   groups_blocked,
 

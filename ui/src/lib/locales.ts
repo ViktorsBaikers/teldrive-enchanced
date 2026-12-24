@@ -1074,6 +1074,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.connection_failed": "Telegram could not be reached.",
     "bots.reason.database_failed": "The database of the server did not answer.",
     "bots.reason.other": "An unexpected error occurred.",
+    "bots.reason.owner_account":
+      "Telegram refuses your own account, not the bot. Check the account in Telegram, then sign in to Teldrive again.",
     "bots.reason.account_deleted": "Telegram says that the account was deleted or banned.",
     "bots.reason.groups_blocked": "A setting at BotFather keeps the bot out of channels.",
     "bots.reason.removed_from_channel":
@@ -2323,6 +2325,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.connection_failed": "No se pudo conectar con Telegram.",
     "bots.reason.database_failed": "La base de datos del servidor no respondió.",
     "bots.reason.other": "Se produjo un error inesperado.",
+    "bots.reason.owner_account":
+      "Telegram rechaza tu propia cuenta, no el bot. Comprueba la cuenta en Telegram y luego inicia sesión en Teldrive de nuevo.",
     "bots.reason.account_deleted": "Telegram dice que la cuenta se eliminó o se bloqueó.",
     "bots.reason.groups_blocked": "Un ajuste de BotFather impide que el bot entre en canales.",
     "bots.reason.removed_from_channel":
@@ -3568,6 +3572,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.connection_failed": "Não foi possível acessar o Telegram.",
     "bots.reason.database_failed": "O banco de dados do servidor não respondeu.",
     "bots.reason.other": "Ocorreu um erro inesperado.",
+    "bots.reason.owner_account":
+      "O Telegram recusa a sua própria conta, não o bot. Verifique a conta no Telegram e depois entre no Teldrive novamente.",
     "bots.reason.account_deleted": "O Telegram informa que a conta foi excluída ou banida.",
     "bots.reason.groups_blocked": "Uma configuração no BotFather impede o bot de entrar em canais.",
     "bots.reason.removed_from_channel":
@@ -4810,6 +4816,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.connection_failed": "Не удалось связаться с Telegram.",
     "bots.reason.database_failed": "База данных сервера не ответила.",
     "bots.reason.other": "Произошла непредвиденная ошибка.",
+    "bots.reason.owner_account":
+      "Telegram не принимает ваш собственный аккаунт, а не бота. Проверьте аккаунт в Telegram, затем снова войдите в Teldrive.",
     "bots.reason.account_deleted": "Telegram сообщает, что аккаунт удалён или заблокирован.",
     "bots.reason.groups_blocked": "Настройка в BotFather не пускает бота в каналы.",
     "bots.reason.removed_from_channel":
@@ -6062,6 +6070,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.connection_failed": "Impossible de joindre Telegram.",
     "bots.reason.database_failed": "La base de données du serveur n'a pas répondu.",
     "bots.reason.other": "Une erreur inattendue s'est produite.",
+    "bots.reason.owner_account":
+      "Telegram refuse votre propre compte, pas le bot. Vérifiez le compte dans Telegram, puis reconnectez-vous à Teldrive.",
     "bots.reason.account_deleted": "Telegram indique que le compte a été supprimé ou banni.",
     "bots.reason.groups_blocked":
       "Un réglage de BotFather empêche le bot d'entrer dans des canaux.",
@@ -7317,6 +7327,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.connection_failed": "Telegram war nicht erreichbar.",
     "bots.reason.database_failed": "Die Datenbank des Servers hat nicht geantwortet.",
     "bots.reason.other": "Ein unerwarteter Fehler ist aufgetreten.",
+    "bots.reason.owner_account":
+      "Telegram lehnt dein eigenes Konto ab, nicht den Bot. Prüfe das Konto in Telegram und melde dich dann neu bei Teldrive an.",
     "bots.reason.account_deleted": "Telegram meldet, dass das Konto gelöscht oder gesperrt wurde.",
     "bots.reason.groups_blocked": "Eine Einstellung bei BotFather hält den Bot von Kanälen fern.",
     "bots.reason.removed_from_channel":
@@ -8524,6 +8536,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.reason.connection_failed": "无法连接到 Telegram。",
     "bots.reason.database_failed": "服务器的数据库没有响应。",
     "bots.reason.other": "发生意外错误。",
+    "bots.reason.owner_account":
+      "Telegram 拒绝的是您自己的账号，而不是机器人。请在 Telegram 中检查账号，然后重新登录 Teldrive。",
     "bots.reason.account_deleted": "Telegram 表示该账号已被删除或封禁。",
     "bots.reason.groups_blocked": "BotFather 中的一项设置禁止该机器人加入频道。",
     "bots.reason.removed_from_channel":

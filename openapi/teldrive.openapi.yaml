@@ -8298,6 +8298,7 @@ components:
       enum:
         - token_rejected
         - account_deleted
+        - owner_account
         - groups_blocked
         - removed_from_channel
         - too_many_channels

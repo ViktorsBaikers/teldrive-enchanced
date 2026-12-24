@@ -84,7 +84,7 @@ function nextStep(problem: Problem, event: string): { step?: string; target?: Ta
       // A known reason without an advice says itself what helps.
       return {
         step: problem.advice === "new_token" ? "new_token" : problem.reason ? undefined : "bot",
-        target: BOTS,
+        target: problem.reason === "owner_account" ? SESSIONS : BOTS,
       };
     case "channel_full":
     case "channel_not_selected":

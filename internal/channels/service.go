@@ -318,7 +318,7 @@ func disableMissingBots(ctx context.Context, q *sqlcgen.Queries, userID int64, r
 		}
 	}
 	for _, botID := range missing.bots {
-		cause := reasons[botID].Error()
+		cause := fmt.Errorf("%w: %w", bots.ErrInvite, reasons[botID]).Error() // the text of its report
 		if _, err := q.MarkBotProvisionFailure(ctx, sqlcgen.MarkBotProvisionFailureParams{
 			TokenRejected: true, // the only way to switch it off here
 			LastError:     dbtypes.OptionalText(&cause), UserID: userID, BotID: botID,

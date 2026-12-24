@@ -864,6 +864,7 @@ type BotFailureReason string
 const (
 	BotFailureReasonTokenRejected       BotFailureReason = "token_rejected"
 	BotFailureReasonAccountDeleted      BotFailureReason = "account_deleted"
+	BotFailureReasonOwnerAccount        BotFailureReason = "owner_account"
 	BotFailureReasonGroupsBlocked       BotFailureReason = "groups_blocked"
 	BotFailureReasonRemovedFromChannel  BotFailureReason = "removed_from_channel"
 	BotFailureReasonTooManyChannels     BotFailureReason = "too_many_channels"
@@ -883,6 +884,7 @@ func (BotFailureReason) AllValues() []BotFailureReason {
 	return []BotFailureReason{
 		BotFailureReasonTokenRejected,
 		BotFailureReasonAccountDeleted,
+		BotFailureReasonOwnerAccount,
 		BotFailureReasonGroupsBlocked,
 		BotFailureReasonRemovedFromChannel,
 		BotFailureReasonTooManyChannels,
@@ -904,6 +906,8 @@ func (s BotFailureReason) MarshalText() ([]byte, error) {
 	case BotFailureReasonTokenRejected:
 		return []byte(s), nil
 	case BotFailureReasonAccountDeleted:
+		return []byte(s), nil
+	case BotFailureReasonOwnerAccount:
 		return []byte(s), nil
 	case BotFailureReasonGroupsBlocked:
 		return []byte(s), nil
@@ -942,6 +946,9 @@ func (s *BotFailureReason) UnmarshalText(data []byte) error {
 		return nil
 	case BotFailureReasonAccountDeleted:
 		*s = BotFailureReasonAccountDeleted
+		return nil
+	case BotFailureReasonOwnerAccount:
+		*s = BotFailureReasonOwnerAccount
 		return nil
 	case BotFailureReasonGroupsBlocked:
 		*s = BotFailureReasonGroupsBlocked

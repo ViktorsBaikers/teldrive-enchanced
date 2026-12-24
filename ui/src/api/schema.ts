@@ -2157,7 +2157,7 @@ export interface components {
          * @description Why a bot failed last. The stored error text can name accounts and channels and is not returned.
          * @enum {string}
          */
-        BotFailureReason: "token_rejected" | "account_deleted" | "groups_blocked" | "removed_from_channel" | "too_many_channels" | "too_many_admins" | "admin_rights_missing" | "admin_change_too_early" | "channel_unavailable" | "rate_limited" | "signed_out" | "connection_failed" | "database_failed" | "other";
+        BotFailureReason: "token_rejected" | "account_deleted" | "owner_account" | "groups_blocked" | "removed_from_channel" | "too_many_channels" | "too_many_admins" | "admin_rights_missing" | "admin_change_too_early" | "channel_unavailable" | "rate_limited" | "signed_out" | "connection_failed" | "database_failed" | "other";
         /**
          * @description What the answer in lastFailureReason proves about the next step. A known reason without a proof
          *     has no advice.
