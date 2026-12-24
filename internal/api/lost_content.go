@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -17,6 +18,7 @@ import (
 const (
 	lostContentInterval = 10 * time.Minute
 	lostContentFiles    = 1000
+	lostContentMarks    = 2                // at a time: each one opens a client of the owner
 	lostContentMark     = 30 * time.Second // Telegram is asked once more
 )
 
@@ -32,16 +34,17 @@ type lostFile struct {
 // lostContent logs a file whose content is gone from Telegram once in lostContentInterval:
 // players and mounts ask for such a file again and again.
 type lostContent struct {
-	mark  func(context.Context, *transfer.StoredPartError) error // puts the file on its owner's list
-	mu    sync.Mutex
-	files map[uuid.UUID]lostFile // at most lostContentFiles
+	mark    func(context.Context, *transfer.StoredPartError) error // puts the file on its owner's list
+	marking atomic.Int32
+	mu      sync.Mutex
+	files   map[uuid.UUID]lostFile // at most lostContentFiles
 }
 
 func (l *lostContent) report(ctx context.Context, now time.Time, fileID uuid.UUID, name string, err error) {
 	if notes := requestNotes(ctx); notes != nil {
 		notes.Logged = true
 	}
-	repeated, due := l.count(now, fileID)
+	repeated, due, ask := l.count(now, fileID)
 	if !due {
 		return
 	}
@@ -54,10 +57,16 @@ func (l *lostContent) report(ctx context.Context, now time.Time, fileID uuid.UUI
 		"error_kind", ErrorKind(err),
 		"request_id", middleware.GetReqID(ctx))
 	var part *transfer.StoredPartError
-	if l.mark == nil || !errors.As(err, &part) {
+	if l.mark == nil || !ask || !errors.As(err, &part) {
+		return
+	}
+	// A question left out here is made up for by a later read or by the orphan sweep.
+	if l.marking.Add(1) > lostContentMarks {
+		l.marking.Add(-1)
 		return
 	}
 	go func() {
+		defer l.marking.Add(-1)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lostContentMark)
 		defer cancel()
 		if err := l.mark(ctx, part); err != nil {
@@ -66,19 +75,22 @@ func (l *lostContent) report(ctx context.Context, now time.Time, fileID uuid.UUI
 	}()
 }
 
-// count reports whether the file is due for a line, and its failures since the last one.
-func (l *lostContent) count(now time.Time, fileID uuid.UUID) (repeated int, due bool) {
+// count reports whether the file is due for a line, its failures since the last one, and whether to
+// ask Telegram about it: not if it takes the place of a file of this interval, because a file that
+// was dropped so early comes back as a new one.
+func (l *lostContent) count(now time.Time, fileID uuid.UUID) (repeated int, due, ask bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	file, known := l.files[fileID]
 	if known && now.Sub(file.logged) < lostContentInterval {
 		file.repeated++
 		l.files[fileID] = file
-		return 0, false
+		return 0, false, false
 	}
 	if l.files == nil {
 		l.files = make(map[uuid.UUID]lostFile)
 	}
+	ask = true
 	if !known && len(l.files) >= lostContentFiles {
 		oldest := fileID
 		for id, other := range l.files {
@@ -86,8 +98,9 @@ func (l *lostContent) count(now time.Time, fileID uuid.UUID) (repeated int, due 
 				oldest = id
 			}
 		}
+		ask = now.Sub(l.files[oldest].logged) >= lostContentInterval
 		delete(l.files, oldest)
 	}
 	l.files[fileID] = lostFile{logged: now}
-	return file.repeated, true
+	return file.repeated, true, ask
 }
