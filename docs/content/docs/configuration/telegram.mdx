@@ -18,7 +18,7 @@ telegram:
   rate-burst: 10
 ```
 
-Keep rate limiting enabled unless you have a specific reason to change it. The limit applies to each Telegram account separately: your user account and every bot each get their own `rate-interval`/`rate-burst` budget, so adding bots adds request capacity.
+The rate limit also caps the speed of each account; see [Performance tuning](/advanced/performance#telegram-rate-limiting) before you change it. It applies to each Telegram account separately: your user account and every bot each get their own `rate-interval`/`rate-burst` budget, so adding bots adds request capacity.
 
 ## NTP clock
 

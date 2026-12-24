@@ -88,7 +88,7 @@ If transfers fail at a consistent duration, check the shortest timeout across th
 
 ## Telegram rate limiting
 
-Keep client-side rate limiting enabled unless you have a specific reason to change it:
+By default Teldrive limits its own requests, for each Telegram account (your user account and every bot) separately:
 
 ```yaml
 telegram:
@@ -96,6 +96,10 @@ telegram:
   rate-interval: 50ms
   rate-burst: 10
 ```
+
+This is 20 requests per second after a burst of 10. An upload request carries 512 KiB and a download request 1 MiB, so one account sends at most about 10 MiB/s and reads at most about 20 MiB/s, however many threads it uses.
+
+The limit is a precaution, not what keeps you within Telegram's own limits: with or without it, Teldrive waits as long as Telegram asks when it answers with a flood wait. If a single upload stays at 10 MiB/s for each bot in use while network and CPU are free, measure the same transfer with `rate-limit: false`. Keep that setting only if the transfer gets faster and flood waits in the log do not increase.
 
 ## Tuning order
 
