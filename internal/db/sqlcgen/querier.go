@@ -206,6 +206,8 @@ type Querier interface {
 	ListFileShares(ctx context.Context, arg ListFileSharesParams) ([]*FileShare, error)
 	ListFileSubtreeIDs(ctx context.Context, arg ListFileSubtreeIDsParams) ([]pgtype.UUID, error)
 	ListFiles(ctx context.Context, arg ListFilesParams) ([]*File, error)
+	// Without a scope folder every row of the user is in scope: the foreign key gives each row a
+	// parent of the same user, and no operation puts a folder below itself.
 	ListFilesAdvanced(ctx context.Context, arg ListFilesAdvancedParams) ([]*File, error)
 	ListHierarchyImportBatches(ctx context.Context, arg ListHierarchyImportBatchesParams) ([]pgtype.UUID, error)
 	ListHierarchyReceiptHints(ctx context.Context, arg ListHierarchyReceiptHintsParams) ([]*RemoteWriteReceipt, error)

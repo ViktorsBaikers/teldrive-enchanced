@@ -4,8 +4,10 @@ package catalog_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -149,6 +151,75 @@ func TestFolderLookupsDoNotScanAllFiles(t *testing.T) {
 		}
 		if strings.Contains(plan.String(), "Seq Scan on files") {
 			t.Errorf("%s reads all files with a generic plan:\n%s", tc.name, plan.String())
+		}
+	}
+}
+
+// The listing of the whole drive does not walk the tree: it has to name the same rows as a walk.
+func TestDriveListingEqualsAWalkFromTheRoot(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedTree(t, db.Pool)
+	rows, err := db.Pool.Query(ctx, `
+WITH RECURSIVE tree AS (
+    SELECT id FROM files WHERE user_id = 1001 AND parent_id IS NULL
+    UNION ALL
+    SELECT child.id FROM files child JOIN tree ON child.parent_id = tree.id WHERE child.user_id = 1001
+)
+SELECT f.id FROM files f JOIN tree USING (id) WHERE f.status = 'active' ORDER BY f.id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := catalog.NewService(db.Pool, nil)
+	for _, scope := range []string{"drive", "recursive"} {
+		var got []uuid.UUID
+		in := catalog.ListInput{UserID: 1001, Scope: scope, Sort: "id", Limit: 1000}
+		for {
+			items, err := svc.List(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range items {
+				got = append(got, uuid.UUID(item.ID.Bytes))
+			}
+			if len(items) < int(in.Limit) {
+				break
+			}
+			in.AfterID, in.AfterValue = &got[len(got)-1], got[len(got)-1].String()
+		}
+		if len(want) < 4000 || !slices.Equal(got, want) {
+			t.Fatalf("%s listed %d rows, a walk finds %d", scope, len(got), len(want))
+		}
+	}
+}
+
+// A cycle would be invisible from the root, so two moves that pass their checks one by one must not make one together.
+func TestOppositeMovesNeverMakeACycle(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	svc := catalog.NewService(db.Pool, nil)
+	folder := func(name string, parent *uuid.UUID) uuid.UUID {
+		row, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, ParentID: parent, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return uuid.UUID(row.ID.Bytes)
+	}
+	for range 20 {
+		a, b := folder("a"+uuid.NewString(), nil), folder("b"+uuid.NewString(), nil)
+		belowA, belowB := folder("below", &a), folder("below", &b)
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		wg.Go(func() { _, errs[0] = svc.BulkMove(ctx, 1001, []uuid.UUID{a}, &belowB, "fail") })
+		wg.Go(func() { _, errs[1] = svc.BulkMove(ctx, 1001, []uuid.UUID{b}, &belowA, "rename") })
+		wg.Wait()
+		if (errs[0] == nil) == (errs[1] == nil) || !errors.Is(errors.Join(errs...), catalog.ErrCycle) {
+			t.Fatalf("opposite moves returned %v and %v, want one success and one ErrCycle", errs[0], errs[1])
 		}
 	}
 }
