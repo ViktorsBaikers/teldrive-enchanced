@@ -78,7 +78,17 @@ async function probe(src: string, signal: AbortSignal): Promise<"readable" | "lo
 function usePlaybackFailure(src: string, enabled: boolean, video: HTMLVideoElement | null) {
   const error = usePlayer((state) => state.error);
   const reloaded = useRef(false);
+  const playing = useRef(false);
   const [checked, setChecked] = useState<{ error: unknown; cause?: "lost" | "format" }>();
+  useEffect(() => {
+    if (!video) return;
+    const note = () => {
+      playing.current = !video.paused;
+    };
+    // The player pauses the video in its own listener, so this one has to come first.
+    video.addEventListener("error", note, true);
+    return () => video.removeEventListener("error", note, true);
+  }, [video]);
   useEffect(() => {
     if (!error || !enabled) return;
     const abort = new AbortController();
@@ -91,7 +101,9 @@ function usePlaybackFailure(src: string, enabled: boolean, video: HTMLVideoEleme
         if (answer === "readable" && direct && !reloaded.current) {
           reloaded.current = true;
           const position = video.currentTime;
-          if (position > 0 && video.paused) video.autoplay = false;
+          if (position > 0 || playing.current) video.autoplay = playing.current;
+          // load() sets the speed back to the default, which would be stored as the user's choice.
+          video.defaultPlaybackRate = video.playbackRate;
           video.load();
           if (position > 0) video.currentTime = position;
           return;
