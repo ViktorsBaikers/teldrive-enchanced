@@ -45,6 +45,7 @@ type StoredPart struct {
 type DocumentMessage struct {
 	ID        int64
 	CreatedAt time.Time
+	Empty     bool // the message is there, its document is gone
 }
 
 type ListDocumentMessagesRequest struct {
@@ -64,6 +65,8 @@ type DocumentMessagePage struct {
 // production storage without expanding the core upload/download boundary.
 type DocumentMessageLister interface {
 	ListDocumentMessages(context.Context, ListDocumentMessagesRequest) (DocumentMessagePage, error)
+	// DocumentsExist asks for exactly these messages. A message without an answer is left out.
+	DocumentsExist(ctx context.Context, userID, channelID int64, messageIDs []int64) (map[int64]bool, error)
 }
 
 type MetadataRequest struct {

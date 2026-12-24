@@ -187,6 +187,58 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,$4,$5 
 	}
 }
 
+func TestSweepAsksBeforeItMarksAndLeavesAnUnreadableChannelAlone(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	files := catalog.NewService(f.pool, nil)
+	if _, err := f.pool.Exec(ctx, `WITH f AS (INSERT INTO files(id,user_id,name,kind,size,status,mod_time) SELECT gen_random_uuid(),1001,'film-'||n,'file',5,'active',now() FROM generate_series(1,1001) n RETURNING id,name)
+INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,substr(name,6)::bigint FROM f`); err != nil {
+		t.Fatal(err)
+	}
+	sweep := func(listed func(int64) bool) (health string, asked int) {
+		t.Helper()
+		f.storage.asked = nil
+		var pages []telegramstore.DocumentMessagePage
+		for first := int64(1100); first > 0; first -= 100 {
+			page := telegramstore.DocumentMessagePage{BeforeID: first - 99, Exhausted: first == 100}
+			for id := first; id > first-100; id-- {
+				if id <= 1001 && listed(id) {
+					page.Messages = append(page.Messages, telegramstore.DocumentMessage{ID: id, CreatedAt: time.Now()})
+				}
+			}
+			pages = append(pages, page)
+		}
+		f.storage.pages[9001] = pages
+		if _, err := recordedCleanup(t, f.pool, jobs.NewOrphanedTelegramPartsCleanupWorker(f.pool, f.policy, f.storage, 7*24*time.Hour), jobs.OrphanCleanupArgs{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT health FROM channels WHERE channel_id=9001`).Scan(&health); err != nil {
+			t.Fatal(err)
+		}
+		return health, len(f.storage.asked)
+	}
+
+	f.storage.withheld = []int64{700}
+	if health, asked := sweep(func(id int64) bool { return id != 17 && id != 700 }); health != "unknown" || asked != 2 {
+		t.Fatalf("health %q, %d messages asked for, want unknown and 2", health, asked)
+	}
+	if names := brokenNames(t, files, 1001); !slices.Equal(names, []string{"/film-17"}) {
+		t.Fatalf("broken files = %v, want only the one that Telegram confirmed", names)
+	}
+	if health, asked := sweep(func(int64) bool { return false }); health != "degraded" || asked != 0 {
+		t.Fatalf("empty listing: health %q, %d messages asked for, want degraded and 0", health, asked)
+	}
+	if names := brokenNames(t, files, 1001); !slices.Equal(names, []string{"/film-17"}) {
+		t.Fatalf("an unreadable channel changed the list: %v", names)
+	}
+	if health, _ := sweep(func(int64) bool { return true }); health != "healthy" {
+		t.Fatalf("health of the readable channel = %q", health)
+	}
+	if names := brokenNames(t, files, 1001); len(names) != 0 {
+		t.Fatalf("broken files after a complete listing = %v", names)
+	}
+}
+
 func brokenNames(t *testing.T, files *catalog.Service, user int64) []string {
 	t.Helper()
 	broken, total, err := files.BrokenFiles(context.Background(), user)

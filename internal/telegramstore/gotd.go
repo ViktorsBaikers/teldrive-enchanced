@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -891,19 +892,21 @@ func (s *GotdStorage) ListDocumentMessages(ctx context.Context, request ListDocu
 			return errors.New("list Telegram channel history: unexpected unmodified response")
 		}
 		messages := modified.GetMessages()
-		page.Exhausted = len(messages) < request.Limit
 		for _, item := range messages {
+			if id := int64(item.GetID()); page.BeforeID == 0 || id < page.BeforeID {
+				page.BeforeID = id
+			}
 			message, ok := item.(*tg.Message)
 			if !ok {
 				continue
 			}
-			if page.BeforeID == 0 || int64(message.ID) < page.BeforeID {
-				page.BeforeID = int64(message.ID)
-			}
 			if _, ok := message.Media.(*tg.MessageMediaDocument); ok {
-				page.Messages = append(page.Messages, DocumentMessage{ID: int64(message.ID), CreatedAt: time.Unix(int64(message.Date), 0).UTC()})
+				_, exists := messageDocument(message)
+				page.Messages = append(page.Messages, DocumentMessage{ID: int64(message.ID), CreatedAt: time.Unix(int64(message.Date), 0).UTC(), Empty: !exists})
 			}
 		}
+		// A page may be short in the middle: Telegram leaves out messages it does not show. No ID is below 1.
+		page.Exhausted = len(messages) == 0 || page.BeforeID == 1
 		if len(messages) > 0 && page.BeforeID == 0 {
 			return errors.New("list Telegram channel history: page has no usable message ID")
 		}
@@ -913,6 +916,52 @@ func (s *GotdStorage) ListDocumentMessages(ctx context.Context, request ListDocu
 		return DocumentMessagePage{}, err
 	}
 	return page, nil
+}
+
+func (s *GotdStorage) DocumentsExist(ctx context.Context, userID, channelID int64, messageIDs []int64) (map[int64]bool, error) {
+	if s.runner == nil || userID <= 0 || channelID == 0 {
+		return nil, ErrInvalidRequest
+	}
+	exist := make(map[int64]bool, len(messageIDs))
+	err := s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
+		channel, err := inputChannelCached(runCtx, api, channelID, s.globalCache)
+		if err != nil {
+			return err
+		}
+		for block := range slices.Chunk(messageIDs, 100) {
+			ids := make([]tg.InputMessageClass, 0, len(block))
+			for _, id := range block {
+				if id <= 0 || id > math.MaxInt32 {
+					exist[id] = false // Telegram has no such ID; the cast below would name another message
+					continue
+				}
+				ids = append(ids, &tg.InputMessageID{ID: int(id)})
+			}
+			if len(ids) == 0 {
+				continue
+			}
+			response, err := api.ChannelsGetMessages(runCtx, &tg.ChannelsGetMessagesRequest{Channel: channel, ID: ids})
+			if err != nil {
+				return fmt.Errorf("get Telegram messages: %w", err)
+			}
+			modified, ok := response.AsModified()
+			if !ok {
+				return errors.New("get Telegram messages: unexpected unmodified response")
+			}
+			for _, item := range modified.GetMessages() {
+				message, ok := item.(*tg.Message)
+				if ok {
+					_, ok = messageDocument(message)
+				}
+				exist[int64(item.GetID())] = ok
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return exist, nil
 }
 
 func (s *GotdStorage) CreateChannel(ctx context.Context, userID int64, name string) (Channel, error) {

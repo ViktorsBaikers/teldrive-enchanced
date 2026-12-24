@@ -889,6 +889,10 @@ func (s blockedListing) ListDocumentMessages(ctx context.Context, _ telegramstor
 	return telegramstore.DocumentMessagePage{}, ctx.Err()
 }
 
+func (blockedListing) DocumentsExist(context.Context, int64, int64, []int64) (map[int64]bool, error) {
+	return nil, errors.New("not reached")
+}
+
 func TestPurgeDoesNotWaitForTheOrphanSweep(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()

@@ -447,6 +447,8 @@ func (s *Server) getMessages(request *tg.ChannelsGetMessagesRequest) *tg.Message
 		}
 		if record, exists := s.state.Messages[messageKey(channelID, messageID)]; exists {
 			messages = append(messages, s.telegramMessage(record))
+		} else {
+			messages = append(messages, &tg.MessageEmpty{ID: messageID})
 		}
 	}
 	chats := make([]tg.ChatClass, 0, 1)

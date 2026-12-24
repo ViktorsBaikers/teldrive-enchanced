@@ -186,7 +186,7 @@ async function installApi(page: Page, escaped: string[]) {
               channelId: 1002,
               name: "Archive Channel",
               selected: false,
-              health: "healthy",
+              health: "degraded",
               lastCheckedAt: now,
               partCount: 48219,
               storedBytes: 765041049,
@@ -876,6 +876,11 @@ test("storage page stays usable without the list of broken files", async ({ page
   await expect(page.getByRole("alert").filter({ hasText: "Broken files: " })).toBeVisible({
     timeout: 10_000,
   });
+});
+
+test("storage page names a channel that Telegram does not show completely", async ({ page }) => {
+  await page.goto("/storage");
+  await expect(page.getByText("Not readable", { exact: true })).toHaveCount(1);
 });
 
 test("storage chart defaults to 60 days and supports 7, 30, and 90 days", async ({ page }) => {

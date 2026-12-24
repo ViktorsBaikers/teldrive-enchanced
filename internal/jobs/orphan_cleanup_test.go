@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 func mustTestFileUUID(id string) pgtype.UUID {
@@ -113,5 +115,49 @@ func TestChangedParts(t *testing.T) {
 	lost, found := changedParts(map[int64]struct{}{1: {}, 4: {}, 5: {}}, before, after)
 	if !slices.Equal(lost, []int64{2}) || !slices.Equal(found, []int64{4}) {
 		t.Fatalf("changedParts() = %v, %v; want [2], [4]", lost, found)
+	}
+}
+
+type answeringLister struct {
+	telegramstore.DocumentMessageLister
+	answer map[int64]bool
+	asked  [][]int64
+}
+
+func (l *answeringLister) DocumentsExist(_ context.Context, _, _ int64, ids []int64) (map[int64]bool, error) {
+	l.asked = append(l.asked, ids)
+	return l.answer, nil
+}
+
+func TestConfirmLostBelievesOnlyTheAnswerAboutTheMessage(t *testing.T) {
+	t.Parallel()
+	file := mustTestFileUUID("11111111-1111-1111-1111-111111111111")
+	// 1 was listed; the listing left out 2 to 5, of which 2 is there, 3 is gone and 4 has no answer.
+	rows := []*sqlcgen.ListChannelReferencedPartsRow{{MessageID: 1, FileID: file}, {MessageID: 2, FileID: file}, {MessageID: 3, FileID: file}, {MessageID: 4, FileID: file, Lost: true}}
+	seen := map[int64]struct{}{1: {}}
+	lister := &answeringLister{answer: map[int64]bool{2: true, 3: false}}
+	rows, err := confirmLost(t.Context(), lister, &sqlcgen.Channel{UserID: 1, ChannelID: 9}, seen, rows, absentParts(seen, rows))
+	if err != nil || len(lister.asked) != 1 || !slices.Equal(lister.asked[0], []int64{2, 3, 4}) {
+		t.Fatalf("asked %v, %v", lister.asked, err)
+	}
+	lost, found := changedParts(seen, referencedParts(rows), rows)
+	broken := findBrokenFiles(seen, rows, 9)
+	if !slices.Equal(lost, []int64{3}) || len(found) != 0 || len(broken) != 1 || !slices.Equal(broken[0].MissingMessageIDs, []int64{3}) {
+		t.Fatalf("lost %v, found %v, broken %+v", lost, found, broken)
+	}
+	if _, err := confirmLost(t.Context(), lister, &sqlcgen.Channel{}, seen, rows[:1], nil); err != nil || len(lister.asked) != 1 {
+		t.Fatalf("a complete channel was asked again: %v, %v", lister.asked, err)
+	}
+}
+
+func TestTooManyAbsentParts(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		absent, parts int
+		want          bool
+	}{{0, 0, false}, {3, 3, false}, {1000, 1000, false}, {1001, 1001, true}, {1001, 10_010, false}, {1002, 10_010, true}, {42_750, 427_500, false}, {427_500, 427_500, true}} {
+		if got := tooManyAbsent(test.absent, test.parts); got != test.want {
+			t.Errorf("%d of %d parts absent: %t, want %t", test.absent, test.parts, got, test.want)
+		}
 	}
 }

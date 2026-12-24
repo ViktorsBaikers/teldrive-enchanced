@@ -197,6 +197,11 @@ function StoragePage() {
                             {t("storage.selected")}
                           </Chip>
                         )}
+                        {channel.health === "degraded" && (
+                          <Chip size="sm" color="warning" variant="soft">
+                            {t("storage.unreadable")}
+                          </Chip>
+                        )}
                       </div>
                       <div className="mt-1 text-xs text-muted">
                         {t("storage.parts", {

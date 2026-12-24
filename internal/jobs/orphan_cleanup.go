@@ -134,6 +134,46 @@ func referencedThroughout(before map[referencedPart]bool, after []*sqlcgen.ListC
 	})
 }
 
+func absentParts(seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferencedPartsRow) []int64 {
+	var absent []int64
+	for _, row := range rows {
+		if _, ok := seen[row.MessageID]; !ok {
+			absent = append(absent, row.MessageID)
+		}
+	}
+	return absent
+}
+
+// tooManyAbsent tells a channel that cannot be read from one that lost some films. It also bounds
+// the requests of confirmLost and the rows that one sweep rewrites.
+func tooManyAbsent(absent, parts int) bool {
+	return absent > 1000 && absent > parts/10
+}
+
+// confirmLost asks Telegram for exactly the absent messages, because it leaves some out of a
+// listing. It adds those that are there to seen, and drops the rows of those without an answer.
+func confirmLost(ctx context.Context, lister telegramstore.DocumentMessageLister, channel *sqlcgen.Channel, seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferencedPartsRow, absent []int64) ([]*sqlcgen.ListChannelReferencedPartsRow, error) {
+	if len(absent) == 0 {
+		return rows, nil
+	}
+	exist, err := lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, absent)
+	if err != nil {
+		return nil, err
+	}
+	unanswered := make(map[int64]struct{})
+	for _, id := range absent {
+		if exists, answered := exist[id]; exists {
+			seen[id] = struct{}{}
+		} else if !answered {
+			unanswered[id] = struct{}{}
+		}
+	}
+	return slices.DeleteFunc(rows, func(row *sqlcgen.ListChannelReferencedPartsRow) bool {
+		_, ok := unanswered[row.MessageID]
+		return ok
+	}), nil
+}
+
 // changedParts returns the messages to mark as lost, and those marked before the listing that it
 // has. A mark that a failed read set during the listing stays: the message went after it was listed.
 func changedParts(seen map[int64]struct{}, before map[referencedPart]bool, rows []*sqlcgen.ListChannelReferencedPartsRow) (lost, found []int64) {
@@ -217,7 +257,7 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 				break
 			}
 			for _, message := range page.Messages {
-				if message.ID > 0 {
+				if message.ID > 0 && !message.Empty {
 					seen[message.ID] = struct{}{}
 				}
 			}
@@ -239,7 +279,13 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 			failures = append(failures, fmt.Errorf("list channel %d referenced parts: %w", channel.ChannelID, queryErr))
 			continue
 		}
-		brokenFiles = append(brokenFiles, findBrokenFiles(seen, referencedThroughout(before, after), channel.ChannelID)...)
+		after = referencedThroughout(before, after)
+		after, err := confirmLost(ctx, lister, channel, seen, after, absentParts(seen, after))
+		if err != nil {
+			failures = append(failures, fmt.Errorf("confirm missing messages of channel %d: %w", channel.ChannelID, err))
+			continue
+		}
+		brokenFiles = append(brokenFiles, findBrokenFiles(seen, after, channel.ChannelID)...)
 	}
 	slices.SortFunc(brokenFiles, func(a, b BrokenFile) int {
 		if result := strings.Compare(a.Name, b.Name); result != 0 {
@@ -329,7 +375,9 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 				if _, duplicate := seen[message.ID]; duplicate {
 					continue
 				}
-				seen[message.ID] = struct{}{}
+				if !message.Empty { // it cannot be read, but the clean-up may delete it
+					seen[message.ID] = struct{}{}
+				}
 				output.Scanned++
 				if message.CreatedAt.Before(output.Cutoff) {
 					candidates = append(candidates, message.ID)
@@ -372,6 +420,34 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 			return errors.Join(errors.Join(failures...), fmt.Errorf("list cleanup referenced parts: %w", e))
 		}
 		after = referencedThroughout(before, after)
+		absent := absentParts(seen, after)
+		health := sqlcgen.ChannelHealthHealthy
+		if tooManyAbsent(len(absent), len(after)) {
+			health = sqlcgen.ChannelHealthDegraded
+			slog.WarnContext(ctx, "orphan_cleanup.channel_not_readable",
+				"missing_parts", len(absent), "parts", len(after),
+				"reason", "Telegram does not show a large share of this channel",
+				"consequence", "its files are not added to the list of broken files; the Storage page shows which channel it is")
+		}
+		if channel.Health != health && (health == sqlcgen.ChannelHealthDegraded || channel.Health == sqlcgen.ChannelHealthDegraded) {
+			if _, e := w.queries.UpdateChannelHealth(ctx, sqlcgen.UpdateChannelHealthParams{Health: health, UserID: channel.UserID, ChannelID: channel.ChannelID}); e != nil {
+				failures = append(failures, fmt.Errorf("update channel health: %w", e))
+			}
+		}
+		if health == sqlcgen.ChannelHealthDegraded {
+			if !channelFailed {
+				output.FailedChannels++
+			}
+			continue
+		}
+		after, e = confirmLost(ctx, w.lister, channel, seen, after, absent)
+		if e != nil {
+			failures = append(failures, fmt.Errorf("confirm missing messages: %w", e))
+			if !channelFailed {
+				output.FailedChannels++
+			}
+			continue
+		}
 		lost, found := changedParts(seen, before, after)
 		if e := w.markParts(ctx, channel.ChannelID, lost, found); e != nil {
 			failures = append(failures, e)

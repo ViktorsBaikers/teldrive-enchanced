@@ -50,6 +50,8 @@ type cleanupStorage struct {
 	pages     map[int64][]telegramstore.DocumentMessagePage
 	listError map[int64]error
 	requests  []telegramstore.ListDocumentMessagesRequest
+	asked     []int64
+	withheld  []int64 // there, but not in the listing
 	onList    func()
 }
 
@@ -80,6 +82,20 @@ func (s *cleanupStorage) ListDocumentMessages(ctx context.Context, in telegramst
 		}
 	}
 	return telegramstore.DocumentMessagePage{Exhausted: true}, nil
+}
+
+func (s *cleanupStorage) DocumentsExist(_ context.Context, _, channel int64, ids []int64) (map[int64]bool, error) {
+	s.asked = append(s.asked, ids...)
+	exist := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		exist[id] = slices.Contains(s.withheld, id)
+		for _, page := range s.pages[channel] {
+			for _, message := range page.Messages {
+				exist[id] = exist[id] || message.ID == id && !message.Empty
+			}
+		}
+	}
+	return exist, nil
 }
 
 // Keep exact cursor arguments alongside counts without changing the production query seam.
