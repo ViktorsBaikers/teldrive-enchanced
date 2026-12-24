@@ -56,7 +56,7 @@ type Runner interface {
 // BotProvider resolves the upload bots that must be members of newly created
 // storage channels. Returning an empty list is valid for user-only deployments.
 type BotProvider interface {
-	ChannelBots(ctx context.Context, userID int64, api *tg.Client) ([]tg.InputUserClass, error)
+	ChannelBots(ctx context.Context, userID int64, api *tg.Client) ([]*tg.InputUser, error)
 }
 
 type GotdStorage struct {
@@ -1089,31 +1089,61 @@ func (s *GotdStorage) CreateChannel(ctx context.Context, userID int64, name stri
 				continue
 			}
 			created = Channel{ID: channel.ID, Name: channel.Title}
-			if s.botProvider != nil {
-				bots, botErr := s.botProvider.ChannelBots(runCtx, userID, api)
-				if botErr != nil {
-					return fmt.Errorf("resolve Telegram upload bots: %w", botErr)
-				}
-				for _, bot := range bots {
-					if adminErr := setBotAdmin(runCtx, api, channel.AsInput(), bot); adminErr != nil {
-						return fmt.Errorf("add Telegram upload bot as channel admin: %w", adminErr)
-					}
-				}
-			}
-			return nil
+			return s.addChannelBots(runCtx, userID, api, channel)
 		}
 		return ErrInvalidChannel
 	})
-	if err != nil {
-		if created.ID != 0 {
-			return created, &ChannelCreationError{UserID: userID, ChannelID: created.ID, Err: err}
-		}
-		return created, err
+	return channelResult(userID, created, err)
+}
+
+// FinishChannel adds the upload bots to a channel that CreateChannel left without some of them.
+func (s *GotdStorage) FinishChannel(ctx context.Context, userID, channelID int64) (Channel, error) {
+	if s.runner == nil || userID <= 0 || channelID == 0 {
+		return Channel{}, ErrInvalidRequest
 	}
-	if created.ID == 0 {
+	found := Channel{ID: channelID}
+	err := s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
+		channel, err := fullChannel(runCtx, api, channelID)
+		if errors.Is(err, ErrInvalidChannel) || tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE") || err == nil && !isBroadcastChannel(channel) {
+			found = Channel{}
+			return errors.Join(ErrInvalidChannel, err)
+		}
+		if err != nil {
+			return err
+		}
+		found.Name = channel.Title
+		return s.addChannelBots(runCtx, userID, api, channel)
+	})
+	return channelResult(userID, found, err)
+}
+
+func channelResult(userID int64, channel Channel, err error) (Channel, error) {
+	if err != nil {
+		if channel.ID != 0 {
+			return channel, &ChannelCreationError{UserID: userID, ChannelID: channel.ID, Err: err}
+		}
+		return channel, err
+	}
+	if channel.ID == 0 {
 		return Channel{}, ErrInvalidChannel
 	}
-	return created, nil
+	return channel, nil
+}
+
+func (s *GotdStorage) addChannelBots(ctx context.Context, userID int64, api *tg.Client, channel *tg.Channel) error {
+	if s.botProvider == nil {
+		return nil
+	}
+	bots, err := s.botProvider.ChannelBots(ctx, userID, api)
+	if err != nil {
+		return fmt.Errorf("resolve Telegram upload bots: %w", err)
+	}
+	for _, bot := range bots {
+		if err := setBotAdmin(ctx, api, channel.AsInput(), bot); err != nil {
+			return &ChannelBotError{BotID: bot.UserID, Err: err}
+		}
+	}
+	return nil
 }
 
 func (s *GotdStorage) DeleteChannel(ctx context.Context, userID, channelID int64) error {

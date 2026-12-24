@@ -30,8 +30,8 @@ func (r b2Runner) Run(ctx context.Context, _ int64, _ Operation, fn func(context
 
 type b2Bots struct{ err error }
 
-func (b b2Bots) ChannelBots(context.Context, int64, *tg.Client) ([]tg.InputUserClass, error) {
-	return []tg.InputUserClass{&tg.InputUser{UserID: 11}, &tg.InputUser{UserID: 12}}, b.err
+func (b b2Bots) ChannelBots(context.Context, int64, *tg.Client) ([]*tg.InputUser, error) {
+	return []*tg.InputUser{{UserID: 11}, {UserID: 12}}, b.err
 }
 func b2Reply(out bin.Decoder, value bin.Encoder) error {
 	var b bin.Buffer

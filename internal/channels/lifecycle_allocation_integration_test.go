@@ -873,7 +873,7 @@ type allocationBots struct {
 	cause            error
 }
 
-func (b *allocationBots) ChannelBots(ctx context.Context, _ int64, _ *tg.Client) ([]tg.InputUserClass, error) {
+func (b *allocationBots) ChannelBots(ctx context.Context, _ int64, _ *tg.Client) ([]*tg.InputUser, error) {
 	if b.lookup {
 		close(b.entered)
 		select {
@@ -883,7 +883,7 @@ func (b *allocationBots) ChannelBots(ctx context.Context, _ int64, _ *tg.Client)
 			return nil, ctx.Err()
 		}
 	}
-	return []tg.InputUserClass{&tg.InputUser{UserID: 11, AccessHash: 12}}, nil
+	return []*tg.InputUser{{UserID: 11, AccessHash: 12}}, nil
 }
 
 type allocationProvisionInvoker struct {

@@ -17,6 +17,8 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 var (
@@ -32,6 +34,8 @@ var (
 type RemoteChannel struct {
 	ID   int64  `json:"channel_id"`
 	Name string `json:"name"`
+
+	finished bool // left by an earlier attempt
 }
 
 // Creator performs Telegram-side channel lifecycle operations. Implementations
@@ -41,6 +45,12 @@ type RemoteChannel struct {
 type Creator interface {
 	Create(ctx context.Context, userID int64, name string) (RemoteChannel, error)
 	Delete(ctx context.Context, userID, channelID int64) error
+}
+
+// Finisher is an optional capability of a Creator: it adds the bots to a channel that Create
+// returned with an error. An answer without a channel ID means that the channel is gone.
+type Finisher interface {
+	Finish(ctx context.Context, userID, channelID int64) (RemoteChannel, error)
 }
 
 type Config struct {
@@ -63,6 +73,12 @@ type Service struct {
 
 	allocationMu    sync.Mutex
 	allocationLocks map[int64]*allocationGate
+	// unfinished holds the channel of a user that exists in Telegram but is not registered yet,
+	// so that the next attempt does not create one more. shortcut: in memory only, one channel
+	// per restart can be left over; a failed allocation must not change the database.
+	unfinished sync.Map
+	// retained holds the last logged cause per user: every waiting upload fails for the same one.
+	retained sync.Map
 }
 
 func NewService(pool *pgxpool.Pool, creator Creator, cfg Config) *Service {
@@ -194,11 +210,7 @@ func (s *Service) ResolveMany(ctx context.Context, userID int64, count int) (cha
 				}
 				return ErrAutoCreateOff
 			}
-			remote, err := s.createRemoteChannel(ctx, conn, userID)
-			if err != nil {
-				return err
-			}
-			if _, err := s.persistSelectedChannel(ctx, conn, queries, userID, remote); err != nil {
+			if _, err := s.allocateChannel(ctx, conn, queries, userID); err != nil {
 				return err
 			}
 		}
@@ -209,12 +221,53 @@ func (s *Service) ResolveMany(ctx context.Context, userID int64, count int) (cha
 	return channelIDs, nil
 }
 
-func (s *Service) createRemoteChannel(ctx context.Context, conn *pgxpool.Conn, userID int64) (RemoteChannel, error) {
+func (s *Service) allocateChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64) (*sqlcgen.Channel, error) {
+	remote, err := s.createRemoteChannel(ctx, conn, queries, userID)
+	if err != nil {
+		return nil, err
+	}
+	selected, err := s.persistSelectedChannel(ctx, conn, queries, userID, remote)
+	if err == nil || errors.Is(err, lifecycle.ErrChannelWriteUnavailable) {
+		s.unfinished.Delete(userID)
+	}
+	if err == nil {
+		s.retained.Delete(userID)
+	}
+	return selected, err
+}
+
+// finishChannel goes on with the channel that an earlier attempt left. The owner can have
+// deleted it, or selected it by hand and filled it, since then.
+func (s *Service) finishChannel(ctx context.Context, queries *sqlcgen.Queries, userID int64) (RemoteChannel, error) {
+	left, ok := s.unfinished.Load(userID)
+	finisher, can := s.creator.(Finisher)
+	if !ok || !can {
+		return RemoteChannel{}, nil
+	}
+	used, err := queries.CountChannelReferences(ctx, left.(int64))
+	if err != nil {
+		return RemoteChannel{ID: left.(int64)}, fmt.Errorf("count references of the unfinished channel: %w", err)
+	}
+	if used > 0 {
+		return RemoteChannel{}, nil
+	}
+	remote, err := finisher.Finish(ctx, userID, left.(int64))
+	remote.finished = true
+	return remote, err
+}
+
+func (s *Service) createRemoteChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64) (RemoteChannel, error) {
 	if s.creator == nil {
 		return RemoteChannel{}, errors.New("Telegram channel creator is not configured")
 	}
 	name := fmt.Sprintf("%s_%s", strings.TrimSpace(s.config.NamePrefix), s.now().UTC().Format("20060102_150405"))
-	remote, err := s.creator.Create(ctx, userID, name)
+	remote, err := s.finishChannel(ctx, queries, userID)
+	if remote.ID == 0 {
+		remote, err = s.creator.Create(ctx, userID, name)
+	}
+	if remote.ID != 0 {
+		s.unfinished.Store(userID, remote.ID)
+	}
 	if err != nil {
 		return remote, s.retainAllocation(conn, userID, remote.ID, nil, fmt.Errorf("create Telegram channel: %w", err))
 	}
@@ -243,7 +296,14 @@ func (s *Service) persistSelectedChannel(ctx context.Context, conn *pgxpool.Conn
 	if err := q.ClearSelectedChannel(ctx, userID); err != nil {
 		return nil, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("clear selected channel: %w", err))
 	}
-	if _, err := q.CreateChannel(ctx, sqlcgen.CreateChannelParams{ChannelID: remote.ID, UserID: userID, Name: remote.Name}); err != nil {
+	err = pgx.ErrNoRows
+	if remote.finished { // a discovery by the owner can have registered it since then
+		_, err = q.GetChannelForUser(ctx, sqlcgen.GetChannelForUserParams{UserID: userID, ChannelID: remote.ID})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		_, err = q.CreateChannel(ctx, sqlcgen.CreateChannelParams{ChannelID: remote.ID, UserID: userID, Name: remote.Name})
+	}
+	if err != nil {
 		return nil, s.retainAllocation(conn, userID, remote.ID, tx, fmt.Errorf("create channel record: %w", err))
 	}
 	selected, err := q.SelectChannel(ctx, sqlcgen.SelectChannelParams{UserID: userID, ChannelID: remote.ID})
@@ -361,13 +421,9 @@ func (s *Service) rollover(ctx context.Context, userID int64) (channelID int64, 
 		if existing != 0 {
 			return nil
 		}
-		remote, createErr := s.createRemoteChannel(ctx, conn, userID)
-		if createErr != nil {
-			return createErr
-		}
-		selectedChannel, persistErr := s.persistSelectedChannel(ctx, conn, queries, userID, remote)
-		if persistErr != nil {
-			return persistErr
+		selectedChannel, allocateErr := s.allocateChannel(ctx, conn, queries, userID)
+		if allocateErr != nil {
+			return allocateErr
 		}
 		existing = selectedChannel.ChannelID
 		return nil
@@ -408,9 +464,18 @@ func (s *Service) retainAllocation(conn *pgxpool.Conn, userID, channelID int64, 
 		if report.Secondary != nil {
 			secondaryCode = "allocation_reconciliation_failed"
 		}
-		slog.WarnContext(ctx, "channel allocation retained", "user_id", userID, "channel_id", channelID,
-			"disposition", report.Disposition, "state", report.State,
-			"primary_code", "channel_allocation_failed", "secondary_code", secondaryCode)
+		attrs := []slog.Attr{slog.Int64("user_id", userID), slog.Int64("channel_id", channelID),
+			slog.String("disposition", report.Disposition), slog.String("state", report.State),
+			slog.String("primary_code", "channel_allocation_failed"), slog.String("secondary_code", secondaryCode)}
+		if bot, ok := errors.AsType[*telegramstore.ChannelBotError](cause); ok {
+			attrs = append(attrs, slog.Int64("bot_id", bot.BotID))
+		}
+		attrs = append(attrs, logging.ErrorAttrs(cause)...)
+		level, line := slog.LevelWarn, fmt.Sprint(attrs)
+		if last, logged := s.retained.Swap(userID, line); logged && last == line {
+			level = slog.LevelDebug
+		}
+		slog.LogAttrs(ctx, level, "channel allocation retained", attrs...)
 	}()
 	rolledBack := errors.Is(cause, pgx.ErrTxCommitRollback)
 	if tx != nil {

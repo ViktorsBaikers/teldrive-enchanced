@@ -3,6 +3,7 @@ package telegramstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -137,6 +138,17 @@ type ChannelCreationError struct {
 func (e *ChannelCreationError) Error() string { return e.Err.Error() }
 func (e *ChannelCreationError) Unwrap() error { return e.Err }
 
+// ChannelBotError names the bot that could not be added to a storage channel.
+type ChannelBotError struct {
+	BotID int64
+	Err   error
+}
+
+func (e *ChannelBotError) Error() string {
+	return fmt.Sprintf("add Telegram bot %d as channel admin: %v", e.BotID, e.Err)
+}
+func (e *ChannelBotError) Unwrap() error { return e.Err }
+
 // Storage is the Telegram object boundary used by upload, download, cleanup,
 // and rollover services. Tests use deterministic in-memory implementations;
 // production uses GotdStorage.
@@ -147,6 +159,13 @@ type Storage interface {
 	CopyPart(ctx context.Context, userID, sourceChannelID, sourceMessageID, destinationChannelID int64) (StoredPart, error)
 	CreateChannel(ctx context.Context, userID int64, name string) (Channel, error)
 	DeleteChannel(ctx context.Context, userID, channelID int64) error
+}
+
+// ChannelFinisher is an optional capability: it adds the upload bots to a channel that
+// CreateChannel left without some of them. No channel ID in the answer means that the
+// channel is gone.
+type ChannelFinisher interface {
+	FinishChannel(ctx context.Context, userID, channelID int64) (Channel, error)
 }
 
 // BotInviter is an optional Telegram administration capability. Production

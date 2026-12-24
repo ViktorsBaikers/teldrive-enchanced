@@ -277,6 +277,8 @@ the creator returns, including a known channel ID returned with an error. Rollov
 ResolveMany and admin Create also retain it after SQL rollback, commit ACK loss or unavailable
 readback. Bounded readback reports `cleanup_not_attempted_retained` with known current
 selection or honest uncertainty; it does not restore an assumed selection or delete a winner.
+The next automatic allocation of the same process goes on with that channel instead of creating
+another one, as long as nothing refers to it. A restart forgets it.
 
 Separately authorized intentional whole-channel Delete remains destructive and useful.
 It can destroy unknown payload in that channel; receipt cleanup authority does not grant
