@@ -90,6 +90,8 @@ type Factory struct {
 	mediaFailures     mediaFailures
 	mediaSaveFailures mediaFailures // of uploads: a busy uplink says nothing about reads
 
+	sessionLimits sync.Map // tmp_sessions already logged
+
 	pacers sync.Map // weak.Pointer[telegram.Client] to *redialPacer
 }
 
@@ -286,6 +288,7 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Telegram connection pool: %w", err)
 	}
+	f.logSessionLimit(client.Config())
 	// DC and MediaOnly use gotd's own connection setup and authorization
 	// transfer, the same path as invokeSub, but preserve our multi-connection
 	// pool size. The transfer needs the primary connection and the first one to dc.
@@ -328,6 +331,15 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 		router.saves = routes("upload.saveBigFilePart", metrics.AddTelegramUploadRequest, &f.mediaSaveFailures, f.UploadFlooded)
 	}
 	return tg.NewClient(router), router.Close, nil
+}
+
+// logSessionLimit shows how many sessions of one login key Telegram allows at a time
+// on the regular addresses of the home DC, each value once. Not sent, it is one.
+func (f *Factory) logSessionLimit(config tg.Config) {
+	limit, sent := config.GetTmpSessions()
+	if _, logged := f.sessionLimits.LoadOrStore(limit, true); !logged {
+		slog.Debug("telegram.session_limit", "tmp_sessions", limit, "sent", sent, "dc", config.ThisDC)
+	}
 }
 
 // accountMiddleware returns a fresh invoke middleware chain for one Telegram
