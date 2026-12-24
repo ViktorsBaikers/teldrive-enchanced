@@ -409,11 +409,14 @@ func TestDeleteMessagesReportsWhatEachBlockReached(t *testing.T) {
 		"shutdown":         {failure: errors.New("transport closed"), cancel: true, deleted: first},
 		"connection_lost":  {failure: errors.New("connection reset by peer"), deleted: first, refused: second},
 		"session_revoked":  {failure: tgerr.New(401, "SESSION_REVOKED"), deleted: first},
+		"login_dropped":    {failure: tgerr.New(406, "AUTH_KEY_DUPLICATED"), deleted: first},
 		"no_session":       {lookup: tgerr.New(401, "AUTH_KEY_UNREGISTERED")},
+		"no_login":         {lookup: tgerr.New(406, "AUTH_KEY_DUPLICATED")},
 		"never_sent":       {lookup: errors.New("Telegram session is not authorized")},
 		"lookup_fault":     {lookup: tgerr.New(500, "RPC_CALL_FAIL")},
 		"missing_channel":  {lookup: ErrInvalidChannel, refused: ids},
 		"no_channel":       {lookup: tgerr.New(400, "CHANNEL_PRIVATE"), refused: ids},
+		"left_channel":     {failure: tgerr.New(406, "CHANNEL_PRIVATE"), deleted: slices.Concat(first, third), refused: second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

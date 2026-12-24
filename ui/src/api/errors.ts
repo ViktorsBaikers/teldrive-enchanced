@@ -104,6 +104,8 @@ function currentLocale(): AppLocale {
   return isAppLocale(language) ? language : "en";
 }
 
+const SIGN_IN_AGAIN = "Your sign-in has expired. Sign in again to continue.";
+
 export function userMessage(error: unknown): string {
   const normalized = normalizeApiError(error);
   switch (normalized.code) {
@@ -117,6 +119,8 @@ export function userMessage(error: unknown): string {
       return "This share has expired or reached its download limit.";
     case "login_expired":
       return "This sign-in attempt has expired. Start again.";
+    case "telegram_login_lost":
+      return SIGN_IN_AGAIN;
     case "request_too_large":
       return "The request is larger than the server allows.";
   }
@@ -126,7 +130,7 @@ export function userMessage(error: unknown): string {
     case 400:
       return normalized.message || "The request was not valid.";
     case 401:
-      return "Your sign-in has expired. Sign in again to continue.";
+      return SIGN_IN_AGAIN;
     case 403:
       return "You do not have permission to perform this action.";
     case 404:

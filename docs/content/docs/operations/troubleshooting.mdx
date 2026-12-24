@@ -205,6 +205,10 @@ Teldrive still lists the file, but the Telegram message with its content, or wit
 
 The line returns at most every 10 minutes for the same file. `repeated` is the number of failed reads since the last line.
 
+## "Your sign-in has expired" although you are signed in
+
+The log names `telegram_login_lost`. Telegram dropped the login key of your account, for example because the session was ended in a Telegram app. Teldrive cannot log your account in by itself: sign out of Teldrive and sign in again. Until then deletions, copies and channel work fail, and downloads and uploads too if no bot serves them. Deletions that failed are repeated after the new sign-in. A bot logs in again by itself with its token (`telegram.bot_login_lost`).
+
 ## Proxy/MTProxy config rejected
 
 Use one proxy mode only.

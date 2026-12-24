@@ -394,3 +394,29 @@ func TestBotWhoseNewLoginKeyIsLostToo(t *testing.T) {
 		t.Fatalf("%d logins, want one more", logins)
 	}
 }
+
+// Nobody but the user can repair the lost login of a user account, so its failures say it.
+func TestUserWithLostLogin(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	server, bots, bot := startLoginServer(t)
+	runner := telegramstore.ClientRunner{Factory: bots.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
+		return bots.factory.NewForAccount(&botSessionStorage{queries: bots.queries, cipher: bots.cipher, userID: 1001, botID: lostBotID, stored: bot().Session}, 1001, nil, nil)
+	})}
+	run := func(want bool) {
+		t.Helper()
+		err := runner.Run(ctx, 1001, telegramstore.OperationDownload, func(context.Context, *tg.Client) error { return nil })
+		lost, ok := errors.AsType[*telegramstore.LoginLostError](err)
+		if ok != want || ok && lost.UserID != 1001 || !want && err != nil {
+			t.Fatalf("err = %v, want a lost login: %t", err, want)
+		}
+	}
+	run(true) // never logged in
+	if err := bots.runBot(ctx, 1001, bot(), 1, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	run(false)
+	server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID)
+	run(true)
+}

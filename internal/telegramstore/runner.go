@@ -17,6 +17,23 @@ var ErrClientUnavailable = errors.New("Telegram client is unavailable")
 // of selection, so the same work may be retried on a newly chosen account.
 var ErrAccountRevoked = errors.New("Telegram account credentials revoked")
 
+// LoginLostError reports that Telegram no longer accepts the login of a user
+// account. Only the user can repair that, with a new login.
+type LoginLostError struct {
+	UserID int64
+	Err    error // answer of Telegram, if any
+}
+
+func (e *LoginLostError) Error() string {
+	const text = "the Telegram sign-in has expired; sign in again"
+	if e.Err == nil {
+		return text
+	}
+	return text + ": " + e.Err.Error()
+}
+
+func (e *LoginLostError) Unwrap() error { return e.Err }
+
 type clientIDContextKey struct{}
 
 func WithClientID(ctx context.Context, clientID int64) context.Context {
@@ -111,7 +128,7 @@ func (r ClientRunner) run(ctx context.Context, userID int64, operation Operation
 			return fmt.Errorf("get Telegram authorization status: %w", err)
 		}
 		if !status.Authorized || status.User == nil {
-			return fmt.Errorf("Telegram session is not authorized")
+			return &LoginLostError{UserID: userID}
 		}
 		if operation == OperationManage && status.User.Bot {
 			return fmt.Errorf("Telegram manage operation requires a user session, got bot account %d", status.User.ID)
@@ -138,6 +155,9 @@ func (r ClientRunner) run(ctx context.Context, userID int64, operation Operation
 		}
 		return fn(WithClientID(runCtx, status.User.ID), api)
 	}); err != nil {
+		if telegram.IsAuthLost(err) {
+			err = &LoginLostError{UserID: userID, Err: err}
+		}
 		return fmt.Errorf("run Telegram client for %s: %w", operation, err)
 	}
 	return nil
