@@ -272,7 +272,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 		})
 	}
 	err := run()
-	if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+	if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || !telegramstore.IsLoginLost(err) {
 		return err
 	}
 	if waitErr := r.mayLogIn(ctx, login, err); waitErr != nil {

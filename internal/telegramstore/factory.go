@@ -334,7 +334,9 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 		if err != nil {
 			return nil, err
 		}
-		return newCancelSafePool(pool, size, pacer), nil
+		safe := newCancelSafePool(pool, size, pacer)
+		safe.otherDC = dc != client.Config().ThisDC
+		return safe, nil
 	}
 	wrap := func(invoker tg.Invoker) tg.Invoker { return f.wrapInvoker(accountID, invoker) }
 	router := newMigratingPool(newCancelSafePool(invoker, size, pacer), func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
@@ -551,6 +553,16 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 	}
 	pacer := newRedialPacer(f.resolver)
 	pacer.start()
+	var client *telegram.Client
+	connDead := func(event telegram.ConnDeadEvent) {
+		if onConnDead == nil {
+			return
+		}
+		if event.Kind != telegram.ConnKindPrimary && event.DC != client.Config().ThisDC {
+			event.Err = lostAtOtherDC(event.Err)
+		}
+		onConnDead(event)
+	}
 	options := telegram.Options{
 		SessionStorage: storage,
 		UpdateHandler:  handler,
@@ -572,10 +584,10 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 			return value
 		},
 		OnConnectionState: onConnectionState,
-		OnConnDead:        onConnDead,
+		OnConnDead:        connDead,
 		OnTransfer:        f.authTransferHandler(accountID),
 	}
-	client := telegram.NewClient(f.config.AppID, f.config.AppHash, options)
+	client = telegram.NewClient(f.config.AppID, f.config.AppHash, options)
 	key := weak.Make(client)
 	f.pacers.Store(key, pacer)
 	runtime.AddCleanup(client, func(key weak.Pointer[telegram.Client]) { f.pacers.Delete(key) }, key)

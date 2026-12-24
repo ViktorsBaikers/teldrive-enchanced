@@ -66,13 +66,14 @@ type loginServer struct {
 
 	mu       sync.Mutex
 	keys     map[[8]byte]crypto.AuthKey
+	dcs      map[[8]byte]int
 	loggedIn map[[8]byte]bool
 	logins   int
 	// lost is the answer to a request of a logged-in key, if any.
 	lost func(method uint32, key [8]byte) *tgerr.Error
 }
 
-func (s *loginServer) serve(ctx context.Context, conn transport.Conn) error {
+func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int) error {
 	defer conn.Close()
 	for created := false; ; {
 		var b bin.Buffer
@@ -84,12 +85,12 @@ func (s *loginServer) serve(ctx context.Context, conn transport.Conn) error {
 			return err
 		}
 		if id == [8]byte{} {
-			result, err := exchange.NewExchanger(&replayConn{Conn: conn, first: b.Copy()}, 2).Server(s.private).Run(ctx)
+			result, err := exchange.NewExchanger(&replayConn{Conn: conn, first: b.Copy()}, dc).Server(s.private).Run(ctx)
 			if err != nil {
 				return err
 			}
 			s.mu.Lock()
-			s.keys[result.Key.ID] = result.Key
+			s.keys[result.Key.ID], s.dcs[result.Key.ID] = result.Key, dc
 			s.mu.Unlock()
 			continue
 		}
@@ -187,7 +188,8 @@ func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, messag
 
 // method finds the request inside of its wrappers.
 func method(body []byte) uint32 {
-	for _, id := range []uint32{tg.HelpGetConfigRequestTypeID, tg.AuthImportBotAuthorizationRequestTypeID, tg.UsersGetUsersRequestTypeID} {
+	for _, id := range []uint32{tg.AuthImportAuthorizationRequestTypeID, tg.HelpGetConfigRequestTypeID, tg.AuthImportBotAuthorizationRequestTypeID,
+		tg.UsersGetUsersRequestTypeID, tg.UploadGetFileRequestTypeID, tg.AuthExportAuthorizationRequestTypeID} {
 		if bytes.Contains(body, binary.LittleEndian.AppendUint32(nil, id)) {
 			return id
 		}
@@ -206,11 +208,20 @@ func (s *loginServer) answer(key [8]byte, method uint32) bin.Encoder {
 	bot := &tg.User{ID: lostBotID, Bot: true, Self: true}
 	switch method {
 	case tg.HelpGetConfigRequestTypeID:
-		return &tg.Config{ThisDC: 2, DCOptions: []tg.DCOption{{ID: 2, IPAddress: "192.0.2.1", Port: 443}}}
+		return &tg.Config{ThisDC: s.dcs[key], DCOptions: []tg.DCOption{{ID: 2, IPAddress: "192.0.2.1", Port: 443}, {ID: 4, IPAddress: "192.0.2.4", Port: 443}}}
 	case tg.AuthImportBotAuthorizationRequestTypeID:
 		s.logins++
 		s.loggedIn[key] = true
 		return &tg.AuthAuthorization{User: bot}
+	case tg.AuthExportAuthorizationRequestTypeID:
+		return &tg.AuthExportedAuthorization{ID: 1, Bytes: []byte{1}}
+	case tg.AuthImportAuthorizationRequestTypeID:
+		return &tg.AuthAuthorization{User: bot}
+	case tg.UploadGetFileRequestTypeID: // DC 4 has it, but has dropped the key there
+		if s.loggedIn[key] {
+			return &mt.RPCError{ErrorCode: 303, ErrorMessage: "FILE_MIGRATE_4"}
+		}
+		return &mt.RPCError{ErrorCode: 406, ErrorMessage: "AUTH_KEY_DUPLICATED"}
 	case tg.UsersGetUsersRequestTypeID:
 		if !s.loggedIn[key] {
 			return &mt.RPCError{ErrorCode: 401, ErrorMessage: "AUTH_KEY_UNREGISTERED"}
@@ -249,26 +260,34 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 	}
 	server := &loginServer{
 		private: exchange.PrivateKey{RSA: private}, cipher: crypto.NewServerCipher(rand.Reader),
-		ids: proto.NewMessageIDGen(time.Now), keys: make(map[[8]byte]crypto.AuthKey), loggedIn: make(map[[8]byte]bool),
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+		ids: proto.NewMessageIDGen(time.Now), keys: make(map[[8]byte]crypto.AuthKey), dcs: make(map[[8]byte]int), loggedIn: make(map[[8]byte]bool),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var served sync.WaitGroup
-	served.Go(func() {
-		for accept := transport.Listen(listener); ; {
-			conn, err := accept.Accept()
-			if errors.Is(err, net.ErrClosed) {
-				return
-			}
-			if err == nil {
-				served.Go(func() { _ = server.serve(ctx, conn) })
-			}
+	listeners := make(map[string]net.Listener)
+	for address, dc := range map[string]int{"192.0.2.1:443": 2, "192.0.2.4:443": 4} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		listeners[address] = listener
+		served.Go(func() {
+			for accept := transport.Listen(listener); ; {
+				conn, err := accept.Accept()
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
+				if err == nil {
+					served.Go(func() { _ = server.serve(ctx, conn, dc) })
+				}
+			}
+		})
+	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		listener := listeners[r.Host]
+		if listener == nil {
+			listener = listeners["192.0.2.1:443"] // the first addresses of gotd
+		}
 		remote, err := net.Dial("tcp", listener.Addr().String())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -284,7 +303,15 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 		go func() { _, _ = io.Copy(remote, buffered); _ = remote.Close() }()
 		_, _ = io.Copy(local, remote)
 	}))
-	t.Cleanup(func() { cancel(); _ = listener.Close(); proxy.CloseClientConnections(); proxy.Close(); served.Wait() })
+	t.Cleanup(func() {
+		cancel()
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
+		proxy.CloseClientConnections()
+		proxy.Close()
+		served.Wait()
+	})
 
 	factory, err := telegramstore.NewFactory(telegramstore.FactoryConfig{
 		AppID: 1, AppHash: "test", Proxy: proxy.URL, PublicKeys: []telegram.PublicKey{server.private.Public()},
@@ -543,4 +570,35 @@ func TestLoginWaitGrowsAndEnds(t *testing.T) {
 		logins.loggedIn(login, true)
 		lose(login, time.Minute, true) // also while the client that logged in still runs
 	})
+}
+
+// A client has another key for each further DC, and makes a new one when it is lost.
+// The login of the account is as good as before.
+func TestKeyLostAtAnotherDCIsNoLostLogin(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	server, runner, bot := startLoginServer(t)
+	read := func(ctx context.Context, api *tg.Client) error {
+		_, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}, Limit: 4096})
+		return err
+	}
+	for range 3 {
+		if err := runner.runBot(ctx, 1001, bot(), 2, true, read); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+			t.Fatalf("err = %v, want the answer of DC 4", err)
+		}
+	}
+	if logins := server.count(); logins != 1 || runner.logins.waiting(userBot{1001, lostBotID}) || strings.Contains(out.String(), "bot_login") {
+		t.Fatalf("%d logins, want 1 and no rest; log:\n%s", logins, &out)
+	}
+	user := telegramstore.ClientRunner{Factory: runner.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
+		return runner.factory.NewForAccount(&botSessionStorage{queries: runner.queries, cipher: runner.cipher, userID: 1001, botID: lostBotID, stored: bot().Session}, 1001, nil, nil)
+	})}
+	err := user.RunPooled(ctx, 1001, telegramstore.OperationDownload, 2, read)
+	if _, lost := errors.AsType[*telegramstore.LoginLostError](err); lost || !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+		t.Fatalf("err = %v, want the answer of DC 4 and no lost login", err)
+	}
 }

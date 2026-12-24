@@ -34,6 +34,26 @@ func (e *LoginLostError) Error() string {
 
 func (e *LoginLostError) Unwrap() error { return e.Err }
 
+// otherDCError is the loss of the login key for another DC than that of the account.
+// The client makes such keys itself, from the login of the account.
+type otherDCError struct{ err error }
+
+func (e *otherDCError) Error() string { return e.err.Error() }
+func (e *otherDCError) Unwrap() error { return e.err }
+
+func lostAtOtherDC(err error) error {
+	if telegram.IsAuthLost(err) {
+		return &otherDCError{err: err}
+	}
+	return err
+}
+
+// IsLoginLost reports that Telegram no longer accepts the login key of the account.
+func IsLoginLost(err error) bool {
+	_, other := errors.AsType[*otherDCError](err)
+	return telegram.IsAuthLost(err) && !other
+}
+
 type clientIDContextKey struct{}
 
 func WithClientID(ctx context.Context, clientID int64) context.Context {
@@ -155,7 +175,7 @@ func (r ClientRunner) run(ctx context.Context, userID int64, operation Operation
 		}
 		return fn(WithClientID(runCtx, status.User.ID), api)
 	}); err != nil {
-		if telegram.IsAuthLost(err) {
+		if IsLoginLost(err) {
 			err = &LoginLostError{UserID: userID, Err: err}
 		}
 		return fmt.Errorf("run Telegram client for %s: %w", operation, err)
