@@ -210,6 +210,7 @@ type Querier interface {
 	ListLifecycleRecoveryCandidates(ctx context.Context, arg ListLifecycleRecoveryCandidatesParams) ([]*RemoteWriteReceipt, error)
 	ListLifecycleSubtreeIDs(ctx context.Context, arg ListLifecycleSubtreeIDsParams) ([]pgtype.UUID, error)
 	ListOrderedUserEvents(ctx context.Context, arg ListOrderedUserEventsParams) ([]*ListOrderedUserEventsRow, error)
+	ListProblemNames(ctx context.Context, arg ListProblemNamesParams) ([]*ListProblemNamesRow, error)
 	ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidatesParams) ([]*ListPurgeCandidatesRow, error)
 	ListPurgeChannelIDs(ctx context.Context, fileIds []pgtype.UUID) ([]int64, error)
 	ListPurgeEntries(ctx context.Context, arg ListPurgeEntriesParams) ([]*ListPurgeEntriesRow, error)

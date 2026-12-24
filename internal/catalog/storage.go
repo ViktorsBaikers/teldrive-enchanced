@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
@@ -187,6 +188,17 @@ func (s *Service) LostFiles(ctx context.Context, userID int64) (*sqlcgen.Summari
 		return nil, fmt.Errorf("sum up lost files: %w", err)
 	}
 	return row, nil
+}
+
+// ProblemNames names those of the uploads, files and bots that belong to the user.
+func (s *Service) ProblemNames(ctx context.Context, userID int64, uploads, files []pgtype.UUID, bots []int64) ([]*sqlcgen.ListProblemNamesRow, error) {
+	rows, err := s.queries.ListProblemNames(ctx, sqlcgen.ListProblemNamesParams{
+		UserID: userID, Uploads: uploads, Files: files, Bots: bots,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("name what problems concern: %w", err)
+	}
+	return rows, nil
 }
 
 // MarkPartLost puts the file of a part on the list of BrokenFiles.

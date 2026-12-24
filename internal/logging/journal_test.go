@@ -49,7 +49,7 @@ func TestJournalTakesOnlyNamedAttributes(t *testing.T) {
 	for _, key := range []string{"error", "panic", "payload", "name", "ip", "user_agent", "query.path", "phone", "token", "dsn", "url", "method", "route"} {
 		logger.Error("telegram.pool_panic", key, "s3cr3t")
 	}
-	for _, key := range []string{"code", "operation", "job_kind", "rpc_type", "telegram_error", "error_reason", "error_kind", "sqlstate", "request_id", "file_id", "upload_id", "status", "account_id"} {
+	for _, key := range []string{"code", "operation", "job_kind", "rpc_type", "telegram_error", "error_reason", "reason", "error_kind", "sqlstate", "request_id", "file_id", "upload_id", "status", "account_id"} {
 		logger.Error("telegram.pool_panic", key, secret)
 	}
 	for _, state := range []any{"42p01", "42P0", "42P011", "4 P01", 42101} {

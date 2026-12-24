@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/bots"
@@ -177,6 +179,44 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 	}
 	if len(all.Items) != len(own.Items)+4 || failedRuns != 2 || admin["task_retrying"].Count != 3 || admin["files_lost"].Count != 2 || admin["http.request nobody"].Count != 1 {
 		t.Errorf("an administrator sees %+v", admin)
+	}
+
+	// A line of the log names the upload, the file and the bot of the user who asks, nobody else's.
+	logFaults := func(user int64) {
+		var upload, file uuid.UUID
+		if err := db.Pool.QueryRow(ctx, `SELECT (SELECT id FROM upload_sessions WHERE user_id=$1 AND name LIKE '%moving'),
+			(SELECT id FROM files WHERE user_id=$1 AND name LIKE '%film 3')`, user).Scan(&upload, &file); err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range [][]any{
+			{"code", "part", "upload_id", upload, "reason", "telegram_upload_failed", "telegram_error", "FILE_PARTS_INVALID"},
+			{"code", "file", "file_id", file}, {"code", "bot", "bot_id", user + 6},
+		} {
+			logger.Error("http.request", append(line, "status", 500, "user_id", user)...)
+		}
+	}
+	names := map[string]string{"part": "1001 moving", "file": "1001 film 3", "bot": "1001_works"}
+	logFaults(1001)
+	mine := index(list(principal.Identity{UserID: 1001}, 100))
+	for code, want := range names {
+		if got := mine["http.request "+code].Subject.Value; got != want {
+			t.Errorf("the line of the %s names %q, want %q", code, got, want)
+		}
+	}
+	if part := mine["http.request part"]; part.Kind.Value != "telegram_upload_failed" || part.TelegramError.Value != "FILE_PARTS_INVALID" {
+		t.Errorf("the line of a failed part = %+v", part)
+	}
+	logFaults(2002) // the last line of each fault is now that of the other user
+	admin = index(list(principal.Identity{UserID: 1001, Roles: []string{"owner"}}, 100))
+	for code := range names {
+		if item := admin["http.request "+code]; item.Count != 2 || item.Subject.Set {
+			t.Errorf("an administrator sees the name of another user: %+v", item)
+		}
+	}
+	for code, want := range names {
+		if got := index(list(principal.Identity{UserID: 1001}, 100))["http.request "+code].Subject.Value; got != want {
+			t.Errorf("after the fault of another user the line of the %s names %q, want %q", code, got, want)
+		}
 	}
 	if _, err := handler.ListProblems(ctx, gen.ListProblemsParams{}); err == nil {
 		t.Error("a request without a user got the list")

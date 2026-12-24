@@ -12693,7 +12693,7 @@ type Problem struct {
 	Count   int64     `json:"count"`
 	FirstAt time.Time `json:"firstAt"`
 	LastAt  time.Time `json:"lastAt"`
-	// Name of the file, upload, bot or channel.
+	// Name of the file, upload, bot or channel, for the server log only if it belongs to the user.
 	Subject OptString `json:"subject"`
 	// Stable name of the cause.
 	Reason OptString `json:"reason"`
@@ -12707,7 +12707,7 @@ type Problem struct {
 	SqlState OptString `json:"sqlState"`
 	// API operation that failed.
 	Operation OptString `json:"operation"`
-	// Kind of the task or of the Telegram request.
+	// Kind of the task or of the Telegram request, or the step at which a part of an upload failed.
 	Kind   OptString    `json:"kind"`
 	Advice OptBotAdvice `json:"advice"`
 	// End of a wait or of a login, or the next try of a task.

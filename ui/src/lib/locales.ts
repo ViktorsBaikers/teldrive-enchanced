@@ -74,10 +74,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "Channel ID",
     "problems.id.file": "File ID",
     "problems.id.upload": "Upload ID",
+    "problems.last.file": "Last file:",
+    "problems.last.bot": "Last bot:",
+    "problems.answer.given": "Telegram answered: {answer}",
+    "problems.answer.late": "Telegram did not answer in time.",
+    "problems.answer.connection": "The connection to Telegram broke off.",
     "problems.open.task": "Open task",
     "problems.open.tasks": "Open tasks",
     "problems.open.storage": "Open storage",
     "problems.open.bots": "Open bots",
+    "problems.open.bot": "Open bot",
     "problems.open.channels": "Open channels",
     "problems.open.sessions": "Open sessions",
     "problems.event.task_failed": "A task failed for good.",
@@ -95,11 +101,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Your Telegram login ends soon.",
     "problems.event.login_ended": "Your Telegram login has ended.",
     "problems.event.request": "The server could not carry out a request.",
+    "problems.event.uploadPart": "A part of an upload did not reach Telegram.",
     "problems.event.stream": "A download or another transfer broke off.",
     "problems.event.flood": "Telegram makes an account or a bot wait.",
     "problems.event.telegram": "Telegram did not answer a request as expected.",
     "problems.event.botLogin":
       "Telegram no longer accepted the login of a bot. The server signs it in again.",
+    "problems.event.botLoginLost":
+      "Telegram ended the login of a bot, because the same login was in use twice at once.",
     "problems.event.signedOut":
       "Telegram no longer accepts the login of an account on this server.",
     "problems.event.database": "The database did not answer in time or was not available.",
@@ -139,6 +148,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Sign out and sign in again.",
     "problems.next.request":
       "Try it again. If it happens again, look for the request ID in the log of the server.",
+    "problems.next.uploadPart":
+      "The program that uploads has to send this part again. rclone does so by itself; in the browser, resume the upload. If the count grows and the file does not appear, run the bots on the Bots page: their answers show the cause.",
     "problems.next.flood": "The server continues by itself after {date}.",
     "problems.next.log": "Look in the log of the server at the time of this line.",
     "problems.next.again":
@@ -156,6 +167,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "The next upload tries again. A channel that you create yourself needs another try on the Channels page.",
     "problems.next.auto":
       "The server continues by itself. If the counter grows, look in the log of the server at the time of this line.",
+    "problems.next.botLoginLost":
+      "The server continues by itself: it signs the bot in again with its token. If this happens often, check that only one Teldrive server uses this database, then press “Provision” for this bot alone.",
     "app.tagline": "Cloud drive",
     "title.app": "Teldrive",
     "title.recent": "Recent",
@@ -1349,10 +1362,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "ID del canal",
     "problems.id.file": "ID del archivo",
     "problems.id.upload": "ID de la subida",
+    "problems.last.file": "Último archivo:",
+    "problems.last.bot": "Último bot:",
+    "problems.answer.given": "Telegram respondió: {answer}",
+    "problems.answer.late": "Telegram no respondió a tiempo.",
+    "problems.answer.connection": "Se cortó la conexión con Telegram.",
     "problems.open.task": "Abrir tarea",
     "problems.open.tasks": "Abrir tareas",
     "problems.open.storage": "Abrir almacenamiento",
     "problems.open.bots": "Abrir bots",
+    "problems.open.bot": "Abrir bot",
     "problems.open.channels": "Abrir canales",
     "problems.open.sessions": "Abrir sesiones",
     "problems.event.task_failed": "Una tarea falló definitivamente.",
@@ -1370,11 +1389,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Tu sesión de Telegram termina pronto.",
     "problems.event.login_ended": "Tu sesión de Telegram ha terminado.",
     "problems.event.request": "El servidor no pudo realizar una solicitud.",
+    "problems.event.uploadPart": "Una parte de una subida no llegó a Telegram.",
     "problems.event.stream": "Se interrumpió una descarga u otra transferencia.",
     "problems.event.flood": "Telegram hace esperar a una cuenta o a un bot.",
     "problems.event.telegram": "Telegram no respondió a una solicitud como se esperaba.",
     "problems.event.botLogin":
       "Telegram dejó de aceptar la sesión de un bot. El servidor la inicia de nuevo.",
+    "problems.event.botLoginLost":
+      "Telegram terminó la sesión de un bot porque la misma sesión se usaba dos veces a la vez.",
     "problems.event.signedOut": "Telegram ya no acepta la sesión de una cuenta de este servidor.",
     "problems.event.database": "La base de datos no respondió a tiempo o no estaba disponible.",
     "problems.event.defaultApplication":
@@ -1415,6 +1437,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Cierra la sesión y vuelve a iniciarla.",
     "problems.next.request":
       "Inténtalo de nuevo. Si se repite, busca el ID de solicitud en el registro del servidor.",
+    "problems.next.uploadPart":
+      "El programa que sube el archivo debe enviar esta parte de nuevo. rclone lo hace por sí solo; en el navegador, reanuda la subida. Si el contador aumenta y el archivo no aparece, ejecuta los bots en la página Bots: sus respuestas muestran la causa.",
     "problems.next.flood": "El servidor continúa por sí solo después del {date}.",
     "problems.next.log": "Mira el registro del servidor a la hora de esta línea.",
     "problems.next.again":
@@ -1432,6 +1456,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "La próxima subida lo intenta de nuevo. Un canal que creas tú mismo necesita otro intento en la página Canales.",
     "problems.next.auto":
       "El servidor continúa por sí solo. Si el contador aumenta, mira el registro del servidor a la hora de esta línea.",
+    "problems.next.botLoginLost":
+      "El servidor continúa por sí solo: vuelve a iniciar la sesión del bot con su token. Si ocurre a menudo, comprueba que solo un servidor Teldrive use esta base de datos y pulsa «Aprovisionar» solo para este bot.",
     "app.tagline": "Unidad en la nube",
     "title.app": "Teldrive",
     "title.recent": "Recientes",
@@ -2628,10 +2654,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "ID do canal",
     "problems.id.file": "ID do arquivo",
     "problems.id.upload": "ID do envio",
+    "problems.last.file": "Último arquivo:",
+    "problems.last.bot": "Último bot:",
+    "problems.answer.given": "O Telegram respondeu: {answer}",
+    "problems.answer.late": "O Telegram não respondeu a tempo.",
+    "problems.answer.connection": "A conexão com o Telegram caiu.",
     "problems.open.task": "Abrir tarefa",
     "problems.open.tasks": "Abrir tarefas",
     "problems.open.storage": "Abrir armazenamento",
     "problems.open.bots": "Abrir bots",
+    "problems.open.bot": "Abrir bot",
     "problems.open.channels": "Abrir canais",
     "problems.open.sessions": "Abrir sessões",
     "problems.event.task_failed": "Uma tarefa falhou definitivamente.",
@@ -2650,11 +2682,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Seu login do Telegram termina em breve.",
     "problems.event.login_ended": "Seu login do Telegram terminou.",
     "problems.event.request": "O servidor não conseguiu executar uma solicitação.",
+    "problems.event.uploadPart": "Uma parte de um envio não chegou ao Telegram.",
     "problems.event.stream": "Um download ou outra transferência foi interrompido.",
     "problems.event.flood": "O Telegram faz uma conta ou um bot esperar.",
     "problems.event.telegram": "O Telegram não respondeu a uma solicitação como esperado.",
     "problems.event.botLogin":
       "O Telegram deixou de aceitar o login de um bot. O servidor entra novamente.",
+    "problems.event.botLoginLost":
+      "O Telegram encerrou o login de um bot porque o mesmo login estava em uso duas vezes ao mesmo tempo.",
     "problems.event.signedOut": "O Telegram não aceita mais o login de uma conta deste servidor.",
     "problems.event.database": "O banco de dados não respondeu a tempo ou não estava disponível.",
     "problems.event.defaultApplication":
@@ -2696,6 +2731,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Saia e entre de novo.",
     "problems.next.request":
       "Tente de novo. Se acontecer outra vez, procure o ID da solicitação no log do servidor.",
+    "problems.next.uploadPart":
+      "O programa que envia o arquivo precisa mandar esta parte de novo. O rclone faz isso sozinho; no navegador, retome o envio. Se o contador crescer e o arquivo não aparecer, execute os bots na página Bots: as respostas mostram a causa.",
     "problems.next.flood": "O servidor continua sozinho depois de {date}.",
     "problems.next.log": "Veja o log do servidor no horário desta linha.",
     "problems.next.again":
@@ -2712,6 +2749,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "O próximo envio tenta de novo. Um canal que você mesmo cria precisa de outra tentativa na página Canais.",
     "problems.next.auto":
       "O servidor continua sozinho. Se o contador crescer, veja o log do servidor no horário desta linha.",
+    "problems.next.botLoginLost":
+      "O servidor continua sozinho: entra de novo com o token do bot. Se isso acontecer com frequência, verifique se só um servidor Teldrive usa este banco de dados e clique em “Provisionar” só para este bot.",
     "app.tagline": "Disco em nuvem",
     "title.app": "Teldrive",
     "title.recent": "Recentes",
@@ -3904,10 +3943,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "ID канала",
     "problems.id.file": "ID файла",
     "problems.id.upload": "ID загрузки",
+    "problems.last.file": "Последний файл:",
+    "problems.last.bot": "Последний бот:",
+    "problems.answer.given": "Ответ Telegram: {answer}",
+    "problems.answer.late": "Telegram не ответил вовремя.",
+    "problems.answer.connection": "Соединение с Telegram оборвалось.",
     "problems.open.task": "Открыть задачу",
     "problems.open.tasks": "Открыть задачи",
     "problems.open.storage": "Открыть хранилище",
     "problems.open.bots": "Открыть ботов",
+    "problems.open.bot": "Открыть бота",
     "problems.open.channels": "Открыть каналы",
     "problems.open.sessions": "Открыть сеансы",
     "problems.event.task_failed": "Задача окончательно не выполнена.",
@@ -3925,10 +3970,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Ваш вход в Telegram скоро закончится.",
     "problems.event.login_ended": "Ваш вход в Telegram закончился.",
     "problems.event.request": "Сервер не смог выполнить запрос.",
+    "problems.event.uploadPart": "Часть загружаемого файла не дошла до Telegram.",
     "problems.event.stream": "Скачивание или другая передача прервалась.",
     "problems.event.flood": "Telegram заставляет ждать аккаунт или бота.",
     "problems.event.telegram": "Telegram ответил на запрос не так, как ожидалось.",
     "problems.event.botLogin": "Telegram перестал принимать вход бота. Сервер входит заново.",
+    "problems.event.botLoginLost":
+      "Telegram завершил вход бота, потому что один и тот же вход использовался дважды одновременно.",
     "problems.event.signedOut":
       "Telegram больше не принимает вход одного из аккаунтов этого сервера.",
     "problems.event.database": "База данных не ответила вовремя или была недоступна.",
@@ -3967,6 +4015,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Выйдите и войдите снова.",
     "problems.next.request":
       "Попробуйте ещё раз. Если это повторится, найдите ID запроса в журнале сервера.",
+    "problems.next.uploadPart":
+      "Программа, которая загружает файл, должна отправить эту часть ещё раз. rclone делает это сам; в браузере продолжите загрузку. Если счётчик растёт, а файл не появляется, запустите ботов на странице ботов: их ответы покажут причину.",
     "problems.next.flood": "Сервер продолжит сам после {date}.",
     "problems.next.log": "Посмотрите журнал сервера за время этой строки.",
     "problems.next.again":
@@ -3984,6 +4034,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Следующая загрузка попробует снова. Канал, который вы создаёте сами, нужно создать ещё раз на странице каналов.",
     "problems.next.auto":
       "Сервер продолжает работу сам. Если счётчик растёт, посмотрите журнал сервера за время этой строки.",
+    "problems.next.botLoginLost":
+      "Сервер продолжает работу сам: он снова входит с токеном бота. Если это случается часто, проверьте, что эту базу данных использует только один сервер Teldrive, затем нажмите «Подготовить» только для этого бота.",
     "app.tagline": "Облачный диск",
     "title.app": "Teldrive",
     "title.recent": "Недавние",
@@ -5176,10 +5228,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "ID du canal",
     "problems.id.file": "ID du fichier",
     "problems.id.upload": "ID de l’envoi",
+    "problems.last.file": "Dernier fichier :",
+    "problems.last.bot": "Dernier bot :",
+    "problems.answer.given": "Réponse de Telegram : {answer}",
+    "problems.answer.late": "Telegram n’a pas répondu à temps.",
+    "problems.answer.connection": "La connexion à Telegram s’est interrompue.",
     "problems.open.task": "Ouvrir la tâche",
     "problems.open.tasks": "Ouvrir les tâches",
     "problems.open.storage": "Ouvrir le stockage",
     "problems.open.bots": "Ouvrir les bots",
+    "problems.open.bot": "Ouvrir le bot",
     "problems.open.channels": "Ouvrir les canaux",
     "problems.open.sessions": "Ouvrir les sessions",
     "problems.event.task_failed": "Une tâche a définitivement échoué.",
@@ -5198,11 +5256,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Votre connexion Telegram se termine bientôt.",
     "problems.event.login_ended": "Votre connexion Telegram est terminée.",
     "problems.event.request": "Le serveur n’a pas pu exécuter une requête.",
+    "problems.event.uploadPart": "Une partie d’un envoi n’est pas arrivée sur Telegram.",
     "problems.event.stream": "Un téléchargement ou un autre transfert s’est interrompu.",
     "problems.event.flood": "Telegram fait attendre un compte ou un bot.",
     "problems.event.telegram": "Telegram n’a pas répondu à une requête comme prévu.",
     "problems.event.botLogin":
       "Telegram n’acceptait plus la connexion d’un bot. Le serveur le reconnecte.",
+    "problems.event.botLoginLost":
+      "Telegram a mis fin à la connexion d’un bot, car la même connexion était utilisée deux fois en même temps.",
     "problems.event.signedOut": "Telegram n’accepte plus la connexion d’un compte de ce serveur.",
     "problems.event.database":
       "La base de données n’a pas répondu à temps ou n’était pas disponible.",
@@ -5245,6 +5306,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Déconnectez-vous et reconnectez-vous.",
     "problems.next.request":
       "Réessayez. Si cela se reproduit, cherchez l’ID de la requête dans le journal du serveur.",
+    "problems.next.uploadPart":
+      "Le programme qui envoie le fichier doit renvoyer cette partie. rclone le fait de lui-même ; dans le navigateur, reprenez l’envoi. Si le compteur augmente et que le fichier n’apparaît pas, lancez les bots sur la page Bots : leurs réponses montrent la cause.",
     "problems.next.flood": "Le serveur continue de lui-même après le {date}.",
     "problems.next.log": "Regardez le journal du serveur à l’heure de cette ligne.",
     "problems.next.again":
@@ -5261,6 +5324,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Le prochain envoi réessaie. Pour un canal que vous créez vous-même, réessayez sur la page Canaux.",
     "problems.next.auto":
       "Le serveur continue de lui-même. Si le compteur augmente, regardez le journal du serveur à l’heure de cette ligne.",
+    "problems.next.botLoginLost":
+      "Le serveur continue de lui-même : il reconnecte le bot avec son jeton. Si cela arrive souvent, vérifiez qu’un seul serveur Teldrive utilise cette base de données, puis cliquez sur « Provisionner » pour ce bot seulement.",
     "app.tagline": "Disque cloud",
     "title.app": "Teldrive",
     "title.recent": "Récents",
@@ -6466,10 +6531,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "Kanal-ID",
     "problems.id.file": "Datei-ID",
     "problems.id.upload": "Upload-ID",
+    "problems.last.file": "Letzte Datei:",
+    "problems.last.bot": "Letzter Bot:",
+    "problems.answer.given": "Telegram antwortete: {answer}",
+    "problems.answer.late": "Telegram antwortete nicht rechtzeitig.",
+    "problems.answer.connection": "Die Verbindung zu Telegram brach ab.",
     "problems.open.task": "Aufgabe öffnen",
     "problems.open.tasks": "Aufgaben öffnen",
     "problems.open.storage": "Speicher öffnen",
     "problems.open.bots": "Bots öffnen",
+    "problems.open.bot": "Bot öffnen",
     "problems.open.channels": "Kanäle öffnen",
     "problems.open.sessions": "Sitzungen öffnen",
     "problems.event.task_failed": "Eine Aufgabe ist endgültig fehlgeschlagen.",
@@ -6487,11 +6558,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Deine Telegram-Anmeldung endet bald.",
     "problems.event.login_ended": "Deine Telegram-Anmeldung ist beendet.",
     "problems.event.request": "Der Server konnte eine Anfrage nicht ausführen.",
+    "problems.event.uploadPart": "Ein Teil eines Uploads kam nicht bei Telegram an.",
     "problems.event.stream": "Ein Download oder eine andere Übertragung brach ab.",
     "problems.event.flood": "Telegram lässt ein Konto oder einen Bot warten.",
     "problems.event.telegram": "Telegram hat auf eine Anfrage nicht wie erwartet geantwortet.",
     "problems.event.botLogin":
       "Telegram nahm die Anmeldung eines Bots nicht mehr an. Der Server meldet ihn neu an.",
+    "problems.event.botLoginLost":
+      "Telegram beendete die Anmeldung eines Bots, weil dieselbe Anmeldung zweimal gleichzeitig benutzt wurde.",
     "problems.event.signedOut":
       "Telegram nimmt die Anmeldung eines Kontos auf diesem Server nicht mehr an.",
     "problems.event.database":
@@ -6535,6 +6609,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Melde dich ab und wieder an.",
     "problems.next.request":
       "Versuche es erneut. Wenn es wieder passiert, suche die Anfrage-ID im Protokoll des Servers.",
+    "problems.next.uploadPart":
+      "Das Programm, das hochlädt, muss diesen Teil noch einmal senden. rclone macht das von selbst; im Browser setze den Upload fort. Wenn der Zähler steigt und die Datei nicht erscheint, führe die Bots auf der Seite „Bots“ aus: Ihre Antworten zeigen die Ursache.",
     "problems.next.flood": "Der Server macht nach dem {date} von selbst weiter.",
     "problems.next.log": "Sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
     "problems.next.again":
@@ -6552,6 +6628,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Der nächste Upload versucht es erneut. Einen Kanal, den du selbst anlegst, musst du auf der Seite „Kanäle“ noch einmal anlegen.",
     "problems.next.auto":
       "Der Server macht von selbst weiter. Wenn der Zähler steigt, sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
+    "problems.next.botLoginLost":
+      "Der Server macht von selbst weiter: Er meldet den Bot mit seinem Token neu an. Wenn das oft geschieht, prüfe, ob nur ein Teldrive-Server diese Datenbank benutzt, und klicke dann nur für diesen Bot auf „Bereitstellen“.",
     "app.tagline": "Cloud-Speicher",
     "title.app": "Teldrive",
     "title.recent": "Zuletzt verwendet",
@@ -7752,10 +7830,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "频道 ID",
     "problems.id.file": "文件 ID",
     "problems.id.upload": "上传 ID",
+    "problems.last.file": "最近的文件：",
+    "problems.last.bot": "最近的机器人：",
+    "problems.answer.given": "Telegram 的响应：{answer}",
+    "problems.answer.late": "Telegram 未及时响应。",
+    "problems.answer.connection": "与 Telegram 的连接中断。",
     "problems.open.task": "打开任务",
     "problems.open.tasks": "打开任务列表",
     "problems.open.storage": "打开存储",
     "problems.open.bots": "打开机器人",
+    "problems.open.bot": "打开该机器人",
     "problems.open.channels": "打开频道",
     "problems.open.sessions": "打开会话",
     "problems.event.task_failed": "任务最终失败。",
@@ -7772,10 +7856,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "你的 Telegram 登录即将到期。",
     "problems.event.login_ended": "你的 Telegram 登录已结束。",
     "problems.event.request": "服务器无法执行请求。",
+    "problems.event.uploadPart": "上传文件的一个分片未能到达 Telegram。",
     "problems.event.stream": "下载或其他传输中断。",
     "problems.event.flood": "Telegram 要求某个账号或机器人等待。",
     "problems.event.telegram": "Telegram 未按预期响应请求。",
     "problems.event.botLogin": "Telegram 不再接受某个机器人的登录。服务器会重新登录。",
+    "problems.event.botLoginLost":
+      "Telegram 结束了某个机器人的登录，因为同一登录同时被使用了两次。",
     "problems.event.signedOut": "Telegram 不再接受此服务器上某个账号的登录。",
     "problems.event.database": "数据库未及时响应或不可用。",
     "problems.event.defaultApplication": "服务器使用的是 Telegram 的示例应用，而不是自己的应用。",
@@ -7806,6 +7893,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ending": "请在 {date} 之前退出并重新登录。",
     "problems.next.login_ended": "请退出并重新登录。",
     "problems.next.request": "请重试。如果再次发生，请在服务器日志中查找请求 ID。",
+    "problems.next.uploadPart":
+      "执行上传的程序必须重新发送此分片。rclone 会自动重发；在浏览器中请继续上传。如果计数增加而文件仍未出现，请在“机器人”页面运行机器人：它们的响应会显示原因。",
     "problems.next.flood": "服务器会在 {date} 之后自动继续。",
     "problems.next.log": "请查看服务器日志中此行时间的内容。",
     "problems.next.again":
@@ -7820,6 +7909,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.runBots": "请在“机器人”页面运行所有机器人。",
     "problems.next.channelNotReady": "下一次上传会重试。你自己创建的频道需要在“频道”页面再试一次。",
     "problems.next.auto": "服务器会自动继续。如果计数增加，请查看服务器日志中此行时间的内容。",
+    "problems.next.botLoginLost":
+      "服务器会自动继续：用机器人的令牌重新登录。如果经常发生，请确认只有一个 Teldrive 服务器在使用此数据库，然后只对该机器人点击“预配”。",
     "app.tagline": "云盘",
     "title.app": "Teldrive",
     "title.recent": "最近",

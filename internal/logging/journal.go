@@ -234,7 +234,7 @@ func (f *Fault) take(attr slog.Attr) {
 		setName(&f.Code, attr.Value)
 	case "operation":
 		setName(&f.Operation, attr.Value)
-	case "job_kind", "rpc_type":
+	case "job_kind", "rpc_type", "reason": // of the last, only a name: the step of an upload that failed
 		setName(&f.Kind, attr.Value)
 	case "telegram_error":
 		setName(&f.TelegramError, attr.Value)

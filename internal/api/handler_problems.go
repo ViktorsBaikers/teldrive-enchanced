@@ -17,6 +17,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
+	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 )
 
@@ -46,6 +47,9 @@ func (h *Handler) ListProblems(ctx context.Context, params gen.ListProblemsParam
 			return nil, mapServiceError(err)
 		}
 		items = append(items, found...)
+	}
+	if err := h.nameProblems(ctx, userID, items); err != nil {
+		return nil, mapServiceError(err)
 	}
 	for i := range items {
 		items[i].ID = problemID(items[i])
@@ -295,6 +299,49 @@ func (h *Handler) serverProblems(ctx context.Context, userID int64, _ time.Time)
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+// nameProblems gives a line of the server log the name of what it concerns. Names of others stay out,
+// also for an administrator.
+func (h *Handler) nameProblems(ctx context.Context, userID int64, items []gen.Problem) error {
+	var uploads, files []pgtype.UUID
+	var botIDs []int64
+	for _, item := range items {
+		if item.Source != gen.ProblemSourceServer {
+			continue
+		}
+		if item.UploadId.Set {
+			uploads = append(uploads, dbtypes.UUID(uuid.UUID(item.UploadId.Value)))
+		}
+		if item.FileId.Set {
+			files = append(files, dbtypes.UUID(uuid.UUID(item.FileId.Value)))
+		}
+		if item.BotId.Set {
+			botIDs = append(botIDs, item.BotId.Value)
+		}
+	}
+	if len(uploads)+len(files)+len(botIDs) == 0 {
+		return nil
+	}
+	rows, err := h.Catalog.ProblemNames(ctx, userID, uploads, files, botIDs)
+	if err != nil {
+		return err
+	}
+	names := make(map[string]string, len(rows))
+	for _, row := range rows {
+		names[row.Kind+row.ID] = row.Name
+	}
+	for i := range items {
+		item := &items[i]
+		if item.Source == gen.ProblemSourceServer {
+			item.Subject = optionalName(cmp.Or(
+				names["upload"+uuid.UUID(item.UploadId.Value).String()],
+				names["file"+uuid.UUID(item.FileId.Value).String()],
+				names["bot"+strconv.FormatInt(item.BotId.Value, 10)],
+			))
+		}
+	}
+	return nil
 }
 
 func optionalName(value string) gen.OptString {

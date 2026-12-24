@@ -57,7 +57,7 @@ const LOG_EVENTS: Record<string, Advice> = {
   "orphan_cleanup.signed_out": SIGNED_OUT,
   "telegram.bot_check_inconclusive": { event: "botCheck", step: "auto" },
   "telegram.bot_login_dropped_again": { event: "botLogin", step: "auto" },
-  "telegram.bot_login_lost": { event: "botLogin", step: "auto" },
+  "telegram.bot_login_lost": { event: "botLoginLost", step: "botLoginLost" },
   "telegram.default_application_credentials": {
     event: "defaultApplication",
     step: "defaultApplication",
@@ -83,11 +83,31 @@ function logLine(problem: Problem): Advice {
       return SIGNED_OUT;
   }
   const line = LOG_EVENTS[problem.event] ?? { event: "other", step: "log" };
-  return problem.reason?.startsWith("database_") &&
+  if (
+    problem.reason?.startsWith("database_") &&
     ["request", "stream", "other"].includes(line.event)
-    ? { ...line, event: "database" }
-    : line;
+  )
+    return { ...line, event: "database" };
+  if (problem.kind === "telegram_upload_failed")
+    return { event: "uploadPart", step: "uploadPart", target: BOTS };
+  // Only a bot of the user has a name here, and a row on the page of the bots.
+  if (problem.botId && problem.subject)
+    return {
+      ...line,
+      target: {
+        label: "bot",
+        link: linkOptions({ to: "/settings/bots", hash: `bot-${problem.botId}` }),
+      },
+    };
+  return line;
 }
+
+const ANSWERS: Record<string, string> = {
+  deadline_exceeded: "late",
+  connection_reset: "connection",
+  broken_pipe: "connection",
+  stream_truncated: "connection",
+};
 
 /** What happened, what helps, and where: only what the event proves. */
 function explain(problem: Problem): Advice {
@@ -149,6 +169,9 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
   const date = (value: string) => formatDateTime.format(new Date(value));
   const { event, step, target } = explain(problem);
   const until = problem.until ? date(problem.until) : "";
+  // Not every line of the server log has a name, so its texts end before one.
+  const last = problem.botId ? "bot" : "file";
+  const answer = problem.telegramError ? "given" : ANSWERS[problem.reason ?? ""];
   const ofBot = problem.source === "bot" || problem.source === "task";
   const names = [
     problem.source === "server" ? problem.event : undefined,
@@ -195,8 +218,12 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
         </div>
         <p className="break-words font-semibold text-foreground">
           {t(`problems.event.${event}`)}
+          {problem.subject && problem.source === "server" ? ` ${t(`problems.last.${last}`)}` : ""}
           {problem.subject ? ` ${problem.subject}` : ""}
         </p>
+        {event === "uploadPart" && answer ? (
+          <p>{t(`problems.answer.${answer}`, { answer: problem.telegramError ?? "" })}</p>
+        ) : null}
         {ofBot && problem.reason ? <p>{t(`bots.reason.${problem.reason}`)}</p> : null}
         {problem.advice || step ? (
           <p className="text-foreground">

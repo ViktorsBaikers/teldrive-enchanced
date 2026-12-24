@@ -35,7 +35,7 @@ model Problem {
   firstAt: utcDateTime;
   lastAt: utcDateTime;
 
-  /** Name of the file, upload, bot or channel. */
+  /** Name of the file, upload, bot or channel, for the server log only if it belongs to the user. */
   subject?: string;
 
   /** Stable name of the cause. */
@@ -56,7 +56,7 @@ model Problem {
   /** API operation that failed. */
   operation?: string;
 
-  /** Kind of the task or of the Telegram request. */
+  /** Kind of the task or of the Telegram request, or the step at which a part of an upload failed. */
   kind?: string;
 
   advice?: BotAdvice;
