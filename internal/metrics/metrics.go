@@ -75,7 +75,7 @@ var (
 	telegramUploadRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "teldrive",
 		Name:      "telegram_upload_requests_total",
-		Help:      "upload.saveBigFilePart requests (512 KiB parts of files above 10 MiB) handed to a connection pool, by route, counted like telegram_download_requests_total.",
+		Help:      "upload.saveBigFilePart and upload.saveFilePart requests (parts of 512 KiB) handed to a connection pool, by route, counted like telegram_download_requests_total.",
 	}, []string{"route"})
 
 	telegramPreciseLimitRejected = prometheus.NewCounter(prometheus.CounterOpts{
@@ -162,7 +162,7 @@ func AddTelegramDownloadRequest(route string) {
 	telegramDownloadRequests.WithLabelValues(route).Inc()
 }
 
-// AddTelegramUploadRequest records an upload.saveBigFilePart request to a
+// AddTelegramUploadRequest records an uploaded part handed to a
 // connection pool. Route is media_only or regular.
 func AddTelegramUploadRequest(route string) {
 	telegramUploadRequests.WithLabelValues(route).Inc()

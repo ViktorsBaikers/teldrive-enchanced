@@ -75,7 +75,7 @@ func countRegularRoute(next tg.Invoker) tg.Invoker {
 		switch input.(type) {
 		case *tg.UploadGetFileRequest:
 			metrics.AddTelegramDownloadRequest("regular")
-		case *tg.UploadSaveBigFilePartRequest:
+		case *tg.UploadSaveBigFilePartRequest, *tg.UploadSaveFilePartRequest:
 			metrics.AddTelegramUploadRequest("regular")
 		}
 		return next.Invoke(ctx, input, output)
@@ -272,7 +272,7 @@ func (c *watchedConn) Close() error {
 	return c.Conn.Close()
 }
 
-// mediaRoutes sends one method, upload.getFile or upload.saveBigFilePart, over the
+// mediaRoutes sends upload.getFile, or upload.saveBigFilePart and saveFilePart, over the
 // media-only addresses of a DC, where Telegram does not limit the speed as over the
 // regular ones. A client either reads or uploads: watchMedia has room for one of them.
 type mediaRoutes struct {
@@ -393,10 +393,10 @@ func (r *mediaRoute) Invoke(ctx context.Context, input bin.Encoder, output bin.D
 		return r.invokeRegular(ctx, input, output)
 	}
 	var err error
-	if _, part := input.(*tg.UploadSaveBigFilePartRequest); part {
-		err = r.save(ctx, attempt, input, output)
-	} else {
+	if _, file := output.(*tg.UploadFileBox); file {
 		err = r.race(ctx, attempt, seen, input, output)
+	} else {
+		err = r.save(ctx, attempt, input, output)
 	}
 	if err != nil && r.ctx.Err() != nil && ctx.Err() == nil {
 		return errMigratingPoolClosed

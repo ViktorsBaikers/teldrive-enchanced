@@ -41,7 +41,12 @@ func (s *mediaSim) expectSaves(media, regular int) {
 // upload stores a document of 24 parts through 8 connections and checks its bytes.
 func (s *mediaSim) upload(api *tg.Client) {
 	s.t.Helper()
-	content := make([]byte, 24*telegramUploadPart-7)
+	s.uploadSize(api, 24*telegramUploadPart-7)
+}
+
+func (s *mediaSim) uploadSize(api *tg.Client, size int) {
+	s.t.Helper()
+	content := make([]byte, size)
 	_, _ = rand.NewChaCha8([32]byte{1}).Read(content)
 	published := s.published.Load()
 	got, err := NewGotdStorage(channelSelectionRunner{api: api}, nil).Upload(context.Background(), UploadRequest{
@@ -111,18 +116,38 @@ func TestMediaRouteForUploadsOnly(t *testing.T) {
 	})
 }
 
-func TestMediaRouteKeepsSmallFilesOnRegularAddresses(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		sim := newMediaSim(t, true)
-		api, closePool := sim.client(8)
-		defer closePool()
-		if _, err := api.UploadSaveFilePart(t.Context(), &tg.UploadSaveFilePartRequest{Bytes: []byte{1}}); err != nil {
-			t.Error(err)
-		}
-		if sim.asked.Load() != 0 || sim.other.Load() != 1 {
-			t.Errorf("media-only pools = %d, regular requests = %d", sim.asked.Load(), sim.other.Load())
-		}
-	})
+// A small file uses the regular connection that is open already for one part at a
+// time: a file with one part would only wait for another connection.
+func TestMediaRouteSavesSmallFiles(t *testing.T) {
+	for _, test := range []struct{ size, media, regular, pools int }{
+		{40_000, 0, 1, 0},
+		{300_000, 0, 1, 0},
+		{telegramUploadPart, 0, 1, 0},
+		{telegramUploadPart + 1, 1, 1, 1},
+		{5_000_000, 9, 1, 1},
+		{10 << 20, 19, 1, 1},
+	} {
+		t.Run(fmt.Sprint(test.size), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sim := newMediaSim(t, true)
+				api, closePool := sim.client(8)
+				defer closePool()
+				before := metricSamples(t, "teldrive_telegram_upload_")
+				sim.uploadSize(api, test.size)
+				sim.expectSaves(test.media, test.regular)
+				if sim.asked.Load() != int32(test.pools) {
+					t.Errorf("media-only pools = %d, want %d", sim.asked.Load(), test.pools)
+				}
+				after := metricSamples(t, "teldrive_telegram_upload_")
+				for route, want := range map[string]int{"media_only": test.media, "regular": test.regular} {
+					name := `teldrive_telegram_upload_requests_total{route="` + route + `"}`
+					if got := after[name] - before[name]; got != float64(want) {
+						t.Errorf("%s = %v, want %d", name, got, want)
+					}
+				}
+			})
+		})
+	}
 }
 
 // Whatever happens to the media-only addresses, the upload goes on over the

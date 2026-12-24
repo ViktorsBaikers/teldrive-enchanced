@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gotd/td/bin"
@@ -37,7 +38,9 @@ type migratingPool struct {
 	pools  map[int]*dcPoolEntry
 	closed bool
 	media  *mediaRoutes // nil: file reads use the regular pools
-	saves  *mediaRoutes // nil: the parts of uploads do; they go to the home DC
+	// smallPart is set while the home pool sends a part of a small file.
+	smallPart atomic.Bool
+	saves     *mediaRoutes // nil: the parts of uploads do; they go to the home DC
 }
 
 func newMigratingPool(home telegram.CloseInvoker, open func(context.Context, int) (telegram.CloseInvoker, error), wrap func(tg.Invoker) tg.Invoker) *migratingPool {
@@ -56,9 +59,18 @@ func (p *migratingPool) Invoke(ctx context.Context, input bin.Encoder, output bi
 	if _, file := output.(*tg.UploadFileBox); file && p.media != nil {
 		return p.invokeMedia(ctx, input, output, &migrated)
 	}
-	// The parts of files up to 10 MiB are not worth another connection.
-	if _, part := input.(*tg.UploadSaveBigFilePartRequest); part && p.saves != nil && p.homeDC > 0 {
-		return p.saves.invoke(ctx, p.homeDC, input, output)
+	if p.saves != nil && p.homeDC > 0 {
+		switch input.(type) {
+		case *tg.UploadSaveBigFilePartRequest:
+			return p.saves.invoke(ctx, p.homeDC, input, output)
+		case *tg.UploadSaveFilePartRequest:
+			// The connection of the home pool is open already. A file up to 10 MiB with
+			// one part needs no other, and with more they start while that one works.
+			if !p.smallPart.CompareAndSwap(false, true) {
+				return p.saves.invoke(ctx, p.homeDC, input, output)
+			}
+			defer p.smallPart.Store(false)
+		}
 	}
 	err = p.api.Invoke(ctx, input, output)
 	rpcErr, ok := tgerr.As(err)

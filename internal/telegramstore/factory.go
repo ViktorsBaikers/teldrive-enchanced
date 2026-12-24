@@ -62,7 +62,7 @@ type FactoryConfig struct {
 	Logger              log.Logger
 	NTP                 bool
 	NTPServer           string
-	// DownloadMediaOnly sends upload.getFile, and UploadMediaOnly upload.saveBigFilePart,
+	// DownloadMediaOnly sends upload.getFile, and UploadMediaOnly the parts of uploads,
 	// of PooledAPI over the media-only addresses of a DC, and over the regular ones
 	// while those do not work.
 	DownloadMediaOnly bool
@@ -269,7 +269,7 @@ type dcPoolClient interface {
 // PooledAPI opens up to size connections per DC and charges their requests to
 // the rate-limit budget of accountID. File/stats redirects follow gotd's
 // invokeDirect/invokeSub flow with size connections instead of one. With
-// DownloadMediaOnly file reads, and with UploadMediaOnly the parts of big uploads,
+// DownloadMediaOnly file reads, and with UploadMediaOnly the parts of uploads,
 // use further pools of size connections.
 func (f *Factory) PooledAPI(client *telegram.Client, accountID int64, size int) (*tg.Client, func() error, error) {
 	if f == nil || client == nil || accountID <= 0 || size < 1 {

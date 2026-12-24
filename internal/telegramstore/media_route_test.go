@@ -54,12 +54,20 @@ type mediaSim struct {
 	mu    sync.Mutex
 	parts map[int][]byte         // of a file, as they arrived
 	saves map[string]map[int]int // how often each part arrived, by route
+
+	saving atomic.Int32 // parts of small files on the regular addresses
 }
 
-// save stores the file part of an encoded upload.saveBigFilePart request.
+// save stores the file part of an encoded upload request.
 func (s *mediaSim) save(route string, request *bin.Buffer, output bin.Decoder) error {
 	var part tg.UploadSaveBigFilePartRequest
-	if err := part.Decode(request); err != nil {
+	if id, _ := request.PeekID(); id == tg.UploadSaveFilePartRequestTypeID {
+		var small tg.UploadSaveFilePartRequest
+		if err := small.Decode(request); err != nil {
+			return err
+		}
+		part.FilePart, part.Bytes = small.FilePart, small.Bytes
+	} else if err := part.Decode(request); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -102,6 +110,13 @@ func (s *mediaSim) serve(dc int) regularPool {
 			return err
 		}
 		switch input.(*pooledCall).input.(type) {
+		case *tg.UploadSaveFilePartRequest:
+			if s.saving.Add(1) > 1 {
+				s.t.Error("two parts of a small file at a time on the regular addresses")
+			}
+			defer s.saving.Add(-1)
+			time.Sleep(2 * fakeOpenTime)
+			return s.save("regular", &request, output)
 		case *tg.UploadSaveBigFilePartRequest:
 			return s.save("regular", &request, output)
 		case *tg.ChannelsGetChannelsRequest:
