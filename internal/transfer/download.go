@@ -211,8 +211,10 @@ type StoredPartError struct {
 func (e *StoredPartError) Error() string { return e.err.Error() }
 func (e *StoredPartError) Unwrap() error { return e.err }
 
+var errPartUnanswered = errors.New("Telegram did not say whether the message exists")
+
 // RecordLostPart marks a part that a read did not find, after the owner's account has asked
-// Telegram for it once more: a single answer to one bot is no proof.
+// Telegram for it once more: a single answer to one bot is no proof, and neither is no answer.
 func (d *Downloader) RecordLostPart(ctx context.Context, part *StoredPartError) error {
 	recorder, ok := d.catalog.(LostPartRecorder)
 	lister, listerOK := d.storage.(telegramstore.DocumentMessageLister)
@@ -223,7 +225,11 @@ func (d *Downloader) RecordLostPart(ctx context.Context, part *StoredPartError) 
 	if err != nil {
 		return err
 	}
-	if exists, answered := exist[part.MessageID]; exists || !answered {
+	exists, answered := exist[part.MessageID]
+	if !answered {
+		return errPartUnanswered
+	}
+	if exists {
 		return nil
 	}
 	return recorder.MarkPartLost(ctx, part.ChannelID, part.MessageID)

@@ -187,9 +187,13 @@ const logLines: Record<string, { says: string; helps: string }> = {
   "api.stream_failed": { says: "transfer broke off", helps: "Try it again." },
   "api.image_write_failed": { says: "transfer broke off", helps: "start it again" },
   "api.event_list_failed": { says: "The database did not answer", helps: "continues by itself" },
+  "api.content_unavailable": {
+    says: "could not be put on the list of lost files",
+    helps: "If it does not open, upload it again.",
+  },
   "api.lost_content_not_recorded": {
     says: "could not be put on the list of lost files",
-    helps: "continues by itself",
+    helps: "If it does not open, upload it again.",
   },
   "bots.provision_not_recorded": {
     says: "answered for a bot could not be saved",
@@ -262,7 +266,6 @@ const neverShown: Record<string, string> = {
   "job.failed": "the task has a line of its own",
   "job.panicked": "the task has a line of its own",
   "telegram.bot_disabled": "the bot has a line of its own",
-  "api.content_unavailable": "the lost file has a line of its own",
   "orphan_cleanup.channel_not_readable": "the channel has a line of its own",
   "channel.created": "nothing is wrong",
   "api.auth_failed": "an answer below 500 is about the request of the client",

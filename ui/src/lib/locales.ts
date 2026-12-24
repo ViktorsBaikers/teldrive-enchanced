@@ -120,6 +120,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Look at the error of the task, then start it again.",
     "problems.next.task_retrying": "You need to do nothing. Next try: {date}",
     "problems.next.files_lost": "Upload these files again. The Storage page names them.",
+    "problems.next.lostNotListed":
+      "Open the file again. If it does not open, upload it again. The server also looks for lost files by itself, by default every two weeks.",
     "problems.next.upload_failed": "Upload the file again.",
     "problems.next.upload_expired":
       "Upload the file again. The server deletes the parts that had arrived.",
@@ -1394,6 +1396,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "No tienes que hacer nada. Próximo intento: {date}",
     "problems.next.files_lost":
       "Vuelve a subir estos archivos. La página Almacenamiento los nombra.",
+    "problems.next.lostNotListed":
+      "Abre el archivo de nuevo. Si no se abre, vuelve a subirlo. El servidor también busca por sí mismo los archivos perdidos, por defecto cada dos semanas.",
     "problems.next.upload_failed": "Vuelve a subir el archivo.",
     "problems.next.upload_expired":
       "Vuelve a subir el archivo. El servidor elimina las partes que habían llegado.",
@@ -2673,6 +2677,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "Você não precisa fazer nada. Próxima tentativa: {date}",
     "problems.next.files_lost":
       "Envie estes arquivos de novo. A página Armazenamento mostra os nomes.",
+    "problems.next.lostNotListed":
+      "Abra o arquivo de novo. Se ele não abrir, envie-o de novo. O servidor também procura sozinho os arquivos perdidos, por padrão a cada duas semanas.",
     "problems.next.upload_failed": "Envie o arquivo de novo.",
     "problems.next.upload_expired":
       "Envie o arquivo de novo. O servidor exclui as partes que tinham chegado.",
@@ -3942,6 +3948,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "Ничего делать не нужно. Следующая попытка: {date}",
     "problems.next.files_lost":
       "Загрузите эти файлы заново. Их имена есть на странице «Хранилище».",
+    "problems.next.lostNotListed":
+      "Откройте файл ещё раз. Если он не открывается, загрузите его заново. Сервер и сам ищет потерянные файлы, по умолчанию раз в две недели.",
     "problems.next.upload_failed": "Загрузите файл заново.",
     "problems.next.upload_expired":
       "Загрузите файл заново. Сервер удалит части, которые успели прийти.",
@@ -5218,6 +5226,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "Vous n’avez rien à faire. Prochain essai : {date}",
     "problems.next.files_lost":
       "Envoyez de nouveau ces fichiers. La page Stockage donne leurs noms.",
+    "problems.next.lostNotListed":
+      "Ouvrez de nouveau le fichier. S’il ne s’ouvre pas, envoyez-le de nouveau. Le serveur recherche aussi lui-même les fichiers perdus, par défaut toutes les deux semaines.",
     "problems.next.upload_failed": "Envoyez de nouveau le fichier.",
     "problems.next.upload_expired":
       "Envoyez de nouveau le fichier. Le serveur supprime les parties déjà arrivées.",
@@ -6506,6 +6516,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Sieh dir den Fehler der Aufgabe an und starte sie dann neu.",
     "problems.next.task_retrying": "Du musst nichts tun. Nächster Versuch: {date}",
     "problems.next.files_lost": "Lade diese Dateien erneut hoch. Die Seite „Speicher“ nennt sie.",
+    "problems.next.lostNotListed":
+      "Öffne die Datei noch einmal. Wenn sie sich nicht öffnen lässt, lade sie erneut hoch. Der Server sucht auch selbst nach verlorenen Dateien, standardmäßig alle zwei Wochen.",
     "problems.next.upload_failed": "Lade die Datei erneut hoch.",
     "problems.next.upload_expired":
       "Lade die Datei erneut hoch. Der Server löscht die schon angekommenen Teile.",
@@ -7779,6 +7791,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "查看任务的错误，然后重新启动任务。",
     "problems.next.task_retrying": "无需操作。下次尝试：{date}",
     "problems.next.files_lost": "请重新上传这些文件。“存储”页面列出了它们的名称。",
+    "problems.next.lostNotListed":
+      "请再次打开该文件。如果打不开，请重新上传。服务器也会自行查找丢失的文件，默认每两周一次。",
     "problems.next.upload_failed": "请重新上传文件。",
     "problems.next.upload_expired": "请重新上传文件。服务器会删除已收到的部分。",
     "problems.next.upload_idle": "使用开始上传的程序继续上传，或重新上传文件。",

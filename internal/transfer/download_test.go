@@ -728,7 +728,7 @@ func TestLostPartIsRecordedOnlyIfTelegramConfirmsIt(t *testing.T) {
 	}{
 		"gone":        {answeringStorage{answer: map[int64]bool{102: false}}, []int64{11, 102}, nil},
 		"there again": {answeringStorage{answer: map[int64]bool{102: true}}, nil, nil},
-		"no answer":   {answeringStorage{answer: map[int64]bool{}}, nil, nil},
+		"no answer":   {answeringStorage{answer: map[int64]bool{}}, nil, errPartUnanswered},
 		"failed":      {answeringStorage{err: failed}, nil, failed},
 	} {
 		catalog := &lossCatalog{}
