@@ -5,6 +5,8 @@
 -- a trashed or deleted entry under a parent that the same change takes away has none, and a
 -- restore names its root and the time of its deletion in teldrive.event_restored_root, so that
 -- only entries which were in the trash before their folder are announced beside it.
+-- A removed folder below another one has an event marked as covered: once its row is gone, nothing
+-- else can name it to a client of the stream without mode=ordered. The ordered stream leaves it out.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION /* TEMPLATE: schema */emit_file_event()
 RETURNS trigger
@@ -15,6 +17,7 @@ DECLARE
     event_name TEXT;
     location_value JSONB;
     restored TEXT;
+    covered BOOLEAN;
 BEGIN
     IF TG_OP = 'UPDATE' AND COALESCE(current_setting('teldrive.folder_size_rollup', true), 'off') = 'on' THEN
         RETURN NEW;
@@ -23,10 +26,11 @@ BEGIN
         IF /* TEMPLATE: schema */event_owner_is_retiring(TG_TABLE_SCHEMA, OLD.user_id) THEN
             RETURN NULL;
         END IF;
-        IF OLD.parent_id IS NOT NULL AND NOT EXISTS (
+        covered := OLD.parent_id IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM /* TEMPLATE: schema */files AS parent
             WHERE parent.id = OLD.parent_id AND parent.status = 'active'
-        ) THEN
+        );
+        IF covered AND OLD.kind = 'file' THEN
             RETURN NULL;
         END IF;
         row_value := OLD;
@@ -34,6 +38,9 @@ BEGIN
         location_value := jsonb_build_object(
             'old', jsonb_build_object('parentId', OLD.parent_id, 'name', OLD.name, 'kind', OLD.kind)
         );
+        IF covered THEN
+            location_value := location_value || jsonb_build_object('covered', true);
+        END IF;
     ELSIF TG_OP = 'INSERT' THEN
         row_value := NEW;
         event_name := 'file.created';

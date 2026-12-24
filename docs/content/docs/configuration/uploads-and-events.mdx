@@ -363,7 +363,7 @@ An entry below a folder has an event only if the event of the folder does not co
 
 Every share that ends with a trashed folder still has its own `share.revoked`.
 
-Without `mode=ordered`, an event carries only the new place, and released clients drop only two lists for it: that of the folder and that of its parent. This stream therefore sends more: in front of `file.trashed` and `file.restored` of a folder one event of the same type for each folder below it, in front of `file.updated` of a folder with a new parent or name the same, and in front of `file.updated` of an entry with a new parent one for the old place. These events have no `id`.
+Without `mode=ordered`, an event carries only the new place, and released clients drop only two lists for it: that of the folder and that of its parent. This stream therefore sends more: in front of `file.trashed` and `file.restored` of a folder one event of the same type for each folder below it, in front of `file.updated` of a folder with a new parent or name the same, and in front of `file.updated` of an entry with a new parent one for the old place. These events have no `id`. It also has a `file.purged` for each folder below a removed one, because a client that was away can learn of them only there.
 
 Without `mode=ordered`, events arrive in the order of their commit and their ids can go down. Resume with the id of the last event that you processed, not with the highest one.
 

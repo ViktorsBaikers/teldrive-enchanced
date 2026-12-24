@@ -270,6 +270,7 @@ WHERE owner_incarnation = $1
     COALESCE(cardinality($4::text[]), 0) = 0
     OR event_type = ANY($4::text[])
   )
+  AND location->'covered' IS NULL
 ORDER BY strict_position
 LIMIT $5
 `

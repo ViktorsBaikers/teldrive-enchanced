@@ -166,6 +166,7 @@ WHERE owner_incarnation = sqlc.arg(owner_incarnation)
     COALESCE(cardinality(sqlc.arg(event_types)::text[]), 0) = 0
     OR event_type = ANY(sqlc.arg(event_types)::text[])
   )
+  AND location->'covered' IS NULL
 ORDER BY strict_position
 LIMIT sqlc.arg(event_limit);
 

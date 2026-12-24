@@ -97,6 +97,7 @@ WHERE user_id = sqlc.arg(user_id)
     'share.created', 'share.deleted',
     'channel.created', 'channel.updated', 'channel.deleted'
   )
+  AND location->'covered' IS NULL
 ORDER BY id DESC
 LIMIT sqlc.arg(activity_limit);
 

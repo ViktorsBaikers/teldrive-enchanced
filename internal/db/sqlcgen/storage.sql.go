@@ -149,6 +149,7 @@ WHERE user_id = $1
     'share.created', 'share.deleted',
     'channel.created', 'channel.updated', 'channel.deleted'
   )
+  AND location->'covered' IS NULL
 ORDER BY id DESC
 LIMIT $2
 `

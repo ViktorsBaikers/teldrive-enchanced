@@ -262,6 +262,25 @@ func TestListAfterAddsWhatAClientOfPathsNeeds(t *testing.T) {
 	tree := []string{ids["other"], ids["renamed"], ids["deep"], ids["film"]}
 	step("file.trashed folder other/renamed,file.trashed folder renamed/deep,file.trashed folder other",
 		"UPDATE files SET status = 'trashed', deleted_at = now() WHERE id = ANY($1::uuid[])", tree)
+	if _, err := db.Pool.Exec(ctx, "DELETE FROM files WHERE id = ANY($1::uuid[])", tree); err != nil {
+		t.Fatal(err)
+	}
+	purged := []string{"file.purged"}
+	plain, err := service.ListAfter(ctx, 1001, cursor, purged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := service.OrderedState(ctx, 1001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordered, err := service.ListOrdered(ctx, state, 0, purged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plain) != 3 || len(ordered) != 1 || ordered[0].ResourceID != ids["other"] {
+		t.Errorf("purge: %d plain and %d ordered events, want one of each folder and one of the top one: %+v", len(plain), len(ordered), ordered)
+	}
 }
 
 func waitWake(t *testing.T, wake <-chan struct{}, name string) {

@@ -859,7 +859,7 @@ func TestFolderEventsNameEveryChangedList(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		var got string
-		if err := db.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(event_type || ' ' || (payload->>'name'), ',' ORDER BY payload->>'name'), '')
+		if err := db.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(event_type || ' ' || (payload->>'name') || CASE WHEN location ? 'covered' THEN ' covered' ELSE '' END, ',' ORDER BY payload->>'name'), '')
 FROM user_events WHERE id > $1 AND resource_type = 'file'`, last).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
@@ -881,5 +881,5 @@ FROM user_events WHERE id > $1 AND resource_type = 'file'`, last).Scan(&got); er
 	step("file deleted from a trashed folder", "file.deletion_pending late", exec(pending, []uuid.UUID{late}))
 	step("folder deleted", "file.deletion_pending top", exec(pending, []uuid.UUID{top}))
 	step("rest of the folder", "", exec(pending, []uuid.UUID{inner, early}))
-	step("rows removed", "file.purged top", exec("DELETE FROM files WHERE id = ANY($1)", []uuid.UUID{top, inner, early, late}))
+	step("rows removed", "file.purged inner covered,file.purged top", exec("DELETE FROM files WHERE id = ANY($1)", []uuid.UUID{top, inner, early, late}))
 }
