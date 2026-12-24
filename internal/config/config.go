@@ -135,7 +135,7 @@ type Jobs struct {
 }
 
 type MemoryCache struct {
-	Size size.Size `koanf:"size" default:"5MB" validate:"gt=0" description:"Global Ristretto memory cache size (e.g., 5MB, 10MB)"`
+	Size size.Size `koanf:"size" default:"10MB" validate:"gt=0" description:"Size of the global memory cache (e.g., 5MB, 10MB)"`
 }
 
 type Cache struct {

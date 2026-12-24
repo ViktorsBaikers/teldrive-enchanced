@@ -589,15 +589,10 @@ func TestEncryptedSeekHeaderCacheIsPerPart(t *testing.T) {
 			t.Fatalf("seek to %d opened %d ranges, want %d", offset, opened, ranges)
 		}
 	}
-	newCache := func(t *testing.T) *cache.MemoryCache {
-		headers := cache.NewMemoryCache(1 << 20)
-		t.Cleanup(headers.Close)
-		return headers
-	}
 	firstKey := cache.Key("crypto", "header", int64(11), int64(101), salt)
 
 	t.Run("each part reads its own header once", func(t *testing.T) {
-		_, seek := setup(newCache(t))
+		_, seek := setup(cache.NewMemoryCache(1 << 20))
 		expect(t, seek, 70_000, plain, 2)
 		expect(t, seek, 70_001, plain, 1)
 		expect(t, seek, partSize+70_000, plain, 2)
@@ -605,7 +600,7 @@ func TestEncryptedSeekHeaderCacheIsPerPart(t *testing.T) {
 		expect(t, seek, 140_000, plain, 1)
 	})
 	t.Run("a read from the start of a part fills the cache", func(t *testing.T) {
-		_, seek := setup(newCache(t))
+		_, seek := setup(cache.NewMemoryCache(1 << 20))
 		expect(t, seek, 0, plain, 1)
 		expect(t, seek, 70_000, plain, 1)
 	})
@@ -622,7 +617,7 @@ func TestEncryptedSeekHeaderCacheIsPerPart(t *testing.T) {
 			{"short value", first[:20], 3},
 			{"other type", "header", 2},
 		} {
-			headers := newCache(t)
+			headers := cache.NewMemoryCache(1 << 20)
 			if err := headers.Set(context.Background(), firstKey, tc.value, time.Hour); err != nil {
 				t.Fatal(err)
 			}
@@ -633,7 +628,7 @@ func TestEncryptedSeekHeaderCacheIsPerPart(t *testing.T) {
 		}
 	})
 	t.Run("a replaced part", func(t *testing.T) {
-		storage, seek := setup(newCache(t))
+		storage, seek := setup(cache.NewMemoryCache(1 << 20))
 		expect(t, seek, 70_000, plain, 2)
 		replaced := bytes.Repeat([]byte("new"), partSize)[:partSize]
 		storage.data[101] = encrypt(replaced)
@@ -642,7 +637,7 @@ func TestEncryptedSeekHeaderCacheIsPerPart(t *testing.T) {
 		expect(t, seek, 70_000, replaced, 1)
 	})
 	t.Run("a tampered block still fails", func(t *testing.T) {
-		headers := newCache(t)
+		headers := cache.NewMemoryCache(1 << 20)
 		storage, seek := setup(headers)
 		expect(t, seek, 70_000, plain, 2)
 		storage.data[101] = bytes.Clone(first)

@@ -230,7 +230,6 @@ func TestUploadsBlockedKeepsTheCountForAWhile(t *testing.T) {
 	insertStoredPart(t, db.Pool, 1001, 9002, 1)
 	svc := channels.NewService(db.Pool, &fakeCreator{}, channels.Config{PartLimit: 1})
 	memory := cache.NewMemoryCache(1 << 20)
-	defer memory.Close()
 	svc.SetCache(memory)
 	if _, blocked, err := svc.UploadsBlocked(ctx, 1001); blocked != nil || err != nil {
 		t.Fatalf("an empty channel: %v, %v", blocked, err)

@@ -126,7 +126,7 @@ func (s *mediaSim) serve(dc int) regularPool {
 			s.published.Add(1)
 			return b2Reply(output, b2Updates(202, 8, int64(len(s.content()))))
 		}
-		if _, ok := output.(*tg.UploadFileBox); !ok {
+		if _, ok := output.(*fileAnswer); !ok {
 			s.other.Add(1)
 			return nil
 		}
@@ -136,7 +136,7 @@ func (s *mediaSim) serve(dc int) regularPool {
 				return err
 			}
 		}
-		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{byte(dc)}}
+		answerFile(output, &tg.UploadFile{Bytes: []byte{byte(dc)}})
 		return nil
 	}}
 }
@@ -184,8 +184,8 @@ func (c mediaConn) Invoke(ctx context.Context, input bin.Encoder, output bin.Dec
 		}
 		return c.sim.save("media_only", &request, output)
 	}
-	if box, ok := output.(*tg.UploadFileBox); ok && c.sim.answer == nil {
-		box.File = &tg.UploadFile{Bytes: []byte{byte(10 * c.at)}}
+	if _, ok := output.(*fileAnswer); ok && c.sim.answer == nil {
+		answerFile(output, &tg.UploadFile{Bytes: []byte{byte(10 * c.at)}})
 		return nil
 	}
 	if c.sim.answer != nil {
@@ -741,7 +741,7 @@ func (s *mediaSim) warm(api *tg.Client, dc int) {
 func answerAfter(d time.Duration) func(context.Context, *fakeConn, bin.Decoder) error {
 	return func(_ context.Context, _ *fakeConn, output bin.Decoder) error {
 		time.Sleep(d)
-		output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{20}}
+		answerFile(output, &tg.UploadFile{Bytes: []byte{20}})
 		return nil
 	}
 }
@@ -1295,7 +1295,7 @@ func TestMediaRouteOnSlowLink(t *testing.T) {
 					sim := newMediaSim(t, true)
 					sim.answer = func(_ context.Context, _ *fakeConn, output bin.Decoder) error {
 						link.transferChunk()
-						output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{20}}
+						answerFile(output, &tg.UploadFile{Bytes: []byte{20}})
 						return nil
 					}
 					sim.before = func(context.Context) error { link.transferChunk(); return nil }
@@ -1719,7 +1719,7 @@ func TestMediaRouteFailsLater(t *testing.T) {
 			case <-conn.lost.Done():
 				return fmt.Errorf("%w: %w", rpc.ErrResultLost, context.Canceled)
 			case <-time.After(mediaAnswerLimit / 2):
-				output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{20}}
+				answerFile(output, &tg.UploadFile{Bytes: []byte{20}})
 				return nil
 			}
 		}

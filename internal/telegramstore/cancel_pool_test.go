@@ -102,7 +102,7 @@ func (c *fakeConn) Ping(context.Context) error { return nil }
 func (c *fakeConn) Ready() <-chan struct{}     { return c.ready }
 
 func serveOneByte(_ context.Context, _ *fakeConn, output bin.Decoder) error {
-	output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{1}}
+	answerFile(output, &tg.UploadFile{Bytes: []byte{1}})
 	return nil
 }
 
@@ -343,7 +343,7 @@ func TestPooledAPIWithoutCancels(t *testing.T) {
 		const size, chunks = 4, 40
 		dc := &fakeDC{open: fakeOpenTime, answer: func(_ context.Context, _ *fakeConn, output bin.Decoder) error {
 			time.Sleep(10 * time.Millisecond)
-			output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: make([]byte, telegramReadChunk)}
+			answerFile(output, &tg.UploadFile{Bytes: make([]byte, telegramReadChunk)})
 			return nil
 		}}
 		api, closePool := fakePooledAPI(t, dc, nil, size)

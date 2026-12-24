@@ -68,7 +68,6 @@ type App struct {
 	jobs              *jobs.Runtime
 	events            *userevents.Service
 	telegramDownloads *telegramstore.DownloadClientPool
-	globalCache       cache.Cacher
 	downloadCache     *varccache.Cache
 	images            *images.Service
 	storage           telegramstore.Storage
@@ -136,12 +135,6 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	// One bounded process-local cache is shared by domains, while each domain
 	// owns its key policy and explicit post-commit invalidation rules.
 	globalCache := cache.NewMemoryCache(int(cfg.Cache.Memory.Size))
-	cleanupGlobalCache := true
-	defer func() {
-		if cleanupGlobalCache {
-			globalCache.Close()
-		}
-	}()
 	telegram, err := buildTelegramComponents(cfg, pool, secureCipher, dependencies.Logger, dependencies.Storage, globalCache, false)
 	if err != nil {
 		return nil, err
@@ -299,7 +292,6 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 		jobs:              jobRuntime,
 		events:            eventService,
 		telegramDownloads: telegram.downloadClients,
-		globalCache:       globalCache,
 		downloadCache:     downloadCache,
 		images:            imageService,
 		storage:           storage,
@@ -318,7 +310,6 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	}
 	cleanupPool = false
 	cleanupTelegramDownloads = false
-	cleanupGlobalCache = false
 	cleanupDownloadCache = false
 	cleanupImages = false
 	return application, nil
@@ -415,7 +406,6 @@ func DiagnoseBrokenContent(ctx context.Context, cfg config.Config, logger *slog.
 		return nil, fmt.Errorf("create secure data cipher: %w", err)
 	}
 	globalCache := cache.NewMemoryCache(int(cfg.Cache.Memory.Size))
-	defer globalCache.Close()
 	telegram, err := buildTelegramComponents(cfg, pool, secureCipher, logger, nil, globalCache, true)
 	if err != nil {
 		return nil, err
@@ -561,9 +551,6 @@ func (a *App) Shutdown(ctx context.Context) error {
 		if err := a.jobs.Stop(ctx); err != nil && !errors.Is(err, jobs.ErrRuntimeNotConfigured) {
 			result = errors.Join(result, err)
 		}
-	}
-	if closer, ok := a.globalCache.(interface{ Close() }); ok {
-		closer.Close()
 	}
 	if a.pool != nil {
 		a.pool.Close()

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/tg"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -43,6 +44,9 @@ func newCancelSafePool(pool telegram.CloseInvoker, size int, pacer *redialPacer)
 }
 
 func (p *cancelSafePool) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+	if box, ok := output.(*tg.UploadFileBox); ok {
+		output = (*fileAnswer)(box)
+	}
 	p.pacer.wait(true)
 	saveTimer, _ := ctx.Value(saveTimerKey{}).(*time.Timer)
 	if saveTimer != nil {

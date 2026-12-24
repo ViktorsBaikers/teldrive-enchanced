@@ -13,7 +13,6 @@ func TestMemoryCacheStoresEntryLargerThanFreeCacheLimit(t *testing.T) {
 
 	ctx := context.Background()
 	c := NewMemoryCache(5 * 1024 * 1024)
-	defer c.Close()
 
 	want := bytes.Repeat([]byte("x"), 64*1024)
 	if err := c.Set(ctx, "large", want, time.Minute); err != nil {
@@ -33,7 +32,6 @@ func TestMemoryCacheDeleteAndTTL(t *testing.T) {
 
 	ctx := context.Background()
 	c := NewMemoryCache(512 * 1024)
-	defer c.Close()
 
 	if err := c.Set(ctx, "delete", "value", time.Minute); err != nil {
 		t.Fatalf("Set(delete): %v", err)
@@ -52,5 +50,45 @@ func TestMemoryCacheDeleteAndTTL(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	if err := c.Get(ctx, "ttl", &value); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get after TTL = %v, want ErrNotFound", err)
+	}
+}
+
+func TestMemoryCacheKeepsWhatWasUsedLast(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	const size = 1 << 20
+	c := NewMemoryCache(size)
+	value := bytes.Repeat([]byte("x"), 1000)
+	var got []byte
+	// Used often, but long ago: a scan of the library.
+	for i := range 2 * size / len(value) {
+		for range 3 {
+			if c.Get(ctx, Key("scan", i), &got) != nil {
+				_ = c.Set(ctx, Key("scan", i), value, time.Hour)
+			}
+		}
+	}
+	for i := range 100 {
+		if err := c.Set(ctx, Key("film", i), value, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 100 {
+		if err := c.Get(ctx, Key("film", i), &got); err != nil {
+			t.Fatalf("entry %d of the film that plays now: %v", i, err)
+		}
+	}
+	if err := c.Get(ctx, Key("scan", 0), &got); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("oldest entry: %v, want ErrNotFound", err)
+	}
+	if err := c.Set(ctx, "too large", make([]byte, size), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, Key("film", 0), &got); err != nil {
+		t.Fatalf("a value larger than the cache emptied it: %v", err)
+	}
+	if err := c.Get(ctx, "too large", &got); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a value larger than the cache: %v, want ErrNotFound", err)
 	}
 }

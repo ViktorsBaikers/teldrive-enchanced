@@ -52,7 +52,6 @@ func TestCommittedMutationAnswersSuccessAfterCancel(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		memory := cache.NewMemoryCache(1 << 20)
-		defer memory.Close()
 		catalogService := catalog.NewService(db.Pool, cancelAfterCommit{memory, cancel})
 		uploadService := uploads.NewService(db.Pool)
 		bindAPIReceiptPolicy(t, db.Pool, &apiMemoryStorage{}, catalogService, uploadService)
