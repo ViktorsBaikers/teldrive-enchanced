@@ -453,6 +453,15 @@ func TestStreamBotsDropFailingAccount(t *testing.T) {
 			s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 15
 			s.bots[1].connectDelay = 3 * time.Second // longer than the flood wait before that request
 		}},
+		{"only account is revoked", func(s *simTelegram) {
+			s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 3
+		}},
+		{"only account loses its connection", func(s *simTelegram) { s.bots[0].fileErr, s.bots[0].fileErrAt = errors.New("engine was closed"), 3 }},
+		{"only account loses the channel", func(s *simTelegram) { s.bots[0].fileErr, s.bots[0].fileErrAt = tgerr.New(400, "CHANNEL_PRIVATE"), 3 }},
+		{"only account was never in the channel", func(s *simTelegram) { s.bots[0].channelErr = refused }},
+		{"only account does not answer", func(s *simTelegram) {
+			s.bots[0].fileErr, s.bots[0].fileErrAt, s.bots[0].fileErrDelay = errors.New("late"), 3, time.Hour
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			log := captureLog(t)
@@ -491,6 +500,23 @@ func TestStreamBotsFailWhenTheSearchFindsNone(t *testing.T) {
 			t.Fatalf("read = %v after %s", err, time.Since(start))
 		}
 	})
+}
+
+// A failing document must not go through all the accounts, and failing accounts not through more than allowed.
+func TestStreamBotsLimitTheAccountsAfterFailures(t *testing.T) {
+	for _, tt := range []struct {
+		err    error
+		leased int
+	}{{ErrMessageNotFound, 1}, {tgerr.New(400, "CHANNEL_INVALID"), 3}} {
+		inSim(t, 4*telegramReadChunk, 8, DownloadClientPoolConfig{StreamBots: 3}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			for _, bot := range sim.bots {
+				bot.messageErr = tt.err
+			}
+			if _, err := readSim(t, sim, pool, 0); !errors.Is(err, tt.err) || len(sim.leased) != tt.leased {
+				t.Errorf("read = %v, accounts asked = %v, want %d", err, sim.leased, tt.leased)
+			}
+		})
+	}
 }
 
 // ReadParallel is 1, as time in a synctest bubble stands still while a chunk waits for the mutex of a refresh.

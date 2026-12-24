@@ -93,16 +93,21 @@ func (a *streamAccounts) startsWith(session *gotdDownloadSession) bool {
 	return account.session == session
 }
 
-// drop takes a failed account out of the stream. It reports false for the last
-// one, whose failure is the failure of the stream unless a running search finds
-// another account.
+// drop takes a failed account out of the stream. For the last one it looks for
+// another first, up to max accounts per stream. It reports false when there is
+// none: then the failure is that of the stream.
 func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause error) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if opening := a.opening; opening != nil && len(a.live) == 1 && a.live[0] == account {
-		a.mu.Unlock()
-		waitEither(ctx, opening)
-		a.mu.Lock()
+	if len(a.live) == 1 && a.live[0] == account && !aboutDocument(cause) {
+		if len(a.used) < a.max {
+			a.widen()
+		}
+		if opening := a.opening; opening != nil {
+			a.mu.Unlock()
+			waitEither(ctx, opening)
+			a.mu.Lock()
+		}
 	}
 	index := slices.Index(a.live, account)
 	if index < 0 {
@@ -115,6 +120,12 @@ func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause
 	a.leave(account)
 	slog.LogAttrs(a.ctx, slog.LevelWarn, "telegram.download_stream_account_dropped", append([]slog.Attr{slog.Int("accounts_left", len(a.live))}, logging.ErrorAttrs(cause)...)...)
 	return true
+}
+
+// aboutDocument reports a failure that every account would answer with.
+func aboutDocument(err error) bool {
+	return errors.Is(err, ErrMessageNotFound) || errors.Is(err, ErrDocumentNotFound) ||
+		errors.Is(err, ErrSizeMismatch) || errors.Is(err, errDocumentReplaced)
 }
 
 func (a *streamAccounts) done(account *streamAccount, served bool) {
