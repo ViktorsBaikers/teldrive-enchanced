@@ -96,8 +96,8 @@ func TestDefaultIncludesLegacyPublicTelegramClientIdentity(t *testing.T) {
 	if !cfg.Jobs.RunWorkers {
 		t.Fatal("Jobs RunWorkers = false, want true")
 	}
-	if cfg.Cache.Memory.Size.String() != "5MB" {
-		t.Fatalf("memory cache default = %s, want 5MB", cfg.Cache.Memory.Size)
+	if cfg.Cache.Memory.Size.String() != "10MB" {
+		t.Fatalf("memory cache default = %s, want 10MB", cfg.Cache.Memory.Size)
 	}
 }
 

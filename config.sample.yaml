@@ -96,7 +96,7 @@ jobs:
 
 cache:
   memory:
-    size: 5MB
+    size: 10MB
   disk:
     # Private varc disk cache directory; empty disables caching; use a separate directory per Teldrive process.
     directory: ""
