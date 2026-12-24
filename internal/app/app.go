@@ -390,20 +390,6 @@ func (a *App) Handler() http.Handler {
 	return a.http.Handler
 }
 
-func (a *App) Pool() *pgxpool.Pool {
-	if a == nil {
-		return nil
-	}
-	return a.pool
-}
-
-func (a *App) Cache() cache.Cacher {
-	if a == nil {
-		return nil
-	}
-	return a.globalCache
-}
-
 // DiagnoseBrokenContent opens the configured database and Telegram backend
 // without running migrations or starting workers, then reports active files
 // whose referenced Telegram messages are missing. It never modifies remote or

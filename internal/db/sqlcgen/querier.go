@@ -38,6 +38,7 @@ type Querier interface {
 	CompleteUploadSession(ctx context.Context, arg CompleteUploadSessionParams) (*UploadSession, error)
 	CountBookmarkableFiles(ctx context.Context, arg CountBookmarkableFilesParams) (int32, error)
 	CountChannelReferences(ctx context.Context, targetChannelID int64) (int64, error)
+	// Each table names a message once (unique indexes), so only messages in both need care.
 	CountChannelStoredMessages(ctx context.Context, targetChannelID int64) (int64, error)
 	CountUnfinishedUploadReceipts(ctx context.Context, arg CountUnfinishedUploadReceiptsParams) (int64, error)
 	// The row lock makes a concurrent disable wait for this key and revoke it, or this
@@ -207,6 +208,8 @@ type Querier interface {
 	ListFileShares(ctx context.Context, arg ListFileSharesParams) ([]*FileShare, error)
 	ListFileSubtreeIDs(ctx context.Context, arg ListFileSubtreeIDsParams) ([]pgtype.UUID, error)
 	ListFiles(ctx context.Context, arg ListFilesParams) ([]*File, error)
+	// Without a scope folder every row of the user is in scope: the foreign key gives each row a
+	// parent of the same user, and no operation puts a folder below itself.
 	ListFilesAdvanced(ctx context.Context, arg ListFilesAdvancedParams) ([]*File, error)
 	ListHierarchyImportBatches(ctx context.Context, arg ListHierarchyImportBatchesParams) ([]pgtype.UUID, error)
 	ListHierarchyReceiptHints(ctx context.Context, arg ListHierarchyReceiptHintsParams) ([]*RemoteWriteReceipt, error)

@@ -101,13 +101,14 @@ type Access struct {
 }
 
 type PublicListInput struct {
-	Token     string
-	Password  string
-	Path      string
-	Search    string
-	AfterName string
-	AfterID   *uuid.UUID
-	Limit     int32
+	Token       string
+	Password    string
+	Path        string
+	Search      string
+	AfterName   string
+	AfterID     *uuid.UUID
+	AfterFolder *bool
+	Limit       int32
 }
 
 type Service struct {
@@ -283,7 +284,7 @@ func (s *Service) ListPublicFiles(ctx context.Context, in PublicListInput) ([]*s
 	}
 	return s.catalog.List(ctx, catalog.ListInput{
 		UserID: resolved.Share.OwnerID, ParentID: parentID, Status: sqlcgen.FileStatusActive,
-		Search: in.Search, AfterName: in.AfterName, AfterID: in.AfterID, Limit: in.Limit,
+		Search: in.Search, AfterName: in.AfterName, AfterID: in.AfterID, AfterFolder: in.AfterFolder, Limit: in.Limit,
 	})
 }
 

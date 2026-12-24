@@ -574,7 +574,7 @@ func (q *Queries) InsertCopiedFiles(ctx context.Context, files []byte) ([]*File,
 const listActiveDestinationEntries = `-- name: ListActiveDestinationEntries :many
 SELECT id,name,kind FROM /* TEMPLATE: schema */files
 WHERE user_id=$1::bigint
- AND parent_id IS NOT DISTINCT FROM $2::uuid AND status='active'
+ AND (parent_id = $2::uuid OR (parent_id IS NULL AND $2::uuid IS NULL)) AND status='active'
 ORDER BY id
 `
 
@@ -662,7 +662,7 @@ const listActiveNames = `-- name: ListActiveNames :many
 SELECT name
 FROM /* TEMPLATE: schema */files
 WHERE user_id = $1
-  AND parent_id IS NOT DISTINCT FROM $2::uuid
+  AND (parent_id = $2::uuid OR (parent_id IS NULL AND $2::uuid IS NULL))
   AND status = 'active'
   AND ($3::uuid IS NULL OR id <> $3::uuid)
 `
@@ -957,7 +957,8 @@ SELECT id, user_id, parent_id, name, kind, mime_type, size, hash_algorithm, hash
 FROM /* TEMPLATE: schema */files
 WHERE files.user_id = $1
   AND (
-    files.parent_id IS NOT DISTINCT FROM $2::uuid
+    files.parent_id = $2::uuid
+    OR (files.parent_id IS NULL AND $2::uuid IS NULL)
     OR (
       $3::/* TEMPLATE: schema */file_status = 'trashed'
       AND $2::uuid IS NULL
@@ -997,25 +998,26 @@ WHERE files.user_id = $1
     OR (
       (kind <> 'folder', name COLLATE /* TEMPLATE: schema */natural_name, id) >
       (
-        (SELECT cursor.kind <> 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = $7::uuid AND cursor.user_id = $1),
+        NOT $7::boolean,
         $6::text COLLATE /* TEMPLATE: schema */natural_name,
-        $7::uuid
+        $8::uuid
       )
     )
   )
 ORDER BY (kind <> 'folder'), name COLLATE /* TEMPLATE: schema */natural_name, id
-LIMIT $8
+LIMIT $9
 `
 
 type ListFilesParams struct {
-	UserID    int64        `json:"user_id"`
-	ParentID  pgtype.UUID  `json:"parent_id"`
-	Status    FileStatus   `json:"status"`
-	Kind      NullFileKind `json:"kind"`
-	Search    pgtype.Text  `json:"search"`
-	AfterName pgtype.Text  `json:"after_name"`
-	AfterID   pgtype.UUID  `json:"after_id"`
-	PageSize  int32        `json:"page_size"`
+	UserID      int64        `json:"user_id"`
+	ParentID    pgtype.UUID  `json:"parent_id"`
+	Status      FileStatus   `json:"status"`
+	Kind        NullFileKind `json:"kind"`
+	Search      pgtype.Text  `json:"search"`
+	AfterName   pgtype.Text  `json:"after_name"`
+	AfterFolder pgtype.Bool  `json:"after_folder"`
+	AfterID     pgtype.UUID  `json:"after_id"`
+	PageSize    int32        `json:"page_size"`
 }
 
 func (q *Queries) ListFiles(ctx context.Context, arg ListFilesParams) ([]*File, error) {
@@ -1026,6 +1028,7 @@ func (q *Queries) ListFiles(ctx context.Context, arg ListFilesParams) ([]*File, 
 		arg.Kind,
 		arg.Search,
 		arg.AfterName,
+		arg.AfterFolder,
 		arg.AfterID,
 		arg.PageSize,
 	)
@@ -1066,35 +1069,29 @@ func (q *Queries) ListFiles(ctx context.Context, arg ListFilesParams) ([]*File, 
 }
 
 const listFilesAdvanced = `-- name: ListFilesAdvanced :many
-WITH RECURSIVE scope_files AS (
-  SELECT root.id
-  FROM /* TEMPLATE: schema */files root
-  WHERE $2::text IN ('drive', 'recursive')
-    AND $20::uuid IS NULL
-    AND root.user_id = $1 AND root.parent_id IS NULL
-  UNION ALL
-  SELECT child.id
-  FROM /* TEMPLATE: schema */files child
-  JOIN /* TEMPLATE: schema */files selected ON selected.id = $20::uuid
+WITH RECURSIVE scope_folders AS (
+  -- One row to start from: PostgreSQL guesses the size of the walk from it, and with a guess
+  -- too large for its hash memory it compares every file with every row of the walk.
+  SELECT selected.id
+  FROM /* TEMPLATE: schema */files selected
   WHERE $2::text = 'recursive'
-    AND selected.user_id = $1
+    AND selected.id = $4::uuid AND selected.user_id = $1
     AND selected.kind = 'folder' AND selected.status = 'active'
-    AND child.parent_id = selected.id AND child.user_id = $1
   UNION ALL
   SELECT child.id
   FROM /* TEMPLATE: schema */files child
-  JOIN scope_files parent ON child.parent_id = parent.id
-  WHERE $2::text IN ('drive', 'recursive')
-    AND child.user_id = $1
+  JOIN scope_folders parent ON child.parent_id = parent.id
+  WHERE child.user_id = $1 AND child.kind = 'folder'
 )
 SELECT f.id, f.user_id, f.parent_id, f.name, f.kind, f.mime_type, f.size, f.hash_algorithm, f.hash_value, f.encryption, f.encryption_key_version, f.status, f.mod_time, f.generation, f.created_at, f.updated_at, f.deleted_at
 FROM /* TEMPLATE: schema */files f
 WHERE f.user_id = $1
   AND (
-    ($2::text = 'folder' AND f.parent_id IS NOT DISTINCT FROM $3::uuid)
-    OR ($2::text <> 'folder' AND f.id IN (SELECT id FROM scope_files))
+    ($2::text = 'folder' AND (f.parent_id = $3::uuid OR (f.parent_id IS NULL AND $3::uuid IS NULL)))
+    OR ($2::text IN ('drive', 'recursive') AND $4::uuid IS NULL)
+    OR ($2::text = 'recursive' AND f.parent_id IN (SELECT id FROM scope_folders))
     OR (
-      $4::/* TEMPLATE: schema */file_status = 'trashed'
+      $5::/* TEMPLATE: schema */file_status = 'trashed'
       AND $3::uuid IS NULL
       AND f.parent_id IS NOT NULL
       AND NOT EXISTS (
@@ -1106,35 +1103,43 @@ WHERE f.user_id = $1
       )
     )
   )
-  AND f.status = $4::/* TEMPLATE: schema */file_status
+  AND f.status = $5::/* TEMPLATE: schema */file_status
   AND (
-    NOT $5::boolean
-    OR EXISTS (
-      SELECT 1 FROM /* TEMPLATE: schema */file_bookmarks bookmark
-      WHERE bookmark.user_id = f.user_id AND bookmark.file_id = f.id
+    NOT $6::boolean
+    OR (
+      EXISTS (
+        SELECT 1 FROM /* TEMPLATE: schema */file_bookmarks bookmark
+        WHERE bookmark.user_id = f.user_id AND bookmark.file_id = f.id
+      )
+      -- The same condition as an array finds the entries by id. A generic plan cannot use it that way
+      -- and searches it row by row, so EXISTS comes first and leaves only the marked rows for it.
+      AND f.id = ANY(ARRAY(
+        SELECT bookmark.file_id FROM /* TEMPLATE: schema */file_bookmarks bookmark
+        WHERE bookmark.user_id = $1
+      ))
     )
   )
-  AND ($6::/* TEMPLATE: schema */file_kind IS NULL OR f.kind = $6::/* TEMPLATE: schema */file_kind)
-  AND ($7::boolean IS NULL OR f.encryption = $7::boolean)
+  AND ($7::/* TEMPLATE: schema */file_kind IS NULL OR f.kind = $7::/* TEMPLATE: schema */file_kind)
+  AND ($8::boolean IS NULL OR f.encryption = $8::boolean)
   AND (
-    $8::text IS NULL
-    OR ($9::text = 'regex' AND f.name ~* $8::text)
+    $9::text IS NULL
+    OR ($10::text = 'regex' AND f.name ~* $9::text)
     OR (
-      $9::text = 'text'
+      $10::text = 'text'
       AND (
-        ($8::text !~ '[[:space:]]' AND f.name % $8::text)
-        OR f.name ILIKE '%' || $8::text || '%'
+        ($9::text !~ '[[:space:]]' AND f.name % $9::text)
+        OR f.name ILIKE '%' || $9::text || '%'
         OR (
           -- Seed candidates through files_name_search_idx before checking every term.
           f.name ILIKE (
             SELECT '%' || term.value || '%'
-            FROM regexp_split_to_table(trim($8::text), '[[:space:]]+') AS term(value)
+            FROM regexp_split_to_table(trim($9::text), '[[:space:]]+') AS term(value)
             ORDER BY length(term.value) DESC
             LIMIT 1
           )
           AND NOT EXISTS (
             SELECT 1
-            FROM regexp_split_to_table(trim($8::text), '[[:space:]]+') AS term(value)
+            FROM regexp_split_to_table(trim($9::text), '[[:space:]]+') AS term(value)
             WHERE f.name NOT ILIKE '%' || term.value || '%'
           )
         )
@@ -1142,7 +1147,7 @@ WHERE f.user_id = $1
     )
   )
   AND (
-    cardinality($10::text[]) = 0
+    cardinality($11::text[]) = 0
     OR (CASE
       WHEN f.kind = 'folder' THEN 'other'
       WHEN lower(COALESCE(f.mime_type, '')) LIKE 'image/%' THEN 'image'
@@ -1162,53 +1167,53 @@ WHERE f.user_id = $1
           'application/x-tar', 'application/gzip', 'application/x-bzip2', 'application/x-xz'
         ) OR lower(f.name) ~ '\.(zip|rar|7z|tar|gz|tgz|bz2|xz)$' THEN 'archive'
       ELSE 'other'
-    END) = ANY($10::text[])
+    END) = ANY($11::text[])
   )
-  AND ($11::timestamptz IS NULL OR f.updated_at >= $11::timestamptz)
-  AND ($12::timestamptz IS NULL OR f.updated_at < $12::timestamptz)
+  AND ($12::timestamptz IS NULL OR f.updated_at >= $12::timestamptz)
+  AND ($13::timestamptz IS NULL OR f.updated_at < $13::timestamptz)
   AND (
-    $13::uuid IS NULL
+    $14::uuid IS NULL
     OR (
-      (SELECT cursor.kind = 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = $13::uuid AND cursor.user_id = $1)
+      $15::boolean
       AND (
         f.kind <> 'folder'
         OR (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) >
-          (SELECT cursor.name COLLATE /* TEMPLATE: schema */natural_name, cursor.id FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = $13::uuid AND cursor.user_id = $1)
+          ($16::text COLLATE /* TEMPLATE: schema */natural_name, $14::uuid)
       )
     )
     OR (
       f.kind <> 'folder'
-      AND (SELECT cursor.kind <> 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = $13::uuid AND cursor.user_id = $1)
+      AND NOT $15::boolean
       AND (
         (
-      $14::text = 'name'
-      AND $15::text IS NOT NULL
+      $17::text = 'name'
+      AND $16::text IS NOT NULL
       AND (
-        ($16::text = 'asc' AND (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) > ($15::text COLLATE /* TEMPLATE: schema */natural_name, $13::uuid))
-        OR ($16::text = 'desc' AND (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) < ($15::text COLLATE /* TEMPLATE: schema */natural_name, $13::uuid))
+        ($18::text = 'asc' AND (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) > ($16::text COLLATE /* TEMPLATE: schema */natural_name, $14::uuid))
+        OR ($18::text = 'desc' AND (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) < ($16::text COLLATE /* TEMPLATE: schema */natural_name, $14::uuid))
       )
         )
         OR (
-      $14::text = 'updatedAt'
-      AND $17::timestamptz IS NOT NULL
+      $17::text = 'updatedAt'
+      AND $19::timestamptz IS NOT NULL
       AND (
-        ($16::text = 'asc' AND (f.updated_at, f.id) > ($17::timestamptz, $13::uuid))
-        OR ($16::text = 'desc' AND (f.updated_at, f.id) < ($17::timestamptz, $13::uuid))
+        ($18::text = 'asc' AND (f.updated_at, f.id) > ($19::timestamptz, $14::uuid))
+        OR ($18::text = 'desc' AND (f.updated_at, f.id) < ($19::timestamptz, $14::uuid))
       )
         )
         OR (
-      $14::text = 'size'
-      AND $18::bigint IS NOT NULL
+      $17::text = 'size'
+      AND $20::bigint IS NOT NULL
       AND (
-        ($16::text = 'asc' AND (COALESCE(f.size, -1), f.id) > ($18::bigint, $13::uuid))
-        OR ($16::text = 'desc' AND (COALESCE(f.size, -1), f.id) < ($18::bigint, $13::uuid))
+        ($18::text = 'asc' AND (COALESCE(f.size, -1), f.id) > ($20::bigint, $14::uuid))
+        OR ($18::text = 'desc' AND (COALESCE(f.size, -1), f.id) < ($20::bigint, $14::uuid))
       )
         )
         OR (
-      $14::text = 'id'
+      $17::text = 'id'
       AND (
-        ($16::text = 'asc' AND f.id > $13::uuid)
-        OR ($16::text = 'desc' AND f.id < $13::uuid)
+        ($18::text = 'asc' AND f.id > $14::uuid)
+        OR ($18::text = 'desc' AND f.id < $14::uuid)
       )
         )
       )
@@ -1218,23 +1223,24 @@ ORDER BY
   (f.kind <> 'folder'),
   CASE WHEN f.kind = 'folder' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name ASC,
   CASE WHEN f.kind = 'folder' THEN f.id END ASC,
-  CASE WHEN $14::text = 'name' AND $16::text = 'asc' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name ASC,
-  CASE WHEN $14::text = 'name' AND $16::text = 'desc' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name DESC,
-  CASE WHEN $14::text = 'updatedAt' AND $16::text = 'asc' THEN f.updated_at END ASC,
-  CASE WHEN $14::text = 'updatedAt' AND $16::text = 'desc' THEN f.updated_at END DESC,
-  CASE WHEN $14::text = 'size' AND $16::text = 'asc' THEN COALESCE(f.size, -1) END ASC,
-  CASE WHEN $14::text = 'size' AND $16::text = 'desc' THEN COALESCE(f.size, -1) END DESC,
-  CASE WHEN $14::text = 'id' AND $16::text = 'asc' THEN f.id END ASC,
-  CASE WHEN $14::text = 'id' AND $16::text = 'desc' THEN f.id END DESC,
-  CASE WHEN $16::text = 'asc' THEN f.id END ASC,
-  CASE WHEN $16::text = 'desc' THEN f.id END DESC
-LIMIT $19
+  CASE WHEN $17::text = 'name' AND $18::text = 'asc' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name ASC,
+  CASE WHEN $17::text = 'name' AND $18::text = 'desc' THEN f.name END COLLATE /* TEMPLATE: schema */natural_name DESC,
+  CASE WHEN $17::text = 'updatedAt' AND $18::text = 'asc' THEN f.updated_at END ASC,
+  CASE WHEN $17::text = 'updatedAt' AND $18::text = 'desc' THEN f.updated_at END DESC,
+  CASE WHEN $17::text = 'size' AND $18::text = 'asc' THEN COALESCE(f.size, -1) END ASC,
+  CASE WHEN $17::text = 'size' AND $18::text = 'desc' THEN COALESCE(f.size, -1) END DESC,
+  CASE WHEN $17::text = 'id' AND $18::text = 'asc' THEN f.id END ASC,
+  CASE WHEN $17::text = 'id' AND $18::text = 'desc' THEN f.id END DESC,
+  CASE WHEN $18::text = 'asc' THEN f.id END ASC,
+  CASE WHEN $18::text = 'desc' THEN f.id END DESC
+LIMIT $21
 `
 
 type ListFilesAdvancedParams struct {
 	UserID         int64              `json:"user_id"`
 	Scope          string             `json:"scope"`
 	ParentID       pgtype.UUID        `json:"parent_id"`
+	ScopeFolder    pgtype.UUID        `json:"scope_folder"`
 	Status         FileStatus         `json:"status"`
 	Bookmarked     bool               `json:"bookmarked"`
 	Kind           NullFileKind       `json:"kind"`
@@ -1245,20 +1251,23 @@ type ListFilesAdvancedParams struct {
 	UpdatedAfter   pgtype.Timestamptz `json:"updated_after"`
 	UpdatedBefore  pgtype.Timestamptz `json:"updated_before"`
 	AfterID        pgtype.UUID        `json:"after_id"`
-	SortBy         string             `json:"sort_by"`
+	AfterFolder    pgtype.Bool        `json:"after_folder"`
 	AfterName      pgtype.Text        `json:"after_name"`
+	SortBy         string             `json:"sort_by"`
 	SortOrder      string             `json:"sort_order"`
 	AfterUpdatedAt pgtype.Timestamptz `json:"after_updated_at"`
 	AfterSize      pgtype.Int8        `json:"after_size"`
 	PageSize       int32              `json:"page_size"`
-	ScopeFolder    pgtype.UUID        `json:"scope_folder"`
 }
 
+// Without a scope folder every row of the user is in scope: the foreign key gives each row a
+// parent of the same user, and no operation puts a folder below itself.
 func (q *Queries) ListFilesAdvanced(ctx context.Context, arg ListFilesAdvancedParams) ([]*File, error) {
 	rows, err := q.db.Query(ctx, listFilesAdvanced,
 		arg.UserID,
 		arg.Scope,
 		arg.ParentID,
+		arg.ScopeFolder,
 		arg.Status,
 		arg.Bookmarked,
 		arg.Kind,
@@ -1269,13 +1278,13 @@ func (q *Queries) ListFilesAdvanced(ctx context.Context, arg ListFilesAdvancedPa
 		arg.UpdatedAfter,
 		arg.UpdatedBefore,
 		arg.AfterID,
-		arg.SortBy,
+		arg.AfterFolder,
 		arg.AfterName,
+		arg.SortBy,
 		arg.SortOrder,
 		arg.AfterUpdatedAt,
 		arg.AfterSize,
 		arg.PageSize,
-		arg.ScopeFolder,
 	)
 	if err != nil {
 		return nil, err
@@ -1883,7 +1892,7 @@ const lockActiveDestinationEntries = `-- name: LockActiveDestinationEntries :man
 SELECT id, name
 FROM /* TEMPLATE: schema */files
 WHERE user_id = $1
-  AND parent_id IS NOT DISTINCT FROM $2::uuid
+  AND (parent_id = $2::uuid OR (parent_id IS NULL AND $2::uuid IS NULL))
   AND status = 'active'
 FOR UPDATE
 `

@@ -42,7 +42,8 @@ SELECT *
 FROM /* TEMPLATE: schema */files
 WHERE files.user_id = sqlc.arg(user_id)
   AND (
-    files.parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
+    files.parent_id = sqlc.narg(parent_id)::uuid
+    OR (files.parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL)
     OR (
       sqlc.arg(status)::/* TEMPLATE: schema */file_status = 'trashed'
       AND sqlc.narg(parent_id)::uuid IS NULL
@@ -82,7 +83,7 @@ WHERE files.user_id = sqlc.arg(user_id)
     OR (
       (kind <> 'folder', name COLLATE /* TEMPLATE: schema */natural_name, id) >
       (
-        (SELECT cursor.kind <> 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = sqlc.narg(after_id)::uuid AND cursor.user_id = sqlc.arg(user_id)),
+        NOT sqlc.narg(after_folder)::boolean,
         sqlc.narg(after_name)::text COLLATE /* TEMPLATE: schema */natural_name,
         sqlc.narg(after_id)::uuid
       )
@@ -276,34 +277,30 @@ WHERE user_id = sqlc.arg(user_id)
   AND name = sqlc.arg(name)
   AND status = 'active';
 
+-- Without a scope folder every row of the user is in scope: the foreign key gives each row a
+-- parent of the same user, and no operation puts a folder below itself.
 -- name: ListFilesAdvanced :many
-WITH RECURSIVE scope_files AS (
-  SELECT root.id
-  FROM /* TEMPLATE: schema */files root
-  WHERE sqlc.arg(scope)::text IN ('drive', 'recursive')
-    AND sqlc.narg(scope_folder)::uuid IS NULL
-    AND root.user_id = sqlc.arg(user_id) AND root.parent_id IS NULL
-  UNION ALL
-  SELECT child.id
-  FROM /* TEMPLATE: schema */files child
-  JOIN /* TEMPLATE: schema */files selected ON selected.id = sqlc.narg(scope_folder)::uuid
+WITH RECURSIVE scope_folders AS (
+  -- One row to start from: PostgreSQL guesses the size of the walk from it, and with a guess
+  -- too large for its hash memory it compares every file with every row of the walk.
+  SELECT selected.id
+  FROM /* TEMPLATE: schema */files selected
   WHERE sqlc.arg(scope)::text = 'recursive'
-    AND selected.user_id = sqlc.arg(user_id)
+    AND selected.id = sqlc.narg(scope_folder)::uuid AND selected.user_id = sqlc.arg(user_id)
     AND selected.kind = 'folder' AND selected.status = 'active'
-    AND child.parent_id = selected.id AND child.user_id = sqlc.arg(user_id)
   UNION ALL
   SELECT child.id
   FROM /* TEMPLATE: schema */files child
-  JOIN scope_files parent ON child.parent_id = parent.id
-  WHERE sqlc.arg(scope)::text IN ('drive', 'recursive')
-    AND child.user_id = sqlc.arg(user_id)
+  JOIN scope_folders parent ON child.parent_id = parent.id
+  WHERE child.user_id = sqlc.arg(user_id) AND child.kind = 'folder'
 )
 SELECT f.*
 FROM /* TEMPLATE: schema */files f
 WHERE f.user_id = sqlc.arg(user_id)
   AND (
-    (sqlc.arg(scope)::text = 'folder' AND f.parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid)
-    OR (sqlc.arg(scope)::text <> 'folder' AND f.id IN (SELECT id FROM scope_files))
+    (sqlc.arg(scope)::text = 'folder' AND (f.parent_id = sqlc.narg(parent_id)::uuid OR (f.parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL)))
+    OR (sqlc.arg(scope)::text IN ('drive', 'recursive') AND sqlc.narg(scope_folder)::uuid IS NULL)
+    OR (sqlc.arg(scope)::text = 'recursive' AND f.parent_id IN (SELECT id FROM scope_folders))
     OR (
       sqlc.arg(status)::/* TEMPLATE: schema */file_status = 'trashed'
       AND sqlc.narg(parent_id)::uuid IS NULL
@@ -320,9 +317,17 @@ WHERE f.user_id = sqlc.arg(user_id)
   AND f.status = sqlc.arg(status)::/* TEMPLATE: schema */file_status
   AND (
     NOT sqlc.arg(bookmarked)::boolean
-    OR EXISTS (
-      SELECT 1 FROM /* TEMPLATE: schema */file_bookmarks bookmark
-      WHERE bookmark.user_id = f.user_id AND bookmark.file_id = f.id
+    OR (
+      EXISTS (
+        SELECT 1 FROM /* TEMPLATE: schema */file_bookmarks bookmark
+        WHERE bookmark.user_id = f.user_id AND bookmark.file_id = f.id
+      )
+      -- The same condition as an array finds the entries by id. A generic plan cannot use it that way
+      -- and searches it row by row, so EXISTS comes first and leaves only the marked rows for it.
+      AND f.id = ANY(ARRAY(
+        SELECT bookmark.file_id FROM /* TEMPLATE: schema */file_bookmarks bookmark
+        WHERE bookmark.user_id = sqlc.arg(user_id)
+      ))
     )
   )
   AND (sqlc.narg(kind)::/* TEMPLATE: schema */file_kind IS NULL OR f.kind = sqlc.narg(kind)::/* TEMPLATE: schema */file_kind)
@@ -380,16 +385,16 @@ WHERE f.user_id = sqlc.arg(user_id)
   AND (
     sqlc.narg(after_id)::uuid IS NULL
     OR (
-      (SELECT cursor.kind = 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = sqlc.narg(after_id)::uuid AND cursor.user_id = sqlc.arg(user_id))
+      sqlc.narg(after_folder)::boolean
       AND (
         f.kind <> 'folder'
         OR (f.name COLLATE /* TEMPLATE: schema */natural_name, f.id) >
-          (SELECT cursor.name COLLATE /* TEMPLATE: schema */natural_name, cursor.id FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = sqlc.narg(after_id)::uuid AND cursor.user_id = sqlc.arg(user_id))
+          (sqlc.narg(after_name)::text COLLATE /* TEMPLATE: schema */natural_name, sqlc.narg(after_id)::uuid)
       )
     )
     OR (
       f.kind <> 'folder'
-      AND (SELECT cursor.kind <> 'folder' FROM /* TEMPLATE: schema */files cursor WHERE cursor.id = sqlc.narg(after_id)::uuid AND cursor.user_id = sqlc.arg(user_id))
+      AND NOT sqlc.narg(after_folder)::boolean
       AND (
         (
       sqlc.arg(sort_by)::text = 'name'
@@ -520,7 +525,7 @@ FOR UPDATE;
 SELECT id, name
 FROM /* TEMPLATE: schema */files
 WHERE user_id = sqlc.arg(user_id)
-  AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
+  AND (parent_id = sqlc.narg(parent_id)::uuid OR (parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL))
   AND status = 'active'
 FOR UPDATE;
 
@@ -632,7 +637,7 @@ WHERE share.owner_id = sqlc.arg(user_id)
 SELECT name
 FROM /* TEMPLATE: schema */files
 WHERE user_id = sqlc.arg(user_id)
-  AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
+  AND (parent_id = sqlc.narg(parent_id)::uuid OR (parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL))
   AND status = 'active'
   AND (sqlc.narg(exclude_id)::uuid IS NULL OR id <> sqlc.narg(exclude_id)::uuid);
 
@@ -1032,7 +1037,7 @@ ORDER BY id;
 -- name: ListActiveDestinationEntries :many
 SELECT id,name,kind FROM /* TEMPLATE: schema */files
 WHERE user_id=sqlc.arg(user_id)::bigint
- AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid AND status='active'
+ AND (parent_id = sqlc.narg(parent_id)::uuid OR (parent_id IS NULL AND sqlc.narg(parent_id)::uuid IS NULL)) AND status='active'
 ORDER BY id;
 
 -- name: LockCatalogRowsForLifecycle :exec

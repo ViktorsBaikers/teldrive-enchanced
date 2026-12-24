@@ -6,9 +6,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -307,6 +310,117 @@ COMMIT`); err != nil {
 				}
 			}
 		})
+	}
+}
+
+// The row that a page ended with can be renamed or gone when the next page is asked for.
+// The listing goes on from its old place, and never ends as if it were complete.
+func TestListingGoesOnWhenItsLastRowIsGone(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (2002)"); err != nil {
+		t.Fatal(err)
+	}
+	catalogService := catalog.NewService(db.Pool, nil)
+	shareService, err := shares.NewService(db.Pool, catalogService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := api.NewHandler(catalogService, uploads.NewService(db.Pool), nil, nil, health.NewService("test", db.Pool), 0, nil).
+		ConfigureDomains(nil, nil, nil, nil, shareService, nil)
+	server, err := api.NewServer(handler, api.NewSecurity(listingAuthenticator{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"a folder", "b folder", "c folder", "d file", "e file", "f file"}
+	for _, change := range []struct {
+		name, sql string
+	}{
+		{"gone", "DELETE FROM files WHERE name = $1"},
+		{"renamed", "UPDATE files SET name = 'z ' || name WHERE name = $1"},
+	} {
+		for _, listing := range []string{"folder", "recursive", "drive", "share"} {
+			for limit := 1; limit < len(all); limit++ {
+				for _, old := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/%s/after %d/old cursor %t", change.name, listing, limit, old), func(t *testing.T) {
+						if _, err := db.Pool.Exec(ctx, "DELETE FROM files"); err != nil {
+							t.Fatal(err)
+						}
+						parent := uuid.New()
+						if _, err := db.Pool.Exec(ctx, "INSERT INTO files (id,user_id,name,kind,status,mod_time) VALUES ($1,2002,' parent','folder','active',now())", parent); err != nil {
+							t.Fatal(err)
+						}
+						if _, err := db.Pool.Exec(ctx, `INSERT INTO files (id,user_id,parent_id,name,kind,size,status,mod_time)
+SELECT gen_random_uuid(),2002,$1,name,(CASE WHEN name LIKE '%folder' THEN 'folder' ELSE 'file' END)::file_kind,1,'active',now() FROM unnest($2::text[]) name`, parent, all); err != nil {
+							t.Fatal(err)
+						}
+						path, params := "/v1/files", url.Values{"parentId": {parent.String()}, "scope": {listing}}
+						switch listing {
+						case "drive":
+							params = url.Values{"scope": {"drive"}, "search": {"f"}}
+						case "share":
+							share, err := shareService.Create(ctx, shares.CreateInput{OwnerID: 2002, FileID: parent})
+							if err != nil {
+								t.Fatal(err)
+							}
+							path, params = "/v1/public/shares/"+share.Token+"/files", url.Values{}
+						}
+						page := func(size int, cursor string, status int) (names []string, next string) {
+							params.Set("limit", strconv.Itoa(size))
+							if cursor != "" {
+								params.Set("cursor", cursor)
+							}
+							response := performRequest(t, server, http.MethodGet, path+"?"+params.Encode(), nil, map[string]string{"Authorization": "Bearer user-2002"})
+							if response.Code != status {
+								t.Fatalf("status %d, want %d: %s", response.Code, status, response.Body.String())
+							}
+							var got struct {
+								Items      []struct{ Name string }
+								NextCursor string
+							}
+							if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+								t.Fatal(err)
+							}
+							for _, item := range got.Items {
+								names = append(names, item.Name)
+							}
+							return names, got.NextCursor
+						}
+						first, cursor := page(limit, "", http.StatusOK)
+						if !slices.Equal(first, all[:limit]) || cursor == "" {
+							t.Fatalf("first page %q, cursor %q", first, cursor)
+						}
+						if old {
+							data, err := base64.RawURLEncoding.DecodeString(cursor)
+							if err != nil {
+								t.Fatal(err)
+							}
+							var fields map[string]any
+							if err := json.Unmarshal(data, &fields); err != nil {
+								t.Fatal(err)
+							}
+							delete(fields, "folder")
+							if data, err = json.Marshal(fields); err != nil {
+								t.Fatal(err)
+							}
+							cursor = base64.RawURLEncoding.EncodeToString(data)
+						}
+						if _, err := db.Pool.Exec(ctx, change.sql, all[limit-1]); err != nil {
+							t.Fatal(err)
+						}
+						if old && change.name == "gone" {
+							page(1000, cursor, http.StatusUnprocessableEntity)
+							return
+						}
+						rest, _ := page(1000, cursor, http.StatusOK)
+						rest = slices.DeleteFunc(rest, func(name string) bool { return strings.HasPrefix(name, "z ") })
+						if !slices.Equal(rest, all[limit:]) {
+							t.Fatalf("second page %q, want %q", rest, all[limit:])
+						}
+					})
+				}
+			}
+		}
 	}
 }
 

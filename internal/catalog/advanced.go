@@ -175,7 +175,7 @@ func (s *Service) listAdvanced(ctx context.Context, in ListInput) ([]*sqlcgen.Fi
 	if categories == nil {
 		categories = []string{}
 	}
-	var afterName *string
+	afterName := &in.AfterName // the place of a folder, in every order
 	var afterUpdatedAt *time.Time
 	var afterSize *int64
 	if in.AfterID != nil && in.Sort != "id" {
@@ -201,11 +201,11 @@ func (s *Service) listAdvanced(ctx context.Context, in ListInput) ([]*sqlcgen.Fi
 		}
 	}
 
-	files, err := s.queries.ListFilesAdvanced(ctx, sqlcgen.ListFilesAdvancedParams{
+	files, err := s.listQueries(in.Status).ListFilesAdvanced(ctx, sqlcgen.ListFilesAdvancedParams{
 		UserID: in.UserID, Scope: in.Scope, ScopeFolder: dbtypes.OptionalUUID(in.ScopeFolderID), ParentID: dbtypes.OptionalUUID(in.ParentID), Status: in.Status,
 		Kind: kind, Search: dbtypes.OptionalText(search), SearchType: in.SearchType,
 		Categories: categories, UpdatedAfter: dbtypes.OptionalTime(in.UpdatedAfter),
-		UpdatedBefore: dbtypes.OptionalTime(in.UpdatedBefore), AfterID: dbtypes.OptionalUUID(in.AfterID),
+		UpdatedBefore: dbtypes.OptionalTime(in.UpdatedBefore), AfterID: dbtypes.OptionalUUID(in.AfterID), AfterFolder: dbtypes.OptionalBool(in.AfterFolder),
 		SortBy: in.Sort, AfterName: dbtypes.OptionalText(afterName), SortOrder: in.Order,
 		AfterUpdatedAt: dbtypes.OptionalTime(afterUpdatedAt), AfterSize: dbtypes.OptionalInt8(afterSize),
 		PageSize: in.Limit, Bookmarked: in.Bookmarked, Encrypted: dbtypes.OptionalBool(in.Encrypted),

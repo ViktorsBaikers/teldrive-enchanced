@@ -239,17 +239,17 @@ SELECT (
 )::bigint AS reference_count;
 
 -- name: CountChannelStoredMessages :one
-SELECT count(*)::bigint
-FROM (
-    SELECT fp.channel_id, fp.message_id
-    FROM /* TEMPLATE: schema */file_parts fp
-    WHERE fp.channel_id = sqlc.arg(target_channel_id)
-    UNION
-    SELECT up.channel_id, up.message_id
-    FROM /* TEMPLATE: schema */upload_parts up
-    WHERE up.channel_id = sqlc.arg(target_channel_id)
-      AND message_id IS NOT NULL
-) AS stored_messages;
+-- Each table names a message once (unique indexes), so only messages in both need care.
+SELECT (
+    (SELECT count(*) FROM /* TEMPLATE: schema */file_parts fp WHERE fp.channel_id = sqlc.arg(target_channel_id)) +
+    (SELECT count(*) FROM /* TEMPLATE: schema */upload_parts up
+     WHERE up.channel_id = sqlc.arg(target_channel_id)
+       AND up.message_id IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM /* TEMPLATE: schema */file_parts fp
+         WHERE fp.channel_id = up.channel_id AND fp.message_id = up.message_id
+       ))
+)::bigint AS stored_messages;
 
 -- name: ListChannelsForOrphanCleanup :many
 SELECT *

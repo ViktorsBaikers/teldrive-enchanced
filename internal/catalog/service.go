@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,7 @@ var (
 type Service struct {
 	pool         *pgxpool.Pool
 	queries      *sqlcgen.Queries
+	trashQueries *sqlcgen.Queries
 	now          func() time.Time
 	cache        cache.Cacher
 	cacheStripes [64]sync.RWMutex
@@ -44,7 +46,23 @@ type Service struct {
 }
 
 func NewService(pool *pgxpool.Pool, c cache.Cacher) *Service {
-	return &Service{pool: pool, queries: sqlcgen.New(pool), now: time.Now, cache: c}
+	return &Service{pool: pool, queries: sqlcgen.New(pool), trashQueries: sqlcgen.New(unnamedStatements{pool}), now: time.Now, cache: c}
+}
+
+// unnamedStatements has PostgreSQL plan each query on its own. A large trash is so expensive to list that
+// a connection would change the shared statement of the listings to its generic plan, which reads the whole
+// drive for every folder.
+type unnamedStatements struct{ sqlcgen.DBTX }
+
+func (db unnamedStatements) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	return db.DBTX.Query(ctx, query, append([]any{pgx.QueryExecModeDescribeExec}, args...)...)
+}
+
+func (s *Service) listQueries(status sqlcgen.FileStatus) *sqlcgen.Queries {
+	if status == sqlcgen.FileStatusTrashed {
+		return s.trashQueries
+	}
+	return s.queries
 }
 
 func (s *Service) BindLifecycle(policy *lifecycle.Service) error {
@@ -293,6 +311,7 @@ type ListInput struct {
 	AfterName     string
 	AfterValue    string
 	AfterID       *uuid.UUID
+	AfterFolder   *bool // whether AfterID is a folder; if nil, that row must still exist
 	Limit         int32
 	Bookmarked    bool
 	Encrypted     *bool
@@ -352,6 +371,17 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.File, erro
 	if in.Order == "" {
 		in.Order = "asc"
 	}
+	if in.AfterID != nil && in.AfterFolder == nil {
+		last, err := s.queries.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{FileID: dbtypes.UUID(*in.AfterID), UserID: in.UserID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrInvalidParent
+		}
+		if err != nil {
+			return nil, fmt.Errorf("find the last listed file: %w", err)
+		}
+		in.AfterFolder = new(last.Kind == sqlcgen.FileKindFolder)
+		in.AfterName = cmp.Or(in.AfterName, last.Name)
+	}
 	if in.Bookmarked || in.Encrypted != nil || in.Scope != "folder" || len(in.Categories) > 0 || in.UpdatedAfter != nil || in.UpdatedBefore != nil || in.SearchType != "text" || in.Sort != "name" || in.Order != "asc" || in.AfterValue != "" {
 		return s.listAdvanced(ctx, in)
 	}
@@ -369,15 +399,16 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.File, erro
 		afterName = dbtypes.Text(in.AfterName)
 		afterID = dbtypes.UUID(*in.AfterID)
 	}
-	items, err := s.queries.ListFiles(ctx, sqlcgen.ListFilesParams{
-		UserID:    in.UserID,
-		ParentID:  dbtypes.OptionalUUID(in.ParentID),
-		Status:    in.Status,
-		Kind:      kind,
-		Search:    search,
-		AfterName: afterName,
-		AfterID:   afterID,
-		PageSize:  in.Limit,
+	items, err := s.listQueries(in.Status).ListFiles(ctx, sqlcgen.ListFilesParams{
+		UserID:      in.UserID,
+		ParentID:    dbtypes.OptionalUUID(in.ParentID),
+		Status:      in.Status,
+		Kind:        kind,
+		Search:      search,
+		AfterName:   afterName,
+		AfterID:     afterID,
+		AfterFolder: dbtypes.OptionalBool(in.AfterFolder),
+		PageSize:    in.Limit,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list files: %w", err)
