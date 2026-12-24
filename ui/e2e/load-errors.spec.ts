@@ -106,11 +106,13 @@ test("a return to the page shows what changed meanwhile, with few requests", asy
     ),
   );
   let requests = 0;
+  let failing = false;
   await page.clock.install();
   await signIn(page, (request, route, url) => {
     if (request !== "GET /v1/files") return route.fulfill({ json: { items: [] } });
     requests++;
     const start = Number(url.searchParams.get("cursor") ?? 0);
+    if (failing && start === 60) return failRequest(route, 422);
     return route.fulfill({
       json: {
         items: files.slice(start, start + 30),
@@ -152,6 +154,15 @@ test("a return to the page shows what changed meanwhile, with few requests", asy
     await page.clock.runFor(100);
     await expect(list.getByRole("row", { name: "film 89.mkv" })).toBeInViewport({ timeout: 200 });
   }).toPass({ timeout: 15_000 });
+  await returnAfter(30);
+  expect(requests).toBe(0);
+  await returnAfter(20);
+  expect(requests).toBe(3);
+
+  // A reload that failed at its last page has asked for all of them, too.
+  failing = true;
+  await returnAfter(50);
+  expect(requests).toBe(3);
   await returnAfter(30);
   expect(requests).toBe(0);
   await returnAfter(20);

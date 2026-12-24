@@ -153,7 +153,8 @@ export function useInfiniteFilePages(search: FileRouteSearch, status: FileStatus
     // Each loaded page is a request of its own, so a long list has to be older. Behind a dialog or
     // a menu the entries stay as they were when it was opened.
     refetchOnWindowFocus: ({ state }) =>
-      Date.now() - state.dataUpdatedAt > LIST_STALE_TIME * (state.data?.pages.length ?? 1) &&
+      Date.now() - Math.max(state.dataUpdatedAt, state.errorUpdatedAt) >
+        LIST_STALE_TIME * (state.data?.pages.length ?? 1) &&
       !document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]'),
     enabled,
     placeholderData: search.scope && search.scope !== "folder" ? (previous) => previous : undefined,
