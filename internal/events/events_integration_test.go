@@ -205,7 +205,7 @@ func TestListAfterAddsWhatAClientOfPathsNeeds(t *testing.T) {
 	insert := func(name, kind, parent string) {
 		t.Helper()
 		var id string
-		if err := db.Pool.QueryRow(ctx, "INSERT INTO files (user_id, parent_id, name, kind, mod_time) VALUES (1001, nullif($1,'')::uuid, $2, $3, now()) RETURNING id::text", ids[parent], name, kind).Scan(&id); err != nil {
+		if err := db.Pool.QueryRow(ctx, "INSERT INTO files (user_id, parent_id, name, kind, size, mod_time) VALUES (1001, nullif($1,'')::uuid, $2, $3::file_kind, CASE WHEN $3 = 'file' THEN 1 END, now()) RETURNING id::text", ids[parent], name, kind).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		ids[name] = id
