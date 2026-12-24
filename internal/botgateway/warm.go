@@ -134,7 +134,9 @@ func (c *warmClient) serve(ctx context.Context, api *tg.Client, load *botLoad, b
 				return nil
 			} // else its next work comes just now
 		case <-ctx.Done():
-			load.takeIdle(botID, c.userID, c.connections) // do not offer an ended client
+			if expired != nil { // else the offer is that of another client
+				load.takeIdle(botID, c.userID, c.connections) // do not offer an ended client
+			}
 			return context.Cause(ctx)
 		}
 	}

@@ -259,6 +259,18 @@ func TestIdleClient(t *testing.T) {
 			t.Error("the client that ended while it was idle is still offered")
 		}
 
+		ended = serve()
+		upload()
+		offered := client
+		unused := serve() // its caller goes before the first work
+		client.cancel(nil)
+		<-unused
+		if load.takeIdle(101, 1001, 8) != offered {
+			t.Error("a client that was never offered took away the offer of another one")
+		}
+		offered.cancel(nil)
+		<-ended
+
 		answer = warmCheck // the answer comes in the moment the time is over
 		for range 50 {
 			ended = serve()
