@@ -1,11 +1,13 @@
 package telegramstore
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"runtime"
 	"slices"
@@ -186,12 +188,7 @@ func resolverFromConfig(config FactoryConfig) (dcs.Resolver, error) {
 			return nil, fmt.Errorf("%w: proxy URL is invalid", ErrTelegramConfiguration) // the cause quotes the URL with its password
 		}
 		if parsed.Scheme == "http" || parsed.Scheme == "https" {
-			dialer, err = connectproxy.NewWithConfig(parsed, proxy.Direct, &connectproxy.Config{
-				DialTimeout: config.DialTimeout,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("%w: create HTTP proxy dialer: %v", ErrTelegramConfiguration, err)
-			}
+			dialer = connectDialer{proxy: parsed, timeout: config.DialTimeout}
 		} else {
 			created, err := proxy.FromURL(parsed, proxy.Direct)
 			if err != nil {
@@ -205,6 +202,43 @@ func resolverFromConfig(config FactoryConfig) (dcs.Resolver, error) {
 		}
 	}
 	return ipv4Resolver{resolver: dcs.Plain(dcs.PlainOptions{Dial: dialer.DialContext})}, nil
+}
+
+// connectDialer dials through an HTTP proxy. Unlike connectproxy alone it ends with
+// its context, and after timeout, also while the proxy does not answer.
+type connectDialer struct {
+	proxy   *url.URL
+	timeout time.Duration
+}
+
+type dialFunc func(ctx context.Context, network, address string) (net.Conn, error)
+
+func (f dialFunc) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return f(ctx, network, address)
+}
+
+func (d connectDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+	stop := func() bool { return true }
+	dialer, err := connectproxy.NewWithConfig(d.proxy, dialFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := proxy.Direct.DialContext(ctx, network, address)
+		if err == nil {
+			stop = context.AfterFunc(ctx, func() { _ = conn.Close() })
+		}
+		return conn, err
+	}), nil)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := dialer.DialContext(ctx, network, address)
+	if stop() && err == nil {
+		return conn, nil
+	}
+	if err == nil {
+		_ = conn.Close()
+	}
+	return nil, cmp.Or(ctx.Err(), err)
 }
 
 // ipv4Resolver excludes IPv6 DCs before gotd races candidates. Disabling IPv6

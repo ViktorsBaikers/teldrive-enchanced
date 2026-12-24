@@ -80,3 +80,36 @@ func TestProxyResolverIPv4Only(t *testing.T) {
 		})
 	}
 }
+
+// connectproxy reads the answer to CONNECT without a limit, and a client that
+// closes waits for its dials.
+func TestProxyThatHoldsConnect(t *testing.T) {
+	held := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-held }))
+	defer server.Close()
+	defer close(held)
+	list := dcs.List{Options: []tg.DCOption{{ID: 2, IPAddress: "149.154.167.50", Port: 443, MediaOnly: true}}}
+	for name, limit := range map[string]time.Duration{"cancelled": time.Minute, "dial timeout": 200 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			resolver, err := resolverFromConfig(FactoryConfig{Proxy: server.URL, DialTimeout: limit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if limit == time.Minute {
+				time.AfterFunc(200*time.Millisecond, cancel)
+			}
+			done := make(chan error, 1)
+			go func() { _, err := resolver.MediaOnly(ctx, 2, list); done <- err }()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("connected through a proxy that does not answer")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the dial goes on")
+			}
+		})
+	}
+}
