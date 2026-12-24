@@ -149,6 +149,9 @@ async function installApi(page: Page, escaped: string[]) {
     if (path === "/v1/storage/broken-files" && method === "GET") {
       return route.fulfill({ json: { total: 0, items: [] } });
     }
+    if (path === "/v1/problems" && method === "GET") {
+      return route.fulfill({ json: { total: 0, items: [], checkedAt: now, logSince: now } });
+    }
     if (path === "/v1/storage/stats" && method === "GET") {
       return route.fulfill({
         json: {

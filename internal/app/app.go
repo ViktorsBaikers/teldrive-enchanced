@@ -37,6 +37,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/legacymigrate"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
@@ -56,6 +57,7 @@ type Dependencies struct {
 	Storage       telegramstore.Storage
 	Authenticator api.Authenticator
 	Logger        *slog.Logger
+	Journal       *logging.Journal
 	Version       string
 }
 
@@ -265,7 +267,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 		ConfigureJobs(jobRuntime)
 	handler.UploadEncryptionRequired = cfg.Uploads.EncryptionRequired
 	handler.StreamReadIdle, handler.StreamWriteIdle = cfg.HTTP.ReadTimeout, cfg.HTTP.WriteTimeout
-	handler.Images = imageService
+	handler.Images, handler.Journal = imageService, dependencies.Journal
 	httpServer, err := api.NewServer(handler, api.NewSecurity(authenticator, eventService).WithPublicFileContent(cfg.Security.PublicFileContent))
 	if err != nil {
 		return nil, fmt.Errorf("create generated HTTP server: %w", err)

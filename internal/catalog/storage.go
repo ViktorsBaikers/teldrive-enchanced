@@ -180,6 +180,15 @@ func (s *Service) BrokenFiles(ctx context.Context, userID int64) ([]BrokenFile, 
 	return files, total, nil
 }
 
+// LostFiles sums up the list of BrokenFiles.
+func (s *Service) LostFiles(ctx context.Context, userID int64) (*sqlcgen.SummarizeLostFilesRow, error) {
+	row, err := s.queries.SummarizeLostFiles(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("sum up lost files: %w", err)
+	}
+	return row, nil
+}
+
 // MarkPartLost puts the file of a part on the list of BrokenFiles.
 func (s *Service) MarkPartLost(ctx context.Context, channelID, messageID int64) error {
 	if err := s.queries.SetPartsLost(ctx, sqlcgen.SetPartsLostParams{Lost: true, ChannelID: channelID, MessageIds: []int64{messageID}}); err != nil {

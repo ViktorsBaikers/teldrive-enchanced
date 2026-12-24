@@ -14,6 +14,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/health"
 	"github.com/tgdrive/teldrive/v2/internal/images"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
@@ -39,6 +40,7 @@ type Handler struct {
 	TelegramAccount            telegramstore.Account
 	ActiveEncryptionKeyVersion int32
 	UploadEncryptionRequired   bool
+	Journal                    *logging.Journal
 	// StreamReadIdle and StreamWriteIdle bound one read or write on streaming routes.
 	StreamReadIdle  time.Duration
 	StreamWriteIdle time.Duration

@@ -1,0 +1,30 @@
+---
+title: Problems
+description: See failed tasks, lost files, refused bots, and server errors in one place.
+---
+
+The **Problems** page lists what went wrong, newest first. A number in the navigation counts what is new since you last opened the page in this browser; on a phone, a dot on the menu button shows it. The list renews itself every minute and sends no request to Telegram.
+
+The same fault is one line with a counter. A line shows what happened, what it concerns, when it happened first and last, the names and IDs for a search in the log, and the next step.
+
+| Source | What appears |
+|---|---|
+| Task | Tasks that failed for good, and tasks that wait for another try |
+| File | Files whose content is gone from Telegram |
+| Upload | Uploads that failed, expired, or received nothing for a day |
+| Bot | Bots that are off, were refused by a channel, or failed three times in a row |
+| Channel | A full or missing upload channel while automatic channels are off, and channels that Telegram does not show |
+| Login | A Telegram login that ended or ends within seven days |
+| Server | Warnings and errors of the server log, such as failed requests and flood waits of a minute or more |
+
+A line of the first six sources disappears when its cause is gone.
+
+## Who sees what
+
+Everyone sees the problems of their own files, uploads, bots, channels, and login. Owners and administrators also see the tasks of all users and the lines of the whole server log. The page needs a browser login or a bearer token; an API key cannot read it.
+
+## Server log lines
+
+The server keeps the lines for this page in memory only: up to 1,000 different faults, gone after a restart. The end of the page says since when it knows them. With several server processes, the page knows the lines of the process that answers.
+
+Only the names of events, codes, and operations, and IDs reach the page. Error texts, addresses, tokens, and file names of a log line do not. For the full line, search the request ID or the event in the [server log](/operations/troubleshooting).

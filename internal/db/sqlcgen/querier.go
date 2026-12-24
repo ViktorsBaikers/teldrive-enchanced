@@ -109,6 +109,8 @@ type Querier interface {
 	GetImportAttemptForUpload(ctx context.Context, arg GetImportAttemptForUploadParams) (*ImportJobAttempt, error)
 	GetImportBatch(ctx context.Context, arg GetImportBatchParams) (*ImportBatch, error)
 	GetLatestActiveSessionForUser(ctx context.Context, userID int64) (*Session, error)
+	// The Telegram login of a user ends with the last session.
+	GetLoginEnd(ctx context.Context, userID int64) (*GetLoginEndRow, error)
 	GetOrderedEventState(ctx context.Context, userID int64) (*GetOrderedEventStateRow, error)
 	GetOrderedEventTicket(ctx context.Context, tokenHash []byte) (*GetOrderedEventTicketRow, error)
 	GetPublicFileByID(ctx context.Context, fileID pgtype.UUID) (*File, error)
@@ -223,6 +225,7 @@ type Querier interface {
 	ListStorageGrowth(ctx context.Context, userID int64) ([]*ListStorageGrowthRow, error)
 	ListTrashedFileIDs(ctx context.Context, userID int64) ([]pgtype.UUID, error)
 	ListTrashedRootsBefore(ctx context.Context, arg ListTrashedRootsBeforeParams) ([]*ListTrashedRootsBeforeRow, error)
+	ListUnreadableChannels(ctx context.Context, arg ListUnreadableChannelsParams) ([]*ListUnreadableChannelsRow, error)
 	ListUploadDailyStatistics(ctx context.Context, arg ListUploadDailyStatisticsParams) ([]*ListUploadDailyStatisticsRow, error)
 	ListUploadEligibleBots(ctx context.Context, userID int64) ([]*Bot, error)
 	ListUploadParts(ctx context.Context, arg ListUploadPartsParams) ([]*UploadPart, error)
@@ -345,6 +348,9 @@ type Querier interface {
 	// One statement for the whole set: per-receipt round trips overran the event transaction budget.
 	// The correlated status lookup keeps the view keyed by r.id; a join over ANY(ids) rescans the whole view per row.
 	StageReceiptCleanups(ctx context.Context, arg StageReceiptCleanupsParams) ([]*RemoteWriteReceipt, error)
+	SummarizeLostFiles(ctx context.Context, userID int64) (*SummarizeLostFilesRow, error)
+	// An upload is stuck when it can never be completed, or when no part arrived since idle_since.
+	SummarizeStuckUploads(ctx context.Context, arg SummarizeStuckUploadsParams) ([]*SummarizeStuckUploadsRow, error)
 	TerminalizeCopyOperation(ctx context.Context, arg TerminalizeCopyOperationParams) (int64, error)
 	TerminalizeDispatchedImportBatches(ctx context.Context, arg TerminalizeDispatchedImportBatchesParams) (int64, error)
 	TerminalizeImportDestinations(ctx context.Context, arg TerminalizeImportDestinationsParams) (int64, error)

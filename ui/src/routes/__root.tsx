@@ -39,12 +39,14 @@ import TasksIcon from "~icons/gravity-ui/list-ul";
 import SearchIcon from "~icons/gravity-ui/magnifier";
 import MoonIcon from "~icons/gravity-ui/moon";
 import SunIcon from "~icons/gravity-ui/sun";
+import ProblemsIcon from "~icons/gravity-ui/triangle-exclamation";
 import CloseIcon from "~icons/gravity-ui/xmark";
 import { $api } from "../api/client";
 import { isUnauthorized, userMessage } from "../api/errors";
 import { currentUserQueryOptions } from "../auth/queries";
 import { ErrorPage } from "../components/error-page";
 import { UploadShelf } from "../components/upload-shelf";
+import { useNewProblemCount } from "../features/problems/queries";
 import { preferencesQueryOptions } from "../lib/preferences";
 import { getQueryClient } from "../lib/queryClient";
 
@@ -56,6 +58,7 @@ const mainNav = [
   { key: "sharedWithMe", icon: FolderIcon, path: "/shared-with-me" },
   { key: "storage", icon: StorageIcon, path: "/storage" },
   { key: "tasks", icon: TasksIcon, path: "/tasks", capability: "system.manageJobs" },
+  { key: "problems", icon: ProblemsIcon, path: "/problems" },
   { key: "trash", icon: GridIcon, path: "/trash" },
 ] as const;
 
@@ -90,6 +93,7 @@ function Sidebar({
     enabled: Boolean(user),
     refetchInterval: 10 * 60_000,
   });
+  const newProblems = useNewProblemCount();
   const versionLabel = import.meta.env.VITE_APP_VERSION;
   const logout = $api.useMutation("post", "/v1/auth/cookie/logout");
   const visibleMainNav = mainNav.filter(
@@ -133,6 +137,12 @@ function Sidebar({
           : "bookmarked" in item
             ? routeSearch.bookmarked === true && routeSearch.recent !== true
             : routeSearch.bookmarked !== true && routeSearch.recent !== true));
+    const badge =
+      item.key === "storage"
+        ? { label: t("taskDetail.broken"), count: broken?.total ?? 0 }
+        : item.key === "problems"
+          ? { label: t("problems.newBadge"), count: newProblems }
+          : undefined;
     const children = (
       <>
         <item.icon className="size-4 shrink-0" />
@@ -144,11 +154,11 @@ function Sidebar({
         >
           {t(`nav.${item.key}`)}
         </span>
-        {item.key === "storage" && broken && broken.total > 0 && (
+        {badge && badge.count > 0 && (
           <span
             role="img"
-            aria-label={`${t("taskDetail.broken")}: ${broken.total}`}
-            title={t("taskDetail.broken")}
+            aria-label={`${badge.label}: ${badge.count}`}
+            title={badge.label}
             className={cn(
               "flex shrink-0 items-center justify-center rounded-full bg-danger text-xs font-semibold text-danger-foreground",
               collapsed && !mobile
@@ -156,7 +166,7 @@ function Sidebar({
                 : "ml-auto h-5 min-w-5 px-1.5",
             )}
           >
-            {(!collapsed || mobile) && broken.total}
+            {(!collapsed || mobile) && badge.count}
           </span>
         )}
       </>
@@ -311,6 +321,8 @@ function TopBar({
   const routeSearch = useLocation({
     select: (location) => location.search as Record<string, unknown>,
   });
+  const newProblems = useNewProblemCount();
+  const menuBadge = !desktop && newProblems > 0;
   const locationKey = useLocation({ select: (location) => location.href });
   const title =
     pathname === "/files" && routeSearch.recent
@@ -362,12 +374,24 @@ function TopBar({
         isIconOnly
         variant="ghost"
         size="sm"
-        className="size-9 rounded-xl"
+        className="relative size-9 rounded-xl"
         onPress={desktop ? onToggleSidebar : onOpenMobile}
         aria-label={
-          desktop ? (collapsed ? t("sidebar.expand") : t("sidebar.collapse")) : t("sidebar.open")
+          desktop
+            ? collapsed
+              ? t("sidebar.expand")
+              : t("sidebar.collapse")
+            : menuBadge
+              ? `${t("sidebar.open")}. ${t("problems.newBadge")}: ${newProblems}`
+              : t("sidebar.open")
         }
       >
+        {menuBadge && (
+          <span
+            aria-hidden="true"
+            className="absolute top-1 right-1 size-2 rounded-full bg-danger"
+          />
+        )}
         {desktop ? (
           collapsed ? (
             <ChevronRightIcon className="size-4" />

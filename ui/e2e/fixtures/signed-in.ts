@@ -44,6 +44,10 @@ export async function signIn(
     // The navigation asks on every page.
     if (request === "GET /v1/storage/broken-files")
       return route.fulfill({ json: { items: [], total: 0 } });
+    if (request === "GET /v1/problems")
+      return route.fulfill({
+        json: { items: [], total: 0, checkedAt: now, logSince: now },
+      });
     return handle(request, route, url);
   });
   await installPreferencesApi(page, preferences);

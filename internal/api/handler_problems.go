@@ -1,0 +1,310 @@
+package api
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/tgdrive/teldrive/v2/internal/api/gen"
+	"github.com/tgdrive/teldrive/v2/internal/bots"
+	"github.com/tgdrive/teldrive/v2/internal/channels"
+	"github.com/tgdrive/teldrive/v2/internal/jobs"
+)
+
+const (
+	problemBots = 500
+	// A bot that failed once is back after 30 seconds.
+	problemBotFailures = 3
+	loginEndNotice     = 7 * 24 * time.Hour
+)
+
+// ListProblems reads what the database keeps, and the journal for what only the log tells.
+func (h *Handler) ListProblems(ctx context.Context, params gen.ListProblemsParams) (gen.ListProblemsRes, error) {
+	userID, err := UserIDFromContext(ctx)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	if h.Catalog == nil || h.Uploads == nil || h.Auth == nil || h.Bots == nil || h.Channels == nil || h.Jobs == nil || h.Journal == nil {
+		return nil, mapServiceError(ErrOperationUnavailable)
+	}
+	now := time.Now()
+	var items []gen.Problem
+	for _, read := range []func(context.Context, int64, time.Time) ([]gen.Problem, error){
+		h.taskProblems, h.fileProblems, h.uploadProblems, h.botProblems, h.channelProblems, h.loginProblems, h.serverProblems,
+	} {
+		found, err := read(ctx, userID, now)
+		if err != nil {
+			return nil, mapServiceError(err)
+		}
+		items = append(items, found...)
+	}
+	for i := range items {
+		items[i].ID = problemID(items[i])
+	}
+	slices.SortStableFunc(items, func(a, b gen.Problem) int {
+		return cmp.Or(b.LastAt.Compare(a.LastAt), strings.Compare(a.ID, b.ID))
+	})
+	response := gen.ProblemList{Total: int32(len(items)), CheckedAt: now, LogSince: h.Journal.Since()}
+	response.Items = append([]gen.Problem{}, items[:min(len(items), int(params.Limit.Or(200)))]...)
+	return &response, nil
+}
+
+func problemID(p gen.Problem) string {
+	hash := fnv.New64a()
+	channel := p.ChannelId.Value
+	if p.Source == gen.ProblemSourceServer {
+		channel = 0 // only that of the last line
+	}
+	fmt.Fprintf(hash, "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%d", p.Source, p.Event, p.Reason.Value, p.Code.Value, p.TelegramError.Value, p.Operation.Value, p.Kind.Value, p.Advice.Value, channel)
+	return strconv.FormatUint(hash.Sum64(), 16)
+}
+
+func (h *Handler) taskProblems(ctx context.Context, _ int64, _ time.Time) ([]gen.Problem, error) {
+	scope, err := jobScopeUserID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	failures, err := h.Jobs.Failures(ctx, scope)
+	if errors.Is(err, jobs.ErrRuntimeNotConfigured) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	items := make([]gen.Problem, 0, len(failures))
+	for _, failure := range failures {
+		item := gen.Problem{
+			Source: gen.ProblemSourceTask, Severity: gen.ProblemSeverityError, Event: "task_failed",
+			Count: failure.Tasks, FirstAt: failure.First, LastAt: failure.Last,
+			Kind: gen.NewOptString(failure.Kind), JobId: gen.NewOptString(strconv.FormatInt(failure.LastID, 10)),
+		}
+		if !failure.Final {
+			item.Severity, item.Event = gen.ProblemSeverityWarning, "task_retrying"
+			item.Until = gen.NewOptDateTime(failure.NextTry)
+		}
+		item.TelegramError = optionalName(bots.StoredTelegramError(failure.LastError))
+		if failure.Kind == jobs.BotProvisionKind {
+			item.Reason = gen.NewOptString(string(bots.ClassifyFailure(failure.LastError)))
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func (h *Handler) fileProblems(ctx context.Context, userID int64, _ time.Time) ([]gen.Problem, error) {
+	lost, err := h.Catalog.LostFiles(ctx, userID)
+	if err != nil || lost.Files == 0 {
+		return nil, err
+	}
+	return []gen.Problem{{
+		Source: gen.ProblemSourceFile, Severity: gen.ProblemSeverityError, Event: "files_lost",
+		Count: lost.Files, FirstAt: lost.FirstAt.Time, LastAt: lost.LastAt.Time,
+		Subject: optionalName(lost.LastName), FileId: optionalUUID(lost.LastID),
+	}}, nil
+}
+
+func (h *Handler) uploadProblems(ctx context.Context, userID int64, now time.Time) ([]gen.Problem, error) {
+	stuck, err := h.Uploads.Stuck(ctx, userID, now)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]gen.Problem, 0, len(stuck))
+	for _, row := range stuck {
+		item := gen.Problem{
+			Source: gen.ProblemSourceUpload, Severity: gen.ProblemSeverityWarning, Event: "upload_" + row.Reason,
+			Count: row.Uploads, FirstAt: row.FirstAt.Time, LastAt: row.LastAt.Time,
+			Subject: optionalName(row.LastName), UploadId: optionalUUID(row.LastID),
+		}
+		if row.Reason != "expired" && row.Reason != "idle" {
+			item.Severity, item.Event, item.Reason = gen.ProblemSeverityError, "upload_failed", gen.NewOptString(row.Reason)
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func (h *Handler) botProblems(ctx context.Context, userID int64, now time.Time) ([]gen.Problem, error) {
+	rows, err := h.Bots.List(ctx, bots.ListInput{UserID: userID, Limit: problemBots})
+	if err != nil {
+		return nil, err
+	}
+	registered, err := h.Bots.Channels(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[string]*gen.Problem)
+	var items []*gen.Problem
+	for _, row := range rows {
+		report := bots.Report(row, registered)
+		if row.Enabled && report.Failed() == 0 && row.ConsecutiveFailures < problemBotFailures || !row.Enabled && !bots.WasOn(row) && !row.LastError.Valid && report.Failed() == 0 {
+			continue // healthy, or still being set up
+		}
+		at := row.UpdatedAt.Time
+		if !report.At.IsZero() {
+			at = report.At
+		}
+		item := gen.Problem{
+			Source: gen.ProblemSourceBot, Severity: gen.ProblemSeverityWarning, Event: "bot_failing", Count: 1, FirstAt: at, LastAt: at,
+			Subject: optionalName(row.Username.String), BotId: gen.NewOptInt64(row.BotID),
+		}
+		if !row.Enabled {
+			item.Severity, item.Event = gen.ProblemSeverityError, "bot_off"
+		}
+		if row.LastError.Valid {
+			item.Reason = gen.NewOptString(string(bots.ClassifyFailure(row.LastError.String)))
+			item.TelegramError = optionalName(bots.StoredTelegramError(row.LastError.String))
+		} else {
+			last := report.LastFailure()
+			item.Reason, item.TelegramError = optionalName(string(last.Reason)), optionalName(last.Error)
+		}
+		if advice, until := bots.Advise(row, report, now); advice != "" {
+			item.Advice = gen.NewOptBotAdvice(gen.BotAdvice(advice))
+			if !until.IsZero() {
+				item.Until = gen.NewOptDateTime(until)
+			}
+		}
+		key := problemID(item)
+		same := found[key]
+		if same == nil {
+			found[key] = &item
+			items = append(items, &item)
+			continue
+		}
+		item.Count += same.Count
+		item.FirstAt = earlier(same.FirstAt, item.FirstAt)
+		if same.LastAt.After(item.LastAt) {
+			same.Count, same.FirstAt = item.Count, item.FirstAt
+			continue
+		}
+		*same = item
+	}
+	problems := make([]gen.Problem, 0, len(items))
+	for _, item := range items {
+		problems = append(problems, *item)
+	}
+	return problems, nil
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func (h *Handler) channelProblems(ctx context.Context, userID int64, _ time.Time) ([]gen.Problem, error) {
+	var items []gen.Problem
+	selected, blocked, err := h.Channels.UploadsBlocked(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if blocked != nil {
+		item := gen.Problem{
+			Source: gen.ProblemSourceChannel, Severity: gen.ProblemSeverityError, Event: "channel_not_selected",
+			Count: 1, FirstAt: h.Journal.Since(), LastAt: h.Journal.Since(),
+		}
+		if errors.Is(blocked, channels.ErrAutoCreateOff) {
+			item.Event, item.FirstAt, item.LastAt = "channel_full", selected.UpdatedAt.Time, selected.UpdatedAt.Time
+			item.Subject, item.ChannelId = optionalName(selected.Name), gen.NewOptInt64(selected.ChannelID)
+		}
+		items = append(items, item)
+	}
+	unreadable, err := h.Channels.Unreadable(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for _, channel := range unreadable {
+		items = append(items, gen.Problem{
+			Source: gen.ProblemSourceChannel, Severity: gen.ProblemSeverityError, Event: "channel_unreadable",
+			Count: 1, FirstAt: channel.CheckedAt.Time, LastAt: channel.CheckedAt.Time,
+			Subject: optionalName(channel.Name), ChannelId: gen.NewOptInt64(channel.ChannelID),
+		})
+	}
+	return items, nil
+}
+
+func (h *Handler) loginProblems(ctx context.Context, userID int64, now time.Time) ([]gen.Problem, error) {
+	ends, ended, err := h.Auth.LoginEnd(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	notice := min(loginEndNotice, h.Auth.RefreshTokenTTL()/4)
+	item := gen.Problem{Source: gen.ProblemSourceLogin, Severity: gen.ProblemSeverityWarning, Event: "login_ending", Count: 1}
+	switch {
+	case ends.After(now.Add(notice)) || ends.IsZero() && ended.IsZero():
+		return nil, nil
+	case ends.After(now):
+		item.FirstAt, item.LastAt, item.Until = ends.Add(-notice), ends.Add(-notice), gen.NewOptDateTime(ends)
+	default:
+		item.Severity, item.Event, item.FirstAt, item.LastAt = gen.ProblemSeverityError, "login_ended", ended, ended
+	}
+	return []gen.Problem{item}, nil
+}
+
+// serverProblems leaves out the lines of other users, and those of no user, unless an administrator asks.
+func (h *Handler) serverProblems(ctx context.Context, userID int64, _ time.Time) ([]gen.Problem, error) {
+	var visible func(user, account int64) bool
+	if !HasAdminRole(ctx) {
+		own, err := h.Bots.ListIDs(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		own = append(own, userID)
+		visible = func(user, account int64) bool {
+			return user == userID || user == 0 && slices.Contains(own, account)
+		}
+	}
+	faults := h.Journal.List(visible)
+	items := make([]gen.Problem, 0, len(faults))
+	for _, fault := range faults {
+		item := gen.Problem{
+			Source: gen.ProblemSourceServer, Severity: gen.ProblemSeverityWarning, Event: fault.Event,
+			Count: fault.Count, FirstAt: fault.First, LastAt: fault.Last,
+			Reason: optionalName(fault.Reason), Code: optionalName(fault.Code), TelegramError: optionalName(fault.TelegramError),
+			Operation: optionalName(fault.Operation), Kind: optionalName(fault.Kind), RequestId: optionalName(fault.RequestID),
+		}
+		if fault.Error {
+			item.Severity = gen.ProblemSeverityError
+		}
+		if !fault.Until.IsZero() {
+			item.Until = gen.NewOptDateTime(fault.Until)
+		}
+		if fault.JobID != 0 {
+			item.JobId = gen.NewOptString(strconv.FormatInt(fault.JobID, 10))
+		}
+		if fault.ChannelID != 0 {
+			item.ChannelId = gen.NewOptInt64(fault.ChannelID)
+		}
+		if id, err := uuid.Parse(fault.FileID); err == nil {
+			item.FileId = gen.NewOptUUID(gen.UUID(id))
+		}
+		if id, err := uuid.Parse(fault.UploadID); err == nil {
+			item.UploadId = gen.NewOptUUID(gen.UUID(id))
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func optionalName(value string) gen.OptString {
+	if value == "" {
+		return gen.OptString{}
+	}
+	return gen.NewOptString(value)
+}
+
+func optionalUUID(id pgtype.UUID) gen.OptUUID {
+	if !id.Valid {
+		return gen.OptUUID{}
+	}
+	return gen.NewOptUUID(gen.UUID(id.Bytes))
+}

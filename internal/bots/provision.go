@@ -119,6 +119,16 @@ func (r ProvisionReport) Failed() (count int32) {
 	return count
 }
 
+// LastFailure returns the newest answer that is not an administrator.
+func (r ProvisionReport) LastFailure() (last ChannelResult) {
+	for _, result := range r.Channels {
+		if result.State != ChannelAdministrator && !result.At.Before(last.At) {
+			last = result
+		}
+	}
+	return last
+}
+
 // telegramCode finds the names of Telegram's answers in the text of a tgerr.Error.
 var telegramCode = regexp.MustCompile(`rpc error code \d+: ([A-Z][A-Z0-9_]{2,63})\b`)
 

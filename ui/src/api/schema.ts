@@ -1804,6 +1804,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description What went wrong with the files, uploads, tasks, bots, channels and the login of the user.
+         *     Lines of the server log that concern no single user go to administrators only.
+         */
+        get: operations["listProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2932,6 +2952,67 @@ export interface components {
              */
             total: number;
             items: components["schemas"]["BrokenFile"][];
+        };
+        /** @enum {string} */
+        ProblemSource: "task" | "file" | "upload" | "bot" | "channel" | "login" | "server";
+        /** @enum {string} */
+        ProblemSeverity: "warning" | "error";
+        /** @description All occurrences of one fault. The other fields are those of the last occurrence. */
+        Problem: {
+            /** @description The same fault keeps its ID. */
+            id: string;
+            source: components["schemas"]["ProblemSource"];
+            severity: components["schemas"]["ProblemSeverity"];
+            /** @description Stable name of what happened, for the server log the name of the event. */
+            event: string;
+            /** Format: int64 */
+            count: number;
+            /** Format: date-time */
+            firstAt: string;
+            /** Format: date-time */
+            lastAt: string;
+            /** @description Name of the file, upload, bot or channel. */
+            subject?: string;
+            /** @description Stable name of the cause. */
+            reason?: string;
+            /** @description Error code of the API. */
+            code?: string;
+            /** @description Telegram's name for the error, such as FLOOD_WAIT. */
+            telegramError?: string;
+            /** @description API operation that failed. */
+            operation?: string;
+            /** @description Kind of the task or of the Telegram request. */
+            kind?: string;
+            advice?: components["schemas"]["BotAdvice"];
+            /**
+             * Format: date-time
+             * @description End of a wait or of a login, or the next try of a task.
+             */
+            until?: string;
+            requestId?: string;
+            jobId?: string;
+            /** Format: int64 */
+            botId?: number;
+            /** Format: int64 */
+            channelId?: number;
+            fileId?: components["schemas"]["Uuid"];
+            uploadId?: components["schemas"]["Uuid"];
+        };
+        ProblemList: {
+            /** @description Newest first. */
+            items: components["schemas"]["Problem"][];
+            /**
+             * Format: int32
+             * @description All problems, also those beyond the limit.
+             */
+            total: number;
+            /** Format: date-time */
+            checkedAt: string;
+            /**
+             * Format: date-time
+             * @description Problems of the server log are known from this time on: the start of the server.
+             */
+            logSince: string;
         };
     };
     responses: never;
@@ -10956,6 +11037,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrokenFileList"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listProblems: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemList"];
                 };
             };
             /** @description Access is unauthorized. */

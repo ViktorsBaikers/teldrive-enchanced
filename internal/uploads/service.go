@@ -406,6 +406,25 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*sqlcgen.UploadSe
 	return session, nil
 }
 
+// uploadIdle is how long an upload may wait for its next part before Stuck reports it.
+const uploadIdle = 24 * time.Hour
+
+// Stuck sums up the uploads that failed for good, expired or stopped moving, by reason.
+func (s *Service) Stuck(ctx context.Context, userID int64, now time.Time) ([]*sqlcgen.SummarizeStuckUploadsRow, error) {
+	rows, err := s.queries.SummarizeStuckUploads(ctx, sqlcgen.SummarizeStuckUploadsParams{
+		UserID: userID, IdleSince: dbtypes.Time(now.Add(-uploadIdle)),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sum up stuck uploads: %w", err)
+	}
+	for _, row := range rows {
+		if row.Reason == "idle" { // the wait became a problem at its end
+			row.FirstAt.Time, row.LastAt.Time = row.FirstAt.Time.Add(uploadIdle), row.LastAt.Time.Add(uploadIdle)
+		}
+	}
+	return rows, nil
+}
+
 func (s *Service) Get(ctx context.Context, userID int64, uploadID uuid.UUID) (*sqlcgen.UploadSession, error) {
 	if userID <= 0 {
 		return nil, ErrInvalidInput

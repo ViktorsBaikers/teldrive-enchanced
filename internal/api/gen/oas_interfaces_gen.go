@@ -309,6 +309,10 @@ type ListPeriodicJobsRes interface {
 	listPeriodicJobsRes()
 }
 
+type ListProblemsRes interface {
+	listProblemsRes()
+}
+
 type ListPublicShareFilesRes interface {
 	listPublicShareFilesRes()
 }

@@ -429,6 +429,13 @@ type Handler interface {
 	//
 	// GET /v1/periodic-jobs
 	ListPeriodicJobs(ctx context.Context) (ListPeriodicJobsRes, error)
+	// ListProblems implements listProblems operation.
+	//
+	// What went wrong with the files, uploads, tasks, bots, channels and the login of the user. Lines of
+	// the server log that concern no single user go to administrators only.
+	//
+	// GET /v1/problems
+	ListProblems(ctx context.Context, params ListProblemsParams) (ListProblemsRes, error)
 	// ListPublicShareFiles implements listPublicShareFiles operation.
 	//
 	// List children within a publicly shared folder.

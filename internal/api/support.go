@@ -287,6 +287,9 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	notes := requestNotes(ctx)
 	if notes != nil {
 		notes.Attrs = append(notes.Attrs, slog.String("code", code))
+		if identity, ok := principal.FromContext(ctx); ok {
+			notes.Attrs = append(notes.Attrs, slog.Int64("user_id", identity.UserID))
+		}
 		if part, ok := errors.AsType[*transfer.PartError](err); ok {
 			notes.Attrs = append(notes.Attrs, slog.Any("upload_id", part.UploadID), slog.Any("part", part.PartNo), slog.String("reason", part.Reason),
 				slog.String("consequence", "this part is not stored; the client has to send it again"))

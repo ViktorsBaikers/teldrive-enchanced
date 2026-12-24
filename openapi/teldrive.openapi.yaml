@@ -34,6 +34,7 @@ tags:
   - name: Jobs
   - name: Periodic Jobs
   - name: Storage
+  - name: Problems
 paths:
   /health/live:
     get:
@@ -7187,6 +7188,44 @@ paths:
         - BearerAuth: []
         - CookieAuth: []
         - ExternalApiKeyAuth: []
+  /v1/problems:
+    get:
+      operationId: listProblems
+      description: >-
+        What went wrong with the files, uploads, tasks, bots, channels and the
+        login of the user.
+
+        Lines of the server log that concern no single user go to administrators
+        only.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 500
+            default: 200
+          explode: false
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemList"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Problems
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
 components:
   parameters:
     IdempotencyHeader:
@@ -9973,6 +10012,117 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BrokenFile"
+    ProblemSource:
+      type: string
+      enum:
+        - task
+        - file
+        - upload
+        - bot
+        - channel
+        - login
+        - server
+    ProblemSeverity:
+      type: string
+      enum:
+        - warning
+        - error
+    Problem:
+      type: object
+      required:
+        - id
+        - source
+        - severity
+        - event
+        - count
+        - firstAt
+        - lastAt
+      properties:
+        id:
+          type: string
+          description: The same fault keeps its ID.
+        source:
+          $ref: "#/components/schemas/ProblemSource"
+        severity:
+          $ref: "#/components/schemas/ProblemSeverity"
+        event:
+          type: string
+          description: Stable name of what happened, for the server log the name of the
+            event.
+        count:
+          type: integer
+          format: int64
+        firstAt:
+          type: string
+          format: date-time
+        lastAt:
+          type: string
+          format: date-time
+        subject:
+          type: string
+          description: Name of the file, upload, bot or channel.
+        reason:
+          type: string
+          description: Stable name of the cause.
+        code:
+          type: string
+          description: Error code of the API.
+        telegramError:
+          type: string
+          description: Telegram's name for the error, such as FLOOD_WAIT.
+        operation:
+          type: string
+          description: API operation that failed.
+        kind:
+          type: string
+          description: Kind of the task or of the Telegram request.
+        advice:
+          $ref: "#/components/schemas/BotAdvice"
+        until:
+          type: string
+          format: date-time
+          description: End of a wait or of a login, or the next try of a task.
+        requestId:
+          type: string
+        jobId:
+          type: string
+        botId:
+          type: integer
+          format: int64
+        channelId:
+          type: integer
+          format: int64
+        fileId:
+          $ref: "#/components/schemas/Uuid"
+        uploadId:
+          $ref: "#/components/schemas/Uuid"
+      description: All occurrences of one fault. The other fields are those of the
+        last occurrence.
+    ProblemList:
+      type: object
+      required:
+        - items
+        - total
+        - checkedAt
+        - logSince
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Problem"
+          description: Newest first.
+        total:
+          type: integer
+          format: int32
+          description: All problems, also those beyond the limit.
+        checkedAt:
+          type: string
+          format: date-time
+        logSince:
+          type: string
+          format: date-time
+          description: "Problems of the server log are known from this time on: the start
+            of the server."
   securitySchemes:
     CookieAuth:
       type: apiKey

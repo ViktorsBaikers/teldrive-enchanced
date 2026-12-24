@@ -578,6 +578,36 @@ func (s *Service) limitReachedWith(ctx context.Context, queries *sqlcgen.Queries
 	return count >= s.config.PartLimit, nil
 }
 
+// UploadsBlocked returns ErrNoSelected or ErrAutoCreateOff, with the selected channel, if the next
+// upload would end with it.
+func (s *Service) UploadsBlocked(ctx context.Context, userID int64) (selected *sqlcgen.Channel, blocked, err error) {
+	if s.config.AutoCreate {
+		return nil, nil, nil
+	}
+	selected, err = s.queries.GetSelectedChannel(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNoSelected, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("get selected channel: %w", err)
+	}
+	if selected.Health != sqlcgen.ChannelHealthUnavailable {
+		if full, err := s.limitReached(ctx, selected.ChannelID); err != nil || !full {
+			return selected, nil, err
+		}
+	}
+	return selected, ErrAutoCreateOff, nil
+}
+
+// Unreadable returns the channels of which Telegram did not show the content at the last check.
+func (s *Service) Unreadable(ctx context.Context, userID int64) ([]*sqlcgen.ListUnreadableChannelsRow, error) {
+	rows, err := s.queries.ListUnreadableChannels(ctx, sqlcgen.ListUnreadableChannelsParams{UserID: userID, PageSize: bots.ProvisionChannels})
+	if err != nil {
+		return nil, fmt.Errorf("list unreadable channels: %w", err)
+	}
+	return rows, nil
+}
+
 func (s *Service) rollover(ctx context.Context, userID int64) (channelID int64, err error) {
 	if s.creator == nil {
 		return 0, errors.New("Telegram channel creator is not configured")

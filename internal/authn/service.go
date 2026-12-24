@@ -122,6 +122,16 @@ func (s *Service) RefreshTokenTTL() time.Duration {
 	return s.config.RefreshTokenTTL
 }
 
+// LoginEnd returns when the last open session of the user ends, and when the last closed one ended.
+// Both are zero if there was none.
+func (s *Service) LoginEnd(ctx context.Context, userID int64) (ends, ended time.Time, err error) {
+	row, err := s.queries.GetLoginEnd(ctx, userID)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("get end of login: %w", err)
+	}
+	return row.EndsAt.Time, row.EndedAt.Time, nil
+}
+
 func NewService(pool *pgxpool.Pool, cipher *secureblob.Cipher, login TelegramLogin, cfg Config) (*Service, error) {
 	if pool == nil || cipher == nil || login == nil || len(cfg.SigningKey) < 32 || strings.TrimSpace(cfg.Issuer) == "" || cfg.AccessTokenTTL <= 0 || cfg.RefreshTokenTTL <= 0 || cfg.LoginFlowTTL <= 0 {
 		return nil, ErrInvalidInput

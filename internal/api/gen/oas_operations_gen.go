@@ -84,6 +84,7 @@ const (
 	ListJobQueuesOperation                     OperationName = "ListJobQueues"
 	ListJobsOperation                          OperationName = "ListJobs"
 	ListPeriodicJobsOperation                  OperationName = "ListPeriodicJobs"
+	ListProblemsOperation                      OperationName = "ListProblems"
 	ListPublicShareFilesOperation              OperationName = "ListPublicShareFiles"
 	ListSessionsOperation                      OperationName = "ListSessions"
 	ListSharedOperation                        OperationName = "ListShared"

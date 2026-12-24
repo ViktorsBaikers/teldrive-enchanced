@@ -71,8 +71,9 @@ func newRunCommand() *cobra.Command {
 				return err
 			}
 			defer closeLog()
+			logger, journal := logging.WithJournal(logger)
 			slog.SetDefault(logger)
-			application, err := app.New(cmd.Context(), cfg, app.Dependencies{Logger: logger, Version: buildVersion()})
+			application, err := app.New(cmd.Context(), cfg, app.Dependencies{Logger: logger, Journal: journal, Version: buildVersion()})
 			if err != nil {
 				return fmt.Errorf("initialize TelDrive: %w", err)
 			}

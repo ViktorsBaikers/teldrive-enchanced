@@ -4578,6 +4578,7 @@ func (*ErrorEnvelope) listBrokenFilesRes()           {}
 func (*ErrorEnvelope) listChannelsRes()              {}
 func (*ErrorEnvelope) listJobQueuesRes()             {}
 func (*ErrorEnvelope) listPeriodicJobsRes()          {}
+func (*ErrorEnvelope) listProblemsRes()              {}
 func (*ErrorEnvelope) listSessionsRes()              {}
 func (*ErrorEnvelope) listSharedRes()                {}
 func (*ErrorEnvelope) listSharedWithMeRes()          {}
@@ -12613,6 +12614,423 @@ func (s *PeriodicJobUpdateArgs) init() PeriodicJobUpdateArgs {
 		*s = m
 	}
 	return m
+}
+
+// All occurrences of one fault. The other fields are those of the last occurrence.
+// Ref: #/components/schemas/Problem
+type Problem struct {
+	// The same fault keeps its ID.
+	ID       string          `json:"id"`
+	Source   ProblemSource   `json:"source"`
+	Severity ProblemSeverity `json:"severity"`
+	// Stable name of what happened, for the server log the name of the event.
+	Event   string    `json:"event"`
+	Count   int64     `json:"count"`
+	FirstAt time.Time `json:"firstAt"`
+	LastAt  time.Time `json:"lastAt"`
+	// Name of the file, upload, bot or channel.
+	Subject OptString `json:"subject"`
+	// Stable name of the cause.
+	Reason OptString `json:"reason"`
+	// Error code of the API.
+	Code OptString `json:"code"`
+	// Telegram's name for the error, such as FLOOD_WAIT.
+	TelegramError OptString `json:"telegramError"`
+	// API operation that failed.
+	Operation OptString `json:"operation"`
+	// Kind of the task or of the Telegram request.
+	Kind   OptString    `json:"kind"`
+	Advice OptBotAdvice `json:"advice"`
+	// End of a wait or of a login, or the next try of a task.
+	Until     OptDateTime `json:"until"`
+	RequestId OptString   `json:"requestId"`
+	JobId     OptString   `json:"jobId"`
+	BotId     OptInt64    `json:"botId"`
+	ChannelId OptInt64    `json:"channelId"`
+	FileId    OptUUID     `json:"fileId"`
+	UploadId  OptUUID     `json:"uploadId"`
+}
+
+// GetID returns the value of ID.
+func (s *Problem) GetID() string {
+	return s.ID
+}
+
+// GetSource returns the value of Source.
+func (s *Problem) GetSource() ProblemSource {
+	return s.Source
+}
+
+// GetSeverity returns the value of Severity.
+func (s *Problem) GetSeverity() ProblemSeverity {
+	return s.Severity
+}
+
+// GetEvent returns the value of Event.
+func (s *Problem) GetEvent() string {
+	return s.Event
+}
+
+// GetCount returns the value of Count.
+func (s *Problem) GetCount() int64 {
+	return s.Count
+}
+
+// GetFirstAt returns the value of FirstAt.
+func (s *Problem) GetFirstAt() time.Time {
+	return s.FirstAt
+}
+
+// GetLastAt returns the value of LastAt.
+func (s *Problem) GetLastAt() time.Time {
+	return s.LastAt
+}
+
+// GetSubject returns the value of Subject.
+func (s *Problem) GetSubject() OptString {
+	return s.Subject
+}
+
+// GetReason returns the value of Reason.
+func (s *Problem) GetReason() OptString {
+	return s.Reason
+}
+
+// GetCode returns the value of Code.
+func (s *Problem) GetCode() OptString {
+	return s.Code
+}
+
+// GetTelegramError returns the value of TelegramError.
+func (s *Problem) GetTelegramError() OptString {
+	return s.TelegramError
+}
+
+// GetOperation returns the value of Operation.
+func (s *Problem) GetOperation() OptString {
+	return s.Operation
+}
+
+// GetKind returns the value of Kind.
+func (s *Problem) GetKind() OptString {
+	return s.Kind
+}
+
+// GetAdvice returns the value of Advice.
+func (s *Problem) GetAdvice() OptBotAdvice {
+	return s.Advice
+}
+
+// GetUntil returns the value of Until.
+func (s *Problem) GetUntil() OptDateTime {
+	return s.Until
+}
+
+// GetRequestId returns the value of RequestId.
+func (s *Problem) GetRequestId() OptString {
+	return s.RequestId
+}
+
+// GetJobId returns the value of JobId.
+func (s *Problem) GetJobId() OptString {
+	return s.JobId
+}
+
+// GetBotId returns the value of BotId.
+func (s *Problem) GetBotId() OptInt64 {
+	return s.BotId
+}
+
+// GetChannelId returns the value of ChannelId.
+func (s *Problem) GetChannelId() OptInt64 {
+	return s.ChannelId
+}
+
+// GetFileId returns the value of FileId.
+func (s *Problem) GetFileId() OptUUID {
+	return s.FileId
+}
+
+// GetUploadId returns the value of UploadId.
+func (s *Problem) GetUploadId() OptUUID {
+	return s.UploadId
+}
+
+// SetID sets the value of ID.
+func (s *Problem) SetID(val string) {
+	s.ID = val
+}
+
+// SetSource sets the value of Source.
+func (s *Problem) SetSource(val ProblemSource) {
+	s.Source = val
+}
+
+// SetSeverity sets the value of Severity.
+func (s *Problem) SetSeverity(val ProblemSeverity) {
+	s.Severity = val
+}
+
+// SetEvent sets the value of Event.
+func (s *Problem) SetEvent(val string) {
+	s.Event = val
+}
+
+// SetCount sets the value of Count.
+func (s *Problem) SetCount(val int64) {
+	s.Count = val
+}
+
+// SetFirstAt sets the value of FirstAt.
+func (s *Problem) SetFirstAt(val time.Time) {
+	s.FirstAt = val
+}
+
+// SetLastAt sets the value of LastAt.
+func (s *Problem) SetLastAt(val time.Time) {
+	s.LastAt = val
+}
+
+// SetSubject sets the value of Subject.
+func (s *Problem) SetSubject(val OptString) {
+	s.Subject = val
+}
+
+// SetReason sets the value of Reason.
+func (s *Problem) SetReason(val OptString) {
+	s.Reason = val
+}
+
+// SetCode sets the value of Code.
+func (s *Problem) SetCode(val OptString) {
+	s.Code = val
+}
+
+// SetTelegramError sets the value of TelegramError.
+func (s *Problem) SetTelegramError(val OptString) {
+	s.TelegramError = val
+}
+
+// SetOperation sets the value of Operation.
+func (s *Problem) SetOperation(val OptString) {
+	s.Operation = val
+}
+
+// SetKind sets the value of Kind.
+func (s *Problem) SetKind(val OptString) {
+	s.Kind = val
+}
+
+// SetAdvice sets the value of Advice.
+func (s *Problem) SetAdvice(val OptBotAdvice) {
+	s.Advice = val
+}
+
+// SetUntil sets the value of Until.
+func (s *Problem) SetUntil(val OptDateTime) {
+	s.Until = val
+}
+
+// SetRequestId sets the value of RequestId.
+func (s *Problem) SetRequestId(val OptString) {
+	s.RequestId = val
+}
+
+// SetJobId sets the value of JobId.
+func (s *Problem) SetJobId(val OptString) {
+	s.JobId = val
+}
+
+// SetBotId sets the value of BotId.
+func (s *Problem) SetBotId(val OptInt64) {
+	s.BotId = val
+}
+
+// SetChannelId sets the value of ChannelId.
+func (s *Problem) SetChannelId(val OptInt64) {
+	s.ChannelId = val
+}
+
+// SetFileId sets the value of FileId.
+func (s *Problem) SetFileId(val OptUUID) {
+	s.FileId = val
+}
+
+// SetUploadId sets the value of UploadId.
+func (s *Problem) SetUploadId(val OptUUID) {
+	s.UploadId = val
+}
+
+// Ref: #/components/schemas/ProblemList
+type ProblemList struct {
+	// Newest first.
+	Items []Problem `json:"items"`
+	// All problems, also those beyond the limit.
+	Total     int32     `json:"total"`
+	CheckedAt time.Time `json:"checkedAt"`
+	// Problems of the server log are known from this time on: the start of the server.
+	LogSince time.Time `json:"logSince"`
+}
+
+// GetItems returns the value of Items.
+func (s *ProblemList) GetItems() []Problem {
+	return s.Items
+}
+
+// GetTotal returns the value of Total.
+func (s *ProblemList) GetTotal() int32 {
+	return s.Total
+}
+
+// GetCheckedAt returns the value of CheckedAt.
+func (s *ProblemList) GetCheckedAt() time.Time {
+	return s.CheckedAt
+}
+
+// GetLogSince returns the value of LogSince.
+func (s *ProblemList) GetLogSince() time.Time {
+	return s.LogSince
+}
+
+// SetItems sets the value of Items.
+func (s *ProblemList) SetItems(val []Problem) {
+	s.Items = val
+}
+
+// SetTotal sets the value of Total.
+func (s *ProblemList) SetTotal(val int32) {
+	s.Total = val
+}
+
+// SetCheckedAt sets the value of CheckedAt.
+func (s *ProblemList) SetCheckedAt(val time.Time) {
+	s.CheckedAt = val
+}
+
+// SetLogSince sets the value of LogSince.
+func (s *ProblemList) SetLogSince(val time.Time) {
+	s.LogSince = val
+}
+
+func (*ProblemList) listProblemsRes() {}
+
+// Ref: #/components/schemas/ProblemSeverity
+type ProblemSeverity string
+
+const (
+	ProblemSeverityWarning ProblemSeverity = "warning"
+	ProblemSeverityError   ProblemSeverity = "error"
+)
+
+// AllValues returns all ProblemSeverity values.
+func (ProblemSeverity) AllValues() []ProblemSeverity {
+	return []ProblemSeverity{
+		ProblemSeverityWarning,
+		ProblemSeverityError,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ProblemSeverity) MarshalText() ([]byte, error) {
+	switch s {
+	case ProblemSeverityWarning:
+		return []byte(s), nil
+	case ProblemSeverityError:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ProblemSeverity) UnmarshalText(data []byte) error {
+	switch ProblemSeverity(data) {
+	case ProblemSeverityWarning:
+		*s = ProblemSeverityWarning
+		return nil
+	case ProblemSeverityError:
+		*s = ProblemSeverityError
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/ProblemSource
+type ProblemSource string
+
+const (
+	ProblemSourceTask    ProblemSource = "task"
+	ProblemSourceFile    ProblemSource = "file"
+	ProblemSourceUpload  ProblemSource = "upload"
+	ProblemSourceBot     ProblemSource = "bot"
+	ProblemSourceChannel ProblemSource = "channel"
+	ProblemSourceLogin   ProblemSource = "login"
+	ProblemSourceServer  ProblemSource = "server"
+)
+
+// AllValues returns all ProblemSource values.
+func (ProblemSource) AllValues() []ProblemSource {
+	return []ProblemSource{
+		ProblemSourceTask,
+		ProblemSourceFile,
+		ProblemSourceUpload,
+		ProblemSourceBot,
+		ProblemSourceChannel,
+		ProblemSourceLogin,
+		ProblemSourceServer,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ProblemSource) MarshalText() ([]byte, error) {
+	switch s {
+	case ProblemSourceTask:
+		return []byte(s), nil
+	case ProblemSourceFile:
+		return []byte(s), nil
+	case ProblemSourceUpload:
+		return []byte(s), nil
+	case ProblemSourceBot:
+		return []byte(s), nil
+	case ProblemSourceChannel:
+		return []byte(s), nil
+	case ProblemSourceLogin:
+		return []byte(s), nil
+	case ProblemSourceServer:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ProblemSource) UnmarshalText(data []byte) error {
+	switch ProblemSource(data) {
+	case ProblemSourceTask:
+		*s = ProblemSourceTask
+		return nil
+	case ProblemSourceFile:
+		*s = ProblemSourceFile
+		return nil
+	case ProblemSourceUpload:
+		*s = ProblemSourceUpload
+		return nil
+	case ProblemSourceBot:
+		*s = ProblemSourceBot
+		return nil
+	case ProblemSourceChannel:
+		*s = ProblemSourceChannel
+		return nil
+	case ProblemSourceLogin:
+		*s = ProblemSourceLogin
+		return nil
+	case ProblemSourceServer:
+		*s = ProblemSourceServer
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
 }
 
 type ProvisionBotNotFound ErrorEnvelope
