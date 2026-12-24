@@ -225,28 +225,45 @@ var listingPauses = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.
 // repeatingLister asks again, from the same place, unless Telegram refused the channel or the account.
 type repeatingLister struct {
 	telegramstore.DocumentMessageLister
+	signedOut int64 // the user without a valid sign-in; the channels come sorted by user
+	exhausted bool  // the last request failed after all waits, so the next channel gets none
 }
 
-func (l repeatingLister) ListDocumentMessages(ctx context.Context, request telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
-	return repeatRequest(ctx, func() (telegramstore.DocumentMessagePage, error) {
+func (l *repeatingLister) ListDocumentMessages(ctx context.Context, request telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
+	return repeatRequest(ctx, l, request.UserID, func() (telegramstore.DocumentMessagePage, error) {
 		return l.DocumentMessageLister.ListDocumentMessages(ctx, request)
 	})
 }
 
-func (l repeatingLister) DocumentsExist(ctx context.Context, userID, channelID int64, messageIDs []int64) (map[int64]bool, error) {
-	return repeatRequest(ctx, func() (map[int64]bool, error) {
+func (l *repeatingLister) DocumentsExist(ctx context.Context, userID, channelID int64, messageIDs []int64) (map[int64]bool, error) {
+	return repeatRequest(ctx, l, userID, func() (map[int64]bool, error) {
 		return l.DocumentMessageLister.DocumentsExist(ctx, userID, channelID, messageIDs)
 	})
 }
 
-func repeatRequest[T any](ctx context.Context, request func() (T, error)) (T, error) {
-	for _, pause := range listingPauses {
+func repeatRequest[T any](ctx context.Context, l *repeatingLister, userID int64, request func() (T, error)) (T, error) {
+	for attempt := 0; ; attempt++ {
 		result, err := request()
+		if err == nil {
+			l.exhausted = false
+			return result, nil
+		}
+		if errors.Is(err, telegramstore.ErrSignedOut) || tgerr.IsCode(err, 401) {
+			l.signedOut = userID
+			slog.WarnContext(ctx, "orphan_cleanup.signed_out", "user_id", userID,
+				"reason", "the Telegram sign-in of this user is no longer valid",
+				"consequence", "the channels of this user are not looked through; the user has to sign in to Teldrive again")
+			return result, errors.Join(telegramstore.ErrSignedOut, err)
+		}
 		wait, flood := tgerr.AsFloodWait(err)
-		if err == nil || ctx.Err() != nil || errors.Is(err, telegramstore.ErrInvalidRequest) || !flood && telegramstore.ChannelRefused(err) {
+		if ctx.Err() != nil || errors.Is(err, telegramstore.ErrInvalidRequest) || !flood && telegramstore.ChannelRefused(err) {
 			return result, err
 		}
-		pause = max(pause, wait)
+		if l.exhausted || attempt == len(listingPauses) {
+			l.exhausted = true
+			return result, err
+		}
+		pause := max(listingPauses[attempt], wait)
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= pause {
 			return result, err
 		}
@@ -258,7 +275,6 @@ func repeatRequest[T any](ctx context.Context, request func() (T, error)) (T, er
 		case <-time.After(pause):
 		}
 	}
-	return request()
 }
 
 // DiagnoseBrokenContent lists active files whose referenced Telegram part
@@ -268,7 +284,7 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 	if pool == nil || lister == nil {
 		return nil, ErrContentDiagnosticNotConfigured
 	}
-	lister = repeatingLister{lister}
+	repeating := &repeatingLister{DocumentMessageLister: lister}
 	queries := sqlcgen.New(pool)
 	channels, err := queries.ListChannelsForOrphanCleanup(ctx)
 	if err != nil {
@@ -279,6 +295,9 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 	for _, channel := range channels {
 		if err := ctx.Err(); err != nil {
 			return brokenFiles, errors.Join(append(failures, err)...)
+		}
+		if repeating.signedOut == channel.UserID {
+			continue // reported with the first channel
 		}
 		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
 		rows, queryErr := queries.ListChannelReferencedParts(ctx, parts)
@@ -291,7 +310,7 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 		beforeID := int64(0)
 		complete := false
 		for {
-			page, listErr := lister.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
+			page, listErr := repeating.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
 				UserID: channel.UserID, ChannelID: channel.ChannelID, BeforeID: beforeID, Limit: 100,
 			})
 			if listErr != nil {
@@ -326,7 +345,7 @@ func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister teleg
 			continue
 		}
 		after = referencedThroughout(before, after)
-		after, err := confirmLost(ctx, lister, channel, seen, after, absentParts(seen, after))
+		after, err := confirmLost(ctx, repeating, channel, seen, after, absentParts(seen, after))
 		if err != nil {
 			failures = append(failures, fmt.Errorf("confirm missing messages of channel %d: %w", channel.ChannelID, err))
 			continue
@@ -373,7 +392,7 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 	if w.policy == nil || w.lister == nil {
 		return ErrUploadCleanupNotConfigured
 	}
-	lister := repeatingLister{w.lister}
+	lister := &repeatingLister{DocumentMessageLister: w.lister}
 	channels, err := w.queries.ListChannelsForOrphanCleanup(ctx)
 	if err != nil {
 		return fmt.Errorf("list channels for orphan cleanup: %w", err)
@@ -383,6 +402,10 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 	for _, channel := range channels {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(errors.Join(failures...), err)
+		}
+		if lister.signedOut == channel.UserID {
+			output.FailedChannels++ // reported with the first channel
+			continue
 		}
 		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
 		rows, e := w.queries.ListChannelReferencedParts(ctx, parts)
@@ -512,5 +535,8 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 		slog.DebugContext(ctx, "orphan cleanup channel scanned", "scanned", len(seen), "broken", len(broken))
 	}
 	slog.InfoContext(ctx, "orphan cleanup completed", "channels", output.Channels, "scanned", output.Scanned, "deleted", output.Deleted, "broken", output.BrokenTotal, "failed_channels", output.FailedChannels)
+	if len(failures) > 0 && !slices.ContainsFunc(failures, func(err error) bool { return !errors.Is(err, telegramstore.ErrSignedOut) }) {
+		return river.JobCancel(errors.Join(failures...)) // another attempt would list all other channels again for the same end
+	}
 	return errors.Join(failures...)
 }

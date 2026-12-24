@@ -55,6 +55,27 @@ func TestDiagnoseBrokenContentIsReadOnly(t *testing.T) {
 	}
 }
 
+// The channels of a user who is signed out of Telegram fail once and at once; those of others are swept.
+func TestSweepSkipsTheChannelsOfASignedOutUser(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	if _, err := f.pool.Exec(ctx, "INSERT INTO channels(channel_id,user_id,name) VALUES(9004,1001,'second of the first user')"); err != nil {
+		t.Fatal(err)
+	}
+	f.storage.listError[9001], f.storage.listError[9004] = telegramstore.ErrSignedOut, telegramstore.ErrSignedOut
+	err := jobs.NewOrphanedTelegramPartsCleanupWorker(f.pool, f.policy, f.storage, 7*24*time.Hour).Work(ctx, &river.Job[jobs.OrphanCleanupArgs]{})
+	if cancel := new(river.JobCancelError); !errors.Is(err, telegramstore.ErrSignedOut) || !errors.As(err, &cancel) {
+		t.Errorf("sweep = %v, want a cancelled job that names the sign-in", err)
+	}
+	var asked []int64
+	for _, request := range f.storage.requests {
+		asked = append(asked, request.ChannelID)
+	}
+	if want := []int64{9001, 9002, 9003}; !slices.Equal(asked, want) {
+		t.Errorf("asked for the channels %v, want %v", asked, want)
+	}
+}
+
 // One failed page must not end the listing of a channel, nor start it again.
 func TestListingsGoOnAfterAFailedPage(t *testing.T) {
 	f := newCleanupFixture(t)

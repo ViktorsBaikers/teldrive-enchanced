@@ -28,6 +28,7 @@ import (
 	"github.com/gotd/td/tgerr"
 	"github.com/gotd/td/transport"
 	"github.com/iyear/connectproxy"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/net/proxy"
@@ -557,6 +558,9 @@ func (p *DatabaseClientProvider) Client(ctx context.Context, userID int64, _ Ope
 		})
 	} else {
 		stored, err = p.queries.GetLatestActiveSessionForUser(ctx, userID)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = errors.Join(ErrSignedOut, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load active Telegram session: %w", err)

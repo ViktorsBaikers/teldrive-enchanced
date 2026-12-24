@@ -14,7 +14,9 @@ var (
 	ErrInvalidChannel   = errors.New("invalid Telegram channel")
 	ErrMessageNotFound  = errors.New("Telegram message not found")
 	ErrDocumentNotFound = errors.New("Telegram document not found")
-	ErrSizeMismatch     = error(logging.Reason("Telegram stored size mismatch"))
+	// ErrSignedOut means that the account of the user has no Telegram session that is still valid.
+	ErrSignedOut    = error(logging.Reason("the Telegram sign-in is no longer valid; sign in to Teldrive again"))
+	ErrSizeMismatch = error(logging.Reason("Telegram stored size mismatch"))
 )
 
 type Operation string

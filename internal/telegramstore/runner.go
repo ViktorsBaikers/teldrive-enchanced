@@ -111,7 +111,7 @@ func (r ClientRunner) run(ctx context.Context, userID int64, operation Operation
 			return fmt.Errorf("get Telegram authorization status: %w", err)
 		}
 		if !status.Authorized || status.User == nil {
-			return fmt.Errorf("Telegram session is not authorized")
+			return ErrSignedOut
 		}
 		if operation == OperationManage && status.User.Bot {
 			return fmt.Errorf("Telegram manage operation requires a user session, got bot account %d", status.User.ID)

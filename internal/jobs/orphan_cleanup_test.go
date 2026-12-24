@@ -211,6 +211,8 @@ func TestAFailedPageIsRepeatedFromItsPlace(t *testing.T) {
 		"a flood wait":               {[]error{flood(90)}, time.Hour, nil, 2, 90 * time.Second},
 		"no end":                     {[]error{lost, lost, lost, lost, lost, lost}, time.Hour, lost, 5, 12*time.Minute + 35*time.Second},
 		"refused":                    {[]error{private}, time.Hour, private, 1, 0},
+		"signed out":                 {[]error{fmt.Errorf("run: %w", telegramstore.ErrSignedOut)}, time.Hour, telegramstore.ErrSignedOut, 1, 0},
+		"session revoked":            {[]error{&tgerr.Error{Code: 401, Type: "SESSION_REVOKED"}}, time.Hour, telegramstore.ErrSignedOut, 1, 0},
 		"no such channel":            {[]error{telegramstore.ErrInvalidChannel}, time.Hour, telegramstore.ErrInvalidChannel, 1, 0},
 		"longer than the job has":    {[]error{long}, time.Hour, long, 1, 0},
 	} {
@@ -220,7 +222,7 @@ func TestAFailedPageIsRepeatedFromItsPlace(t *testing.T) {
 					ctx, cancel := context.WithTimeout(t.Context(), test.limit)
 					defer cancel()
 					shaky := &shakyLister{failures: test.failures}
-					lister := repeatingLister{shaky}
+					lister := &repeatingLister{DocumentMessageLister: shaky}
 					start := time.Now()
 					var err error
 					if call == "page" {
@@ -243,10 +245,35 @@ func TestAFailedPageIsRepeatedFromItsPlace(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			time.AfterFunc(2*time.Second, cancel)
 			start := time.Now()
-			_, err := repeatingLister{&shakyLister{failures: []error{lost}}}.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{})
+			_, err := (&repeatingLister{DocumentMessageLister: &shakyLister{failures: []error{lost}}}).ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{})
 			if !errors.Is(err, context.Canceled) || time.Since(start) != 2*time.Second {
 				t.Errorf("error = %v after %v, want the end of the job after 2s", err, time.Since(start))
 			}
 		})
+	})
+}
+
+func TestOneOutageDoesNotHoldUpEveryChannel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lost := errors.New("connection lost")
+		shaky := &shakyLister{failures: slices.Repeat([]error{lost}, 24)}
+		lister := &repeatingLister{DocumentMessageLister: shaky}
+		start := time.Now()
+		for range 20 {
+			if _, err := lister.ListDocumentMessages(t.Context(), telegramstore.ListDocumentMessagesRequest{UserID: 1}); !errors.Is(err, lost) {
+				t.Fatalf("error = %v", err)
+			}
+		}
+		if waited := time.Since(start); waited > 13*time.Minute {
+			t.Errorf("20 channels took %v without a connection", waited)
+		}
+		// With an answer the waits are worth it again.
+		if _, err := lister.ListDocumentMessages(t.Context(), telegramstore.ListDocumentMessagesRequest{UserID: 1}); err != nil {
+			t.Fatal(err)
+		}
+		shaky.failures = []error{lost}
+		if _, err := lister.ListDocumentMessages(t.Context(), telegramstore.ListDocumentMessagesRequest{UserID: 1}); err != nil {
+			t.Errorf("a failure after the outage was not repeated: %v", err)
+		}
 	})
 }
