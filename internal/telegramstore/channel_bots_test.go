@@ -103,6 +103,7 @@ func TestFinishChannelAddsTheBotsToAChannelThatExists(t *testing.T) {
 		name   string
 		lookup error
 		answer error
+		owner  bool
 		id     int64
 	}{
 		{name: "finished", id: 202},
@@ -110,6 +111,11 @@ func TestFinishChannelAddsTheBotsToAChannelThatExists(t *testing.T) {
 		{name: "not reachable", lookup: errors.New("connection reset by peer"), id: 202},
 		{name: "deleted by the owner", lookup: tgerr.New(400, "CHANNEL_INVALID")},
 		{name: "not visible any more", lookup: tgerr.New(400, "CHANNEL_PRIVATE")},
+		{name: "given away", answer: tgerr.New(403, "CHAT_ADMIN_REQUIRED")},
+		{name: "deleted meanwhile", answer: tgerr.New(400, "CHANNEL_INVALID")},
+		{name: "left meanwhile", answer: tgerr.New(406, "CHANNEL_PRIVATE")},
+		// A new channel would get the same answer, and every attempt would leave one more.
+		{name: "the creator is not let", answer: tgerr.New(403, "CHAT_ADMIN_REQUIRED"), owner: true, id: 202},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			storage := b2Storage(t, func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
@@ -122,7 +128,9 @@ func TestFinishChannelAddsTheBotsToAChannelThatExists(t *testing.T) {
 					if tc.lookup != nil {
 						return tc.lookup
 					}
-					return b2Reply(out, &tg.MessagesChats{Chats: []tg.ChatClass{b2Channel(202)}})
+					channel := b2Channel(202)
+					channel.Creator = tc.owner
+					return b2Reply(out, &tg.MessagesChats{Chats: []tg.ChatClass{channel}})
 				case *tg.ChannelsEditAdminRequest:
 					if tc.answer != nil {
 						return tc.answer

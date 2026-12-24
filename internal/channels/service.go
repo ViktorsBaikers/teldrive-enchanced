@@ -366,6 +366,9 @@ func (s *Service) finishChannel(ctx context.Context, queries *sqlcgen.Queries, k
 		return RemoteChannel{}, nil
 	}
 	remote, err := finisher.Finish(ctx, key.userID, left.(int64))
+	if remote.ID == 0 {
+		s.unfinished.Delete(key)
+	}
 	remote.finished = true
 	return remote, err
 }

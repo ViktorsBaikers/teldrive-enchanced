@@ -25,6 +25,7 @@ type retryCreator struct {
 	gone              int64
 	refused           map[int64]error
 	members           []int64
+	offline           bool // no new channel can be made
 }
 
 func (c *retryCreator) bots(id int64) (RemoteChannel, error) {
@@ -40,6 +41,9 @@ func (c *retryCreator) bots(id int64) (RemoteChannel, error) {
 }
 
 func (c *retryCreator) Create(context.Context, int64, string) (RemoteChannel, error) {
+	if c.offline {
+		return RemoteChannel{}, errors.New("no connection")
+	}
 	id := int64(9001 + len(c.created))
 	c.created = append(c.created, id)
 	return c.bots(id)
@@ -231,5 +235,21 @@ func TestManyBotsOutsideTheNewChannelFailTheAttemptAndStayOn(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestChannelThatIsGoneIsForgottenEvenWithoutANewOne(t *testing.T) {
+	captureLog(t)
+	creator := &retryCreator{refusals: 1, gone: 9001}
+	service := NewService(onepool.New(t, map[string]any{"ReleaseAdvisoryLock": &unlocked{true}, "CountChannelReferences": &references{}}), creator, Config{AutoCreate: true})
+	_, _ = service.Resolve(t.Context(), 1001, 0)
+	creator.offline = true
+	for range 2 {
+		if _, err := service.Resolve(t.Context(), 1001, 0); err == nil {
+			t.Fatal("Resolve() succeeded without a channel")
+		}
+	}
+	if !slices.Equal(creator.finished, []int64{9001}) {
+		t.Fatalf("finished %v, want one look at the channel that is gone", creator.finished)
 	}
 }

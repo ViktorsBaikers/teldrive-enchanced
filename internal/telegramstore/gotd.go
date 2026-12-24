@@ -1121,16 +1121,16 @@ func (s *GotdStorage) FinishChannel(ctx context.Context, userID, channelID int64
 		return Channel{}, ErrInvalidRequest
 	}
 	found := Channel{ID: channelID}
+	creator := false
 	err := s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
 		channel, err := fullChannel(runCtx, api, channelID)
-		if errors.Is(err, ErrInvalidChannel) || tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE") || err == nil && !isBroadcastChannel(channel) {
-			found = Channel{}
-			return errors.Join(ErrInvalidChannel, err)
-		}
 		if err != nil {
 			return err
 		}
-		found.Name = channel.Title
+		if !isBroadcastChannel(channel) {
+			return ErrInvalidChannel
+		}
+		found.Name, creator = channel.Title, channel.Creator
 		var admins []int64
 		if s.botProvider != nil {
 			if admins, err = channelAdmins(runCtx, api, channel); err != nil {
@@ -1139,6 +1139,10 @@ func (s *GotdStorage) FinishChannel(ctx context.Context, userID, channelID int64
 		}
 		return s.addChannelBots(runCtx, userID, api, channel, admins, &found)
 	})
+	// Whoever made the channel gets CHAT_ADMIN_REQUIRED for a new one too, so that one is kept.
+	if errors.Is(err, ErrInvalidChannel) || tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE") || !creator && tgerr.Is(err, "CHAT_ADMIN_REQUIRED") {
+		found = Channel{}
+	}
 	return channelResult(userID, found, err)
 }
 
