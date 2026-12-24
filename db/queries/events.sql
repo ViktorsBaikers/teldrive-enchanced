@@ -43,6 +43,40 @@ FROM page
 ORDER BY strict_position NULLS FIRST, id
 LIMIT sqlc.arg(event_limit);
 
+-- A client of the stream without mode=ordered drops only the list of the folder that an event
+-- names and that of its parent, and an event names only the new place of a moved entry. This
+-- lists what such a client has to be told besides: the folders below a folder that went to the
+-- trash or came back, and the old place of an entry that got another parent.
+-- name: ListUserEventCompanions :many
+WITH RECURSIVE page AS MATERIALIZED (
+  SELECT id, resource_id, event_type, payload, location
+  FROM /* TEMPLATE: schema */user_events
+  WHERE user_id = sqlc.arg(user_id)::bigint
+    AND id = ANY(sqlc.arg(event_ids)::bigint[])
+    AND resource_type = 'file'
+    AND (event_type = 'file.updated'
+      OR event_type IN ('file.trashed', 'file.restored') AND payload->>'kind' = 'folder')
+), below AS (
+  SELECT page.id AS event_id, f.id, f.parent_id, f.name, f.status
+  FROM page
+  JOIN /* TEMPLATE: schema */files f ON f.parent_id = page.resource_id::uuid
+  WHERE page.event_type <> 'file.updated' AND f.user_id = sqlc.arg(user_id)::bigint AND f.kind = 'folder'
+  UNION ALL
+  SELECT below.event_id, f.id, f.parent_id, f.name, f.status
+  FROM below
+  JOIN /* TEMPLATE: schema */files f ON f.parent_id = below.id
+  WHERE f.user_id = sqlc.arg(user_id)::bigint AND f.kind = 'folder'
+)
+SELECT below.event_id, below.id::text AS resource_id, jsonb_strip_nulls(jsonb_build_object(
+    'parentId', below.parent_id, 'name', below.name, 'kind', 'folder', 'status', below.status
+))::jsonb AS payload
+FROM below
+UNION ALL
+SELECT page.id, page.resource_id::text, jsonb_strip_nulls((page.location->'old') || jsonb_build_object('status', page.payload->'status'))::jsonb
+FROM page
+WHERE page.event_type = 'file.updated'
+  AND page.location->'old'->'parentId' IS DISTINCT FROM page.location->'new'->'parentId';
+
 -- name: GetUserEventCursorState :one
 SELECT
     EXISTS (

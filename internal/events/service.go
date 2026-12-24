@@ -297,6 +297,8 @@ func (s *Service) WriteTimeout() time.Duration {
 	return s.config.WriteTimeout
 }
 
+// ListAfter returns the next events for the stream without mode=ordered. In front of an event
+// stand those that ListUserEventCompanions adds to it; they have its type and no ID.
 func (s *Service) ListAfter(ctx context.Context, userID, afterID int64, eventTypes []string) ([]Event, error) {
 	if s == nil || s.queries == nil || userID <= 0 || afterID < 0 {
 		return nil, errors.New("invalid event list request")
@@ -307,11 +309,32 @@ func (s *Service) ListAfter(ctx context.Context, userID, afterID int64, eventTyp
 	if err != nil {
 		return nil, fmt.Errorf("list user events: %w", err)
 	}
-	events := make([]Event, 0, len(rows))
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	ids := make([]int64, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	companions, err := s.queries.ListUserEventCompanions(ctx, sqlcgen.ListUserEventCompanionsParams{UserID: userID, EventIds: ids})
+	if err != nil {
+		return nil, fmt.Errorf("list companions of user events: %w", err)
+	}
+	before := make(map[int64][]*sqlcgen.ListUserEventCompanionsRow, len(companions))
+	for _, companion := range companions {
+		before[companion.EventID] = append(before[companion.EventID], companion)
+	}
+	events := make([]Event, 0, len(rows)+len(companions))
 	for _, row := range rows {
 		event, err := eventFromRow(row.ID, row.UserID, row.EventType, row.ResourceType, row.ResourceID, row.Generation, row.Payload, row.OccurredAt)
 		if err != nil {
 			return nil, err
+		}
+		for _, companion := range before[row.ID] {
+			events = append(events, Event{
+				UserID: event.UserID, Type: event.Type, ResourceType: event.ResourceType,
+				ResourceID: companion.ResourceID, Payload: companion.Payload, OccurredAt: event.OccurredAt,
+			})
 		}
 		events = append(events, event)
 	}

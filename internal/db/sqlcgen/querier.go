@@ -244,6 +244,11 @@ type Querier interface {
 	ListUploadPublicationReceipts(ctx context.Context, arg ListUploadPublicationReceiptsParams) ([]*RemoteWriteReceipt, error)
 	ListUploadSessions(ctx context.Context, arg ListUploadSessionsParams) ([]*UploadSession, error)
 	ListUploadSessionsPendingCleanup(ctx context.Context, arg ListUploadSessionsPendingCleanupParams) ([]*UploadSession, error)
+	// A client of the stream without mode=ordered drops only the list of the folder that an event
+	// names and that of its parent, and an event names only the new place of a moved entry. This
+	// lists what such a client has to be told besides: the folders below a folder that went to the
+	// trash or came back, and the old place of an entry that got another parent.
+	ListUserEventCompanions(ctx context.Context, arg ListUserEventCompanionsParams) ([]*ListUserEventCompanionsRow, error)
 	// Ids are drawn at the insert and positions at the commit, so a transaction can commit an id
 	// after a higher one. The list follows the positions and returns every event that was
 	// committed after the event after_id. Rows from before the ordered stream have no position

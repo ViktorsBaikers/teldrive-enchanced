@@ -166,7 +166,9 @@ func (h *RawHandler) streamLegacyEvents(ctx context.Context, params gen.StreamEv
 					if err := writeStreamEvent(w, event); err != nil {
 						return err
 					}
-					cursor = event.ID
+					if event.ID > 0 {
+						cursor = event.ID
+					}
 				}
 				return nil
 			}); err != nil {
@@ -754,7 +756,7 @@ func normalizeEventTypes(values []string) ([]string, error) {
 }
 
 func writeStreamEvent(w http.ResponseWriter, event userevents.Event) error {
-	if event.ID <= 0 || !validEventName(event.Type) {
+	if event.ID < 0 || !validEventName(event.Type) {
 		return errors.New("invalid event")
 	}
 	payload := json.RawMessage(event.Payload)
@@ -772,7 +774,12 @@ func writeStreamEvent(w http.ResponseWriter, event userevents.Event) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", event.ID, event.Type, envelope)
+	if event.ID > 0 {
+		if _, err = fmt.Fprintf(w, "id: %d\n", event.ID); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Type, envelope)
 	return err
 }
 

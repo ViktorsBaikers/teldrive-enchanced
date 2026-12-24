@@ -79,6 +79,19 @@ func TestWriteStreamEvent(t *testing.T) {
 	}
 }
 
+// A client resumes behind the last id. An event without one precedes the event it belongs to, so
+// that a stream which ends between them sends both again.
+func TestWriteStreamEventWithoutID(t *testing.T) {
+	t.Parallel()
+	response := httptest.NewRecorder()
+	if err := writeStreamEvent(response, userevents.Event{Type: "file.trashed", ResourceType: "file", ResourceID: "abc"}); err != nil {
+		t.Fatalf("writeStreamEvent() error = %v", err)
+	}
+	if body := response.Body.String(); !strings.HasPrefix(body, "event: file.trashed\ndata: {") {
+		t.Fatalf("stream body = %q", body)
+	}
+}
+
 type deadlineRecorder struct {
 	*httptest.ResponseRecorder
 	deadlines []time.Time
