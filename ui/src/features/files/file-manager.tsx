@@ -11,7 +11,7 @@ import { currentUserQueryOptions } from "@/auth/queries";
 import { BackgroundUploadDialog } from "@/components/background-upload-dialog";
 import { AppDialog } from "@/components/dialogs/app-dialog";
 import { isPreviewable } from "@/components/file-preview-dialog";
-import { Page, PageContent } from "@/components/page";
+import { LoadError, Page, PageContent, StaleHint, useLoadRetry } from "@/components/page";
 import { collectDroppedSources } from "@/features/uploads/drop";
 import { useUploadStore } from "@/features/uploads/store";
 import PasteIcon from "~icons/gravity-ui/arrow-right-to-square";
@@ -190,6 +190,8 @@ export function FileManagerPage({
     "active",
     Boolean(search.split) && !searchMode,
   );
+  const primaryLoad = useLoadRetry(primaryFileQuery);
+  const secondaryLoad = useLoadRetry(secondaryFileQuery);
   const primaryFiles = primaryFileQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const secondaryFiles = secondaryFileQuery.data?.pages.flatMap((page) => page.items) ?? [];
 
@@ -857,6 +859,7 @@ export function FileManagerPage({
     const files = paneFiles(pane);
     const selectedKeys = paneSelectedKeys(pane);
     const fileQuery = pane === "secondary" ? secondaryFileQuery : primaryFileQuery;
+    const load = pane === "secondary" ? secondaryLoad : primaryLoad;
     const browser = (
       <FileBrowser
         imagePreviews
@@ -872,7 +875,20 @@ export function FileManagerPage({
                 : t("manager.myFiles")
         }
         view={location.view}
-        loading={fileQuery.isPending && activeSearch && !missingFolder && !invalidDates}
+        loading={
+          fileQuery.isPending && !load.failed && activeSearch && !missingFolder && !invalidDates
+        }
+        notice={
+          load.stale ? (
+            <StaleHint
+              message={fileQuery.isFetchNextPageError ? t("search.moreFailed") : undefined}
+              isRetrying={load.isRetrying}
+              onRetry={() =>
+                load.retry(fileQuery.isFetchNextPageError ? fileQuery.fetchNextPage : undefined)
+              }
+            />
+          ) : undefined
+        }
         onNavigatePath={(path) => navigatePane(pane, { path, query: "", view: location.view })}
         onViewChange={(view) => navigatePane(pane, { ...location, view }, true)}
         onOpen={(file) => openFile(file, pane)}
@@ -917,6 +933,19 @@ export function FileManagerPage({
                 </Button>
               )}
             </div>
+          ) : load.failed ? (
+            <LoadError
+              title={
+                searchMode
+                  ? t("search.failed")
+                  : search.recent || search.bookmarked
+                    ? t("errors.listFailed")
+                    : t("errors.folderFailed")
+              }
+              error={load.error}
+              isRetrying={load.isRetrying}
+              onRetry={() => load.retry()}
+            />
           ) : undefined
         }
         dimmedIds={cutIds}
@@ -1013,29 +1042,6 @@ export function FileManagerPage({
     <Page className="h-full min-h-0 gap-0 overflow-x-hidden">
       <PageContent className="flex min-h-0 flex-1 overflow-x-hidden">
         <div {...keyboardProps} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
-          {searchMode && primaryFileQuery.isError && (
-            <div role="alert" className="mb-3 rounded-xl border border-danger/30 p-4 text-sm">
-              <p className="font-medium">
-                {primaryFileQuery.isFetchNextPageError
-                  ? t("search.moreFailed")
-                  : t("search.failed")}
-              </p>
-              <p className="mt-1 text-muted">{userMessage(primaryFileQuery.error)}</p>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="mt-2"
-                isDisabled={primaryFileQuery.isFetching}
-                onPress={() =>
-                  void (primaryFileQuery.isFetchNextPageError
-                    ? primaryFileQuery.fetchNextPage()
-                    : primaryFileQuery.refetch())
-                }
-              >
-                {t("picker.retry")}
-              </Button>
-            </div>
-          )}
           <div
             className={
               search.split

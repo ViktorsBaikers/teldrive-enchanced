@@ -324,6 +324,17 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Folder created",
     "errors.serverResultUnknown":
       "Teldrive encountered a server error. If you were changing something, check the result before you try again.",
+    "errors.unreachable":
+      "Teldrive could not reach the server. Check your connection and try again.",
+    "errors.signInExpired": "Your sign-in has expired. Sign in again to continue.",
+    "errors.forbidden": "You do not have permission to perform this action.",
+    "errors.notFound": "The requested item no longer exists.",
+    "errors.tooManyRequests": "Teldrive is receiving too many requests. Try again shortly.",
+    "errors.folderFailed": "This folder could not be loaded",
+    "errors.listFailed": "This list could not be loaded",
+    "errors.pageFailed": "This page could not be shown",
+    "errors.pageFailedHint": "Try again. If that does not help, reload the page in the browser.",
+    "errors.staleShown": "Could not refresh. You see the last loaded state.",
     "files.copyFailed": "This item was not copied. You can copy it again.",
     "files.copyUnfinished":
       "The first copy is still running or was interrupted. Try again in two minutes. Nothing is copied twice.",
@@ -1392,6 +1403,19 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Carpeta creada",
     "errors.serverResultUnknown":
       "Teldrive encontró un error del servidor. Si estabas cambiando algo, comprueba el resultado antes de volver a intentarlo.",
+    "errors.unreachable":
+      "Teldrive no pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
+    "errors.signInExpired": "Tu sesión ha caducado. Vuelve a iniciar sesión para continuar.",
+    "errors.forbidden": "No tienes permiso para realizar esta acción.",
+    "errors.notFound": "El elemento solicitado ya no existe.",
+    "errors.tooManyRequests":
+      "Teldrive está recibiendo demasiadas solicitudes. Inténtalo de nuevo en breve.",
+    "errors.folderFailed": "No se pudo cargar esta carpeta",
+    "errors.listFailed": "No se pudo cargar esta lista",
+    "errors.pageFailed": "No se pudo mostrar esta página",
+    "errors.pageFailedHint":
+      "Inténtalo de nuevo. Si no funciona, recarga la página en el navegador.",
+    "errors.staleShown": "No se pudo actualizar. Ves el último estado cargado.",
     "files.copyFailed": "Este elemento no se copió. Puedes volver a copiarlo.",
     "files.copyUnfinished":
       "La primera copia sigue en curso o se interrumpió. Vuelve a intentarlo en dos minutos. Nada se copia dos veces.",
@@ -2463,6 +2487,18 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Pasta criada",
     "errors.serverResultUnknown":
       "O Teldrive encontrou um erro no servidor. Se você estava alterando algo, confira o resultado antes de tentar novamente.",
+    "errors.unreachable":
+      "O Teldrive não conseguiu acessar o servidor. Verifique sua conexão e tente novamente.",
+    "errors.signInExpired": "Sua sessão expirou. Entre novamente para continuar.",
+    "errors.forbidden": "Você não tem permissão para realizar esta ação.",
+    "errors.notFound": "O item solicitado não existe mais.",
+    "errors.tooManyRequests":
+      "O Teldrive está recebendo solicitações demais. Tente novamente em instantes.",
+    "errors.folderFailed": "Não foi possível carregar esta pasta",
+    "errors.listFailed": "Não foi possível carregar esta lista",
+    "errors.pageFailed": "Não foi possível exibir esta página",
+    "errors.pageFailedHint": "Tente novamente. Se não ajudar, recarregue a página no navegador.",
+    "errors.staleShown": "Não foi possível atualizar. Você vê o último estado carregado.",
     "files.copyFailed": "Este item não foi copiado. Você pode copiá-lo novamente.",
     "files.copyUnfinished":
       "A primeira cópia ainda está em andamento ou foi interrompida. Tente novamente em dois minutos. Nada é copiado duas vezes.",
@@ -3529,6 +3565,19 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Папка создана",
     "errors.serverResultUnknown":
       "На сервере Teldrive произошла ошибка. Если вы что-то меняли, проверьте результат, прежде чем повторить попытку.",
+    "errors.unreachable":
+      "Не удалось связаться с сервером Teldrive. Проверьте подключение и повторите попытку.",
+    "errors.signInExpired": "Срок действия входа истёк. Войдите снова, чтобы продолжить.",
+    "errors.forbidden": "У вас нет прав на это действие.",
+    "errors.notFound": "Запрошенного элемента больше нет.",
+    "errors.tooManyRequests":
+      "Teldrive получает слишком много запросов. Повторите попытку чуть позже.",
+    "errors.folderFailed": "Не удалось загрузить эту папку",
+    "errors.listFailed": "Не удалось загрузить этот список",
+    "errors.pageFailed": "Не удалось показать эту страницу",
+    "errors.pageFailedHint":
+      "Повторите попытку. Если это не поможет, обновите страницу в браузере.",
+    "errors.staleShown": "Не удалось обновить. Показано последнее загруженное состояние.",
     "files.copyFailed": "Этот элемент не скопирован. Его можно скопировать ещё раз.",
     "files.copyUnfinished":
       "Первое копирование ещё выполняется или было прервано. Повторите попытку через две минуты. Ничего не будет скопировано дважды.",
@@ -4599,6 +4648,18 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Dossier créé",
     "errors.serverResultUnknown":
       "Teldrive a rencontré une erreur du serveur. Si vous modifiiez quelque chose, vérifiez le résultat avant de réessayer.",
+    "errors.unreachable":
+      "Teldrive n'a pas pu joindre le serveur. Vérifiez votre connexion et réessayez.",
+    "errors.signInExpired": "Votre session a expiré. Reconnectez-vous pour continuer.",
+    "errors.forbidden": "Vous n'avez pas l'autorisation d'effectuer cette action.",
+    "errors.notFound": "L'élément demandé n'existe plus.",
+    "errors.tooManyRequests": "Teldrive reçoit trop de requêtes. Réessayez dans un instant.",
+    "errors.folderFailed": "Ce dossier n'a pas pu être chargé",
+    "errors.listFailed": "Cette liste n'a pas pu être chargée",
+    "errors.pageFailed": "Cette page n'a pas pu être affichée",
+    "errors.pageFailedHint":
+      "Réessayez. Si cela ne suffit pas, rechargez la page dans le navigateur.",
+    "errors.staleShown": "Actualisation impossible. Vous voyez le dernier état chargé.",
     "files.copyFailed": "Cet élément n'a pas été copié. Vous pouvez le copier à nouveau.",
     "files.copyUnfinished":
       "La première copie est encore en cours ou a été interrompue. Réessayez dans deux minutes. Rien n'est copié deux fois.",
@@ -5679,6 +5740,19 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Ordner erstellt",
     "errors.serverResultUnknown":
       "Auf dem Teldrive-Server ist ein Fehler aufgetreten. Falls du etwas ändern wolltest, prüfe das Ergebnis, bevor du es erneut versuchst.",
+    "errors.unreachable":
+      "Teldrive konnte den Server nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
+    "errors.signInExpired":
+      "Deine Anmeldung ist abgelaufen. Melde dich erneut an, um fortzufahren.",
+    "errors.forbidden": "Du hast keine Berechtigung für diese Aktion.",
+    "errors.notFound": "Das angeforderte Element gibt es nicht mehr.",
+    "errors.tooManyRequests": "Teldrive erhält zu viele Anfragen. Versuche es gleich noch einmal.",
+    "errors.folderFailed": "Dieser Ordner konnte nicht geladen werden",
+    "errors.listFailed": "Diese Liste konnte nicht geladen werden",
+    "errors.pageFailed": "Diese Seite konnte nicht angezeigt werden",
+    "errors.pageFailedHint":
+      "Versuche es erneut. Wenn das nicht hilft, lade die Seite im Browser neu.",
+    "errors.staleShown": "Aktualisieren fehlgeschlagen. Du siehst den zuletzt geladenen Stand.",
     "files.copyFailed": "Dieses Element wurde nicht kopiert. Du kannst es erneut kopieren.",
     "files.copyUnfinished":
       "Der erste Kopiervorgang läuft noch oder wurde unterbrochen. Versuche es in zwei Minuten erneut. Nichts wird doppelt kopiert.",
@@ -6744,6 +6818,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.nameLabel": "名称",
     "files.folderCreated": "文件夹已创建",
     "errors.serverResultUnknown": "Teldrive 服务器出错。如果您正在进行更改，请先检查结果再重试。",
+    "errors.unreachable": "Teldrive 无法连接到服务器。请检查网络连接后重试。",
+    "errors.signInExpired": "登录已过期。请重新登录以继续。",
+    "errors.forbidden": "您没有执行此操作的权限。",
+    "errors.notFound": "请求的项目已不存在。",
+    "errors.tooManyRequests": "Teldrive 收到的请求过多。请稍后重试。",
+    "errors.folderFailed": "无法加载此文件夹",
+    "errors.listFailed": "无法加载此列表",
+    "errors.pageFailed": "无法显示此页面",
+    "errors.pageFailedHint": "请重试。如果仍然无效，请在浏览器中重新加载页面。",
+    "errors.staleShown": "无法刷新。当前显示的是上次加载的内容。",
     "files.copyFailed": "此项目未被复制。您可以再次复制。",
     "files.copyUnfinished": "第一次复制仍在进行或已中断。请在两分钟后重试。不会重复复制。",
     "files.copyTooLarge": "此文件夹中的文件过多，无法一次复制。请逐个复制其子文件夹。",

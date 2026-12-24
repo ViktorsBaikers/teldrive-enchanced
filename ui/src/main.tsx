@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import ReactDOM from "react-dom/client";
 import { Toaster } from "sonner";
+import { ErrorPage } from "@/components/error-page";
 import { AppI18nProvider, LocaleProvider } from "@/lib/locale";
 import { ThemeProvider, useTheme } from "@/lib/theme";
 import { getQueryClient } from "./lib/queryClient";
@@ -37,6 +38,7 @@ const router = createRouter({
   routeTree,
   context: { queryClient },
   defaultPreload: "intent",
+  defaultErrorComponent: ErrorPage,
 });
 
 declare module "@tanstack/react-router" {

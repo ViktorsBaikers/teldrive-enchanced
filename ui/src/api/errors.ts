@@ -122,15 +122,15 @@ export function userMessage(error: unknown): string {
   }
   switch (normalized.status) {
     case 0:
-      return "Teldrive could not reach the server. Check your connection and try again.";
+      return translate(currentLocale(), "errors.unreachable");
     case 400:
       return normalized.message || "The request was not valid.";
     case 401:
-      return "Your sign-in has expired. Sign in again to continue.";
+      return translate(currentLocale(), "errors.signInExpired");
     case 403:
-      return "You do not have permission to perform this action.";
+      return translate(currentLocale(), "errors.forbidden");
     case 404:
-      return "The requested item no longer exists.";
+      return translate(currentLocale(), "errors.notFound");
     case 409:
       return normalized.message || "That change conflicts with an existing item.";
     case 410:
@@ -144,7 +144,7 @@ export function userMessage(error: unknown): string {
     case 422:
       return normalized.message || "Some values need to be corrected.";
     case 429:
-      return "Teldrive is receiving too many requests. Try again shortly.";
+      return translate(currentLocale(), "errors.tooManyRequests");
     default:
       return normalized.status >= 500
         ? translate(currentLocale(), "errors.serverResultUnknown")
