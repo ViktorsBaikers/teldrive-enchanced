@@ -30,6 +30,7 @@ Paste the content of the file into **Settings → Telegram bots** of the other i
 
 - The command needs the database and the `security.data-key` of the old installation. It only reads, starts no workers and does not connect to Telegram, so Teldrive may keep running.
 - It refuses to print to a terminal unless you add `--show`. Without `-T`, Docker makes one.
+- Do not leave out `> bots.txt`: with `-T` the command cannot see your terminal and prints the tokens on the screen. Docker also passes the output to its log driver. `--rm` deletes the log of the default driver, but with `journald`, `syslog` or a remote driver the tokens stay there, also with `> bots.txt`.
 - If more than one user has bots, name the owner with `--user <Telegram user ID>`.
 
 Do not use the same bots in two installations at the same time.
