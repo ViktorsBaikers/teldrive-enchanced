@@ -235,17 +235,6 @@ func (q *Queries) GetChannelDeletionIntent(ctx context.Context, channelID int64)
 	return &i, err
 }
 
-const getReceiptEligibility = `-- name: GetReceiptEligibility :one
-SELECT id, origin_eligible, has_references FROM /* TEMPLATE: schema */lifecycle_receipt_status WHERE id = $1::uuid
-`
-
-func (q *Queries) GetReceiptEligibility(ctx context.Context, receiptID pgtype.UUID) (*LifecycleReceiptStatus, error) {
-	row := q.db.QueryRow(ctx, getReceiptEligibility, receiptID)
-	var i LifecycleReceiptStatus
-	err := row.Scan(&i.ID, &i.OriginEligible, &i.HasReferences)
-	return &i, err
-}
-
 const getReceiptJobReport = `-- name: GetReceiptJobReport :one
 SELECT COALESCE(r.job_id,0)::bigint AS job_id,r.user_id,
     CASE WHEN bool_and(r.state = 'deleted') THEN 'completed'
