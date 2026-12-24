@@ -49,6 +49,7 @@ The player uses Video.js controls with Teldrive's embedded-track reader, which l
 - Image-based subtitles (PGS, VobSub) are listed but cannot be shown.
 - ASS/SSA subtitles are shown as plain text in your caption style. Fonts, colours, positions and animations from the file are not applied, and drawings (signs and typesetting) are skipped.
 - Whether a video codec plays depends on your browser and hardware. HEVC, for example, needs hardware decoding support. If the browser cannot play the video through Media Source Extensions, the player falls back to normal playback and no Audio entry is shown.
+- If a video cannot be played, the player says whether the browser does not know its format, and offers the download, or whether its content is gone from Telegram. On a public share it only says that it failed, because looking into the cause would count as a download.
 - Converting E-AC-3 audio needs a secure context (HTTPS, or `localhost`) because it uses WebCodecs. Over plain HTTP such tracks are listed as not supported.
 - Each range request to a [share](/using/sharing) counts as a download if the share has a download limit, and the player makes several while playing.
 

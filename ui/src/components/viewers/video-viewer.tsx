@@ -10,10 +10,13 @@ import { usePreferences } from "@/lib/preferences";
 export function VideoViewer({
   file,
   url,
+  downloadUrl,
   embeddedTracks: shareAllows,
 }: {
   file: FileEntry;
   url: string;
+  /** Not set on a public share: a failed video is then not looked into. */
+  downloadUrl?: string;
   /** Set on a public share: the owner's choice, which then replaces the browser setting. */
   embeddedTracks?: boolean;
 }) {
@@ -42,6 +45,7 @@ export function VideoViewer({
       <div className="h-full w-full max-w-384 [&>div]:h-full!">
         <VideoPlayer
           src={url}
+          downloadUrl={downloadUrl}
           type={previewMedia(file)?.type || file.mimeType}
           title={file.name}
           autoPlay

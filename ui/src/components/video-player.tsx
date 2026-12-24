@@ -10,6 +10,7 @@ import "../styles/player-surfaces.css";
 
 export type VideoPlayerProps = {
   src: string;
+  downloadUrl?: string;
   type?: string;
   title: string;
   autoPlay?: boolean;
@@ -58,6 +59,9 @@ function PlayerMedia(props: VideoPlayerProps) {
         snapshot={snapshot}
         captionSettings={props.captionSettings}
         video={video}
+        src={props.src}
+        downloadUrl={props.downloadUrl}
+        title={props.title}
       >
         <Video
           ref={setVideo}

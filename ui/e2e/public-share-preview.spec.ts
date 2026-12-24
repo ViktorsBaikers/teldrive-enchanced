@@ -138,6 +138,20 @@ const contentPath = (f: Fixture) =>
   `/api/v1/public/shares/${token}/files/${f.id}/content/${encodeURIComponent(f.name)}`;
 
 test.describe("public share previews", () => {
+  test("a video that fails costs no further download of the share", async ({ page }) => {
+    await installShareApi(page);
+    let requests = 0;
+    await page.route(`**${contentPath(fixtures.webm)}`, (route) => {
+      if (route.request().resourceType() === "fetch") requests++;
+      return route.fulfill({ status: 200, contentType: "video/x-msvideo", body: "RIFF" });
+    });
+    await page.goto(`/share/${token}`);
+    await page.getByTitle(fixtures.webm.name).dblclick();
+    await expect(page.getByRole("alertdialog")).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(500);
+    expect(requests).toBe(0);
+  });
+
   test("Video.js skin supports local subtitles, invalid-file recovery and preview cleanup", async ({
     page,
   }, testInfo) => {

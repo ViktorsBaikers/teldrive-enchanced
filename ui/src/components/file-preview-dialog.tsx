@@ -255,6 +255,7 @@ function FilePreviewContent({
                   key={file.id}
                   file={file}
                   url={contentUrl}
+                  downloadUrl={source ? undefined : downloadUrl}
                   embeddedTracks={source?.embeddedTracks}
                 />
               </Suspense>

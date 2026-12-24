@@ -239,6 +239,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Expand preview",
     "preview.restore": "Restore preview",
     "preview.download": "Download",
+    "player.lost": "The content of this video is no longer available in Telegram.",
+    "player.format":
+      "This browser cannot play the format of this video. Download it to play it in another app.",
     "preview.zoomOut": "Zoom out",
     "preview.zoomIn": "Zoom in",
     "preview.rotate": "Rotate image",
@@ -1356,6 +1359,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Ampliar vista previa",
     "preview.restore": "Restaurar vista previa",
     "preview.download": "Descargar",
+    "player.lost": "El contenido de este vídeo ya no está disponible en Telegram.",
+    "player.format":
+      "Este navegador no puede reproducir el formato de este vídeo. Descárgalo para verlo en otra aplicación.",
     "preview.zoomOut": "Reducir",
     "preview.zoomIn": "Ampliar",
     "preview.rotate": "Girar imagen",
@@ -2477,6 +2483,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Expandir prévia",
     "preview.restore": "Restaurar prévia",
     "preview.download": "Baixar",
+    "player.lost": "O conteúdo deste vídeo não está mais disponível no Telegram.",
+    "player.format":
+      "Este navegador não consegue reproduzir o formato deste vídeo. Baixe-o para assistir em outro aplicativo.",
     "preview.zoomOut": "Reduzir",
     "preview.zoomIn": "Ampliar",
     "preview.rotate": "Girar imagem",
@@ -3594,6 +3603,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Развернуть просмотр",
     "preview.restore": "Восстановить просмотр",
     "preview.download": "Скачать",
+    "player.lost": "Содержимого этого видео больше нет в Telegram.",
+    "player.format":
+      "Этот браузер не может воспроизвести формат этого видео. Скачайте его и откройте в другом приложении.",
     "preview.zoomOut": "Уменьшить",
     "preview.zoomIn": "Увеличить",
     "preview.rotate": "Повернуть изображение",
@@ -4713,6 +4725,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Agrandir l’aperçu",
     "preview.restore": "Rétablir l’aperçu",
     "preview.download": "Télécharger",
+    "player.lost": "Le contenu de cette vidéo n’est plus disponible dans Telegram.",
+    "player.format":
+      "Ce navigateur ne peut pas lire le format de cette vidéo. Téléchargez-la pour la lire dans une autre application.",
     "preview.zoomOut": "Zoom arrière",
     "preview.zoomIn": "Zoom avant",
     "preview.rotate": "Pivoter l’image",
@@ -5841,6 +5856,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Vorschau erweitern",
     "preview.restore": "Vorschau wiederherstellen",
     "preview.download": "Herunterladen",
+    "player.lost": "Der Inhalt dieses Videos ist in Telegram nicht mehr vorhanden.",
+    "player.format":
+      "Dieser Browser kann das Format dieses Videos nicht abspielen. Lade es herunter, um es in einer anderen App abzuspielen.",
     "preview.zoomOut": "Verkleinern",
     "preview.zoomIn": "Vergrößern",
     "preview.rotate": "Bild drehen",
@@ -6960,6 +6978,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "展开预览",
     "preview.restore": "还原预览",
     "preview.download": "下载",
+    "player.lost": "此视频的内容在 Telegram 中已不存在。",
+    "player.format": "此浏览器无法播放该视频的格式。请下载后用其他应用播放。",
     "preview.zoomOut": "缩小",
     "preview.zoomIn": "放大",
     "preview.rotate": "旋转图片",

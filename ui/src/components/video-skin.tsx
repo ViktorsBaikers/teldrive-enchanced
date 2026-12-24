@@ -48,7 +48,7 @@ import {
   VolumeOffIcon,
 } from "@videojs/react/icons";
 import { usePlayer } from "@videojs/react/video";
-import { type CSSProperties, type ReactNode, useEffect } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import type { CaptionPreferences } from "@/api/types";
 import { useAppLocale } from "@/lib/locale";
 import type { EmbeddedTracks, TracksSnapshot } from "@/lib/media/embedded-tracks";
@@ -56,6 +56,34 @@ import { I18n } from "@/lib/media/i18n";
 import { savePlaybackPreferences } from "@/lib/media/preferences";
 import { PlayerAudioMenu } from "./player-audio-menu";
 import { PlayerSubtitleMenu } from "./player-subtitle-menu";
+
+/** Asks the server why the player failed, because the player is not told the status of an answer. */
+function usePlaybackFailure(src: string, enabled: boolean) {
+  const error = usePlayer((state) => state.error);
+  const [cause, setCause] = useState<"lost" | "format">();
+  useEffect(() => {
+    if (!error || !enabled) return;
+    setCause(undefined);
+    const abort = new AbortController();
+    void fetch(src, { headers: { Range: "bytes=0-0" }, cache: "no-store", signal: abort.signal })
+      .then(async (response) => {
+        if (response.status === 410) {
+          const body = await response.json();
+          if (body?.error?.code === "content_unavailable") setCause("lost");
+        } else {
+          await response.body?.cancel();
+          const unplayable =
+            error.code === MediaError.MEDIA_ERR_DECODE ||
+            error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
+          if (response.ok && unplayable) setCause("format");
+        }
+      })
+      // Without an answer the text of the player stays.
+      .catch(() => undefined);
+    return () => abort.abort();
+  }, [error, src, enabled]);
+  return cause;
+}
 
 // The default Video.js skin markup/classes, composed from public components so
 // the settings menu can include file subtitles and demuxed audio without a patch.
@@ -65,14 +93,22 @@ export function VideoSkin({
   snapshot,
   captionSettings,
   video,
+  src,
+  downloadUrl,
+  title,
 }: {
   children: ReactNode;
   controller?: EmbeddedTracks;
   snapshot?: TracksSnapshot;
   captionSettings: CaptionPreferences;
   video: HTMLVideoElement | null;
+  src: string;
+  /** Not set on a public share, where each request counts as one of its downloads. */
+  downloadUrl?: string;
+  title: string;
 }) {
-  const { locale } = useAppLocale();
+  const { locale, t } = useAppLocale();
+  const failure = usePlaybackFailure(src, downloadUrl !== undefined);
   const labels = new I18n(locale).getPlayerLabels();
   const paused = usePlayer((state) => state.paused);
   const style = {
@@ -158,9 +194,24 @@ export function VideoSkin({
         <ErrorDialog.Popup className="media-dialog-popup">
           <div className="media-dialog-content">
             <ErrorDialog.Title className="media-dialog-title" />
-            <ErrorDialog.Description className="media-dialog-description" />
+            <ErrorDialog.Description className="media-dialog-description">
+              {failure === "lost"
+                ? t("player.lost")
+                : failure === "format"
+                  ? t("player.format")
+                  : undefined}
+            </ErrorDialog.Description>
           </div>
           <div className="media-dialog-actions">
+            {failure === "format" && (
+              <a
+                href={downloadUrl}
+                download={title}
+                className="media-button media-dialog-close no-underline"
+              >
+                {t("preview.download")}
+              </a>
+            )}
             <ErrorDialog.Close className="media-button media-dialog-close" />
           </div>
         </ErrorDialog.Popup>

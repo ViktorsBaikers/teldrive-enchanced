@@ -795,6 +795,53 @@ for (const [extension, mime] of [
   });
 }
 
+for (const { name, answer, text, download } of [
+  {
+    name: "a format that the browser cannot play",
+    answer: { status: 200, contentType: "video/x-msvideo", body: "RIFF----AVI LIST" },
+    text: "This browser cannot play the format of this video.",
+    download: true,
+  },
+  {
+    name: "content that is gone from Telegram",
+    answer: { status: 410, json: { error: { code: "content_unavailable", message: "gone" } } },
+    text: "The content of this video is no longer available in Telegram.",
+    download: false,
+  },
+  {
+    name: "a server that fails",
+    answer: { status: 502, json: { error: { code: "telegram_read_failed", message: "failed" } } },
+    text: "",
+    download: false,
+  },
+]) {
+  test(`the player names the cause: ${name}`, async ({ page }) => {
+    const film = file(pdfId, "holiday.webm", "video/webm", 16);
+    await installViewerApi(page, []);
+    await page.route("**/api/v1/files?**", (route) => route.fulfill({ json: { items: [film] } }));
+    const ranges: (string | undefined)[] = [];
+    await page.route(`**/files/${pdfId}/content/**`, (route) => {
+      if (route.request().resourceType() === "fetch") ranges.push(route.request().headers().range);
+      return route.fulfill(answer);
+    });
+    await page.goto("/files?view=list");
+    await openFile(page, film.name);
+    const failure = page.getByRole("alertdialog");
+    await expect(failure).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => ranges).toEqual(["bytes=0-0"]);
+    if (text) await expect(failure).toContainText(text);
+    else await expect(failure).not.toContainText(/browser cannot play|no longer available/);
+    const link = failure.getByRole("link", { name: "Download", exact: true });
+    await expect(link).toHaveCount(download ? 1 : 0);
+    if (download) {
+      await expect(link).toHaveAttribute("download", film.name);
+      await expect(link).toHaveAttribute("href", /download=1/);
+    }
+    await failure.getByRole("button", { name: "OK" }).click();
+    await expect(failure).toBeHidden();
+  });
+}
+
 test("the mouse cursor hides together with the video controls and returns on movement", async ({
   page,
 }, testInfo) => {
