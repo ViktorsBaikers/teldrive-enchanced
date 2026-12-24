@@ -28,6 +28,7 @@ func (h *channelHistory) Invoke(_ context.Context, input bin.Encoder, output bin
 		if request.OffsetID > 0 {
 			from = request.OffsetID - 1
 		}
+		from -= request.AddOffset
 		// The limit counts the messages that Telegram withholds, too.
 		for id := from; id > max(0, from-request.Limit); id-- {
 			if message := h.message(id); message != nil {
@@ -47,7 +48,7 @@ func (h *channelHistory) Invoke(_ context.Context, input bin.Encoder, output bin
 		return fmt.Errorf("unexpected RPC %T", input)
 	}
 	h.requests++
-	output.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: messages}
+	output.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: messages, Count: h.size}
 	return nil
 }
 
@@ -70,9 +71,11 @@ func TestListingGoesOnAfterAShortPage(t *testing.T) {
 		"last page has only a service message": {101, func(id int) tg.MessageClass {
 			return map[bool]tg.MessageClass{true: created(id), false: film(id)}[id == 1]
 		}, 100, 2},
-		"nothing in the channel": {0, film, 0, 1},
-		"a whole page withheld":  {1000, func(id int) tg.MessageClass { return map[bool]tg.MessageClass{true: film(id)}[id <= 400 || id > 600] }, 800, 10},
-		"nothing below 1,000":    {1100, func(id int) tg.MessageClass { return map[bool]tg.MessageClass{true: film(id)}[id > 1000] }, 100, 7},
+		"nothing in the channel":   {0, film, 0, 1},
+		"a whole page withheld":    {1000, func(id int) tg.MessageClass { return map[bool]tg.MessageClass{true: film(id)}[id <= 400 || id > 600] }, 800, 10},
+		"the newest page withheld": {1000, func(id int) tg.MessageClass { return map[bool]tg.MessageClass{true: film(id)}[id <= 850] }, 850, 10},
+		"every message withheld":   {300, func(int) tg.MessageClass { return nil }, 0, 3},
+		"nothing below 1,000":      {1100, func(id int) tg.MessageClass { return map[bool]tg.MessageClass{true: film(id)}[id > 1000] }, 100, 7},
 	} {
 		t.Run(name, func(t *testing.T) {
 			history := &channelHistory{size: test.size, message: test.message}

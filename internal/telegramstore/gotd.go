@@ -884,12 +884,17 @@ func (s *GotdStorage) ListDocumentMessages(ctx context.Context, request ListDocu
 			return err
 		}
 		var messages []tg.MessageClass
-		// Telegram may leave out a whole page of messages. Below it there can be others, if the ID is not used up.
-		for offset, tries := int(request.BeforeID), 0; ; tries++ {
-			result, err := api.MessagesGetHistory(runCtx, &tg.MessagesGetHistoryRequest{
+		// Telegram may leave out a whole page of messages. Below it there can be others, if the ID is not
+		// used up. At the newest page no ID is known, so there the messages are counted.
+		for skipped := 0; ; {
+			history := &tg.MessagesGetHistoryRequest{
 				Peer:     &tg.InputPeerChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash},
-				OffsetID: offset, Limit: request.Limit,
-			})
+				OffsetID: int(request.BeforeID) - skipped, Limit: request.Limit,
+			}
+			if request.BeforeID == 0 {
+				history.OffsetID, history.AddOffset = 0, skipped
+			}
+			result, err := api.MessagesGetHistory(runCtx, history)
 			if err != nil {
 				return fmt.Errorf("list Telegram channel history: %w", err)
 			}
@@ -898,8 +903,12 @@ func (s *GotdStorage) ListDocumentMessages(ctx context.Context, request ListDocu
 				return errors.New("list Telegram channel history: unexpected unmodified response")
 			}
 			messages = modified.GetMessages()
-			offset -= request.Limit
-			if len(messages) > 0 || offset <= 1 || tries == emptyHistoryProbes {
+			left := int(request.BeforeID) - 1
+			if counted, ok := modified.(interface{ GetCount() int }); ok && request.BeforeID == 0 {
+				left = counted.GetCount()
+			}
+			skipped += request.Limit
+			if len(messages) > 0 || skipped >= left || skipped > emptyHistoryProbes*request.Limit {
 				break
 			}
 		}
