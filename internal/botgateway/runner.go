@@ -4,16 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
 
+	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
@@ -247,13 +250,48 @@ func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operatio
 // errBotUnreachable. Otherwise gotd keeps reconnecting until ctx is done or the
 // reconnect timeout (five minutes by default) passes, so callers that give up
 // sooner would never learn that the bot is unreachable.
+//
+// Telegram drops the login key of a bot after AUTH_KEY_DUPLICATED: every client
+// with the stored session would fail from then on, so the bot logs in once more
+// by its token, with a new key.
 func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
 	storage := &botSessionStorage{
 		queries: r.queries, cipher: r.cipher, userID: userID, botID: bot.BotID,
 		stored: append([]byte(nil), bot.Session...),
 	}
+	started := false
+	run := func() error {
+		return r.runBotClient(ctx, bot, storage, connections, failFast, func(runCtx context.Context, api *tg.Client) error {
+			started = true
+			return fn(runCtx, api)
+		})
+	}
+	err := run()
+	if !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+		return err
+	}
+	slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_login_lost", append([]slog.Attr{
+		slog.Int64("client_id", bot.BotID), slog.Bool("in_use", started),
+		slog.String("consequence", "the bot logs in again by its token"),
+	}, logging.ErrorAttrs(err)...)...)
+	if started {
+		return err // the next run logs in: fn may have changed something already
+	}
+	storage.stored = nil
+	return run()
+}
+
+// runBotClient runs one client of runBot. The client ends when Telegram answers on
+// any of its connections that the login is lost: a warm client would otherwise go
+// on, and fail every request.
+func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, storage *botSessionStorage, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
 	clientCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	endIfLost := func(err error) {
+		if telegram.IsAuthLost(err) {
+			cancel(err)
+		}
+	}
 	var connected atomic.Bool
 	var onConnectionState func(telegram.ConnectionState)
 	if failFast {
@@ -263,7 +301,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			}
 		}
 	}
-	client, err := r.factory.NewForAccount(storage, bot.BotID, onConnectionState)
+	client, err := r.factory.NewForAccount(storage, bot.BotID, onConnectionState, func(event telegram.ConnDeadEvent) { endIfLost(event.Err) })
 	if err != nil {
 		return fmt.Errorf("create client: %w", err)
 	}
@@ -291,11 +329,16 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			defer closePool()
 			api = pooled
 		}
-		return fn(telegramstore.WithClientID(runCtx, bot.BotID), api)
+		return fn(telegramstore.WithClientID(runCtx, bot.BotID), tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+			err := api.Invoker().Invoke(ctx, input, output)
+			endIfLost(err)
+			return err
+		})))
 	})
 	// gotd returns nil when its context is cancelled, so check the cause.
-	if errors.Is(context.Cause(clientCtx), errBotUnreachable) {
-		return errBotUnreachable
+	cause := context.Cause(clientCtx)
+	if errors.Is(cause, errBotUnreachable) || err != nil && telegram.IsAuthLost(cause) {
+		return cause
 	}
 	return err
 }

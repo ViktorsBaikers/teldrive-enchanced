@@ -66,6 +66,8 @@ type FactoryConfig struct {
 	// over the media-only addresses of a DC, and over the regular ones while those
 	// do not work.
 	DownloadMediaOnly bool
+	// PublicKeys are those of a test server. Empty means those of Telegram.
+	PublicKeys []telegram.PublicKey
 }
 
 // Factory creates unstarted gotd clients. Each caller must execute the client
@@ -232,25 +234,26 @@ func ipv4DCList(list dcs.List) dcs.List {
 // New creates a client that is not bound to a known Telegram account, such as
 // a login or token verification client. It gets its own rate-limit budget.
 func (f *Factory) New(storage telegram.SessionStorage) (*telegram.Client, error) {
-	return f.newClient(storage, 0, nil, nil)
+	return f.newClient(storage, 0, nil, nil, nil)
 }
 
 // NewForAccount creates a client for an existing Telegram user or bot account.
 // All clients and connection pools for the same account share one rate-limit
 // budget, because Telegram enforces flood limits per account. A non-nil
-// onConnectionState observes the primary connection; it must not block.
-func (f *Factory) NewForAccount(storage telegram.SessionStorage, accountID int64, onConnectionState func(telegram.ConnectionState)) (*telegram.Client, error) {
+// onConnectionState observes the primary connection, a non-nil onConnDead the end of
+// every connection; they must not block.
+func (f *Factory) NewForAccount(storage telegram.SessionStorage, accountID int64, onConnectionState func(telegram.ConnectionState), onConnDead func(telegram.ConnDeadEvent)) (*telegram.Client, error) {
 	if accountID <= 0 {
 		return nil, ErrTelegramConfiguration
 	}
-	return f.newClient(storage, accountID, nil, onConnectionState)
+	return f.newClient(storage, accountID, nil, onConnectionState, onConnDead)
 }
 
 func (f *Factory) NewWithUpdates(storage telegram.SessionStorage, handler telegram.UpdateHandler) (*telegram.Client, error) {
 	if handler == nil {
 		return nil, ErrTelegramConfiguration
 	}
-	return f.newClient(storage, 0, handler, nil)
+	return f.newClient(storage, 0, handler, nil, nil)
 }
 
 type dcPoolClient interface {
@@ -492,7 +495,7 @@ func (f *Factory) AppCredentials() (int, string, bool) {
 	}
 	return f.config.AppID, f.config.AppHash, true
 }
-func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, handler telegram.UpdateHandler, onConnectionState func(telegram.ConnectionState)) (*telegram.Client, error) {
+func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, handler telegram.UpdateHandler, onConnectionState func(telegram.ConnectionState), onConnDead func(telegram.ConnDeadEvent)) (*telegram.Client, error) {
 	if f == nil || f.config.AppID <= 0 || f.config.AppHash == "" || storage == nil {
 		return nil, ErrTelegramConfiguration
 	}
@@ -502,6 +505,7 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 		SessionStorage: storage,
 		UpdateHandler:  handler,
 		NoUpdates:      handler == nil,
+		PublicKeys:     f.config.PublicKeys,
 		DialTimeout:    f.config.DialTimeout,
 		MaxRetries:     f.config.MaxRetries,
 		Device:         f.config.Device,
@@ -518,6 +522,7 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 			return value
 		},
 		OnConnectionState: onConnectionState,
+		OnConnDead:        onConnDead,
 		OnTransfer:        f.authTransferHandler(accountID),
 	}
 	client := telegram.NewClient(f.config.AppID, f.config.AppHash, options)
@@ -574,7 +579,7 @@ func (p *DatabaseClientProvider) Client(ctx context.Context, userID int64, _ Ope
 		queries: p.queries, cipher: p.cipher, sessionID: stored.ID, userID: userID,
 		readOnly: p.readOnly,
 	}
-	return p.factory.NewForAccount(storage, userID, nil)
+	return p.factory.NewForAccount(storage, userID, nil, nil)
 }
 
 type databaseSessionStorage struct {

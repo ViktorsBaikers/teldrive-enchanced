@@ -49,7 +49,7 @@ func TestFactoryNTPIsOptInAndShared(t *testing.T) {
 				if _, err := factory.New(new(session.StorageMemory)); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := factory.NewForAccount(new(session.StorageMemory), 42, nil); err != nil {
+				if _, err := factory.NewForAccount(new(session.StorageMemory), 42, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -376,7 +376,7 @@ func TestTelegramRPCMetricsCoverFactoryClients(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // the flood gate rejects the request before any network access
-	bound, err := factory.NewForAccount(&session.StorageMemory{}, 1, nil)
+	bound, err := factory.NewForAccount(&session.StorageMemory{}, 1, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
