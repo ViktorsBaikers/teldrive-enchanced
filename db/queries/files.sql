@@ -309,11 +309,18 @@ WHERE f.user_id = sqlc.arg(user_id)
   AND f.status = sqlc.arg(status)::/* TEMPLATE: schema */file_status
   AND (
     NOT sqlc.arg(bookmarked)::boolean
-    -- An array instead of EXISTS, so that the marked entries are looked up by id.
-    OR f.id = ANY(ARRAY(
-      SELECT bookmark.file_id FROM /* TEMPLATE: schema */file_bookmarks bookmark
-      WHERE bookmark.user_id = sqlc.arg(user_id)
-    ))
+    OR (
+      EXISTS (
+        SELECT 1 FROM /* TEMPLATE: schema */file_bookmarks bookmark
+        WHERE bookmark.user_id = f.user_id AND bookmark.file_id = f.id
+      )
+      -- The same condition as an array finds the entries by id. A generic plan cannot use it that way
+      -- and searches it row by row, so EXISTS comes first and leaves only the marked rows for it.
+      AND f.id = ANY(ARRAY(
+        SELECT bookmark.file_id FROM /* TEMPLATE: schema */file_bookmarks bookmark
+        WHERE bookmark.user_id = sqlc.arg(user_id)
+      ))
+    )
   )
   AND (sqlc.narg(kind)::/* TEMPLATE: schema */file_kind IS NULL OR f.kind = sqlc.narg(kind)::/* TEMPLATE: schema */file_kind)
   AND (sqlc.narg(encrypted)::boolean IS NULL OR f.encryption = sqlc.narg(encrypted)::boolean)
