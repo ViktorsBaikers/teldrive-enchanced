@@ -212,7 +212,16 @@ func TestIdleClient(t *testing.T) {
 			t.Error("the work ran on connections without an answer")
 		}
 
-		silent, answer = false, warmCheck // the answer comes in the moment the time is over
+		silent = false
+		ended = serve() // the idle client loses its connection or its login
+		upload()
+		client.cancel(nil)
+		<-ended
+		if load.takeIdle(101, 1001, 8) != nil {
+			t.Error("the client that ended while it was idle is still offered")
+		}
+
+		answer = warmCheck // the answer comes in the moment the time is over
 		for range 50 {
 			ended = serve()
 			upload()
