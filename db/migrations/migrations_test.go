@@ -127,6 +127,7 @@ var forkMigrations = []string{
 	"900026_final_deletion_pending.sql",
 	"900027_superseded_upload_receipts.sql",
 	"900028_lost_file_parts.sql",
+	"900029_folder_events.sql",
 }
 
 func TestMigrationNumberingReservesForkRange(t *testing.T) {

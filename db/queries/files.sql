@@ -158,6 +158,12 @@ WHERE id = sqlc.arg(file_id)
   AND status = 'active'
 RETURNING *;
 
+-- Tells the event trigger which entry the transaction restores, and since when it is in the trash.
+-- name: SetEventRestoredRoot :exec
+SELECT set_config('teldrive.event_restored_root', id::text || '|' || deleted_at::text, true)
+FROM /* TEMPLATE: schema */files
+WHERE id = sqlc.arg(file_id) AND user_id = sqlc.arg(user_id);
+
 -- Several copies of a name can lie in a trashed folder. The one deleted last comes back; the
 -- others stay trashed and get a new deletion time, because the clean-up skipped them until now. It
 -- keeps their order.

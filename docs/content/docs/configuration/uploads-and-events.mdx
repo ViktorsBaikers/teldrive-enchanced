@@ -157,7 +157,8 @@ answer is `409 conflict`; keep the key then, and also after any other `5xx` or n
 that a server restart interrupted answers `409 conflict` for up to two minutes and then
 `503 copy_failed`.
 
-Existing event names and payloads remain unchanged. Same-key creation/copy replay emits
+Existing event names and payloads remain unchanged; which entries have an event is under
+[Events of folders](#events-of-folders). Same-key creation/copy replay emits
 no duplicate publication. Admission/pins add no SSE stream. A batch fenced before session
 creation records its retained failure without inventing `upload.aborted`. Losers emit no
 committed completing/completed/`file.created` transition; later deletion of a winner emits
@@ -340,6 +341,27 @@ events:
 ```
 
 The UI uses Server-Sent Events. Reverse proxies must allow long-lived, unbuffered responses.
+
+### Events of folders
+
+An event of a folder stands for everything below it. The entries below get no event of their own:
+
+| Change | Event of the folder | What a client drops |
+| --- | --- | --- |
+| Moved to the Trash | `file.trashed` | The folder with everything below it, and the list of its parent |
+| Restored | `file.restored` | The same. Below the folder everything can have changed since |
+| Purged, or **Empty trash** | `file.deletion_pending` | Nothing new: the folder left the lists when it went to the Trash |
+| Removed by the worker | `file.purged` | Nothing new |
+| Moved or renamed | `file.updated` with `before` and `after` | The folder with everything below it, at both places, and the lists of both parents |
+
+An entry below a folder has an event only if the event of the folder does not cover it:
+
+- `file.restored`, if it was in the Trash before its folder was, and comes back with it;
+- `file.deletion_pending`, if it is purged alone while its folder is still in the Trash.
+
+Every share that ends with a trashed folder still has its own `share.revoked`.
+
+Without `mode=ordered`, an event carries only the new place, and released clients drop only two lists for it: that of the folder and that of its parent. This stream therefore sends more: in front of `file.trashed` and `file.restored` of a folder one event of the same type for each folder below it, and in front of `file.updated` of an entry with a new parent one for the old place. These events have no `id`.
 
 Without `mode=ordered`, events arrive in the order of their commit and their ids can go down. Resume with the id of the last event that you processed, not with the highest one.
 

@@ -547,7 +547,7 @@ func (s *Service) RestoreSubtree(ctx context.Context, userID int64, fileID uuid.
 		return nil, nil, err
 	}
 	defer tx.Rollback(ctx)
-	// RestoreFileSubtree emits one event per restored row; lift only the row cap.
+	// Each entry that was in the trash before its folder has an event; lift only the row cap.
 	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
 		return nil, nil, fmt.Errorf("select bulk event lane: %w", err)
 	}
@@ -574,6 +574,9 @@ func (s *Service) RestoreSubtree(ctx context.Context, userID int64, fileID uuid.
 	}
 	if err = q.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: subtree}); err != nil {
 		return nil, nil, err
+	}
+	if err = q.SetEventRestoredRoot(ctx, sqlcgen.SetEventRestoredRootParams{FileID: dbtypes.UUID(fileID), UserID: userID}); err != nil {
+		return nil, nil, fmt.Errorf("select restored root for events: %w", err)
 	}
 	files, err := q.RestoreFileSubtree(ctx, sqlcgen.RestoreFileSubtreeParams{FileID: dbtypes.UUID(fileID), UserID: userID})
 	if err != nil {

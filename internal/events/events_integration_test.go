@@ -4,9 +4,12 @@ package events_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,6 +190,73 @@ func TestServiceDurableReplayNotificationsAndTickets(t *testing.T) {
 	if _, err := first.IssueTicket(ctx, 1001); !errors.Is(err, events.ErrServiceClosed) {
 		t.Fatalf("closed service ticket error = %v", err)
 	}
+}
+
+// A client of the stream without mode=ordered drops two lists per event: that of the folder and
+// that of its parent. It has to hear of each folder below and of the place an entry left.
+func TestListAfterAddsWhatAClientOfPathsNeeds(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	service, err := events.NewService(db.Pool, slog.New(slog.DiscardHandler), events.Config{BatchSize: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	insert := func(name, kind, parent string) {
+		t.Helper()
+		var id string
+		if err := db.Pool.QueryRow(ctx, "INSERT INTO files (user_id, parent_id, name, kind, mod_time) VALUES (1001, nullif($1,'')::uuid, $2, $3, now()) RETURNING id::text", ids[parent], name, kind).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = id
+	}
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	insert("top", "folder", "")
+	insert("other", "folder", "")
+	insert("season", "folder", "top")
+	insert("deep", "folder", "season")
+	insert("film", "file", "deep")
+	cursor, err := service.CurrentCursor(ctx, 1001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(want, sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+		list, err := service.ListAfter(ctx, 1001, cursor, nil)
+		if err != nil || len(list) == 0 {
+			t.Fatalf("ListAfter() = %v, %v", list, err)
+		}
+		var got []string
+		for i, event := range list {
+			var payload struct{ Name, ParentID, Kind string }
+			if err := json.Unmarshal(event.Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if (event.ID == 0) != (i < len(list)-1) || event.ResourceID != ids[payload.Name] {
+				t.Errorf("event %d of %d = %+v", i, len(list), event)
+			}
+			for name, id := range ids {
+				if id == payload.ParentID {
+					payload.Name = name + "/" + payload.Name
+				}
+			}
+			got = append(got, event.Type+" "+payload.Kind+" "+payload.Name)
+		}
+		cursor = list[len(list)-1].ID
+		slices.Sort(got[:len(got)-1])
+		if text := strings.Join(got, ","); text != want {
+			t.Errorf("events %q, want %q", text, want)
+		}
+	}
+	step("file.updated folder top/season,file.updated folder other/season", "UPDATE files SET parent_id = $1 WHERE id = $2", ids["other"], ids["season"])
+	step("file.updated file deep/film", "UPDATE files SET size = 5 WHERE id = $1", ids["film"])
+	step("file.trashed folder other/season,file.trashed folder season/deep,file.trashed folder other",
+		"UPDATE files SET status = 'trashed', deleted_at = now() WHERE id = ANY($1::uuid[])", []string{ids["other"], ids["season"], ids["deep"], ids["film"]})
 }
 
 func waitWake(t *testing.T, wake <-chan struct{}, name string) {

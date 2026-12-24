@@ -54,7 +54,7 @@ func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUI
 		return nil, fmt.Errorf("begin bulk trash: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	// A subtree update emits one event per affected row. This transaction-local
+	// Every revoked share below the roots has an event beside theirs. This transaction-local
 	// lane keeps the gate wait and absolute budget but lifts only the row cap.
 	// SET LOCAL ends with the transaction, so the pool never inherits it.
 	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {

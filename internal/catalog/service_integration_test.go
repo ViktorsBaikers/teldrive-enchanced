@@ -784,7 +784,8 @@ func TestMoveAndMergeTerminalizesDestinations(t *testing.T) {
 	}
 }
 
-func TestRestoreLargeSubtreeEmitsOrderedEvents(t *testing.T) {
+// The event of a folder stands for everything below it.
+func TestLargeSubtreeEmitsOneEvent(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
 	seedUser(t, db.Pool, 1001)
@@ -821,10 +822,64 @@ FROM generate_series(1, 600) AS value`, folderID); err != nil {
 	var active, events int
 	if err := db.Pool.QueryRow(ctx, `SELECT
  (SELECT count(*) FROM files WHERE user_id = 1001 AND status = 'active'),
- (SELECT count(*) FROM user_events WHERE user_id = 1001 AND event_type = 'file.restored' AND strict_position IS NOT NULL)`).Scan(&active, &events); err != nil {
+ (SELECT count(*) FROM user_events WHERE user_id = 1001 AND event_type IN ('file.trashed','file.restored') AND strict_position IS NOT NULL)`).Scan(&active, &events); err != nil {
 		t.Fatal(err)
 	}
-	if active != 601 || events != 601 {
-		t.Fatalf("restored active=%d ordered file.restored events=%d, want 601/601", active, events)
+	if active != 601 || events != 2 {
+		t.Fatalf("restored active=%d ordered events=%d, want 601 and one each for trash and restore", active, events)
 	}
+}
+
+// A client drops the folder that an event names and everything below it. An entry needs an event
+// of its own where its folder keeps its place, or where a client left it out of the list before.
+func TestFolderEventsNameEveryChangedList(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	folder := func(parent *uuid.UUID, name string) uuid.UUID {
+		created, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, ParentID: parent, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mustUUID(t, created.ID)
+	}
+	top := folder(nil, "top")
+	inner := folder(&top, "inner")
+	early := seedFile(t, db.Pool, 1001, &inner, "early", "video/mp4", 1, time.Now())
+	late := seedFile(t, db.Pool, 1001, &inner, "late", "video/mp4", 1, time.Now())
+	var last int64
+	step := func(name, want string, run func() error) {
+		t.Helper()
+		if err := db.Pool.QueryRow(ctx, "SELECT max(id) FROM user_events").Scan(&last); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got string
+		if err := db.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(event_type || ' ' || (payload->>'name'), ',' ORDER BY payload->>'name'), '')
+FROM user_events WHERE id > $1 AND resource_type = 'file'`, last).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: events %q, want %q", name, got, want)
+		}
+	}
+	trash := func(id uuid.UUID) func() error {
+		return func() error { _, err := svc.Trash(ctx, 1001, id); return err }
+	}
+	exec := func(sql string, args ...any) func() error {
+		return func() error { _, err := db.Pool.Exec(ctx, sql, args...); return err }
+	}
+	step("file", "file.trashed early", trash(early))
+	step("folder", "file.trashed top", trash(top))
+	step("restore", "file.restored early,file.restored top", func() error { _, err := svc.Restore(ctx, 1001, top); return err })
+	step("folder again", "file.trashed top", trash(top))
+	pending := "UPDATE files SET status = 'deletion_pending' WHERE id = ANY($1)"
+	step("file deleted from a trashed folder", "file.deletion_pending late", exec(pending, []uuid.UUID{late}))
+	step("folder deleted", "file.deletion_pending top", exec(pending, []uuid.UUID{top}))
+	step("rest of the folder", "", exec(pending, []uuid.UUID{inner, early}))
+	step("rows removed", "file.purged top", exec("DELETE FROM files WHERE id = ANY($1)", []uuid.UUID{top, inner, early, late}))
 }

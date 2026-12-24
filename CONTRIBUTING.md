@@ -208,7 +208,8 @@ must still work.
 
 Keep existing SSE vocabulary and payloads. Emit `file.created`, `file.trashed`,
 `file.deletion_pending`, `file.restored`, `file.purged` and `upload.aborted` only for their
-actual committed transitions. Same-key creation/copy replay emits no second publication;
+actual committed transitions. The event of a folder stands for everything below it; the entries
+below have none, except for the cases in "Events of folders" of the configuration docs. Same-key creation/copy replay emits no second publication;
 an import batch terminalized before session creation must not fabricate `upload.aborted`.
 Admission and pin persistence add no stream. Compare scoped event deltas, not global counts.
 

@@ -743,8 +743,8 @@ func TestB3BulkCatalogLifecycle(t *testing.T) {
 		Scan(&events, &unpositioned); err != nil {
 		t.Fatalf("inspect bulk events: %v", err)
 	}
-	if events < 3*(children+1) || unpositioned != 0 {
-		t.Fatalf("bulk events = %d unpositioned = %d", events, unpositioned)
+	if events != 3 || unpositioned != 0 {
+		t.Fatalf("bulk events = %d unpositioned = %d, want one of the folder for each step", events, unpositioned)
 	}
 }
 

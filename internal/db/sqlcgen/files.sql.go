@@ -2641,6 +2641,23 @@ func (q *Queries) RollupFolderSizes(ctx context.Context) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const setEventRestoredRoot = `-- name: SetEventRestoredRoot :exec
+SELECT set_config('teldrive.event_restored_root', id::text || '|' || deleted_at::text, true)
+FROM /* TEMPLATE: schema */files
+WHERE id = $1 AND user_id = $2
+`
+
+type SetEventRestoredRootParams struct {
+	FileID pgtype.UUID `json:"file_id"`
+	UserID int64       `json:"user_id"`
+}
+
+// Tells the event trigger which entry the transaction restores, and since when it is in the trash.
+func (q *Queries) SetEventRestoredRoot(ctx context.Context, arg SetEventRestoredRootParams) error {
+	_, err := q.db.Exec(ctx, setEventRestoredRoot, arg.FileID, arg.UserID)
+	return err
+}
+
 const sumFilePartSizes = `-- name: SumFilePartSizes :one
 SELECT
     COALESCE(sum(plain_size), 0)::bigint AS plain_size,

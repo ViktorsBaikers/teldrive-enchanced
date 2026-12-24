@@ -348,6 +348,8 @@ type Querier interface {
 	SelectChannel(ctx context.Context, arg SelectChannelParams) (*Channel, error)
 	SelectImportResult(ctx context.Context, arg SelectImportResultParams) (*ImportJobAttempt, error)
 	SelectImportUpload(ctx context.Context, arg SelectImportUploadParams) (*ImportJobAttempt, error)
+	// Tells the event trigger which entry the transaction restores, and since when it is in the trash.
+	SetEventRestoredRoot(ctx context.Context, arg SetEventRestoredRootParams) error
 	SetPartsLost(ctx context.Context, arg SetPartsLostParams) error
 	SetUploadGuardConflict(ctx context.Context, arg SetUploadGuardConflictParams) (int64, error)
 	SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) (*User, error)
