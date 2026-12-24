@@ -952,6 +952,7 @@ SET enabled = FALSE,
     updated_at = now()
 WHERE user_id = $2
   AND bot_id = $3
+  AND enabled
 `
 
 type MarkBotTokenRevokedParams struct {
@@ -960,6 +961,7 @@ type MarkBotTokenRevokedParams struct {
 	BotID     int64  `json:"bot_id"`
 }
 
+// No row means that it was off already: of several uploads that meet the answer, one reports it.
 func (q *Queries) MarkBotTokenRevoked(ctx context.Context, arg MarkBotTokenRevokedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markBotTokenRevoked, arg.LastError, arg.UserID, arg.BotID)
 	if err != nil {

@@ -331,6 +331,7 @@ SET consecutive_failures = consecutive_failures + 1,
 WHERE user_id = sqlc.arg(user_id)
   AND bot_id = sqlc.arg(bot_id);
 
+-- No row means that it was off already: of several uploads that meet the answer, one reports it.
 -- name: MarkBotTokenRevoked :execrows
 UPDATE /* TEMPLATE: schema */bots
 SET enabled = FALSE,
@@ -339,7 +340,8 @@ SET enabled = FALSE,
     retry_after = NULL,
     updated_at = now()
 WHERE user_id = sqlc.arg(user_id)
-  AND bot_id = sqlc.arg(bot_id);
+  AND bot_id = sqlc.arg(bot_id)
+  AND enabled;
 
 -- name: ListBotsForHealthCheck :many
 SELECT user_id, bot_id

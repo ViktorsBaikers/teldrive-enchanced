@@ -312,11 +312,14 @@ func TestUploadAwareRunnerValidation(t *testing.T) {
 }
 
 type recordingRunner struct {
+	mu         sync.Mutex
 	calls      int
 	operations []telegramstore.Operation
 }
 
 func (r *recordingRunner) Run(_ context.Context, _ int64, operation telegramstore.Operation, _ func(context.Context, *tg.Client) error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.calls++
 	r.operations = append(r.operations, operation)
 	return nil

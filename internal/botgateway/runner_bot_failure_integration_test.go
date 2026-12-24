@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -396,5 +397,34 @@ func TestDownloadClientPoolSkipsRevokedBot(t *testing.T) {
 	}
 	if f.bot(t, 101).enabled {
 		t.Fatal("revoked bot still enabled")
+	}
+}
+
+func TestRevokedBotIsReportedOnceByUploadsAtTheSameTime(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	f := newBotFailureFixture(t, []int64{101}, nil)
+	var ready sync.WaitGroup
+	ready.Add(8)
+	f.runner.runBotFunc = func(context.Context, int64, *sqlcgen.Bot, int, func(context.Context, *tg.Client) error) error {
+		ready.Done()
+		ready.Wait()
+		return revokedToken("ACCESS_TOKEN_EXPIRED")
+	}
+	var uploads sync.WaitGroup
+	for range 8 {
+		uploads.Go(func() {
+			_ = f.runner.Run(context.Background(), 1001, telegramstore.OperationUpload, func(context.Context, *tg.Client) error { return nil })
+		})
+	}
+	uploads.Wait()
+	line := out.String()
+	if strings.Count(line, "msg=telegram.bot_disabled") != 1 || !strings.Contains(line, "bot_id=101") || !strings.Contains(line, "telegram_error=ACCESS_TOKEN_EXPIRED") {
+		t.Fatalf("log = %q, want one line with the bot and the reason", line)
+	}
+	if state := f.bot(t, 101); state.enabled || state.failures != 1 {
+		t.Fatalf("bot = %+v, want it off after one failure", state)
 	}
 }

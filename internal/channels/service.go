@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
@@ -226,7 +227,7 @@ func (s *Service) ResolveMany(ctx context.Context, userID int64, count int) (cha
 				}
 				return ErrAutoCreateOff
 			}
-			_, left, err := s.allocateChannel(ctx, conn, queries, userID, selected.ChannelID)
+			_, left, err := s.allocateChannel(ctx, conn, queries, userID, selected)
 			missing = append(missing, left...)
 			if err != nil {
 				return err
@@ -239,17 +240,24 @@ func (s *Service) ResolveMany(ctx context.Context, userID int64, count int) (cha
 	return channelIDs, nil
 }
 
-func (s *Service) allocateChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID, previousID int64) (*sqlcgen.Channel, []int64, error) {
+func (s *Service) allocateChannel(ctx context.Context, conn *pgxpool.Conn, queries *sqlcgen.Queries, userID int64, previous *sqlcgen.Channel) (*sqlcgen.Channel, []int64, error) {
 	remote, err := s.createRemoteChannel(ctx, conn, queries, userID)
 	if err != nil {
 		return nil, nil, err
 	}
-	selected, missing, err := s.persistSelectedChannel(ctx, conn, queries, userID, previousID, remote)
+	selected, missing, err := s.persistSelectedChannel(ctx, conn, queries, userID, previous.ChannelID, remote)
 	if err == nil || errors.Is(err, lifecycle.ErrChannelWriteUnavailable) {
 		s.unfinished.Delete(userID)
 	}
 	if err == nil {
 		s.retained.Delete(userID)
+		reason := "part_limit_reached"
+		if previous.ChannelID == 0 {
+			reason = "none_selected"
+		} else if previous.Health == sqlcgen.ChannelHealthUnavailable {
+			reason = "channel_unavailable"
+		}
+		slog.WarnContext(ctx, "channel.created", "user_id", userID, "channel_id", remote.ID, "previous_channel_id", previous.ChannelID, "reason", reason)
 	}
 	return selected, missing, err
 }
@@ -291,9 +299,7 @@ func logMissingBots(ctx context.Context, userID int64, remote RemoteChannel, mis
 		if cause == nil {
 			cause = logging.Reason("enabled_while_the_channel_was_created")
 		}
-		slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_disabled", append([]slog.Attr{
-			slog.Int64("user_id", userID), slog.Int64("bot_id", botID), slog.Int64("channel_id", remote.ID),
-		}, logging.ErrorAttrs(cause)...)...)
+		bots.LogDisabled(ctx, userID, botID, cause, slog.Int64("channel_id", remote.ID))
 	}
 }
 
@@ -527,7 +533,7 @@ func (s *Service) rollover(ctx context.Context, userID int64) (channelID int64, 
 		if existing != 0 {
 			return nil
 		}
-		selectedChannel, left, allocateErr := s.allocateChannel(ctx, conn, queries, userID, selected.ChannelID)
+		selectedChannel, left, allocateErr := s.allocateChannel(ctx, conn, queries, userID, selected)
 		missing = left
 		if allocateErr != nil {
 			return allocateErr

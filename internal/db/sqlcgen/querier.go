@@ -293,6 +293,7 @@ type Querier interface {
 	MarkBotFailure(ctx context.Context, arg MarkBotFailureParams) (int64, error)
 	// A bot that works stays on, unless Telegram rejected its token.
 	MarkBotProvisionFailure(ctx context.Context, arg MarkBotProvisionFailureParams) (int64, error)
+	// No row means that it was off already: of several uploads that meet the answer, one reports it.
 	MarkBotTokenRevoked(ctx context.Context, arg MarkBotTokenRevokedParams) (int64, error)
 	MarkBotUploadSuccess(ctx context.Context, arg MarkBotUploadSuccessParams) (int64, error)
 	MarkFileDeletionPending(ctx context.Context, arg MarkFileDeletionPendingParams) (*File, error)

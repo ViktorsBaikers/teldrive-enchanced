@@ -124,6 +124,9 @@ func TestFailedAllocationGoesOnWithTheSameChannel(t *testing.T) {
 			if tc.name == "same channel" && len(lines) != 1 {
 				t.Fatalf("%d lines for one cause, want 1", len(lines))
 			}
+			if created := logged(t, out, "channel.created"); len(created) != 1 || created[0]["reason"] != "none_selected" || created[0]["channel_id"] == nil {
+				t.Fatalf("lines about the new channel: %v", created)
+			}
 			if lines[0]["bot_id"] != float64(12) || lines[0]["telegram_error"] != "FRESH_CHANGE_ADMINS_FORBIDDEN" || lines[0]["level"] != "WARN" {
 				t.Fatalf("line without the bot or the reason: %v", lines[0])
 			}

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 type HealthVerifier interface {
@@ -18,6 +20,12 @@ type HealthVerifier interface {
 // answer to another request can be about the account that sent it.
 func TokenRejected(verifyErr error) bool {
 	return tgerr.Is(verifyErr, "ACCESS_TOKEN_INVALID", "ACCESS_TOKEN_EXPIRED", "USER_DEACTIVATED", "USER_DEACTIVATED_BAN")
+}
+
+// LogDisabled reports a bot that was switched off. The text of cause stays out: it may contain a token.
+func LogDisabled(ctx context.Context, userID, botID int64, cause error, attrs ...slog.Attr) {
+	attrs = append([]slog.Attr{slog.Int64("user_id", userID), slog.Int64("bot_id", botID)}, attrs...)
+	slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_disabled", append(attrs, logging.ErrorAttrs(cause)...)...)
 }
 
 // CheckHealth checks the bot without activating or reprovisioning it.
@@ -54,14 +62,20 @@ func (s *Service) CheckHealth(ctx context.Context, userID, botID int64) error {
 		return nil
 	}
 	if !TokenRejected(verifyErr) {
+		slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_check_inconclusive", append([]slog.Attr{
+			slog.Int64("user_id", userID), slog.Int64("bot_id", botID),
+		}, logging.ErrorAttrs(verifyErr)...)...)
 		// Do not persist or propagate verifier messages: they may contain tokens.
 		return errors.New("bot health check inconclusive")
 	}
-	_, err = s.queries.DisableUnhealthyBot(ctx, sqlcgen.DisableUnhealthyBotParams{
+	disabled, err := s.queries.DisableUnhealthyBot(ctx, sqlcgen.DisableUnhealthyBotParams{
 		UserID: userID, BotID: botID, TokenCiphertext: row.TokenCiphertext,
 	})
 	if err != nil {
 		return fmt.Errorf("disable unhealthy bot: %w", err)
+	}
+	if disabled > 0 {
+		LogDisabled(ctx, userID, botID, verifyErr)
 	}
 	return nil
 }

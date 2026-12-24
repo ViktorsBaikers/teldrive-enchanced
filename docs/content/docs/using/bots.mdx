@@ -13,6 +13,8 @@ Bots are optional. Add them only when you need additional Telegram clients for t
 
 Verification and channel invitations run as background jobs. Check **Tasks** if a bot stays disabled. Recently signed-in Telegram accounts may need to wait before granting admin permissions.
 
+Teldrive switches off a bot when Telegram rejects its token, or when Telegram refuses it in a new storage channel. The log then has one `telegram.bot_disabled` line with the bot, the reason and, for a refusal, the channel.
+
 ## Download rotation
 
 Downloads use the authenticated user by default. Enable bot rotation only after provisioning succeeds. See [Telegram settings](/configuration/telegram) for bot counts, rotation backends, and warm clients.

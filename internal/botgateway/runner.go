@@ -16,6 +16,7 @@ import (
 	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
@@ -156,10 +157,14 @@ func canceledByCaller(ctx context.Context, err error) bool {
 // had already failed.
 func (r *UploadAwareRunner) recordBotFailure(ctx context.Context, userID int64, operation telegramstore.Operation, botID int64, started, canceled bool, err error) error {
 	if tgerr.Is(err, revokedBotTokenErrors...) {
-		if _, disableErr := r.queries.MarkBotTokenRevoked(ctx, sqlcgen.MarkBotTokenRevokedParams{
+		disabled, disableErr := r.queries.MarkBotTokenRevoked(ctx, sqlcgen.MarkBotTokenRevokedParams{
 			UserID: userID, BotID: botID, LastError: err.Error(),
-		}); disableErr != nil {
+		})
+		if disableErr != nil {
 			return errors.Join(err, fmt.Errorf("disable revoked bot: %w", disableErr))
+		}
+		if disabled > 0 {
+			bots.LogDisabled(ctx, userID, botID, err)
 		}
 		return fmt.Errorf("%w: %w", telegramstore.ErrAccountRevoked, err)
 	}
