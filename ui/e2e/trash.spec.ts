@@ -4,16 +4,19 @@ import { failRequest, fileEntry, signIn } from "./fixtures/signed-in";
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 /** 300 deleted films in pages of 100. Film 7 cannot come back by its name, film 150 by its folder. */
-async function installTrash(page: Page) {
+async function installTrash(page: Page, count = 300) {
   const refusals: Record<string, string> = {
     [id(7)]: "name_conflict",
     [id(150)]: "parent_unavailable",
   };
   const state = {
-    trashed: Array.from({ length: 300 }, (_, index) =>
+    trashed: Array.from({ length: count }, (_, index) =>
       fileEntry(id(index + 1), `Film ${index + 1}.mkv`, { status: "trashed" }),
     ),
     restores: [] as string[][],
+    lists: 0,
+    pageSize: 100,
+    holdMore: false, // no answer for a page after the first
     failList: false,
     failFrom: Number.POSITIVE_INFINITY,
     failRestore: false,
@@ -21,13 +24,21 @@ async function installTrash(page: Page) {
   };
   await signIn(page, (request, route, url) => {
     if (request === "GET /v1/files") {
-      const start = Number(url.searchParams.get("cursor") ?? 0);
+      state.lists++;
+      // The cursor names the last entry of the page, as on the server.
+      const after = Number(url.searchParams.get("cursor") ?? 0);
+      if (state.holdMore && after > 0) return;
+      const found = state.trashed.findIndex((file) => Number(file.id.slice(-12)) > after);
+      const start = found < 0 ? state.trashed.length : found;
       if (state.failList || start >= state.failFrom) return failRequest(route, 503);
-      const next = start + 100;
+      const next = start + state.pageSize;
       return route.fulfill({
         json: {
           items: state.trashed.slice(start, next),
-          nextCursor: next < state.trashed.length ? String(next) : undefined,
+          nextCursor:
+            next < state.trashed.length
+              ? String(Number(state.trashed[next - 1].id.slice(-12)))
+              : undefined,
         },
       });
     }
@@ -171,6 +182,39 @@ test("a restored folder names the older copies that stay in the trash", async ({
     .click();
   await page.getByRole("button", { name: "Restore selected (1)" }).click();
   await expect(kept.getByRole("listitem")).toHaveText(["older episode.mkv"]);
+});
+
+test("restoring from a large trash does not load it again", async ({ page }) => {
+  const state = await installTrash(page, 1200);
+  await page.goto("/trash");
+  await page.getByRole("button", { name: "Select all" }).click();
+  await expect(page.getByRole("button", { name: "Restore selected (1200)" })).toBeVisible();
+  expect(state.lists).toBe(12);
+  const first = list(page).getByRole("row", { name: "Film 1.mkv", exact: true });
+  await first.getByRole("button", { name: "Restore" }).click();
+  await expect(first).toHaveCount(0);
+  await page.getByRole("button", { name: "Restore selected (1199)" }).click();
+  await expect(page.getByText("Restored: 1197", { exact: true })).toBeVisible();
+  await expect(list(page).getByRole("row")).toHaveCount(2);
+  expect(state.restores.map((ids) => ids.length)).toEqual([1, 500, 500, 199]);
+  expect(state.lists).toBe(12);
+});
+
+test("the rest of the trash follows when all loaded rows came back", async ({ page }) => {
+  const state = await installTrash(page);
+  state.holdMore = true;
+  state.pageSize = 2;
+  await page.goto("/trash");
+  await list(page).getByRole("row", { name: "Film 1.mkv", exact: true }).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  const restore = page.getByRole("button", { name: "Restore selected (2)" });
+  await expect(restore).toBeVisible();
+  state.holdMore = false;
+  await restore.click();
+  await expect(page.getByText("Restored: 2", { exact: true })).toBeVisible();
+  await expect(list(page).getByRole("row", { name: "Film 3.mkv", exact: true })).toBeVisible();
 });
 
 test("a failed restore keeps the selection", async ({ page }) => {

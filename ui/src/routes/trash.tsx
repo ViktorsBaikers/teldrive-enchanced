@@ -213,7 +213,7 @@ function TrashPage() {
           <div className="flex min-h-[40vh] items-center justify-center">
             <Spinner size="lg" />
           </div>
-        ) : files.length === 0 && !load.stale ? (
+        ) : files.length === 0 && !query.hasNextPage && !load.stale ? (
           <EmptyState title={t("trash.empty")} description={t("trash.emptyHint")} />
         ) : (
           <Card className="min-h-0 flex-1 gap-0 overflow-hidden border border-border bg-surface/80 p-0 shadow-sm">
