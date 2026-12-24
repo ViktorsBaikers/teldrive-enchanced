@@ -50,7 +50,7 @@ type redialPacer struct {
 }
 
 // bytesSentKey holds a function that a connection calls whenever the system has taken
-// bytes to send from it.
+// bytes of a file part to send from it.
 type bytesSentKey struct{}
 
 type failedDial struct {

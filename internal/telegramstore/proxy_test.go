@@ -143,6 +143,20 @@ func TestDialTellsOfSentBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
+	received := make([]byte, 4+4+40) // protocol tag, length
+	if err := conn.Send(t.Context(), &bin.Buffer{Buf: make([]byte, 40)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(server, received); err != nil || told.Load() != 0 {
+		t.Fatalf("told %d times of a ping, err = %v", told.Load(), err)
+	}
+	part := make([]byte, 32<<10+100) // its last piece is small
+	if err := conn.Send(t.Context(), &bin.Buffer{Buf: part}); err != nil || told.Swap(0) != 2 {
+		t.Fatalf("not told of both pieces, err = %v", err)
+	}
+	if _, err := io.ReadFull(server, make([]byte, 4+len(part))); err != nil {
+		t.Fatal(err)
+	}
 	content := bytes.Repeat([]byte{1, 2, 3, 4}, 4<<20) // more than the buffers of the system take
 	sent := make(chan error, 1)
 	go func() { sent <- conn.Send(t.Context(), &bin.Buffer{Buf: content}) }()
@@ -154,9 +168,9 @@ func TestDialTellsOfSentBytes(t *testing.T) {
 		t.Fatalf("the write ended before the server read: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
-	received := make([]byte, 4+4+len(content)) // protocol tag, length
-	if _, err := io.ReadFull(server, received); err != nil || !bytes.Equal(received[8:], content) {
-		t.Fatalf("the bytes are right: %t, err = %v", bytes.Equal(received[8:], content), err)
+	received = make([]byte, 4+len(content))
+	if _, err := io.ReadFull(server, received); err != nil || !bytes.Equal(received[4:], content) {
+		t.Fatalf("the bytes are right: %t, err = %v", bytes.Equal(received[4:], content), err)
 	}
 	if err := <-sent; err != nil {
 		t.Fatal(err)
