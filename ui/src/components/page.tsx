@@ -1,5 +1,7 @@
-import { cn } from "@heroui/react";
-import type { ReactNode } from "react";
+import { Button, cn } from "@heroui/react";
+import { type ReactNode, useState } from "react";
+import { ApiError, userMessage } from "@/api/errors";
+import { useAppLocale } from "@/lib/locale";
 
 export function Page({ children, className }: { children: ReactNode; className?: string }) {
   return (
@@ -64,4 +66,83 @@ export function EmptyState({
       {action ? <div className="mt-5">{action}</div> : null}
     </div>
   );
+}
+
+/** Says that something could not be loaded. Never show an empty state for a failed request. */
+export function LoadError({
+  title,
+  error,
+  isRetrying,
+  onRetry,
+}: {
+  title: ReactNode;
+  error: unknown;
+  isRetrying?: boolean;
+  onRetry: () => void;
+}) {
+  const { t } = useAppLocale();
+  return (
+    <div
+      role="alert"
+      className="flex h-full min-h-64 flex-col items-center justify-center px-6 py-12 text-center"
+    >
+      <h2 className="text-base font-semibold">{title}</h2>
+      <p className="mt-2 max-w-md text-sm text-muted">
+        {error instanceof ApiError ? userMessage(error) : t("errors.pageFailedHint")}
+      </p>
+      <Button
+        size="sm"
+        variant="secondary"
+        className="mt-5"
+        isPending={isRetrying}
+        onPress={onRetry}
+      >
+        {t("picker.retry")}
+      </Button>
+    </div>
+  );
+}
+
+/** A quiet line above content that is still shown although its last request failed. */
+export function StaleHint({
+  message,
+  isRetrying,
+  onRetry,
+}: {
+  message?: ReactNode;
+  isRetrying: boolean;
+  onRetry: () => void;
+}) {
+  const { t } = useAppLocale();
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-warning/10 px-4 py-2 text-xs"
+    >
+      <span>{message ?? t("errors.staleShown")}</span>
+      <Button size="sm" variant="ghost" isPending={isRetrying} onPress={onRetry}>
+        {t("picker.retry")}
+      </Button>
+    </div>
+  );
+}
+
+/** Keeps the error of a failed load while a retry runs, so that "Retry" stays and keeps the focus. */
+export function useLoadRetry(query: {
+  data: unknown;
+  error: unknown;
+  refetch: () => Promise<unknown>;
+}) {
+  const [retried, setRetried] = useState<unknown>();
+  const error = query.error ?? retried;
+  return {
+    error,
+    failed: query.data === undefined && Boolean(error),
+    stale: query.data !== undefined && Boolean(error),
+    isRetrying: retried !== undefined,
+    retry: (load: () => Promise<unknown> = query.refetch) => {
+      setRetried(query.error);
+      void load().finally(() => setRetried(undefined));
+    },
+  };
 }

@@ -1,0 +1,46 @@
+package bots
+
+import "strings"
+
+// FailureReason names the cause of a stored bot error. The text itself can contain usernames,
+// channel IDs and whatever a dependency put into its error, so only these names leave the server.
+type FailureReason string
+
+const (
+	FailureTokenRejected       FailureReason = "token_rejected"
+	FailureTooManyAdmins       FailureReason = "too_many_admins"
+	FailureAdminRightsMissing  FailureReason = "admin_rights_missing"
+	FailureAdminChangeTooEarly FailureReason = "admin_change_too_early"
+	FailureChannelUnavailable  FailureReason = "channel_unavailable"
+	FailureRateLimited         FailureReason = "rate_limited"
+	FailureSignedOut           FailureReason = "signed_out"
+	FailureConnection          FailureReason = "connection_failed"
+	FailureOther               FailureReason = "other"
+)
+
+// A bot that failed in several channels has several errors in one text: the first match wins, so
+// causes that need the owner come before those that pass on their own.
+var failureMarks = []struct {
+	reason FailureReason
+	marks  []string
+}{
+	{FailureTokenRejected, []string{"ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_INVALID", "USER_DEACTIVATED", "token revoked", ErrNotBot.Error()}},
+	{FailureTooManyAdmins, []string{"ADMINS_TOO_MUCH", "BOTS_TOO_MUCH"}},
+	{FailureAdminChangeTooEarly, []string{"FRESH_CHANGE_ADMINS_FORBIDDEN"}},
+	{FailureAdminRightsMissing, []string{"CHAT_ADMIN_REQUIRED", "RIGHT_FORBIDDEN", "CHAT_WRITE_FORBIDDEN", "USER_NOT_PARTICIPANT"}},
+	{FailureChannelUnavailable, []string{"CHANNEL_PRIVATE", "CHANNEL_INVALID"}},
+	{FailureSignedOut, []string{"AUTH_KEY_UNREGISTERED", "AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "SESSION_EXPIRED"}},
+	{FailureRateLimited, []string{"FLOOD_WAIT", "FLOOD_PREMIUM_WAIT", "PEER_FLOOD"}},
+	{FailureConnection, []string{"could not connect to Telegram", "deadline exceeded", "connection refused", "connection reset", "i/o timeout", "no such host", "network is unreachable"}},
+}
+
+func ClassifyFailure(lastError string) FailureReason {
+	for _, failure := range failureMarks {
+		for _, mark := range failure.marks {
+			if strings.Contains(lastError, mark) {
+				return failure.reason
+			}
+		}
+	}
+	return FailureOther
+}

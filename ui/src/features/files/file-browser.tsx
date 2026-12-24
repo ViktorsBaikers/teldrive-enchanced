@@ -53,6 +53,7 @@ type FileBrowserProps = {
   toolbar?: ReactNode;
   compactToolbar?: boolean;
   emptyContent?: ReactNode;
+  notice?: ReactNode;
   onBack?: () => void;
   selection?: {
     selectedKeys: Selection;
@@ -86,6 +87,7 @@ export function FileBrowser({
   toolbar,
   compactToolbar = false,
   emptyContent,
+  notice,
   onBack,
   selection,
   selectionOverlay,
@@ -171,6 +173,7 @@ export function FileBrowser({
           </div>
         </div>
       </Card.Header>
+      {notice}
       <Card.Content className="min-h-0 flex-1 overflow-hidden p-0">
         {loading ? (
           <div className="flex h-full min-h-64 items-center justify-center">

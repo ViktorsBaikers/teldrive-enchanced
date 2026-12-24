@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -101,6 +102,55 @@ func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUI
 		return nil, fmt.Errorf("commit bulk trash: %w", err)
 	}
 	return items, nil
+}
+
+// RestoreResult says for one entry why it stayed in the trash: ErrConflict, ErrParentUnavailable
+// or ErrNotFound. Err is nil when the entry is active.
+type RestoreResult struct {
+	FileID uuid.UUID
+	Err    error
+}
+
+// BulkRestore restores each entry in its own transaction, so that a refused entry does not stop the
+// others and a large selection does not share one event budget. Another error ends the request.
+func (s *Service) BulkRestore(ctx context.Context, userID int64, rawIDs []uuid.UUID) ([]RestoreResult, error) {
+	ids, err := normalizeBulkIDs(rawIDs)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]RestoreResult, len(ids))
+	pending := make([]int, len(ids))
+	for i, id := range ids {
+		results[i].FileID, pending[i] = id, i
+	}
+	for len(pending) > 0 {
+		var waiting []int // their folder may be restored after them
+		for _, i := range pending {
+			_, err := s.Restore(ctx, userID, ids[i])
+			if errors.Is(err, ErrNotFound) {
+				// Restored before, with its folder or by a request whose answer was lost.
+				file, getErr := s.getFile(ctx, userID, ids[i])
+				if getErr != nil && !errors.Is(getErr, ErrNotFound) {
+					return nil, getErr
+				}
+				if file != nil && file.Status == sqlcgen.FileStatusActive {
+					err = nil
+				}
+			}
+			switch {
+			case errors.Is(err, ErrParentUnavailable):
+				waiting = append(waiting, i)
+			case err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrConflict):
+				return nil, err
+			}
+			results[i].Err = err
+		}
+		if len(waiting) == len(pending) {
+			break
+		}
+		pending = waiting
+	}
+	return results, nil
 }
 
 // MoveWithPolicy moves one entry using the same conflict rules as bulk move.

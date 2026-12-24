@@ -958,9 +958,18 @@ func apiKeySummary(row *sqlcgen.ApiKey) gen.ApiKeySummary {
 }
 
 func botSummary(row *sqlcgen.Bot) gen.BotSummary {
-	out := gen.BotSummary{ID: row.BotID, Enabled: row.Enabled, CreatedAt: row.CreatedAt.Time}
+	out := gen.BotSummary{ID: row.BotID, Enabled: row.Enabled, CreatedAt: row.CreatedAt.Time, ConsecutiveFailures: row.ConsecutiveFailures}
 	if row.Username.Valid {
 		out.Username = gen.NewOptString(row.Username.String)
+	}
+	if row.LastError.Valid {
+		out.LastFailureReason = gen.NewOptBotFailureReason(gen.BotFailureReason(bots.ClassifyFailure(row.LastError.String)))
+	}
+	if row.RetryAfter.Valid {
+		out.RetryAfter = gen.NewOptDateTime(row.RetryAfter.Time)
+	}
+	if row.LastUsedAt.Valid {
+		out.LastUsedAt = gen.NewOptDateTime(row.LastUsedAt.Time)
 	}
 	return out
 }

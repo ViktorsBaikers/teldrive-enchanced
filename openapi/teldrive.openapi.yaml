@@ -3031,6 +3031,57 @@ paths:
         - BearerAuth: []
         - CookieAuth: []
         - ExternalApiKeyAuth: []
+  /v1/files/bulk/restore:
+    post:
+      operationId: bulkRestoreFiles
+      description: >-
+        Restore multiple trashed files or folders. Each entry is restored on its
+        own: an entry that
+
+        cannot be restored stays in the trash, with the reason in its result,
+        and does not stop the
+
+        others. After an error answer some entries may be restored; the request
+        can be repeated.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyHeader"
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileBulkRestoreResult"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Files
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FileBulkRestoreRequest"
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
   /v1/files/statistics/categories:
     get:
       operationId: getFileCategoryStatistics
@@ -8141,12 +8192,27 @@ components:
         selected:
           type: boolean
           default: true
+    BotFailureReason:
+      type: string
+      enum:
+        - token_rejected
+        - too_many_admins
+        - admin_rights_missing
+        - admin_change_too_early
+        - channel_unavailable
+        - rate_limited
+        - signed_out
+        - connection_failed
+        - other
+      description: Why a bot failed last. The stored error text can name accounts and
+        channels and is not returned.
     BotSummary:
       type: object
       required:
         - id
         - enabled
         - createdAt
+        - consecutiveFailures
       properties:
         id:
           type: integer
@@ -8158,6 +8224,20 @@ components:
         createdAt:
           type: string
           format: date-time
+        consecutiveFailures:
+          type: integer
+          format: int32
+          description: Failures since the last success.
+        lastFailureReason:
+          $ref: "#/components/schemas/BotFailureReason"
+        retryAfter:
+          type: string
+          format: date-time
+          description: The bot takes no transfers before this time. Can be in the past.
+        lastUsedAt:
+          type: string
+          format: date-time
+          description: Last successful upload with this bot.
     BotCreateResponse:
       type: object
       required:
@@ -8472,6 +8552,44 @@ components:
             - $ref: "#/components/schemas/MoveConflictPolicy"
           default: fail
     FileBulkTrashRequest:
+      type: object
+      required:
+        - fileIds
+      properties:
+        fileIds:
+          type: array
+          items:
+            $ref: "#/components/schemas/Uuid"
+          minItems: 1
+          maxItems: 500
+    FileRestoreStatus:
+      type: string
+      enum:
+        - restored
+        - name_conflict
+        - parent_unavailable
+        - not_found
+    FileRestoreResult:
+      type: object
+      required:
+        - fileId
+        - status
+      properties:
+        fileId:
+          $ref: "#/components/schemas/Uuid"
+        status:
+          $ref: "#/components/schemas/FileRestoreStatus"
+    FileBulkRestoreResult:
+      type: object
+      required:
+        - results
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileRestoreResult"
+          description: One result for each requested entry.
+    FileBulkRestoreRequest:
       type: object
       required:
         - fileIds

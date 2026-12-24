@@ -31,6 +31,7 @@ export function useFileActions() {
   const copyMutation = $api.useMutation("post", "/v1/files/{fileId}/copy");
   const trashMutation = $api.useMutation("delete", "/v1/files/{fileId}", refresh);
   const restoreMutation = $api.useMutation("post", "/v1/files/{fileId}/restore", refresh);
+  const bulkRestoreMutation = $api.useMutation("post", "/v1/files/bulk/restore", refresh);
   const purgeMutation = $api.useMutation("delete", "/v1/files/{fileId}/purge", refresh);
 
   const cleanTrashMutation = $api.useMutation("delete", "/v1/files/trash", refresh);
@@ -179,6 +180,16 @@ export function useFileActions() {
     return result;
   }
 
+  /** Restores the entries on the server one by one and returns a result for each. */
+  async function bulkRestore(fileIds: string[]) {
+    const { results } = await bulkRestoreMutation.mutateAsync({
+      params: { header: { "Idempotency-Key": newIdempotencyKey() } },
+      body: { fileIds },
+    });
+    await invalidateFiles();
+    return results;
+  }
+
   async function purge(fileId: string) {
     const result = await purgeMutation.mutateAsync({ params: { path: { fileId } } });
     await invalidateFiles();
@@ -232,6 +243,7 @@ export function useFileActions() {
     copyMutation,
     trashMutation,
     restoreMutation,
+    bulkRestoreMutation,
     purgeMutation,
 
     cleanTrashMutation,
@@ -250,6 +262,7 @@ export function useFileActions() {
     copyMany,
     trash,
     restore,
+    bulkRestore,
     purge,
 
     cleanTrash,

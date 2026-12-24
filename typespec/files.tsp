@@ -23,9 +23,12 @@ enum NameConflictPolicy {
 /** Move conflicts are resolved consistently throughout a folder merge. */
 enum MoveConflictPolicy {
   fail: "fail",
+
   /** Merge folders; move replaced files to Trash. */
   replace: "replace",
+
   rename: "rename",
+
   /** Merge folders; leave matching source files in their original location. */
   skip: "skip",
 }
@@ -76,6 +79,7 @@ model FileEntry {
   generation: int64;
   createdAt: utcDateTime;
   updatedAt: utcDateTime;
+
   /** Location path, included for drive and recursive listings. */
   parentPath?: string;
 }
@@ -186,6 +190,36 @@ model FileBulkMoveRequest {
 
 model FileBulkResult {
   items: FileEntry[];
+}
+
+model FileBulkRestoreRequest {
+  @minItems(1)
+  @maxItems(500)
+  fileIds: Uuid[];
+}
+
+enum FileRestoreStatus {
+  /** The entry is active, also if it was before the request. */
+  restored,
+
+  /** Its folder contains an active entry with the same name. */
+  name_conflict,
+
+  /** Its folder is in the trash or deleted. */
+  parent_unavailable,
+
+  /** The authenticated user has no such entry in the trash. */
+  not_found,
+}
+
+model FileRestoreResult {
+  fileId: Uuid;
+  status: FileRestoreStatus;
+}
+
+model FileBulkRestoreResult {
+  /** One result for each requested entry. */
+  results: FileRestoreResult[];
 }
 
 model FileCategoryStatistics {
@@ -629,6 +663,20 @@ namespace Files {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
+    | ErrorResponse<422>;
+
+  /**
+   * Restore multiple trashed files or folders. Each entry is restored on its own: an entry that
+   * cannot be restored stays in the trash, with the reason in its result, and does not stop the
+   * others. After an error answer some entries may be restored; the request can be repeated.
+   */
+  @post
+  @route("/bulk/restore")
+  @operationId("bulkRestoreFiles")
+  op bulkRestore(...IdempotencyHeader, @body body: FileBulkRestoreRequest):
+    | JsonResponse<200, FileBulkRestoreResult>
+    | ErrorResponse<401>
     | ErrorResponse<413>
     | ErrorResponse<422>;
 

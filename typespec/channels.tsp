@@ -41,11 +41,51 @@ model BotCreateRequest {
   tokens: string[];
 }
 
+/** Why a bot failed last. The stored error text can name accounts and channels and is not returned. */
+enum BotFailureReason {
+  /** Telegram no longer accepts the token, or it belongs to another account. */
+  token_rejected,
+
+  /** A channel has the maximum number of admins or bots. */
+  too_many_admins,
+
+  /** The account may not make the bot an admin of a channel. */
+  admin_rights_missing,
+
+  /** Telegram does not yet let this new sign-in change channel admins. */
+  admin_change_too_early,
+
+  /** A channel is private, deleted or unknown to the account. */
+  channel_unavailable,
+
+  /** Telegram asked to wait. */
+  rate_limited,
+
+  /** The Telegram sign-in used for the bot is no longer valid. */
+  signed_out,
+
+  /** Telegram could not be reached in time. */
+  connection_failed,
+
+  other,
+}
+
 model BotSummary {
   id: int64;
   username?: string;
   enabled: boolean;
   createdAt: utcDateTime;
+
+  /** Failures since the last success. */
+  consecutiveFailures: int32;
+
+  lastFailureReason?: BotFailureReason;
+
+  /** The bot takes no transfers before this time. Can be in the past. */
+  retryAfter?: utcDateTime;
+
+  /** Last successful upload with this bot. */
+  lastUsedAt?: utcDateTime;
 }
 
 model BotCreateResponse {

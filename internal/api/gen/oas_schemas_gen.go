@@ -633,6 +633,98 @@ func (s *BotCreateResponse) SetJobIds(val []string) {
 
 func (*BotCreateResponse) createBotsRes() {}
 
+// Why a bot failed last. The stored error text can name accounts and channels and is not returned.
+// Ref: #/components/schemas/BotFailureReason
+type BotFailureReason string
+
+const (
+	BotFailureReasonTokenRejected       BotFailureReason = "token_rejected"
+	BotFailureReasonTooManyAdmins       BotFailureReason = "too_many_admins"
+	BotFailureReasonAdminRightsMissing  BotFailureReason = "admin_rights_missing"
+	BotFailureReasonAdminChangeTooEarly BotFailureReason = "admin_change_too_early"
+	BotFailureReasonChannelUnavailable  BotFailureReason = "channel_unavailable"
+	BotFailureReasonRateLimited         BotFailureReason = "rate_limited"
+	BotFailureReasonSignedOut           BotFailureReason = "signed_out"
+	BotFailureReasonConnectionFailed    BotFailureReason = "connection_failed"
+	BotFailureReasonOther               BotFailureReason = "other"
+)
+
+// AllValues returns all BotFailureReason values.
+func (BotFailureReason) AllValues() []BotFailureReason {
+	return []BotFailureReason{
+		BotFailureReasonTokenRejected,
+		BotFailureReasonTooManyAdmins,
+		BotFailureReasonAdminRightsMissing,
+		BotFailureReasonAdminChangeTooEarly,
+		BotFailureReasonChannelUnavailable,
+		BotFailureReasonRateLimited,
+		BotFailureReasonSignedOut,
+		BotFailureReasonConnectionFailed,
+		BotFailureReasonOther,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s BotFailureReason) MarshalText() ([]byte, error) {
+	switch s {
+	case BotFailureReasonTokenRejected:
+		return []byte(s), nil
+	case BotFailureReasonTooManyAdmins:
+		return []byte(s), nil
+	case BotFailureReasonAdminRightsMissing:
+		return []byte(s), nil
+	case BotFailureReasonAdminChangeTooEarly:
+		return []byte(s), nil
+	case BotFailureReasonChannelUnavailable:
+		return []byte(s), nil
+	case BotFailureReasonRateLimited:
+		return []byte(s), nil
+	case BotFailureReasonSignedOut:
+		return []byte(s), nil
+	case BotFailureReasonConnectionFailed:
+		return []byte(s), nil
+	case BotFailureReasonOther:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *BotFailureReason) UnmarshalText(data []byte) error {
+	switch BotFailureReason(data) {
+	case BotFailureReasonTokenRejected:
+		*s = BotFailureReasonTokenRejected
+		return nil
+	case BotFailureReasonTooManyAdmins:
+		*s = BotFailureReasonTooManyAdmins
+		return nil
+	case BotFailureReasonAdminRightsMissing:
+		*s = BotFailureReasonAdminRightsMissing
+		return nil
+	case BotFailureReasonAdminChangeTooEarly:
+		*s = BotFailureReasonAdminChangeTooEarly
+		return nil
+	case BotFailureReasonChannelUnavailable:
+		*s = BotFailureReasonChannelUnavailable
+		return nil
+	case BotFailureReasonRateLimited:
+		*s = BotFailureReasonRateLimited
+		return nil
+	case BotFailureReasonSignedOut:
+		*s = BotFailureReasonSignedOut
+		return nil
+	case BotFailureReasonConnectionFailed:
+		*s = BotFailureReasonConnectionFailed
+		return nil
+	case BotFailureReasonOther:
+		*s = BotFailureReasonOther
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/BotProvisionResponse
 type BotProvisionResponse struct {
 	JobId string `json:"jobId"`
@@ -656,6 +748,13 @@ type BotSummary struct {
 	Username  OptString `json:"username"`
 	Enabled   bool      `json:"enabled"`
 	CreatedAt time.Time `json:"createdAt"`
+	// Failures since the last success.
+	ConsecutiveFailures int32               `json:"consecutiveFailures"`
+	LastFailureReason   OptBotFailureReason `json:"lastFailureReason"`
+	// The bot takes no transfers before this time. Can be in the past.
+	RetryAfter OptDateTime `json:"retryAfter"`
+	// Last successful upload with this bot.
+	LastUsedAt OptDateTime `json:"lastUsedAt"`
 }
 
 // GetID returns the value of ID.
@@ -678,6 +777,26 @@ func (s *BotSummary) GetCreatedAt() time.Time {
 	return s.CreatedAt
 }
 
+// GetConsecutiveFailures returns the value of ConsecutiveFailures.
+func (s *BotSummary) GetConsecutiveFailures() int32 {
+	return s.ConsecutiveFailures
+}
+
+// GetLastFailureReason returns the value of LastFailureReason.
+func (s *BotSummary) GetLastFailureReason() OptBotFailureReason {
+	return s.LastFailureReason
+}
+
+// GetRetryAfter returns the value of RetryAfter.
+func (s *BotSummary) GetRetryAfter() OptDateTime {
+	return s.RetryAfter
+}
+
+// GetLastUsedAt returns the value of LastUsedAt.
+func (s *BotSummary) GetLastUsedAt() OptDateTime {
+	return s.LastUsedAt
+}
+
 // SetID sets the value of ID.
 func (s *BotSummary) SetID(val int64) {
 	s.ID = val
@@ -696,6 +815,26 @@ func (s *BotSummary) SetEnabled(val bool) {
 // SetCreatedAt sets the value of CreatedAt.
 func (s *BotSummary) SetCreatedAt(val time.Time) {
 	s.CreatedAt = val
+}
+
+// SetConsecutiveFailures sets the value of ConsecutiveFailures.
+func (s *BotSummary) SetConsecutiveFailures(val int32) {
+	s.ConsecutiveFailures = val
+}
+
+// SetLastFailureReason sets the value of LastFailureReason.
+func (s *BotSummary) SetLastFailureReason(val OptBotFailureReason) {
+	s.LastFailureReason = val
+}
+
+// SetRetryAfter sets the value of RetryAfter.
+func (s *BotSummary) SetRetryAfter(val OptDateTime) {
+	s.RetryAfter = val
+}
+
+// SetLastUsedAt sets the value of LastUsedAt.
+func (s *BotSummary) SetLastUsedAt(val OptDateTime) {
+	s.LastUsedAt = val
 }
 
 // Ref: #/components/schemas/BrokenFile
@@ -817,6 +956,18 @@ func (*BulkMoveFilesUnauthorized) bulkMoveFilesRes() {}
 type BulkMoveFilesUnprocessableEntity ErrorEnvelope
 
 func (*BulkMoveFilesUnprocessableEntity) bulkMoveFilesRes() {}
+
+type BulkRestoreFilesRequestEntityTooLarge ErrorEnvelope
+
+func (*BulkRestoreFilesRequestEntityTooLarge) bulkRestoreFilesRes() {}
+
+type BulkRestoreFilesUnauthorized ErrorEnvelope
+
+func (*BulkRestoreFilesUnauthorized) bulkRestoreFilesRes() {}
+
+type BulkRestoreFilesUnprocessableEntity ErrorEnvelope
+
+func (*BulkRestoreFilesUnprocessableEntity) bulkRestoreFilesRes() {}
 
 type BulkTrashFilesConflict ErrorEnvelope
 
@@ -4647,6 +4798,39 @@ func (s *FileBulkMoveRequestConflictPolicy) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/FileBulkRestoreRequest
+type FileBulkRestoreRequest struct {
+	FileIds []UUID `json:"fileIds"`
+}
+
+// GetFileIds returns the value of FileIds.
+func (s *FileBulkRestoreRequest) GetFileIds() []UUID {
+	return s.FileIds
+}
+
+// SetFileIds sets the value of FileIds.
+func (s *FileBulkRestoreRequest) SetFileIds(val []UUID) {
+	s.FileIds = val
+}
+
+// Ref: #/components/schemas/FileBulkRestoreResult
+type FileBulkRestoreResult struct {
+	// One result for each requested entry.
+	Results []FileRestoreResult `json:"results"`
+}
+
+// GetResults returns the value of Results.
+func (s *FileBulkRestoreResult) GetResults() []FileRestoreResult {
+	return s.Results
+}
+
+// SetResults sets the value of Results.
+func (s *FileBulkRestoreResult) SetResults(val []FileRestoreResult) {
+	s.Results = val
+}
+
+func (*FileBulkRestoreResult) bulkRestoreFilesRes() {}
+
 // Ref: #/components/schemas/FileBulkResult
 type FileBulkResult struct {
 	Items []FileEntry `json:"items"`
@@ -5516,6 +5700,88 @@ func (s *FileMoveRequestConflictPolicy) UnmarshalText(data []byte) error {
 		return nil
 	case FileMoveRequestConflictPolicySkip:
 		*s = FileMoveRequestConflictPolicySkip
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/FileRestoreResult
+type FileRestoreResult struct {
+	FileId UUID              `json:"fileId"`
+	Status FileRestoreStatus `json:"status"`
+}
+
+// GetFileId returns the value of FileId.
+func (s *FileRestoreResult) GetFileId() UUID {
+	return s.FileId
+}
+
+// GetStatus returns the value of Status.
+func (s *FileRestoreResult) GetStatus() FileRestoreStatus {
+	return s.Status
+}
+
+// SetFileId sets the value of FileId.
+func (s *FileRestoreResult) SetFileId(val UUID) {
+	s.FileId = val
+}
+
+// SetStatus sets the value of Status.
+func (s *FileRestoreResult) SetStatus(val FileRestoreStatus) {
+	s.Status = val
+}
+
+// Ref: #/components/schemas/FileRestoreStatus
+type FileRestoreStatus string
+
+const (
+	FileRestoreStatusRestored          FileRestoreStatus = "restored"
+	FileRestoreStatusNameConflict      FileRestoreStatus = "name_conflict"
+	FileRestoreStatusParentUnavailable FileRestoreStatus = "parent_unavailable"
+	FileRestoreStatusNotFound          FileRestoreStatus = "not_found"
+)
+
+// AllValues returns all FileRestoreStatus values.
+func (FileRestoreStatus) AllValues() []FileRestoreStatus {
+	return []FileRestoreStatus{
+		FileRestoreStatusRestored,
+		FileRestoreStatusNameConflict,
+		FileRestoreStatusParentUnavailable,
+		FileRestoreStatusNotFound,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s FileRestoreStatus) MarshalText() ([]byte, error) {
+	switch s {
+	case FileRestoreStatusRestored:
+		return []byte(s), nil
+	case FileRestoreStatusNameConflict:
+		return []byte(s), nil
+	case FileRestoreStatusParentUnavailable:
+		return []byte(s), nil
+	case FileRestoreStatusNotFound:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *FileRestoreStatus) UnmarshalText(data []byte) error {
+	switch FileRestoreStatus(data) {
+	case FileRestoreStatusRestored:
+		*s = FileRestoreStatusRestored
+		return nil
+	case FileRestoreStatusNameConflict:
+		*s = FileRestoreStatusNameConflict
+		return nil
+	case FileRestoreStatusParentUnavailable:
+		*s = FileRestoreStatusParentUnavailable
+		return nil
+	case FileRestoreStatusNotFound:
+		*s = FileRestoreStatusNotFound
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -8939,6 +9205,52 @@ func (o OptBool) Get() (v bool, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptBool) Or(d bool) bool {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptBotFailureReason returns new OptBotFailureReason with value set to v.
+func NewOptBotFailureReason(v BotFailureReason) OptBotFailureReason {
+	return OptBotFailureReason{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptBotFailureReason is optional BotFailureReason.
+type OptBotFailureReason struct {
+	Value BotFailureReason
+	Set   bool
+}
+
+// IsSet returns true if OptBotFailureReason was set.
+func (o OptBotFailureReason) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptBotFailureReason) Reset() {
+	var v BotFailureReason
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptBotFailureReason) SetTo(v BotFailureReason) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptBotFailureReason) Get() (v BotFailureReason, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptBotFailureReason) Or(d BotFailureReason) BotFailureReason {
 	if v, ok := o.Get(); ok {
 		return v
 	}

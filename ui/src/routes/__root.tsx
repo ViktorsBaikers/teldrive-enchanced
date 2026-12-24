@@ -20,7 +20,7 @@ import {
   useMatchRoute,
   useNavigate,
 } from "@tanstack/react-router";
-import { type Ref, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { clearDocumentCache } from "@/features/files/document-cache";
 import { useAppLocale } from "@/lib/locale";
@@ -43,6 +43,7 @@ import CloseIcon from "~icons/gravity-ui/xmark";
 import { $api } from "../api/client";
 import { isUnauthorized, userMessage } from "../api/errors";
 import { currentUserQueryOptions } from "../auth/queries";
+import { ErrorPage } from "../components/error-page";
 import { UploadShelf } from "../components/upload-shelf";
 import { preferencesQueryOptions } from "../lib/preferences";
 import { getQueryClient } from "../lib/queryClient";
@@ -469,7 +470,7 @@ function TopBar({
   );
 }
 
-function Layout() {
+function Layout({ children = <Outlet /> }: { children?: ReactNode }) {
   const navigate = useNavigate();
   const { t } = useAppLocale();
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -498,7 +499,7 @@ function Layout() {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  if (pathname === "/login" || pathname.startsWith("/share/")) return <Outlet />;
+  if (pathname === "/login" || pathname.startsWith("/share/")) return children;
   return (
     <AriaRouterProvider
       navigate={(path) => navigate({ to: String(path) })}
@@ -543,7 +544,7 @@ function Layout() {
             onOpenMobile={() => setMobileOpen(true)}
           />
           <main className="min-w-0 flex-1 select-none overflow-y-auto px-3 py-4 sm:px-5 sm:py-5 lg:px-7 lg:py-6">
-            <Outlet />
+            {children}
           </main>
         </div>
         <UploadShelf />
@@ -571,5 +572,11 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       });
     }
   },
-  component: Layout,
+  component: () => <Layout />,
+  // Without the user or the preferences no route renders, but the menu can.
+  errorComponent: (props) => (
+    <Layout>
+      <ErrorPage {...props} />
+    </Layout>
+  ),
 });

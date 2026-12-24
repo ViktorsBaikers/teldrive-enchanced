@@ -37,6 +37,14 @@ type Handler interface {
 	//
 	// POST /v1/files/bulk/move
 	BulkMoveFiles(ctx context.Context, req *FileBulkMoveRequest, params BulkMoveFilesParams) (BulkMoveFilesRes, error)
+	// BulkRestoreFiles implements bulkRestoreFiles operation.
+	//
+	// Restore multiple trashed files or folders. Each entry is restored on its own: an entry that cannot
+	// be restored stays in the trash, with the reason in its result, and does not stop the others. After
+	// an error answer some entries may be restored; the request can be repeated.
+	//
+	// POST /v1/files/bulk/restore
+	BulkRestoreFiles(ctx context.Context, req *FileBulkRestoreRequest, params BulkRestoreFilesParams) (BulkRestoreFilesRes, error)
 	// BulkTrashFiles implements bulkTrashFiles operation.
 	//
 	// Transactionally move multiple files or folders to trash.

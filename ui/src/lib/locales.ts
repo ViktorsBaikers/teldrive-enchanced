@@ -324,6 +324,17 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Folder created",
     "errors.serverResultUnknown":
       "Teldrive encountered a server error. If you were changing something, check the result before you try again.",
+    "errors.unreachable":
+      "Teldrive could not reach the server. Check your connection and try again.",
+    "errors.signInExpired": "Your sign-in has expired. Sign in again to continue.",
+    "errors.forbidden": "You do not have permission to perform this action.",
+    "errors.notFound": "The requested item no longer exists.",
+    "errors.tooManyRequests": "Teldrive is receiving too many requests. Try again shortly.",
+    "errors.folderFailed": "This folder could not be loaded",
+    "errors.listFailed": "This list could not be loaded",
+    "errors.pageFailed": "This page could not be shown",
+    "errors.pageFailedHint": "Try again. If that does not help, reload the page in the browser.",
+    "errors.staleShown": "Could not refresh. You see the last loaded state.",
     "files.copyFailed": "This item was not copied. You can copy it again.",
     "files.copyUnfinished":
       "The first copy is still running or was interrupted. Try again in two minutes. Nothing is copied twice.",
@@ -356,6 +367,15 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Deleted files and folders will appear here.",
     "trash.deletedOn": "Deleted {date}",
     "trash.restore": "Restore",
+    "trash.restoreSelected": "Restore selected ({count})",
+    "trash.selectAll": "Select all",
+    "trash.items": "Items in the trash",
+    "trash.restoredCount": "Restored: {count}",
+    "trash.notRestored": "Not restored: {count}",
+    "trash.reasonName":
+      "Another item has this name in the original folder. Rename it, then restore again.",
+    "trash.reasonFolder": "The original folder is in the trash or deleted.",
+    "trash.reasonGone": "No longer in the trash.",
     "trash.deleteForever": "Delete forever",
     "trash.purgeTitle": "Permanently delete this item?",
     "trash.purgeMessage":
@@ -935,6 +955,29 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} token had an invalid format",
     "bots.invalidMany": "{count} tokens had an invalid format",
     "bots.addedAt": "Added {date}",
+    "bots.summary": "{working} work, {stopped} stopped",
+    "bots.summaryWaiting": "{working} work, {waiting} waiting, {stopped} stopped",
+    "bots.waiting": "Waiting",
+    "bots.waitingUntil": "Waiting until {date}",
+    "bots.lastUpload": "Last upload {date}",
+    "bots.failures": "Failures since the last success: {count}",
+    "bots.retry": "Retry",
+    "bots.retryAria": "Retry bot {name}",
+    "bots.reason.token_rejected":
+      "Telegram does not accept the token. Add the bot again with a valid token.",
+    "bots.reason.too_many_admins":
+      "A channel has reached Telegram's limit for admins or bots. Remove one there, then retry.",
+    "bots.reason.admin_rights_missing":
+      "Admin rights are missing in a channel. Your account must be allowed to add admins there.",
+    "bots.reason.admin_change_too_early":
+      "Telegram does not let a new sign-in change admins yet. Retry later.",
+    "bots.reason.channel_unavailable":
+      "A channel is private, deleted or not known to your account.",
+    "bots.reason.rate_limited": "Telegram asked the bot to wait.",
+    "bots.reason.signed_out":
+      "The Telegram sign-in is no longer valid. Retry; if that fails, sign in to Teldrive again.",
+    "bots.reason.connection_failed": "Telegram could not be reached.",
+    "bots.reason.other": "An unexpected error occurred.",
     "users.updated": "User updated",
     "users.updateFailed": "User could not be updated",
     "users.title": "Users & roles",
@@ -1392,6 +1435,19 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Carpeta creada",
     "errors.serverResultUnknown":
       "Teldrive encontró un error del servidor. Si estabas cambiando algo, comprueba el resultado antes de volver a intentarlo.",
+    "errors.unreachable":
+      "Teldrive no pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
+    "errors.signInExpired": "Tu sesión ha caducado. Vuelve a iniciar sesión para continuar.",
+    "errors.forbidden": "No tienes permiso para realizar esta acción.",
+    "errors.notFound": "El elemento solicitado ya no existe.",
+    "errors.tooManyRequests":
+      "Teldrive está recibiendo demasiadas solicitudes. Inténtalo de nuevo en breve.",
+    "errors.folderFailed": "No se pudo cargar esta carpeta",
+    "errors.listFailed": "No se pudo cargar esta lista",
+    "errors.pageFailed": "No se pudo mostrar esta página",
+    "errors.pageFailedHint":
+      "Inténtalo de nuevo. Si no funciona, recarga la página en el navegador.",
+    "errors.staleShown": "No se pudo actualizar. Ves el último estado cargado.",
     "files.copyFailed": "Este elemento no se copió. Puedes volver a copiarlo.",
     "files.copyUnfinished":
       "La primera copia sigue en curso o se interrumpió. Vuelve a intentarlo en dos minutos. Nada se copia dos veces.",
@@ -1424,6 +1480,15 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Los archivos y carpetas eliminados aparecerán aquí.",
     "trash.deletedOn": "Eliminado {date}",
     "trash.restore": "Restaurar",
+    "trash.restoreSelected": "Restaurar selección ({count})",
+    "trash.selectAll": "Seleccionar todo",
+    "trash.items": "Elementos en la papelera",
+    "trash.restoredCount": "Restaurados: {count}",
+    "trash.notRestored": "Sin restaurar: {count}",
+    "trash.reasonName":
+      "Otro elemento tiene este nombre en la carpeta original. Cámbiale el nombre y restaura de nuevo.",
+    "trash.reasonFolder": "La carpeta original está en la papelera o se eliminó.",
+    "trash.reasonGone": "Ya no está en la papelera.",
     "trash.deleteForever": "Eliminar para siempre",
     "trash.purgeTitle": "¿Eliminar este elemento para siempre?",
     "trash.purgeMessage":
@@ -2007,6 +2072,28 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} token tenía formato inválido",
     "bots.invalidMany": "{count} tokens tenían formato inválido",
     "bots.addedAt": "Añadido el {date}",
+    "bots.summary": "{working} funcionan, {stopped} detenidos",
+    "bots.summaryWaiting": "{working} funcionan, {waiting} en espera, {stopped} detenidos",
+    "bots.waiting": "En espera",
+    "bots.waitingUntil": "En espera hasta el {date}",
+    "bots.lastUpload": "Última subida: {date}",
+    "bots.failures": "Fallos desde el último éxito: {count}",
+    "bots.retry": "Reintentar",
+    "bots.retryAria": "Reintentar el bot {name}",
+    "bots.reason.token_rejected":
+      "Telegram no acepta el token. Añade el bot de nuevo con un token válido.",
+    "bots.reason.too_many_admins":
+      "Un canal alcanzó el límite de Telegram de administradores o bots. Quita uno y reintenta.",
+    "bots.reason.admin_rights_missing":
+      "Faltan permisos de administrador en un canal. Tu cuenta debe poder añadir administradores.",
+    "bots.reason.admin_change_too_early":
+      "Telegram aún no permite que un inicio de sesión nuevo cambie administradores. Reintenta más tarde.",
+    "bots.reason.channel_unavailable": "Un canal es privado, se eliminó o tu cuenta no lo conoce.",
+    "bots.reason.rate_limited": "Telegram pidió al bot que espere.",
+    "bots.reason.signed_out":
+      "La sesión de Telegram ya no es válida. Reintenta; si falla, inicia sesión en Teldrive de nuevo.",
+    "bots.reason.connection_failed": "No se pudo conectar con Telegram.",
+    "bots.reason.other": "Se produjo un error inesperado.",
     "users.updated": "Usuario actualizado",
     "users.updateFailed": "No se pudo actualizar el usuario",
     "users.title": "Usuarios y roles",
@@ -2463,6 +2550,18 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Pasta criada",
     "errors.serverResultUnknown":
       "O Teldrive encontrou um erro no servidor. Se você estava alterando algo, confira o resultado antes de tentar novamente.",
+    "errors.unreachable":
+      "O Teldrive não conseguiu acessar o servidor. Verifique sua conexão e tente novamente.",
+    "errors.signInExpired": "Sua sessão expirou. Entre novamente para continuar.",
+    "errors.forbidden": "Você não tem permissão para realizar esta ação.",
+    "errors.notFound": "O item solicitado não existe mais.",
+    "errors.tooManyRequests":
+      "O Teldrive está recebendo solicitações demais. Tente novamente em instantes.",
+    "errors.folderFailed": "Não foi possível carregar esta pasta",
+    "errors.listFailed": "Não foi possível carregar esta lista",
+    "errors.pageFailed": "Não foi possível exibir esta página",
+    "errors.pageFailedHint": "Tente novamente. Se não ajudar, recarregue a página no navegador.",
+    "errors.staleShown": "Não foi possível atualizar. Você vê o último estado carregado.",
     "files.copyFailed": "Este item não foi copiado. Você pode copiá-lo novamente.",
     "files.copyUnfinished":
       "A primeira cópia ainda está em andamento ou foi interrompida. Tente novamente em dois minutos. Nada é copiado duas vezes.",
@@ -2495,6 +2594,15 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Arquivos e pastas excluídos aparecem aqui.",
     "trash.deletedOn": "Excluído {date}",
     "trash.restore": "Restaurar",
+    "trash.restoreSelected": "Restaurar seleção ({count})",
+    "trash.selectAll": "Selecionar tudo",
+    "trash.items": "Itens na lixeira",
+    "trash.restoredCount": "Restaurados: {count}",
+    "trash.notRestored": "Não restaurados: {count}",
+    "trash.reasonName":
+      "Outro item tem este nome na pasta original. Renomeie-o e restaure novamente.",
+    "trash.reasonFolder": "A pasta original está na lixeira ou foi excluída.",
+    "trash.reasonGone": "Não está mais na lixeira.",
     "trash.deleteForever": "Excluir para sempre",
     "trash.purgeTitle": "Excluir este item permanentemente?",
     "trash.purgeMessage":
@@ -3075,6 +3183,29 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} token tinha formato inválido",
     "bots.invalidMany": "{count} tokens tinham formato inválido",
     "bots.addedAt": "Adicionado em {date}",
+    "bots.summary": "{working} funcionam, {stopped} parados",
+    "bots.summaryWaiting": "{working} funcionam, {waiting} aguardando, {stopped} parados",
+    "bots.waiting": "Aguardando",
+    "bots.waitingUntil": "Aguardando até {date}",
+    "bots.lastUpload": "Último envio: {date}",
+    "bots.failures": "Falhas desde o último sucesso: {count}",
+    "bots.retry": "Tentar novamente",
+    "bots.retryAria": "Tentar novamente o bot {name}",
+    "bots.reason.token_rejected":
+      "O Telegram não aceita o token. Adicione o bot novamente com um token válido.",
+    "bots.reason.too_many_admins":
+      "Um canal atingiu o limite do Telegram de administradores ou bots. Remova um e tente novamente.",
+    "bots.reason.admin_rights_missing":
+      "Faltam direitos de administrador em um canal. Sua conta precisa poder adicionar administradores.",
+    "bots.reason.admin_change_too_early":
+      "O Telegram ainda não permite que um novo login altere administradores. Tente mais tarde.",
+    "bots.reason.channel_unavailable":
+      "Um canal é privado, foi excluído ou não é conhecido pela sua conta.",
+    "bots.reason.rate_limited": "O Telegram pediu que o bot aguarde.",
+    "bots.reason.signed_out":
+      "O login do Telegram não é mais válido. Tente de novo; se falhar, entre no Teldrive novamente.",
+    "bots.reason.connection_failed": "Não foi possível acessar o Telegram.",
+    "bots.reason.other": "Ocorreu um erro inesperado.",
     "users.updated": "Usuário atualizado",
     "users.updateFailed": "Não foi possível atualizar o usuário",
     "users.title": "Usuários e papéis",
@@ -3529,6 +3660,19 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Папка создана",
     "errors.serverResultUnknown":
       "На сервере Teldrive произошла ошибка. Если вы что-то меняли, проверьте результат, прежде чем повторить попытку.",
+    "errors.unreachable":
+      "Не удалось связаться с сервером Teldrive. Проверьте подключение и повторите попытку.",
+    "errors.signInExpired": "Срок действия входа истёк. Войдите снова, чтобы продолжить.",
+    "errors.forbidden": "У вас нет прав на это действие.",
+    "errors.notFound": "Запрошенного элемента больше нет.",
+    "errors.tooManyRequests":
+      "Teldrive получает слишком много запросов. Повторите попытку чуть позже.",
+    "errors.folderFailed": "Не удалось загрузить эту папку",
+    "errors.listFailed": "Не удалось загрузить этот список",
+    "errors.pageFailed": "Не удалось показать эту страницу",
+    "errors.pageFailedHint":
+      "Повторите попытку. Если это не поможет, обновите страницу в браузере.",
+    "errors.staleShown": "Не удалось обновить. Показано последнее загруженное состояние.",
     "files.copyFailed": "Этот элемент не скопирован. Его можно скопировать ещё раз.",
     "files.copyUnfinished":
       "Первое копирование ещё выполняется или было прервано. Повторите попытку через две минуты. Ничего не будет скопировано дважды.",
@@ -3562,6 +3706,15 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Удалённые файлы и папки появятся здесь.",
     "trash.deletedOn": "Удалён {date}",
     "trash.restore": "Восстановить",
+    "trash.restoreSelected": "Восстановить выбранные ({count})",
+    "trash.selectAll": "Выбрать всё",
+    "trash.items": "Элементы в корзине",
+    "trash.restoredCount": "Восстановлено: {count}",
+    "trash.notRestored": "Не восстановлено: {count}",
+    "trash.reasonName":
+      "В исходной папке есть другой элемент с таким именем. Переименуйте его и повторите восстановление.",
+    "trash.reasonFolder": "Исходная папка в корзине или удалена.",
+    "trash.reasonGone": "Больше нет в корзине.",
     "trash.deleteForever": "Удалить навсегда",
     "trash.purgeTitle": "Удалить этот элемент навсегда?",
     "trash.purgeMessage":
@@ -4142,6 +4295,28 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "Неверный формат: {count}",
     "bots.invalidMany": "Неверный формат: {count}",
     "bots.addedAt": "Добавлен {date}",
+    "bots.summary": "Работают: {working}, остановлены: {stopped}",
+    "bots.summaryWaiting": "Работают: {working}, ждут: {waiting}, остановлены: {stopped}",
+    "bots.waiting": "Ждёт",
+    "bots.waitingUntil": "Ждёт до {date}",
+    "bots.lastUpload": "Последняя загрузка: {date}",
+    "bots.failures": "Сбоев после последнего успеха: {count}",
+    "bots.retry": "Повторить",
+    "bots.retryAria": "Повторить для бота {name}",
+    "bots.reason.token_rejected":
+      "Telegram не принимает токен. Добавьте бота снова с действующим токеном.",
+    "bots.reason.too_many_admins":
+      "В канале достигнут лимит Telegram на администраторов или ботов. Удалите одного и повторите.",
+    "bots.reason.admin_rights_missing":
+      "Не хватает прав администратора в канале. Ваш аккаунт должен иметь право добавлять администраторов.",
+    "bots.reason.admin_change_too_early":
+      "Telegram пока не разрешает новому входу менять администраторов. Повторите позже.",
+    "bots.reason.channel_unavailable": "Канал закрыт, удалён или неизвестен вашему аккаунту.",
+    "bots.reason.rate_limited": "Telegram попросил бота подождать.",
+    "bots.reason.signed_out":
+      "Вход в Telegram больше не действует. Повторите; если не поможет, войдите в Teldrive снова.",
+    "bots.reason.connection_failed": "Не удалось связаться с Telegram.",
+    "bots.reason.other": "Произошла непредвиденная ошибка.",
     "users.updated": "Пользователь обновлён",
     "users.updateFailed": "Не удалось обновить пользователя",
     "users.title": "Пользователи и роли",
@@ -4599,6 +4774,18 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Dossier créé",
     "errors.serverResultUnknown":
       "Teldrive a rencontré une erreur du serveur. Si vous modifiiez quelque chose, vérifiez le résultat avant de réessayer.",
+    "errors.unreachable":
+      "Teldrive n'a pas pu joindre le serveur. Vérifiez votre connexion et réessayez.",
+    "errors.signInExpired": "Votre session a expiré. Reconnectez-vous pour continuer.",
+    "errors.forbidden": "Vous n'avez pas l'autorisation d'effectuer cette action.",
+    "errors.notFound": "L'élément demandé n'existe plus.",
+    "errors.tooManyRequests": "Teldrive reçoit trop de requêtes. Réessayez dans un instant.",
+    "errors.folderFailed": "Ce dossier n'a pas pu être chargé",
+    "errors.listFailed": "Cette liste n'a pas pu être chargée",
+    "errors.pageFailed": "Cette page n'a pas pu être affichée",
+    "errors.pageFailedHint":
+      "Réessayez. Si cela ne suffit pas, rechargez la page dans le navigateur.",
+    "errors.staleShown": "Actualisation impossible. Vous voyez le dernier état chargé.",
     "files.copyFailed": "Cet élément n'a pas été copié. Vous pouvez le copier à nouveau.",
     "files.copyUnfinished":
       "La première copie est encore en cours ou a été interrompue. Réessayez dans deux minutes. Rien n'est copié deux fois.",
@@ -4632,6 +4819,15 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Les fichiers et dossiers supprimés apparaîtront ici.",
     "trash.deletedOn": "Supprimé {date}",
     "trash.restore": "Restaurer",
+    "trash.restoreSelected": "Restaurer la sélection ({count})",
+    "trash.selectAll": "Tout sélectionner",
+    "trash.items": "Éléments de la corbeille",
+    "trash.restoredCount": "Restaurés : {count}",
+    "trash.notRestored": "Non restaurés : {count}",
+    "trash.reasonName":
+      "Un autre élément porte ce nom dans le dossier d'origine. Renommez-le, puis restaurez à nouveau.",
+    "trash.reasonFolder": "Le dossier d'origine est dans la corbeille ou supprimé.",
+    "trash.reasonGone": "N'est plus dans la corbeille.",
     "trash.deleteForever": "Supprimer définitivement",
     "trash.purgeTitle": "Supprimer définitivement cet élément ?",
     "trash.purgeMessage":
@@ -5216,6 +5412,28 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} jeton au format invalide",
     "bots.invalidMany": "{count} jetons au format invalide",
     "bots.addedAt": "Ajouté le {date}",
+    "bots.summary": "{working} fonctionnent, {stopped} arrêtés",
+    "bots.summaryWaiting": "{working} fonctionnent, {waiting} en attente, {stopped} arrêtés",
+    "bots.waiting": "En attente",
+    "bots.waitingUntil": "En attente jusqu'au {date}",
+    "bots.lastUpload": "Dernier envoi : {date}",
+    "bots.failures": "Échecs depuis le dernier succès : {count}",
+    "bots.retry": "Réessayer",
+    "bots.retryAria": "Réessayer le bot {name}",
+    "bots.reason.token_rejected":
+      "Telegram n'accepte pas le jeton. Ajoutez à nouveau le bot avec un jeton valide.",
+    "bots.reason.too_many_admins":
+      "Un canal a atteint la limite Telegram d'administrateurs ou de bots. Retirez-en un, puis réessayez.",
+    "bots.reason.admin_rights_missing":
+      "Il manque des droits d'administrateur dans un canal. Votre compte doit pouvoir y ajouter des administrateurs.",
+    "bots.reason.admin_change_too_early":
+      "Telegram n'autorise pas encore une nouvelle session à modifier les administrateurs. Réessayez plus tard.",
+    "bots.reason.channel_unavailable": "Un canal est privé, supprimé ou inconnu de votre compte.",
+    "bots.reason.rate_limited": "Telegram a demandé au bot d'attendre.",
+    "bots.reason.signed_out":
+      "La session Telegram n'est plus valide. Réessayez ; en cas d'échec, reconnectez-vous à Teldrive.",
+    "bots.reason.connection_failed": "Impossible de joindre Telegram.",
+    "bots.reason.other": "Une erreur inattendue s'est produite.",
     "users.updated": "Utilisateur mis à jour",
     "users.updateFailed": "Impossible de mettre à jour l’utilisateur",
     "users.title": "Utilisateurs et rôles",
@@ -5679,6 +5897,19 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "Ordner erstellt",
     "errors.serverResultUnknown":
       "Auf dem Teldrive-Server ist ein Fehler aufgetreten. Falls du etwas ändern wolltest, prüfe das Ergebnis, bevor du es erneut versuchst.",
+    "errors.unreachable":
+      "Teldrive konnte den Server nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
+    "errors.signInExpired":
+      "Deine Anmeldung ist abgelaufen. Melde dich erneut an, um fortzufahren.",
+    "errors.forbidden": "Du hast keine Berechtigung für diese Aktion.",
+    "errors.notFound": "Das angeforderte Element gibt es nicht mehr.",
+    "errors.tooManyRequests": "Teldrive erhält zu viele Anfragen. Versuche es gleich noch einmal.",
+    "errors.folderFailed": "Dieser Ordner konnte nicht geladen werden",
+    "errors.listFailed": "Diese Liste konnte nicht geladen werden",
+    "errors.pageFailed": "Diese Seite konnte nicht angezeigt werden",
+    "errors.pageFailedHint":
+      "Versuche es erneut. Wenn das nicht hilft, lade die Seite im Browser neu.",
+    "errors.staleShown": "Aktualisieren fehlgeschlagen. Du siehst den zuletzt geladenen Stand.",
     "files.copyFailed": "Dieses Element wurde nicht kopiert. Du kannst es erneut kopieren.",
     "files.copyUnfinished":
       "Der erste Kopiervorgang läuft noch oder wurde unterbrochen. Versuche es in zwei Minuten erneut. Nichts wird doppelt kopiert.",
@@ -5712,6 +5943,15 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Gelöschte Dateien und Ordner erscheinen hier.",
     "trash.deletedOn": "Gelöscht {date}",
     "trash.restore": "Wiederherstellen",
+    "trash.restoreSelected": "Auswahl wiederherstellen ({count})",
+    "trash.selectAll": "Alle auswählen",
+    "trash.items": "Elemente im Papierkorb",
+    "trash.restoredCount": "Wiederhergestellt: {count}",
+    "trash.notRestored": "Nicht wiederhergestellt: {count}",
+    "trash.reasonName":
+      "Im ursprünglichen Ordner hat ein anderes Element diesen Namen. Benenne es um und stelle dann erneut wieder her.",
+    "trash.reasonFolder": "Der ursprüngliche Ordner ist im Papierkorb oder gelöscht.",
+    "trash.reasonGone": "Nicht mehr im Papierkorb.",
     "trash.deleteForever": "Endgültig löschen",
     "trash.purgeTitle": "Dieses Element endgültig löschen?",
     "trash.purgeMessage":
@@ -6293,6 +6533,29 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} Token hatte ungültiges Format",
     "bots.invalidMany": "{count} Token hatten ungültiges Format",
     "bots.addedAt": "Hinzugefügt {date}",
+    "bots.summary": "{working} arbeiten, {stopped} gestoppt",
+    "bots.summaryWaiting": "{working} arbeiten, {waiting} warten, {stopped} gestoppt",
+    "bots.waiting": "Wartet",
+    "bots.waitingUntil": "Wartet bis {date}",
+    "bots.lastUpload": "Letzter Upload: {date}",
+    "bots.failures": "Fehler seit dem letzten Erfolg: {count}",
+    "bots.retry": "Erneut versuchen",
+    "bots.retryAria": "Bot {name} erneut versuchen",
+    "bots.reason.token_rejected":
+      "Telegram akzeptiert das Token nicht. Füge den Bot mit einem gültigen Token neu hinzu.",
+    "bots.reason.too_many_admins":
+      "Ein Kanal hat Telegrams Grenze für Admins oder Bots erreicht. Entferne dort einen und versuche es erneut.",
+    "bots.reason.admin_rights_missing":
+      "In einem Kanal fehlen Adminrechte. Dein Konto muss dort Admins hinzufügen dürfen.",
+    "bots.reason.admin_change_too_early":
+      "Telegram lässt eine neue Anmeldung noch keine Admins ändern. Versuche es später erneut.",
+    "bots.reason.channel_unavailable":
+      "Ein Kanal ist privat, gelöscht oder deinem Konto nicht bekannt.",
+    "bots.reason.rate_limited": "Telegram hat den Bot gebeten zu warten.",
+    "bots.reason.signed_out":
+      "Die Telegram-Anmeldung ist nicht mehr gültig. Versuche es erneut; hilft das nicht, melde dich neu bei Teldrive an.",
+    "bots.reason.connection_failed": "Telegram war nicht erreichbar.",
+    "bots.reason.other": "Ein unerwarteter Fehler ist aufgetreten.",
     "users.updated": "Benutzer aktualisiert",
     "users.updateFailed": "Benutzer konnte nicht aktualisiert werden",
     "users.title": "Benutzer & Rollen",
@@ -6744,6 +7007,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.nameLabel": "名称",
     "files.folderCreated": "文件夹已创建",
     "errors.serverResultUnknown": "Teldrive 服务器出错。如果您正在进行更改，请先检查结果再重试。",
+    "errors.unreachable": "Teldrive 无法连接到服务器。请检查网络连接后重试。",
+    "errors.signInExpired": "登录已过期。请重新登录以继续。",
+    "errors.forbidden": "您没有执行此操作的权限。",
+    "errors.notFound": "请求的项目已不存在。",
+    "errors.tooManyRequests": "Teldrive 收到的请求过多。请稍后重试。",
+    "errors.folderFailed": "无法加载此文件夹",
+    "errors.listFailed": "无法加载此列表",
+    "errors.pageFailed": "无法显示此页面",
+    "errors.pageFailedHint": "请重试。如果仍然无效，请在浏览器中重新加载页面。",
+    "errors.staleShown": "无法刷新。当前显示的是上次加载的内容。",
     "files.copyFailed": "此项目未被复制。您可以再次复制。",
     "files.copyUnfinished": "第一次复制仍在进行或已中断。请在两分钟后重试。不会重复复制。",
     "files.copyTooLarge": "此文件夹中的文件过多，无法一次复制。请逐个复制其子文件夹。",
@@ -6774,6 +7047,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "已删除的文件和文件夹会显示在这里。",
     "trash.deletedOn": "删除于 {date}",
     "trash.restore": "恢复",
+    "trash.restoreSelected": "恢复所选（{count}）",
+    "trash.selectAll": "全选",
+    "trash.items": "回收站中的项目",
+    "trash.restoredCount": "已恢复：{count}",
+    "trash.notRestored": "未恢复：{count}",
+    "trash.reasonName": "原文件夹中已有同名项目。请先重命名该项目，然后再次恢复。",
+    "trash.reasonFolder": "原文件夹在回收站中或已被删除。",
+    "trash.reasonGone": "已不在回收站中。",
     "trash.deleteForever": "永久删除",
     "trash.purgeTitle": "永久删除此项目？",
     "trash.purgeMessage": "这将删除文件记录，并将其 Telegram 数据安排物理清理。此操作无法撤销。",
@@ -7340,6 +7621,25 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} 个令牌格式无效",
     "bots.invalidMany": "{count} 个令牌格式无效",
     "bots.addedAt": "添加于 {date}",
+    "bots.summary": "{working} 个正常，{stopped} 个已停止",
+    "bots.summaryWaiting": "{working} 个正常，{waiting} 个等待中，{stopped} 个已停止",
+    "bots.waiting": "等待中",
+    "bots.waitingUntil": "等待至 {date}",
+    "bots.lastUpload": "上次上传：{date}",
+    "bots.failures": "上次成功后的失败次数：{count}",
+    "bots.retry": "重试",
+    "bots.retryAria": "重试机器人 {name}",
+    "bots.reason.token_rejected": "Telegram 不接受该令牌。请使用有效令牌重新添加机器人。",
+    "bots.reason.too_many_admins":
+      "某个频道已达到 Telegram 的管理员或机器人数量上限。请移除一个后重试。",
+    "bots.reason.admin_rights_missing":
+      "某个频道缺少管理员权限。您的账号必须能够在该频道添加管理员。",
+    "bots.reason.admin_change_too_early": "Telegram 暂不允许新登录的会话更改管理员。请稍后重试。",
+    "bots.reason.channel_unavailable": "某个频道是私有的、已被删除或您的账号无法识别。",
+    "bots.reason.rate_limited": "Telegram 要求该机器人等待。",
+    "bots.reason.signed_out": "Telegram 登录已失效。请重试；如果仍然失败，请重新登录 Teldrive。",
+    "bots.reason.connection_failed": "无法连接到 Telegram。",
+    "bots.reason.other": "发生意外错误。",
     "users.updated": "用户已更新",
     "users.updateFailed": "无法更新用户",
     "users.title": "用户与角色",

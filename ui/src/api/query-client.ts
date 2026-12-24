@@ -4,6 +4,10 @@ import { ApiError } from "./errors";
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      // A paused query shows neither its error nor "Retry", and a server in the home network can
+      // answer while the browser says that it is offline.
+      networkMode: "always",
+      refetchOnReconnect: true,
       staleTime: 20_000,
       gcTime: 10 * 60_000,
       refetchOnWindowFocus: false,
