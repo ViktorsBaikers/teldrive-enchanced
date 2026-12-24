@@ -965,6 +965,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.failures": "Failures since the last success: {count}",
     "bots.retry": "Retry",
     "bots.retryAria": "Retry bot {name}",
+    "bots.retryRunning": "The bot is being checked…",
+    "bots.retryNext": "Not done yet. Next try: {date}",
+    "bots.retryDone": "Done. The bot works again.",
+    "bots.retryFailed": "The check failed.",
     "bots.reason.token_rejected":
       "Telegram does not accept the token. Add the bot again with a valid token.",
     "bots.reason.too_many_admins":
@@ -2084,6 +2088,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.failures": "Fallos desde el último éxito: {count}",
     "bots.retry": "Reintentar",
     "bots.retryAria": "Reintentar el bot {name}",
+    "bots.retryRunning": "Se está comprobando el bot…",
+    "bots.retryNext": "Aún sin terminar. Próximo intento: {date}",
+    "bots.retryDone": "Listo. El bot vuelve a funcionar.",
+    "bots.retryFailed": "La comprobación falló.",
     "bots.reason.token_rejected":
       "Telegram no acepta el token. Añade el bot de nuevo con un token válido.",
     "bots.reason.too_many_admins":
@@ -3197,6 +3205,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.failures": "Falhas desde o último sucesso: {count}",
     "bots.retry": "Tentar novamente",
     "bots.retryAria": "Tentar novamente o bot {name}",
+    "bots.retryRunning": "O bot está sendo verificado…",
+    "bots.retryNext": "Ainda não concluído. Próxima tentativa: {date}",
+    "bots.retryDone": "Pronto. O bot voltou a funcionar.",
+    "bots.retryFailed": "A verificação falhou.",
     "bots.reason.token_rejected":
       "O Telegram não aceita o token. Adicione o bot novamente com um token válido.",
     "bots.reason.too_many_admins":
@@ -4311,6 +4323,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.failures": "Сбоев после последнего успеха: {count}",
     "bots.retry": "Повторить",
     "bots.retryAria": "Повторить для бота {name}",
+    "bots.retryRunning": "Бот проверяется…",
+    "bots.retryNext": "Пока не готово. Следующая попытка: {date}",
+    "bots.retryDone": "Готово. Бот снова работает.",
+    "bots.retryFailed": "Проверка не удалась.",
     "bots.reason.token_rejected":
       "Telegram не принимает токен. Добавьте бота снова с действующим токеном.",
     "bots.reason.too_many_admins":
@@ -5430,6 +5446,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.failures": "Échecs depuis le dernier succès : {count}",
     "bots.retry": "Réessayer",
     "bots.retryAria": "Réessayer le bot {name}",
+    "bots.retryRunning": "Vérification du bot…",
+    "bots.retryNext": "Pas encore terminé. Prochain essai : {date}",
+    "bots.retryDone": "Terminé. Le bot fonctionne à nouveau.",
+    "bots.retryFailed": "La vérification a échoué.",
     "bots.reason.token_rejected":
       "Telegram n'accepte pas le jeton. Ajoutez à nouveau le bot avec un jeton valide.",
     "bots.reason.too_many_admins":
@@ -6553,6 +6573,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.failures": "Fehler seit dem letzten Erfolg: {count}",
     "bots.retry": "Erneut versuchen",
     "bots.retryAria": "Bot {name} erneut versuchen",
+    "bots.retryRunning": "Der Bot wird geprüft …",
+    "bots.retryNext": "Noch nicht fertig. Nächster Versuch: {date}",
+    "bots.retryDone": "Fertig. Der Bot arbeitet wieder.",
+    "bots.retryFailed": "Die Prüfung ist fehlgeschlagen.",
     "bots.reason.token_rejected":
       "Telegram akzeptiert das Token nicht. Füge den Bot mit einem gültigen Token neu hinzu.",
     "bots.reason.too_many_admins":
@@ -7642,6 +7666,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.failures": "上次成功后的失败次数：{count}",
     "bots.retry": "重试",
     "bots.retryAria": "重试机器人 {name}",
+    "bots.retryRunning": "正在检查机器人…",
+    "bots.retryNext": "尚未完成。下次尝试：{date}",
+    "bots.retryDone": "已完成。机器人已恢复工作。",
+    "bots.retryFailed": "检查失败。",
     "bots.reason.token_rejected": "Telegram 不接受该令牌。请使用有效令牌重新添加机器人。",
     "bots.reason.too_many_admins":
       "某个频道已达到 Telegram 的管理员或机器人数量上限。请移除一个后重试。",

@@ -41,6 +41,7 @@ async function installBots(page: Page) {
     bots: pool(),
     failure: undefined as Failure | undefined,
     provisions: [] as string[],
+    job: { status: "running", attempt: 1, scheduledAt: createdAt },
   };
   await signIn(page, (request, route) => {
     if (state.failure) return failRequest(route, state.failure);
@@ -49,6 +50,7 @@ async function installBots(page: Page) {
       state.provisions.push(request);
       return route.fulfill({ status: 202, json: { jobId: "5" } });
     }
+    if (request === "GET /v1/jobs/5") return route.fulfill({ json: { id: "5", ...state.job } });
     if (request.startsWith("DELETE /v1/bots/")) {
       state.failure = 503;
       return route.fulfill({ status: 204 });
@@ -72,8 +74,46 @@ test("each stopped bot shows its reason, and Retry queues only that bot", async 
   await page.keyboard.press("Enter");
   await expect(page.getByText("Bot provisioning queued", { exact: true })).toBeVisible();
   await expect(retry).toBeFocused();
+  await expect(retry).toHaveAttribute("data-pending");
+  await page.keyboard.press("Enter");
   expect(state.provisions).toEqual(["POST /v1/bots/8002/provision"]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("Retry shows how the check goes and how it ends", async ({ page }) => {
+  const state = await installBots(page);
+  await page.goto("/settings/bots");
+  const retry = page.getByRole("button", { name: "Retry bot stopped_other" });
+  const result = page.getByRole("status").filter({ hasText: /./ });
+  await retry.click();
+  await expect(result).toHaveText("The bot is being checked…");
+  state.job = {
+    status: "retryable",
+    attempt: 1,
+    scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  state.bots[7].lastFailureReason = "connection_failed";
+  await expect(result).toContainText("Not done yet. Next try:", { timeout: 10_000 });
+  await expect(retry).toHaveAttribute("data-pending");
+  await expect(page.getByText("Telegram could not be reached.")).toHaveCount(2);
+
+  state.job = { status: "discarded", attempt: 3, scheduledAt: createdAt };
+  state.bots[7].lastFailureReason = "signed_out";
+  await expect(result).toHaveText("The check failed.", { timeout: 10_000 });
+  await expect(page.getByText("sign-in is no longer valid")).toHaveCount(2);
+  await expect(retry).not.toHaveAttribute("data-pending");
+
+  state.job = { status: "completed", attempt: 1, scheduledAt: createdAt };
+  Object.assign(state.bots[7], {
+    enabled: true,
+    lastFailureReason: undefined,
+    consecutiveFailures: 0,
+  });
+  await retry.click();
+  await expect(result).toHaveText("Done. The bot works again.", { timeout: 10_000 });
+  await expect(page.getByText("41 work, 7 stopped", { exact: true })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(state.provisions).toHaveLength(2);
 });
 
 test("a bot that waits shows until when, and an old wait is not shown", async ({ page }) => {

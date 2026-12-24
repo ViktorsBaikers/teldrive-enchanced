@@ -1,6 +1,6 @@
 import { Button, Chip, Label, Spinner, TextArea, TextField } from "@heroui/react";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import TrashIcon from "~icons/gravity-ui/trash-bin";
 import { $api } from "@/api/client";
@@ -34,6 +34,78 @@ const STATE_CHIP = {
   stopped: { color: "warning", label: "bots.disabled" },
 } as const;
 
+const FINISHED: ReadonlySet<string> = new Set(["completed", "discarded", "cancelled"]);
+
+/** Retry for a stopped bot. Follows the task that it started, on this page only. */
+function BotRetry({ bot, onChange }: { bot: BotSummary; onChange: () => void }) {
+  const { t } = useAppLocale();
+  const formatDateTime = useDateTimeFormatter();
+  const provision = $api.useMutation("post", "/v1/bots/{botId}/provision", {
+    onSuccess: () => {
+      toast.success(t("bots.provisionQueued"), { description: t("bots.provisionQueuedDesc") });
+    },
+    onError: (error) => {
+      toast.error(t("bots.provisionFailed"), { description: userMessage(error) });
+    },
+  });
+  const jobId = provision.data?.jobId ?? "";
+  const { data: job, error } = $api.useQuery(
+    "get",
+    "/v1/jobs/{jobId}",
+    { params: { path: { jobId } } },
+    {
+      enabled: jobId !== "",
+      staleTime: 0,
+      refetchInterval: ({ state }) => {
+        if (state.error || (state.data && FINISHED.has(state.data.status))) return false;
+        return state.data?.status === "scheduled" ? 30_000 : 2_000;
+      },
+    },
+  );
+  const status = job?.status;
+  const isPending =
+    provision.isPending || (jobId !== "" && !error && !(job && FINISHED.has(job.status)));
+  useEffect(() => {
+    if (status && status !== "running") onChange(); // the bot has another state or reason
+  }, [status, job?.attempt]);
+
+  let result = "";
+  if (error) result = userMessage(error);
+  else if (status === "completed") result = t("bots.retryDone");
+  else if (status === "discarded" || status === "cancelled") result = t("bots.retryFailed");
+  else if (job && (status === "retryable" || status === "scheduled"))
+    result = t("bots.retryNext", { date: formatDateTime.format(new Date(job.scheduledAt)) });
+  else if (jobId) result = t("bots.retryRunning");
+  // Telegram's rule for new sign-ins is the only reason for which the task waits.
+  if (status === "scheduled") result = `${t("bots.reason.admin_change_too_early")} ${result}`;
+
+  return (
+    <>
+      <span role="status" className="text-xs text-muted">
+        {result}
+      </span>
+      {!bot.enabled ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          aria-label={t("bots.retryAria", { name: bot.username || bot.id })}
+          isPending={isPending}
+          onPress={() =>
+            provision.mutate({
+              params: {
+                path: { botId: bot.id },
+                header: { "Idempotency-Key": newIdempotencyKey() },
+              },
+            })
+          }
+        >
+          {t("bots.retry")}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 function BotsSettings() {
   const [token, setToken] = useState("");
   const [isAddingBots, setIsAddingBots] = useState(false);
@@ -51,21 +123,6 @@ function BotsSettings() {
   const count = { working: 0, waiting: 0, stopped: 0 };
   for (const bot of query.data.items) count[botState(bot)]++;
   const create = $api.useMutation("post", "/v1/bots");
-  const [retryingIds, setRetryingIds] = useState<ReadonlySet<number>>(new Set());
-  const provision = $api.useMutation("post", "/v1/bots/{botId}/provision");
-  const retryBot = async (botId: number) => {
-    setRetryingIds((ids) => new Set(ids).add(botId));
-    try {
-      await provision.mutateAsync({
-        params: { path: { botId }, header: { "Idempotency-Key": newIdempotencyKey() } },
-      });
-      toast.success(t("bots.provisionQueued"), { description: t("bots.provisionQueuedDesc") });
-    } catch (error) {
-      toast.error(t("bots.provisionFailed"), { description: userMessage(error) });
-    } finally {
-      setRetryingIds((ids) => new Set([...ids].filter((id) => id !== botId)));
-    }
-  };
   const provisionAll = $api.useMutation("post", "/v1/bots/provision", {
     onSuccess: (result) => {
       setProvisionAllOpen(false);
@@ -174,11 +231,7 @@ function BotsSettings() {
           <Button
             size="sm"
             variant="secondary"
-            isDisabled={
-              !query.data.items.length ||
-              provisionAll.isPending ||
-              remove.isPending
-            }
+            isDisabled={!query.data.items.length || provisionAll.isPending || remove.isPending}
             isPending={provisionAll.isPending}
             onPress={() => setProvisionAllOpen(true)}
           >
@@ -238,17 +291,7 @@ function BotsSettings() {
                 <Chip color={STATE_CHIP[botState(bot)].color} variant="tertiary">
                   {t(STATE_CHIP[botState(bot)].label)}
                 </Chip>
-                {!bot.enabled ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    aria-label={t("bots.retryAria", { name: bot.username || bot.id })}
-                    isPending={retryingIds.has(bot.id)}
-                    onPress={() => void retryBot(bot.id)}
-                  >
-                    {t("bots.retry")}
-                  </Button>
-                ) : null}
+                <BotRetry bot={bot} onChange={refresh} />
                 <Button
                   isIconOnly
                   size="sm"
