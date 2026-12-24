@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -371,6 +370,9 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.File, erro
 	if in.Order == "" {
 		in.Order = "asc"
 	}
+	if in.AfterID != nil && in.AfterName == "" { // every page token has the name; without it the row would come from the whole drive
+		return nil, ErrInvalidParent
+	}
 	if in.AfterID != nil && in.AfterFolder == nil {
 		last, err := s.queries.GetFileForUser(ctx, sqlcgen.GetFileForUserParams{FileID: dbtypes.UUID(*in.AfterID), UserID: in.UserID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -380,7 +382,6 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.File, erro
 			return nil, fmt.Errorf("find the last listed file: %w", err)
 		}
 		in.AfterFolder = new(last.Kind == sqlcgen.FileKindFolder)
-		in.AfterName = cmp.Or(in.AfterName, last.Name)
 	}
 	if in.Bookmarked || in.Encrypted != nil || in.Scope != "folder" || len(in.Categories) > 0 || in.UpdatedAfter != nil || in.UpdatedBefore != nil || in.SearchType != "text" || in.Sort != "name" || in.Order != "asc" || in.AfterValue != "" {
 		return s.listAdvanced(ctx, in)
