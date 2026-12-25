@@ -20,13 +20,13 @@ import (
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
 
-// upstreamSchema applies only upstream's migrations (through 000016) to a fresh schema.
+// upstreamSchema applies only upstream's migrations (through upTo) to a fresh schema.
 func upstreamSchema(t *testing.T, ctx context.Context, sqlDB *sql.DB, schema string, upTo int64) {
 	t.Helper()
 	if _, err := sqlDB.ExecContext(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := schemaProvider(t, sqlDB, schema, 16).UpTo(ctx, upTo); err != nil {
+	if _, err := schemaProvider(t, sqlDB, schema, int(upTo)).UpTo(ctx, upTo); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -131,6 +131,39 @@ INSERT INTO upstream16.remote_write_receipts(id,row_kind,user_id,channel_id,mess
 	}
 }
 
+// An original server of any version from 2.0.12 (000014) on may have made the database.
+func TestEveryUpstreamSchemaReachesTheForkHead(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	sqlDB := stdlib.OpenDBFromPool(db.Pool)
+	defer sqlDB.Close()
+	var want string
+	for _, last := range []int64{14, 16, 17, 18} {
+		schema := fmt.Sprintf("from%d", last)
+		upstreamSchema(t, ctx, sqlDB, schema, last)
+		for range 2 {
+			if err := migrations.Up(ctx, sqlDB, schema); err != nil {
+				t.Fatalf("from %d: %v", last, err)
+			}
+		}
+		var got string
+		if err := sqlDB.QueryRowContext(ctx, `SELECT
+ (SELECT string_agg(version_id::text, ',' ORDER BY version_id) FROM `+schema+`.migrations WHERE is_applied) || E'\n' ||
+ (SELECT string_agg(replace(indexdef, $1 || '.', ''), E'\n' ORDER BY indexname) FROM pg_indexes WHERE schemaname = $1)`, schema).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, "files_recent_updated_idx") || strings.Contains(got, "file_parts_channel_idx") {
+			t.Fatalf("from %d: indexes\n%s", last, got)
+		}
+		if want == "" {
+			want = got
+		}
+		if got != want {
+			t.Fatalf("from %d:\n%s\nwant\n%s", last, got, want)
+		}
+	}
+}
+
 func TestUpRefusesPreMergeForkNumbering(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
@@ -199,7 +232,7 @@ func TestFutureUpstreamMigrationAppliesAfterForkHead(t *testing.T) {
 	if err := migrations.Up(ctx, sqlDB, schema); err != nil {
 		t.Fatal(err)
 	}
-	provider, err := migrations.ProviderWith(sqlDB, schema, fstest.MapFS{"000017_future_upstream.sql": {Data: []byte(`-- +goose Up
+	provider, err := migrations.ProviderWith(sqlDB, schema, fstest.MapFS{"000019_future_upstream.sql": {Data: []byte(`-- +goose Up
 CREATE TABLE /* TEMPLATE: schema */future_upstream (id int);
 -- +goose Down
 DROP TABLE /* TEMPLATE: schema */future_upstream;
@@ -208,7 +241,7 @@ DROP TABLE /* TEMPLATE: schema */future_upstream;
 		t.Fatal(err)
 	}
 	results, err := provider.Up(ctx)
-	if err != nil || len(results) != 1 || results[0].Source.Version != 17 {
+	if err != nil || len(results) != 1 || results[0].Source.Version != 19 {
 		t.Fatalf("Up with future upstream migration = %v %v", results, err)
 	}
 	if current, err := provider.GetDBVersion(ctx); err != nil || current != 900031 {
@@ -216,15 +249,15 @@ DROP TABLE /* TEMPLATE: schema */future_upstream;
 	}
 	var order string
 	if err := sqlDB.QueryRowContext(ctx, `SELECT string_agg(version_id::text, ',' ORDER BY id DESC)
-FROM (SELECT * FROM outoforder.migrations ORDER BY id DESC LIMIT 17) m`).Scan(&order); err != nil || order != "17,900031,900030,900029,900028,900027,900026,900025,900024,900023,900022,900021,900020,900019,900018,900017,16" {
+FROM (SELECT * FROM outoforder.migrations ORDER BY id DESC LIMIT 19) m`).Scan(&order); err != nil || order != "19,900031,900030,900029,900028,900027,900026,900025,900024,900023,900022,900021,900020,900019,900018,900017,18,17,16" {
 		t.Fatalf("applied order = %q %v", order, err)
 	}
 	var created bool
 	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('outoforder.future_upstream') IS NOT NULL").Scan(&created); err != nil || !created {
 		t.Fatalf("future upstream table: %v %v", created, err)
 	}
-	if res, err := provider.Down(ctx); err != nil || res.Source.Version != 17 {
-		t.Fatalf("Down = %v %v, want version 17", res, err)
+	if res, err := provider.Down(ctx); err != nil || res.Source.Version != 19 {
+		t.Fatalf("Down = %v %v, want version 19", res, err)
 	}
 	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('outoforder.future_upstream') IS NOT NULL").Scan(&created); err != nil || created {
 		t.Fatalf("Down left future upstream table: %v %v", created, err)
@@ -312,8 +345,8 @@ VALUES ('00000000-0000-0000-0000-0000000000e1','message_attempt',1001,9001,101,'
 			if err != nil {
 				t.Fatalf("empty-evidence Down = %v", err)
 			}
-			if v := appliedVersion(t, ctx, sqlDB, tc.schema); v != 16 {
-				t.Fatalf("empty-evidence Down reached %d, want 16", v)
+			if v := appliedVersion(t, ctx, sqlDB, tc.schema); v != 18 {
+				t.Fatalf("empty-evidence Down reached %d, want 18", v)
 			}
 			var fork bool
 			if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", tc.schema+".remote_write_receipts").Scan(&fork); err != nil || fork {
