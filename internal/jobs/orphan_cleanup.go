@@ -176,11 +176,11 @@ func confirmLost(ctx context.Context, lister telegramstore.DocumentMessageLister
 	}), nil
 }
 
-// changedParts returns the messages to mark as lost, and those marked before the listing that it
+// changedParts returns the messages that are lost, and those marked before the listing that it
 // has. A mark that a failed read set during the listing stays: the message went after it was listed.
 func changedParts(seen map[int64]struct{}, before map[referencedPart]bool, rows []*sqlcgen.ListChannelReferencedPartsRow) (lost, found []int64) {
 	for _, row := range rows {
-		if _, ok := seen[row.MessageID]; !ok && !row.Lost {
+		if _, ok := seen[row.MessageID]; !ok {
 			lost = append(lost, row.MessageID)
 		} else if ok && before[referencedPart{row.FileID, row.MessageID}] {
 			found = append(found, row.MessageID)
@@ -189,13 +189,40 @@ func changedParts(seen map[int64]struct{}, before map[referencedPart]bool, rows 
 	return lost, found
 }
 
-func (w *OrphanedTelegramPartsCleanupWorker) markParts(ctx context.Context, channelID int64, lost, found []int64) error {
+// recheckLostParts asks once more for the messages that were missing, one request per channel and 100
+// messages: a second loss confirms the first, and a message that is there again takes the mark back.
+func recheckLostParts(ctx context.Context, queries *sqlcgen.Queries, lister telegramstore.DocumentMessageLister) error {
+	channels, err := queries.ListLostParts(ctx)
+	if err != nil {
+		return fmt.Errorf("list lost parts: %w", err)
+	}
+	var failures []error
+	for _, channel := range channels {
+		exist, err := lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, channel.MessageIds)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("ask for lost messages: %w", err))
+			continue
+		}
+		var lost, found []int64
+		for id, exists := range exist {
+			if exists {
+				found = append(found, id)
+			} else {
+				lost = append(lost, id)
+			}
+		}
+		failures = append(failures, markParts(ctx, queries, channel.ChannelID, lost, found))
+	}
+	return errors.Join(failures...)
+}
+
+func markParts(ctx context.Context, queries *sqlcgen.Queries, channelID int64, lost, found []int64) error {
 	for _, change := range []sqlcgen.SetPartsLostParams{{Lost: true, MessageIds: lost}, {MessageIds: found}} {
 		if len(change.MessageIds) == 0 {
 			continue
 		}
 		change.ChannelID = channelID
-		if err := w.queries.SetPartsLost(ctx, change); err != nil {
+		if err := queries.SetPartsLost(ctx, change); err != nil {
 			return fmt.Errorf("mark lost parts: %w", err)
 		}
 	}
@@ -519,7 +546,7 @@ func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *rive
 			continue
 		}
 		lost, found := changedParts(seen, before, after)
-		if e := w.markParts(ctx, channel.ChannelID, lost, found); e != nil {
+		if e := markParts(ctx, w.queries, channel.ChannelID, lost, found); e != nil {
 			failures = append(failures, e)
 			if !channelFailed {
 				output.FailedChannels++

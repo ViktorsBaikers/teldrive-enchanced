@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 const BotHealthKind = "teldrive_check_bot_health"
@@ -26,10 +29,12 @@ type BotHealthWorker struct {
 	river.WorkerDefaults[BotHealthArgs]
 	queries *sqlcgen.Queries
 	bots    *bots.Service
+	lister  telegramstore.DocumentMessageLister
 }
 
-func NewBotHealthWorker(pool *pgxpool.Pool, service *bots.Service) *BotHealthWorker {
-	return &BotHealthWorker{queries: sqlcgen.New(pool), bots: service}
+// NewBotHealthWorker also asks again for lost messages; without a lister it only checks the bots.
+func NewBotHealthWorker(pool *pgxpool.Pool, service *bots.Service, lister telegramstore.DocumentMessageLister) *BotHealthWorker {
+	return &BotHealthWorker{queries: sqlcgen.New(pool), bots: service, lister: lister}
 }
 
 func (*BotHealthWorker) Timeout(*river.Job[BotHealthArgs]) time.Duration {
@@ -39,6 +44,11 @@ func (*BotHealthWorker) Timeout(*river.Job[BotHealthArgs]) time.Duration {
 func (w *BotHealthWorker) Work(ctx context.Context, _ *river.Job[BotHealthArgs]) error {
 	if w == nil || w.queries == nil || w.bots == nil {
 		return ErrRuntimeNotConfigured
+	}
+	if w.lister != nil {
+		if err := recheckLostParts(ctx, w.queries, w.lister); err != nil {
+			slog.LogAttrs(ctx, slog.LevelWarn, "lost_parts.recheck_failed", logging.ErrorAttrs(err)...)
+		}
 	}
 	var userID, botID int64
 	failures := 0

@@ -45,8 +45,8 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 				($1,$1+6,$1||'_works','x',true,NULL,jsonb_build_object('at',now()))`,
 			`WITH f AS (INSERT INTO files (user_id,name,kind,size,encryption,status,mod_time)
 				SELECT $1,$1||' film '||n,'file',4,false,'active',now() FROM generate_series(1,3) n RETURNING id,name)
-				INSERT INTO file_parts (file_id,part_no,channel_id,message_id,lost_at)
-				SELECT id,1,$1+7,right(name,1)::int,CASE WHEN name LIKE '%3' THEN NULL ELSE now()-interval '1 hour' END FROM f`,
+				INSERT INTO file_parts (file_id,part_no,channel_id,message_id,lost_at,lost_confirmed)
+				SELECT id,1,$1+7,right(name,1)::int,CASE WHEN name LIKE '%3' THEN NULL ELSE now()-interval '1 hour' END,name NOT LIKE '%3' FROM f`,
 			`INSERT INTO upload_sessions (user_id,name,expected_size,mod_time,part_size,state,terminal_failure_code,expires_at,created_at,updated_at) VALUES
 				($1,$1||' failed',4,now(),4,'open','upload_destination_unknown',now()+interval '1 day',now(),now()),
 				($1,$1||' expired',4,now(),4,'open',NULL,now()-interval '1 minute',now(),now()),

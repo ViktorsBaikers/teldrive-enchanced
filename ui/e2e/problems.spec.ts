@@ -270,12 +270,8 @@ const logLines: Record<string, { says: string; helps: string }> = {
   "api.image_write_failed": { says: "transfer broke off", helps: "start it again" },
   "api.event_list_failed": { says: "The database did not answer", helps: "continues by itself" },
   "api.content_unavailable": {
-    says: "could not be put on the list of lost files",
-    helps: "If it does not open, upload it again.",
-  },
-  "api.lost_content_not_recorded": {
-    says: "could not be put on the list of lost files",
-    helps: "If it does not open, upload it again.",
+    says: "did not find a part of the content of a file",
+    helps: "If it plays, leave it.",
   },
   "bots.provision_not_recorded": {
     says: "answered for a bot could not be saved",

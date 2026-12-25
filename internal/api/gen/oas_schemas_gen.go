@@ -1260,7 +1260,8 @@ type BrokenFile struct {
 	ParentPath string  `json:"parentPath"`
 	Name       string  `json:"name"`
 	Size       int64   `json:"size"`
-	// Parts known to be missing. A failed read finds one, the orphan cleanup finds all.
+	// Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan
+	// cleanup finds all.
 	MissingParts int64 `json:"missingParts"`
 }
 

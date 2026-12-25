@@ -117,8 +117,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.serverFault":
       "An error in the program of the server ended a request to Telegram.",
     "problems.event.botCheck": "The check of a bot gave no clear result. The bot stays as it is.",
-    "problems.event.lostNotListed":
-      "The content of a file seems to be gone from Telegram, but the file could not be put on the list of lost files.",
+    "problems.event.contentMissing": "Telegram did not find a part of the content of a file.",
     "problems.event.botAnswersLost": "What Telegram answered for a bot could not be saved.",
     "problems.event.botsNotQueued":
       "Bots are missing in a new channel, and the task that adds them could not be created.",
@@ -130,8 +129,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "You need to do nothing. Next try: {date}",
     "problems.next.files_lost":
       "Open the Storage page: it names the files and says what to do.",
-    "problems.next.lostNotListed":
-      "Open the file again. If it does not open, upload it again. The server also looks for lost files by itself, by default every two weeks.",
+    "problems.next.contentMissing":
+      "Open the file again at the same place. If it plays, leave it. The server asks Telegram again by itself, and a file that is really lost is on the Storage page within a day.",
     "problems.next.upload_failed": "Upload the file again.",
     "problems.next.upload_expired":
       "Upload the file again. The server deletes the parts that had arrived.",
@@ -1406,8 +1405,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Un error en el programa del servidor interrumpió una solicitud a Telegram.",
     "problems.event.botCheck":
       "La comprobación de un bot no dio un resultado claro. El bot queda como está.",
-    "problems.event.lostNotListed":
-      "Parece que el contenido de un archivo ya no está en Telegram, pero no se pudo añadir el archivo a la lista de archivos perdidos.",
+    "problems.event.contentMissing": "Telegram no encontró una parte del contenido de un archivo.",
     "problems.event.botAnswersLost": "No se pudo guardar lo que Telegram respondió sobre un bot.",
     "problems.event.botsNotQueued":
       "Faltan bots en un canal nuevo y no se pudo crear la tarea que los añade.",
@@ -1419,8 +1417,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "No tienes que hacer nada. Próximo intento: {date}",
     "problems.next.files_lost":
       "Abre la página Almacenamiento: nombra los archivos y dice qué hacer.",
-    "problems.next.lostNotListed":
-      "Abre el archivo de nuevo. Si no se abre, vuelve a subirlo. El servidor también busca por sí mismo los archivos perdidos, por defecto cada dos semanas.",
+    "problems.next.contentMissing":
+      "Abre el archivo de nuevo en el mismo punto. Si se reproduce, déjalo. El servidor vuelve a preguntar a Telegram por sí mismo, y un archivo realmente perdido aparece en la página Almacenamiento en el plazo de un día.",
     "problems.next.upload_failed": "Vuelve a subir el archivo.",
     "problems.next.upload_expired":
       "Vuelve a subir el archivo. El servidor elimina las partes que habían llegado.",
@@ -2699,8 +2697,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Um erro no programa do servidor encerrou uma solicitação ao Telegram.",
     "problems.event.botCheck":
       "A verificação de um bot não deu um resultado claro. O bot fica como está.",
-    "problems.event.lostNotListed":
-      "O conteúdo de um arquivo parece ter sumido do Telegram, mas não foi possível colocá-lo na lista de arquivos perdidos.",
+    "problems.event.contentMissing":
+      "O Telegram não encontrou uma parte do conteúdo de um arquivo.",
     "problems.event.botAnswersLost":
       "Não foi possível salvar o que o Telegram respondeu sobre um bot.",
     "problems.event.botsNotQueued":
@@ -2713,8 +2711,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "Você não precisa fazer nada. Próxima tentativa: {date}",
     "problems.next.files_lost":
       "Abra a página Armazenamento: ela mostra os nomes dos arquivos e diz o que fazer.",
-    "problems.next.lostNotListed":
-      "Abra o arquivo de novo. Se ele não abrir, envie-o de novo. O servidor também procura sozinho os arquivos perdidos, por padrão a cada duas semanas.",
+    "problems.next.contentMissing":
+      "Abra o arquivo de novo no mesmo ponto. Se ele reproduzir, deixe-o. O servidor pergunta de novo ao Telegram sozinho, e um arquivo realmente perdido aparece na página Armazenamento em até um dia.",
     "problems.next.upload_failed": "Envie o arquivo de novo.",
     "problems.next.upload_expired":
       "Envie o arquivo de novo. O servidor exclui as partes que tinham chegado.",
@@ -3985,8 +3983,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Сервер использует пример приложения Telegram, а не собственное приложение.",
     "problems.event.serverFault": "Ошибка в программе сервера прервала запрос к Telegram.",
     "problems.event.botCheck": "Проверка бота не дала ясного результата. Бот остаётся как есть.",
-    "problems.event.lostNotListed":
-      "Содержимое файла, похоже, пропало из Telegram, но файл не удалось внести в список потерянных.",
+    "problems.event.contentMissing": "Telegram не нашёл часть содержимого файла.",
     "problems.event.botAnswersLost": "Не удалось сохранить, что Telegram ответил по боту.",
     "problems.event.botsNotQueued":
       "В новом канале не хватает ботов, а задачу, которая их добавит, создать не удалось.",
@@ -3997,8 +3994,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "Ничего делать не нужно. Следующая попытка: {date}",
     "problems.next.files_lost":
       "Откройте страницу «Хранилище»: там названы файлы и сказано, что делать.",
-    "problems.next.lostNotListed":
-      "Откройте файл ещё раз. Если он не открывается, загрузите его заново. Сервер и сам ищет потерянные файлы, по умолчанию раз в две недели.",
+    "problems.next.contentMissing":
+      "Откройте файл ещё раз на том же месте. Если он воспроизводится, оставьте его. Сервер сам ещё раз спросит Telegram, и действительно потерянный файл появится на странице «Хранилище» в течение суток.",
     "problems.next.upload_failed": "Загрузите файл заново.",
     "problems.next.upload_expired":
       "Загрузите файл заново. Сервер удалит части, которые успели прийти.",
@@ -5274,8 +5271,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Une erreur dans le programme du serveur a interrompu une requête à Telegram.",
     "problems.event.botCheck":
       "La vérification d’un bot n’a pas donné de résultat clair. Le bot reste tel quel.",
-    "problems.event.lostNotListed":
-      "Le contenu d’un fichier semble avoir disparu de Telegram, mais le fichier n’a pas pu être ajouté à la liste des fichiers perdus.",
+    "problems.event.contentMissing": "Telegram n’a pas trouvé une partie du contenu d’un fichier.",
     "problems.event.botAnswersLost":
       "La réponse de Telegram au sujet d’un bot n’a pas pu être enregistrée.",
     "problems.event.botsNotQueued":
@@ -5288,8 +5284,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "Vous n’avez rien à faire. Prochain essai : {date}",
     "problems.next.files_lost":
       "Ouvrez la page Stockage : elle donne les noms des fichiers et dit quoi faire.",
-    "problems.next.lostNotListed":
-      "Ouvrez de nouveau le fichier. S’il ne s’ouvre pas, envoyez-le de nouveau. Le serveur recherche aussi lui-même les fichiers perdus, par défaut toutes les deux semaines.",
+    "problems.next.contentMissing":
+      "Ouvrez de nouveau le fichier au même endroit. S’il se lit, laissez-le. Le serveur interroge de nouveau Telegram de lui-même, et un fichier vraiment perdu figure sur la page Stockage dans la journée qui suit.",
     "problems.next.upload_failed": "Envoyez de nouveau le fichier.",
     "problems.next.upload_expired":
       "Envoyez de nouveau le fichier. Le serveur supprime les parties déjà arrivées.",
@@ -6577,8 +6573,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Ein Fehler im Programm des Servers hat eine Anfrage an Telegram beendet.",
     "problems.event.botCheck":
       "Die Prüfung eines Bots ergab kein klares Ergebnis. Der Bot bleibt, wie er ist.",
-    "problems.event.lostNotListed":
-      "Der Inhalt einer Datei scheint aus Telegram verschwunden zu sein, aber die Datei kam nicht auf die Liste der verlorenen Dateien.",
+    "problems.event.contentMissing":
+      "Telegram hat einen Teil des Inhalts einer Datei nicht gefunden.",
     "problems.event.botAnswersLost":
       "Was Telegram zu einem Bot geantwortet hat, konnte nicht gespeichert werden.",
     "problems.event.botsNotQueued":
@@ -6592,8 +6588,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "Du musst nichts tun. Nächster Versuch: {date}",
     "problems.next.files_lost":
       "Öffne die Seite „Speicher“: Sie nennt die Dateien und sagt, was zu tun ist.",
-    "problems.next.lostNotListed":
-      "Öffne die Datei noch einmal. Wenn sie sich nicht öffnen lässt, lade sie erneut hoch. Der Server sucht auch selbst nach verlorenen Dateien, standardmäßig alle zwei Wochen.",
+    "problems.next.contentMissing":
+      "Öffne die Datei noch einmal an derselben Stelle. Wenn sie läuft, lass sie. Der Server fragt Telegram von selbst noch einmal, und eine wirklich verlorene Datei steht innerhalb eines Tages auf der Seite „Speicher“.",
     "problems.next.upload_failed": "Lade die Datei erneut hoch.",
     "problems.next.upload_expired":
       "Lade die Datei erneut hoch. Der Server löscht die schon angekommenen Teile.",
@@ -7870,8 +7866,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.defaultApplication": "服务器使用的是 Telegram 的示例应用，而不是自己的应用。",
     "problems.event.serverFault": "服务器程序中的错误中断了对 Telegram 的请求。",
     "problems.event.botCheck": "对某个机器人的检查没有得出明确结果。该机器人保持原状。",
-    "problems.event.lostNotListed":
-      "某个文件的内容似乎已从 Telegram 消失，但无法将该文件加入丢失文件列表。",
+    "problems.event.contentMissing": "Telegram 没有找到某个文件的部分内容。",
     "problems.event.botAnswersLost": "无法保存 Telegram 对某个机器人的响应。",
     "problems.event.botsNotQueued": "新频道中缺少机器人，并且无法创建添加它们的任务。",
     "problems.event.channelNotReady": "服务器无法完成新的上传频道。",
@@ -7881,8 +7876,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_retrying": "无需操作。下次尝试：{date}",
     "problems.next.files_lost":
       "请打开“存储”页面：那里列出了这些文件并说明该怎么做。",
-    "problems.next.lostNotListed":
-      "请再次打开该文件。如果打不开，请重新上传。服务器也会自行查找丢失的文件，默认每两周一次。",
+    "problems.next.contentMissing":
+      "请从同一位置再次打开该文件。如果可以播放，就保留它。服务器会自行再次询问 Telegram，真正丢失的文件会在一天内显示在“存储”页面。",
     "problems.next.upload_failed": "请重新上传文件。",
     "problems.next.upload_expired": "请重新上传文件。服务器会删除已收到的部分。",
     "problems.next.upload_idle": "使用开始上传的程序继续上传，或重新上传文件。",

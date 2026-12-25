@@ -76,7 +76,7 @@ func TestJournalLeavesOutWhatIsNoFaultOrIsToldElsewhere(t *testing.T) {
 	logger.Warn("http.request", "status", 404, "code", "not_found")
 	logger.Warn("http.request", "status", 503, "completion", "client_cancel")
 	logger.Warn("job.failed", "job_kind", "uploads.import")
-	logger.Warn("api.content_unavailable", "file_id", uuid.New())
+	logger.Warn("api.lost_content_not_recorded", "file_id", uuid.New())
 	logger.Warn("telegram.flood_wait", "account_id", int64(5), "wait_seconds", int64(3), "rpc_type", "upload.getFile")
 	if faults := journal.List(nil); len(faults) != 0 {
 		t.Fatalf("faults = %+v, want none", faults)

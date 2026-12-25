@@ -2951,7 +2951,7 @@ export interface components {
             size: number;
             /**
              * Format: int64
-             * @description Parts known to be missing. A failed read finds one, the orphan cleanup finds all.
+             * @description Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan cleanup finds all.
              */
             missingParts: number;
         };

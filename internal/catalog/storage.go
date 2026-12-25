@@ -201,9 +201,10 @@ func (s *Service) ProblemNames(ctx context.Context, userID int64, uploads, files
 	return rows, nil
 }
 
-// MarkPartLost puts the file of a part on the list of BrokenFiles.
-func (s *Service) MarkPartLost(ctx context.Context, channelID, messageID int64) error {
-	if err := s.queries.SetPartsLost(ctx, sqlcgen.SetPartsLostParams{Lost: true, ChannelID: channelID, MessageIds: []int64{messageID}}); err != nil {
+// MarkPartLost records what Telegram answered about the message of a part. Its file is on the list of
+// BrokenFiles after two losses at least an hour apart.
+func (s *Service) MarkPartLost(ctx context.Context, channelID, messageID int64, lost bool) error {
+	if err := s.queries.SetPartsLost(ctx, sqlcgen.SetPartsLostParams{Lost: lost, ChannelID: channelID, MessageIds: []int64{messageID}}); err != nil {
 		return fmt.Errorf("mark lost part: %w", err)
 	}
 	return nil

@@ -701,10 +701,11 @@ func TestLostPartIsNamedByTheReadError(t *testing.T) {
 type lossCatalog struct {
 	*cachedFileCatalog
 	marked []int64
+	lost   bool
 }
 
-func (c *lossCatalog) MarkPartLost(_ context.Context, channelID, messageID int64) error {
-	c.marked = append(c.marked, channelID, messageID)
+func (c *lossCatalog) MarkPartLost(_ context.Context, channelID, messageID int64, lost bool) error {
+	c.marked, c.lost = append(c.marked, channelID, messageID), lost
 	return nil
 }
 
@@ -727,14 +728,14 @@ func TestLostPartIsRecordedOnlyIfTelegramConfirmsIt(t *testing.T) {
 		err     error
 	}{
 		"gone":        {answeringStorage{answer: map[int64]bool{102: false}}, []int64{11, 102}, nil},
-		"there again": {answeringStorage{answer: map[int64]bool{102: true}}, nil, nil},
+		"there again": {answeringStorage{answer: map[int64]bool{102: true}}, []int64{11, 102}, nil},
 		"no answer":   {answeringStorage{answer: map[int64]bool{}}, nil, errPartUnanswered},
 		"failed":      {answeringStorage{err: failed}, nil, failed},
 	} {
 		catalog := &lossCatalog{}
 		err := NewDownloader(catalog, test.storage, nil).RecordLostPart(t.Context(), &StoredPartError{UserID: 7, ChannelID: 11, MessageID: 102})
-		if !errors.Is(err, test.err) || !slices.Equal(catalog.marked, test.marked) {
-			t.Errorf("%s: marked %v, %v; want %v, %v", name, catalog.marked, err, test.marked, test.err)
+		if !errors.Is(err, test.err) || !slices.Equal(catalog.marked, test.marked) || catalog.lost != (name == "gone") {
+			t.Errorf("%s: marked %v (lost: %t), %v; want %v, %v", name, catalog.marked, catalog.lost, err, test.marked, test.err)
 		}
 	}
 }

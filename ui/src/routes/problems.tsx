@@ -29,7 +29,6 @@ type Advice = { event: string; step?: string; target?: Target };
 
 const SIGNED_OUT: Advice = { event: "signedOut", step: "signedOut", target: SESSIONS };
 const TELEGRAM_AUTO: Advice = { event: "telegram", step: "auto" };
-const LOST_NOT_LISTED: Advice = { event: "lostNotListed", step: "lostNotListed" };
 const DATABASE_AUTO: Advice = { event: "database", step: "auto" };
 
 /**
@@ -42,8 +41,7 @@ const LOG_EVENTS: Record<string, Advice> = {
   "api.stream_failed": { event: "stream", step: "request" },
   "api.image_write_failed": { event: "stream", step: "again" },
   "api.event_list_failed": DATABASE_AUTO,
-  "api.content_unavailable": LOST_NOT_LISTED, // only if the file is on no list
-  "api.lost_content_not_recorded": LOST_NOT_LISTED,
+  "api.content_unavailable": { event: "contentMissing", step: "contentMissing" },
   "bots.provision_not_recorded": { event: "botAnswersLost", step: "botAnswers", target: BOTS },
   "channels.allocation_retained": {
     event: "channelNotReady",

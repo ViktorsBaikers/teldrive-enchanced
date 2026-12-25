@@ -117,8 +117,8 @@ func TestChangedParts(t *testing.T) {
 		{MessageID: 1, FileID: file}, {MessageID: 2, FileID: file}, {MessageID: 3, FileID: file, Lost: true}, {MessageID: 4, FileID: file, Lost: true}, {MessageID: 5, FileID: file, Lost: true},
 	}
 	lost, found := changedParts(map[int64]struct{}{1: {}, 4: {}, 5: {}}, before, after)
-	if !slices.Equal(lost, []int64{2}) || !slices.Equal(found, []int64{4}) {
-		t.Fatalf("changedParts() = %v, %v; want [2], [4]", lost, found)
+	if !slices.Equal(lost, []int64{2, 3}) || !slices.Equal(found, []int64{4}) {
+		t.Fatalf("changedParts() = %v, %v; want [2 3], [4]", lost, found)
 	}
 }
 

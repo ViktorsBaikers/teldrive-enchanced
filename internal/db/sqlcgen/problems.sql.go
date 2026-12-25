@@ -128,7 +128,8 @@ SELECT count(DISTINCT f.id)::bigint AS files,
     COALESCE((array_agg(f.name ORDER BY p.lost_at DESC, f.id))[1], '')::text AS last_name
 FROM /* TEMPLATE: schema */file_parts p
 JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
-WHERE p.lost_at IS NOT NULL
+WHERE p.lost_at IS NOT NULL -- for the index
+  AND p.lost_confirmed
   AND f.user_id = $1
   AND f.status = 'active'
 `

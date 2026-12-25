@@ -213,7 +213,7 @@ Tune parallelism only after ruling out client/proxy/host bottlenecks. Add bots o
 ## A film does not play and the log says `content_unavailable`
 
 ```text
-WARN  api.content_unavailable  file_id=…  name=…  reason="the content of this file is gone from Telegram"  consequence="it cannot be played or downloaded; upload the file again"  repeated=0
+WARN  api.content_unavailable  file_id=…  name=…  reason="Telegram did not find a part of the content of this file"  consequence="it stops at this place; open it again there, and upload it again only if it still stops"  repeated=0
 ```
 
 Teldrive still lists the file, but the Telegram message with its content, or with a part of it, was not there when Teldrive asked. In most cases it no longer exists: the film then stops at that place each time, a retry, a restart, or another bot does not help, and nothing can restore the part.
@@ -229,18 +229,22 @@ The line returns in the log at most every 10 minutes for the same file. `repeate
 
 ### How Teldrive finds broken files
 
-- **A failed read** puts that one file on the list, after Teldrive has asked Telegram for the message once more. It asks about two files at a time, so when many are lost, some get on the list only at a later read or with the cleanup. Until then, and if Telegram or the database does not answer, the owner of the file sees a line of the server on the **Problems** page.
-- **The orphaned Telegram-part cleanup**, by default every 14 days, looks through all channels and adds all others. It also removes files whose messages are there again. An administrator can start it earlier on the **Tasks** page.
+A file gets on the list only after Telegram has missed the same message twice, at least an hour apart, because a single answer can be wrong. It leaves the list by itself when the message is there again.
+
+- **A failed read** asks Telegram for the message once more. It asks about two files at a time, so when many are lost, some are noted only at a later read or with the cleanup. The owner of the file sees it on the **Problems** page at once.
+- **The bot health check**, by default every 12 hours, asks again for all messages that were missing before. It confirms the loss or takes the file off the list. A film that stops today is therefore on the list tomorrow at the latest.
+- **The orphaned Telegram-part cleanup**, by default every 14 days, looks through all channels and notes all others. An administrator can start it earlier on the **Tasks** page.
 - **`teldrive diagnose-content`** prints a list right now, of all users. It only reads, in the database and in Telegram.
 
 The cleanup and the command list every channel completely, with about three Telegram requests per 100 messages, and one more for every 100 missing messages. Run them when nobody watches or uploads.
 
-Telegram can leave messages out of a listing, so the cleanup asks for exactly the missing ones before it adds a file. Look for these names in the log if the list seems wrong:
+Telegram can leave messages out of a listing, so the cleanup asks for exactly the missing ones before it notes a loss. Look for these names in the log if the list seems wrong:
 
 | Event | Meaning |
 |---|---|
 | `orphan_cleanup.channel_not_readable` | More than 1,000 parts and more than a tenth of the channel are missing. Nothing is changed for this channel, and the **Storage** page shows it as **Not readable**. Check in Telegram whether the channel and its messages are still there. |
 | `orphan_cleanup.listing_interrupted` | A request failed. It is sent again up to four times, within about 13 minutes, before the channel counts as failed. |
+| `lost_parts.recheck_failed` | The bot health check could not ask again for missing messages. The list stays as it is until the next check. |
 | `orphan_cleanup.signed_out` | The Telegram sign-in of a user is no longer valid, so their channels are left out. The user has to sign in to Teldrive again. |
 
 If one channel cannot be listed, `diagnose-content` ends with the error and prints no list.

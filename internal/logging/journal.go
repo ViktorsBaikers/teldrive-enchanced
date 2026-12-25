@@ -159,11 +159,11 @@ func (h journalHandler) WithGroup(name string) slog.Handler {
 	return h
 }
 
-// toldElsewhere are the events of which the database keeps more than their line.
+// toldElsewhere are the events of which the database or another line says more.
 var toldElsewhere = map[string]bool{
 	"job.failed": true, "job.panicked": true, // tasks
 	"telegram.bot_disabled":               true, // bots
-	"api.content_unavailable":             true, // lost files, unless it says "not_listed"
+	"api.lost_content_not_recorded":       true, // api.content_unavailable came before it
 	"orphan_cleanup.channel_not_readable": true, // health of the channel
 	"channel.created":                     true, // nothing is wrong
 }
@@ -203,7 +203,6 @@ func (h journalHandler) fault(ctx context.Context, record slog.Record) (Fault, b
 	if !h.grouped {
 		record.Attrs(func(attr slog.Attr) bool {
 			fault.take(attr)
-			told = told && attr.Key != "not_listed"
 			interrupted = interrupted || attr.Key == "completion" && record.Level < slog.LevelError
 			return true
 		})
