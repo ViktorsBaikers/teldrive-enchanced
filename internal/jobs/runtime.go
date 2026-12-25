@@ -701,7 +701,11 @@ func insertUploadBatchesTx(ctx context.Context, tx pgx.Tx, client *river.Client[
 		if len(args.Sources) == 1 {
 			name = importSourceName(args.Sources[0])
 		}
-		params[i] = river.InsertManyParams{Args: args, InsertOpts: &river.InsertOpts{Metadata: importJobMetadata(args.UserID, name, parentID)}}
+		opts := &river.InsertOpts{Metadata: importJobMetadata(args.UserID, name, parentID)}
+		if parentID > 0 {
+			opts.Priority = 2 // a source that failed may wait 30 seconds again: other imports in this queue go first
+		}
+		params[i] = river.InsertManyParams{Args: args, InsertOpts: opts}
 		admissions[i] = uploads.InsertImportBatchAdmissionInput{UserID: args.UserID, BatchID: uuid.MustParse(args.BatchID), RequestFingerprint: fingerprint, Pins: pins[i]}
 	}
 	results, err := client.InsertManyTx(ctx, tx, params)
