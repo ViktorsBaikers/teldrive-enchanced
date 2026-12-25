@@ -334,7 +334,8 @@ type endedRequest struct{}
 
 func (endedRequest) Encode(*bin.Buffer) error { return errRequestEnded }
 
-// openAhead opens connections to the home DC before it is known which file is read.
+// openAhead opens connections to the home DC before it is known which file is read: not more
+// than one stream uses by default, as the clients of many bots can start at once.
 func (m *mediaRoutes) openAhead(connections int) {
 	m.route(m.home)
 	m.mu.Lock()
@@ -354,7 +355,7 @@ func (m *mediaRoutes) openAhead(connections int) {
 			return
 		}
 		var opening sync.WaitGroup
-		for range connections {
+		for range min(connections, defaultTelegramReadParallel) {
 			opening.Go(func() { _ = attempt.pool.Invoke(attempt.ctx, endedRequest{}, nil) })
 		}
 		opening.Wait()

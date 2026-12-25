@@ -116,6 +116,26 @@ func TestMediaConnectionsOpenWithTheClient(t *testing.T) {
 	}
 }
 
+// A large pool is for many streams: its other connections open on demand.
+func TestLargePoolOpensFewMediaConnectionsAhead(t *testing.T) {
+	t.Parallel()
+	server, runner, bot := startLoginServer(t)
+	server.films = true
+	nothing := func(context.Context, *tg.Client) error { return nil }
+	if err := runner.runBot(t.Context(), 1001, bot(), 1, false, false, nothing); err != nil {
+		t.Fatal(err)
+	}
+	err := runner.runBot(t.Context(), 1001, bot(), 16, true, true, func(context.Context, *tg.Client) error {
+		for deadline := time.Now().Add(5 * time.Second); server.arrived(2, true, 0) < 4 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		}
+		time.Sleep(300 * time.Millisecond)
+		return nil
+	})
+	if got := server.arrived(2, true, 0); err != nil || got != 4 {
+		t.Fatalf("%d media-only connections, %v, want 4", got, err)
+	}
+}
+
 func TestLookupOverTheMainConnection(t *testing.T) {
 	const lookup = tg.ChannelsGetMessagesRequestTypeID
 	arrives := func(t *testing.T, server *loginServer, media bool, method uint32, want int) {
