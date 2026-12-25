@@ -1052,7 +1052,7 @@ test("an import tells how many sources were read and which ones were not", async
   await page.route(/\/api\/v1\/jobs(\?|$)/, (route) =>
     route.fulfill({ json: { tasks: [job], meta: {} } }),
   );
-  await page.goto("/tasks");
+  await page.goto("/tasks?status=completed");
   await expect(page.getByText("Completed, but 1 of 10 sources could not be read")).toBeVisible();
 
   job.status = "available";
