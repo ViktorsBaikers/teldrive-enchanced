@@ -1,6 +1,13 @@
 import { Button, Card, Chip, ProgressBar } from "@heroui/react";
-import { type CSSProperties, useEffect, useState } from "react";
-import { Button as AriaButton, Tree, TreeItem, TreeItemContent } from "react-aria-components";
+import { type CSSProperties, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  Button as AriaButton,
+  ListLayout,
+  Tree,
+  TreeItem,
+  TreeItemContent,
+  Virtualizer,
+} from "react-aria-components";
 import { type UploadTask, useUploadStore } from "@/features/uploads/store";
 import { FileTypeIcon } from "@/features/files/file-type-icon";
 import { useAppLocale } from "@/lib/locale";
@@ -228,8 +235,23 @@ function UploadTreeItem({ node, root = false }: { node: UploadNode; root?: boole
   );
 }
 
+// Every upload changes several times a second, and each change draws the whole shelf.
+function subscribeTasks(notify: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const unsubscribe = useUploadStore.subscribe(() => {
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      notify();
+    }, 100);
+  });
+  return () => {
+    clearTimeout(timer);
+    unsubscribe();
+  };
+}
+
 export function UploadShelf() {
-  const tasks = useUploadStore((state) => state.tasks);
+  const tasks = useSyncExternalStore(subscribeTasks, () => useUploadStore.getState().tasks);
   const clearCompleted = useUploadStore((state) => state.clearCompleted);
   const [expanded, setExpanded] = useState(true);
   const { t } = useAppLocale();
@@ -300,16 +322,18 @@ export function UploadShelf() {
       </Card.Header>
       <ProgressBar aria-label={t("uploads.overall")} value={summary.progress} className="h-1" />
       {expanded ? (
-        <Card.Content className="max-h-[min(65vh,34rem)] overflow-y-auto px-2 pb-2">
-          <Tree
-            aria-label={t("uploads.queue")}
-            defaultExpandedKeys={expandedKeys}
-            className="outline-none"
-          >
-            {tree.map((node) => (
-              <UploadTreeItem key={node.id} node={node} root />
-            ))}
-          </Tree>
+        <Card.Content className="px-2 pb-2">
+          <Virtualizer layout={ListLayout} layoutOptions={{ estimatedRowSize: 66 }}>
+            <Tree
+              aria-label={t("uploads.queue")}
+              defaultExpandedKeys={expandedKeys}
+              className="max-h-[min(65vh,34rem)] overflow-y-auto outline-none"
+            >
+              {tree.map((node) => (
+                <UploadTreeItem key={node.id} node={node} root />
+              ))}
+            </Tree>
+          </Virtualizer>
         </Card.Content>
       ) : null}
     </Card>

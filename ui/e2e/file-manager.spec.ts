@@ -761,6 +761,26 @@ test("plain multi-file uploads render as flat rows without a batch hierarchy", a
   await expect(queue.getByText("2 files", { exact: true })).toHaveCount(0);
 });
 
+test("the shelf of a large upload draws only the rows in view", async ({ page }) => {
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  const picked = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Upload files" }).click();
+  await (await picked).setFiles(
+    Array.from({ length: 200 }, (_, index) => ({
+      name: `part ${index}.txt`,
+      mimeType: "text/plain",
+      buffer: Buffer.from("x"),
+    })),
+  );
+  const shelf = page.getByTestId("upload-shelf");
+  const queue = shelf.getByRole("treegrid", { name: "Upload queue" });
+  await expect(queue.getByRole("row", { name: "part 0.txt" })).toBeVisible();
+  expect(await queue.getByRole("row").count()).toBeLessThan(40);
+  await queue.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await expect(queue.getByRole("row", { name: "part 199.txt" })).toBeVisible();
+});
+
 test("upload settings use an encryption switch and normalize chunk size", async ({ page }) => {
   const preferences = await installPreferencesApi(page);
   await page.goto("/settings/uploads");
