@@ -26,6 +26,11 @@ func TokenRejected(verifyErr error) bool {
 	return tgerr.Is(verifyErr, "ACCESS_TOKEN_INVALID", "ACCESS_TOKEN_EXPIRED", "USER_DEACTIVATED", "USER_DEACTIVATED_BAN")
 }
 
+// RejectedError is what the row of a bot keeps of a rejected sign-in. The text of the error may contain a token.
+func RejectedError(verifyErr error) string {
+	return healthRejected + ": rpc error code 401: " + TelegramError(verifyErr)
+}
+
 // LogDisabled reports a bot that was switched off. The text of cause stays out: it may contain a token.
 func LogDisabled(ctx context.Context, userID, botID int64, cause error, attrs ...slog.Attr) {
 	attrs = append([]slog.Attr{slog.Int64("user_id", userID), slog.Int64("bot_id", botID)}, attrs...)
@@ -80,7 +85,7 @@ func (s *Service) CheckHealth(ctx context.Context, userID, botID int64) error {
 		return errors.New("bot health check inconclusive")
 	}
 	disabled, err := s.queries.DisableUnhealthyBot(ctx, sqlcgen.DisableUnhealthyBotParams{
-		LastError: healthRejected + ": rpc error code 401: " + TelegramError(verifyErr),
+		LastError: RejectedError(verifyErr),
 		UserID:    userID, BotID: botID, TokenCiphertext: row.TokenCiphertext,
 	})
 	if err != nil {

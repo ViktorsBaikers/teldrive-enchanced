@@ -53,7 +53,9 @@ type storedSession struct {
 func (d *storedSession) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.session = args[0].([]byte)
+	if session, ok := args[0].([]byte); ok {
+		d.session = session
+	}
 	return pgconn.NewCommandTag("UPDATE 1"), nil
 }
 
@@ -83,6 +85,8 @@ type loginServer struct {
 	lostOnMedia uint32
 	// lost is the answer to a request of a logged-in key, if any.
 	lost func(method uint32, key [8]byte) *tgerr.Error
+	// rejects is the answer to a login, if any.
+	rejects *tgerr.Error
 	// films makes DC 2 serve channels, messages and files, the files at its media-only address.
 	films bool
 	// held are the methods that get no answer until their channel is closed.
@@ -294,6 +298,9 @@ func (s *loginServer) answer(key [8]byte, media bool, method uint32) bin.Encoder
 		}
 		return config
 	case tg.AuthImportBotAuthorizationRequestTypeID:
+		if s.rejects != nil {
+			return &mt.RPCError{ErrorCode: s.rejects.Code, ErrorMessage: s.rejects.Message}
+		}
 		s.logins++
 		s.loggedIn[key] = true
 		return &tg.AuthAuthorization{User: bot}
@@ -598,7 +605,7 @@ func TestBotWhoseKeyIsRefusedAtTheConnectionLogsInAgain(t *testing.T) {
 	for _, test := range []struct {
 		lost   string
 		logins int // more after two losses, one soon after the other
-	}{{"AUTH_KEY_UNREGISTERED", 1}, {"SESSION_REVOKED", 1}, {"USER_DEACTIVATED", 0}} {
+	}{{"AUTH_KEY_UNREGISTERED", 1}, {"AUTH_KEY_INVALID", 1}, {"SESSION_REVOKED", 1}, {"SESSION_EXPIRED", 1}, {"USER_DEACTIVATED", 0}} {
 		for _, reads := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, reads %t", test.lost, reads), func(t *testing.T) {
 				t.Parallel()
@@ -623,6 +630,34 @@ func TestBotWhoseKeyIsRefusedAtTheConnectionLogsInAgain(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Without this it would try to log in after each pause of 30 seconds.
+func TestBotWhoseSignInFindsNoAccountIsSwitchedOff(t *testing.T) {
+	t.Parallel()
+	server, runner, bot := startLoginServer(t)
+	run := func() error {
+		err := runner.runBot(t.Context(), 1001, bot(), 2, true, true, func(context.Context, *tg.Client) error { return nil })
+		if err != nil {
+			err = runner.recordBotFailure(t.Context(), 1001, telegramstore.OperationDownload, lostBotID, false, false, err)
+		}
+		return err
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	deactivated := tgerr.New(401, "USER_DEACTIVATED")
+	server.loseKeys(deactivated, tg.HelpGetConfigRequestTypeID)
+	if err := run(); !tgerr.Is(err, "USER_DEACTIVATED") || errors.Is(err, telegramstore.ErrAccountRevoked) {
+		t.Fatalf("answer to another request: %v, want the bot left on", err)
+	}
+	server.loseKeys(tgerr.New(401, "AUTH_KEY_UNREGISTERED"), tg.HelpGetConfigRequestTypeID)
+	server.mu.Lock()
+	server.rejects = deactivated
+	server.mu.Unlock()
+	if err := run(); !tgerr.Is(err, "USER_DEACTIVATED") || !errors.Is(err, telegramstore.ErrAccountRevoked) {
+		t.Fatalf("answer to the sign-in: %v, want the bot switched off", err)
 	}
 }
 

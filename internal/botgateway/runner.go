@@ -29,9 +29,14 @@ var ErrUploadRunnerConfiguration = errors.New("upload-aware Telegram runner is n
 // token that was revoked or deleted in BotFather. No retry can succeed until
 // the bot is re-added with a new token, so the bot is disabled. Stale-session
 // errors such as AUTH_KEY_UNREGISTERED are not listed: runBot treats them as an
-// unauthorized session and re-imports the token. SESSION_REVOKED,
-// USER_DEACTIVATED and similar errors concern user-account logins.
+// unauthorized session and re-imports the token. USER_DEACTIVATED is about the bot
+// only as the answer to its sign-in (see signInError).
 var revokedBotTokenErrors = []string{"ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_INVALID"}
+
+// signInError is the failure of a sign-in by the token of the bot.
+type signInError struct{ error }
+
+func (e *signInError) Unwrap() error { return e.error }
 
 // errBotUnreachable reports that the first connection attempt of a bot failed
 // before the bot was ready.
@@ -172,7 +177,7 @@ func canceledByCaller(ctx context.Context, err error) bool {
 	return errors.Is(ctx.Err(), context.Canceled) && (errors.Is(err, context.Canceled) || errors.Is(err, context.Cause(ctx)))
 }
 
-// recordBotFailure disables a bot whose token Telegram revoked and returns err
+// recordBotFailure disables a bot whose sign-in Telegram rejected for good and returns err
 // wrapped with telegramstore.ErrAccountRevoked. Other failures that point at
 // the bot back it off briefly, since they may succeed on a later attempt:
 // every upload failure except a cancellation by the caller or a content that could not be read, and download
@@ -181,9 +186,10 @@ func canceledByCaller(ctx context.Context, err error) bool {
 // gave up, so neither says anything about the bot unless a connection attempt
 // had already failed.
 func (r *UploadAwareRunner) recordBotFailure(ctx context.Context, userID int64, operation telegramstore.Operation, botID int64, started, canceled bool, err error) error {
-	if tgerr.Is(err, revokedBotTokenErrors...) {
+	_, signIn := errors.AsType[*signInError](err)
+	if tgerr.Is(err, revokedBotTokenErrors...) || signIn && bots.TokenRejected(err) {
 		disabled, disableErr := r.queries.MarkBotTokenRevoked(ctx, sqlcgen.MarkBotTokenRevokedParams{
-			UserID: userID, BotID: botID, LastError: err.Error(),
+			UserID: userID, BotID: botID, LastError: bots.RejectedError(err),
 		})
 		if disableErr != nil {
 			return errors.Join(err, fmt.Errorf("disable revoked bot: %w", disableErr))
@@ -333,7 +339,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			continue
 		}
 		// A client at work can get the other refusals from a connection older than its login: the next client tells.
-		lost := tgerr.Is(err, "AUTH_KEY_DUPLICATED") || !started && tgerr.Is(err, "AUTH_KEY_UNREGISTERED", "SESSION_REVOKED")
+		lost := tgerr.Is(err, "AUTH_KEY_DUPLICATED") || !started && tgerr.Is(err, "AUTH_KEY_UNREGISTERED", "AUTH_KEY_INVALID", "SESSION_REVOKED", "SESSION_EXPIRED")
 		if loggedOut || !lost || !telegramstore.IsLoginLost(err) {
 			return err
 		}
@@ -456,7 +462,7 @@ func (r *UploadAwareRunner) logIn(ctx context.Context, client *telegram.Client, 
 		return fmt.Errorf("decrypt token: %w", err)
 	}
 	if _, err := client.Auth().Bot(ctx, string(token)); err != nil {
-		return fmt.Errorf("authenticate: %w", err)
+		return fmt.Errorf("authenticate: %w", &signInError{err})
 	}
 	r.logins.loggedIn(login, len(bot.Session) > 0, storage)
 	return nil
