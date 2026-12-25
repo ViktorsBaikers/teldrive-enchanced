@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -394,4 +397,27 @@ func TestDownloadCacheFailsOnAShortStoredPart(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDownloadWithoutUsableCacheDisk(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may write everywhere")
+	}
+	catalog, storage, request := cachedDownloadFixture()
+	directory := t.TempDir()
+	downloader := NewDownloader(catalog, storage, nil).WithCache(newTestDownloadCache(t, directory))
+	allow := func(mode os.FileMode) {
+		if err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				err = os.Chmod(path, mode)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow(0o500)
+	t.Cleanup(func() { allow(0o700) })
+	request.Offset, request.Length = 2, 5
+	readCachedDownload(t, downloader, request, "cdefg")
 }

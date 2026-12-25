@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"log/slog"
 
 	"github.com/tgdrive/varc/source"
 
@@ -49,6 +51,10 @@ func (d *Downloader) openCached(ctx context.Context, request DownloadRequest) (*
 	// File IDs are globally unique. Direct and shared URLs use the same entry;
 	// metadata validators invalidate its bytes when the representation changes.
 	reader, err := d.cache.Open(ctx, request.FileID.String(), object)
+	if pathErr := (*fs.PathError)(nil); errors.As(err, &pathErr) {
+		slog.WarnContext(ctx, "download cache failed, reading from telegram", "error", pathErr.Err)
+		return d.openOrigin(ctx, request)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open download cache: %w", err)
 	}
