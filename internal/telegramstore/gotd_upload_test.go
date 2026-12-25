@@ -89,8 +89,11 @@ type nextAccountRunner struct {
 	ran      []int64
 }
 
-func (r *nextAccountRunner) Run(ctx context.Context, _ int64, _ Operation, fn func(context.Context, *tg.Client) error) error {
+func (r *nextAccountRunner) Run(ctx context.Context, userID int64, operation Operation, fn func(context.Context, *tg.Client) error) error {
 	account := r.accounts[min(len(r.ran), len(r.accounts)-1)]
+	if operation == OperationManage {
+		account = userID
+	}
 	r.ran = append(r.ran, account)
 	return fn(WithClientID(ctx, account), r.api(account))
 }
@@ -107,6 +110,7 @@ func TestUploadGoesOnWhenABotIsNotInTheChannel(t *testing.T) {
 	}{
 		{"next bot", []int64{101, 102, 1}, []int64{101}, nil, []int64{101, 102}, 1},
 		{"account of the owner", []int64{101, 102, 1}, []int64{101, 102}, nil, []int64{101, 102, 1}, 1},
+		{"many bots outside", []int64{101, 102, 103, 104, 105, 1}, []int64{101, 102, 103, 104, 105}, nil, []int64{101, 102, 103, 104, 1}, 1},
 		{"nobody is in the channel", []int64{101, 1}, []int64{101, 1}, nil, []int64{101, 1}, 0},
 		{"refused after the body was read", []int64{101, 1}, nil, refused, []int64{101}, 0},
 	} {

@@ -147,8 +147,8 @@ func (u uploadParts) UploadSaveBigFilePart(ctx context.Context, request *tg.Uplo
 	return hideUploadFlood(u.api.UploadSaveBigFilePart(ctx, request))
 }
 
-// maxOutsideBots is how many bots that are not in the channel one upload passes over.
-const maxOutsideBots = 50
+// maxOutsideBots is how many bots that are not in the channel one upload passes over. The account of the user is next.
+const maxOutsideBots = 4
 
 func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (StoredPart, error) {
 	if s.runner == nil || request.UserID <= 0 || request.ChannelID == 0 || request.Reader == nil || request.Size < 0 || strings.TrimSpace(request.Name) == "" {
@@ -198,9 +198,13 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 	}
 	err := s.runUpload(ctx, request.UserID, threads, upload)
 	// The runner backs that bot off, so another one or the account of the user is next.
-	for tried := 1; outside && tried < maxOutsideBots && ctx.Err() == nil; tried++ {
+	for tried := 1; outside && tried <= maxOutsideBots && ctx.Err() == nil; tried++ {
 		outside = false
-		err = s.runUpload(ctx, request.UserID, threads, upload)
+		operation := OperationUpload
+		if tried == maxOutsideBots {
+			operation = OperationManage // always the account of the user
+		}
+		err = runWithConnections(ctx, s.runner, request.UserID, operation, threads, upload)
 	}
 	if err != nil {
 		return stored, err
