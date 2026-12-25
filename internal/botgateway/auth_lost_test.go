@@ -690,10 +690,10 @@ func TestReadsGoOnAfterTheUserSignsInAgain(t *testing.T) {
 			t.Errorf("read: %v", err)
 		}
 	}
-	served := func(err error) bool { return tgerr.Is(err, "METHOD_INVALID") } // the server knows no channels
+	served := func(err error) bool { return err == nil }
 	read(served)
 
-	server.loseKeys(tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 0, tg.UsersGetUsersRequestTypeID)
+	server.loseKeys(tgerr.New(401, "AUTH_KEY_UNREGISTERED"), tg.ChannelsGetChannelsRequestTypeID, tg.ChannelsGetMessagesRequestTypeID, tg.UsersGetUsersRequestTypeID)
 	logins := server.count()
 	for range 2 {
 		read(func(err error) bool { return errors.Is(err, telegramstore.ErrSignedOut) })
