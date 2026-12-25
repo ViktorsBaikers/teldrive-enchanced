@@ -335,15 +335,22 @@ type accountSource struct {
 
 func (a *streamAccounts) fillRange(ctx context.Context, request RangeRequest, reader *telegramRangeReader) error {
 	r := &accountRange{accounts: a, reader: reader, request: request, sources: make(map[*streamAccount]*accountSource)}
+	var last *streamAccount // no other account is left
 	for {
 		account, shared := a.first()
-		located := r.locateFor(ctx, account, shared)
+		located := r.locateFor(ctx, account, shared || account != last)
 		if located.err == nil {
 			r.size, r.document = located.document.Size, located.document.Location.ID
 			return fillRangeWithLocation(ctx, request, reader, located.document, r.fetch)
 		}
-		if ctx.Err() != nil || !a.drop(ctx, account, located.err) && !(located.limited && r.forget(account, located.err)) {
+		if ctx.Err() != nil {
 			return located.err
+		}
+		if !a.drop(ctx, account, located.err) {
+			if !located.limited || !r.forget(account, located.err) {
+				return located.err
+			}
+			last = account
 		}
 	}
 }
@@ -386,10 +393,15 @@ func (r *accountRange) limit(ctx context.Context, account *streamAccount, shared
 	return context.WithTimeout(ctx, furtherTimeout)
 }
 
-func (r *accountRange) locateFor(ctx context.Context, account *streamAccount, shared bool) *accountSource {
-	ctx, cancel := r.limit(ctx, account, shared)
-	defer cancel()
-	return r.locate(ctx, account, shared)
+// locateFor gives an account a short time while the stream may still find another one. The
+// request goes on, and the next lookup of the account waits for its answer.
+func (r *accountRange) locateFor(ctx context.Context, account *streamAccount, limited bool) *accountSource {
+	if limited {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, furtherTimeout)
+		defer cancel()
+	}
+	return r.locate(ctx, account, limited)
 }
 
 // forget lets the last account try again without the short limits it had while

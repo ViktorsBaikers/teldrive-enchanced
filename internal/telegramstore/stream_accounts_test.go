@@ -913,27 +913,34 @@ func TestStreamBotsMoveOnAfterOneTimeout(t *testing.T) {
 	})
 }
 
-// A bot that never answers a lookup must leave the film to another one before the client gives up.
-func TestStreamLeavesABotThatNeverLocatesTheDocument(t *testing.T) {
-	inSim(t, 15*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
-		pool.documents.cache = &mapCache{values: map[string]any{}}
-		sim.bots[0].hang = "locate"
-		ctx, giveUp := context.WithTimeout(t.Context(), time.Minute)
-		defer giveUp()
-		session, err := pool.OpenDownloadSession(ctx, 7)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer session.Close()
-		reader, err := session.OpenRange(ctx, RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: simMessage, Length: -1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer reader.Close()
-		if got, err := io.ReadAll(reader); err != nil || !bytes.Equal(got, sim.source) {
-			t.Fatalf("%d bytes after %s: %v", len(got), time.Since(sim.started), err)
-		}
-	})
+// A bot that never answers a lookup must leave the film to another one soon. A bot that waits out
+// a flood keeps it when there is no other.
+func TestStreamLeavesABotThatDoesNotLocateTheDocument(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		bots       int
+		hang       string
+		flood      time.Duration
+		from, till time.Duration
+	}{
+		{"silent", 2, "locate", 0, furtherTimeout, furtherTimeout + 5*time.Second},
+		{"flood", 2, "", 25 * time.Second, 0, 5 * time.Second},
+		{"flood on the only bot", 1, "", 25 * time.Second, 25 * time.Second, 35 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inSim(t, 15*telegramReadChunk, tt.bots, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+				pool.documents.cache = &mapCache{values: map[string]any{}}
+				sim.bots[0].hang = tt.hang
+				if tt.flood > 0 {
+					sim.bots[0].gate.Note(tg.ChannelsGetMessagesRequestTypeID, tt.flood)
+				}
+				if took, err := readSim(t, sim, pool, 0); err != nil || took < tt.from || took > tt.till {
+					t.Errorf("film after %s, %v, want %s to %s", took, err, tt.from, tt.till)
+				}
+				time.Sleep(defaultTelegramReadTimeout) // the request of the silent bot ends
+			})
+		})
+	}
 }
 
 // The chunk starts on the only account; the further one joins during its first attempt.
