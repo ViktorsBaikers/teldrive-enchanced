@@ -199,7 +199,7 @@ func dbUnavailable(err error) bool { return logging.DatabaseErrorKind(err) != ""
 // refusedText reports a NUL character or a name that the ..._not_blank checks of the tables refuse.
 func refusedText(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && (pgErr.Code == "22021" || pgErr.Code == "23514" && strings.HasSuffix(pgErr.ConstraintName, "_not_blank"))
+	return ok && (pgErr.Code == "22021" || pgErr.Code == "22P05" || pgErr.Code == "23514" && strings.HasSuffix(pgErr.ConstraintName, "_not_blank"))
 }
 
 // isPgxError recognises server errors and pgconn's unexported ones, which share only the SafeToRetry method.
