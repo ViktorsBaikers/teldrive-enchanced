@@ -86,6 +86,8 @@ SELECT *
 FROM /* TEMPLATE: schema */upload_sessions
 WHERE user_id = sqlc.arg(user_id)
   AND (sqlc.narg(state)::/* TEMPLATE: schema */upload_state IS NULL OR state = sqlc.narg(state)::/* TEMPLATE: schema */upload_state)
+  -- Clients resume what is listed as open; a session that has failed for good would block them.
+  AND (sqlc.narg(state)::/* TEMPLATE: schema */upload_state IS DISTINCT FROM 'open' OR terminal_failure_code IS NULL)
   AND (
     sqlc.narg(after_created_at)::timestamptz IS NULL
     OR (created_at, id) < (

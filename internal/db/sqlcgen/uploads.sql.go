@@ -2122,6 +2122,8 @@ SELECT id, user_id, parent_id, name, expected_size, expected_hash_algorithm, exp
 FROM /* TEMPLATE: schema */upload_sessions
 WHERE user_id = $1
   AND ($2::/* TEMPLATE: schema */upload_state IS NULL OR state = $2::/* TEMPLATE: schema */upload_state)
+  -- Clients resume what is listed as open; a session that has failed for good would block them.
+  AND ($2::/* TEMPLATE: schema */upload_state IS DISTINCT FROM 'open' OR terminal_failure_code IS NULL)
   AND (
     $3::timestamptz IS NULL
     OR (created_at, id) < (
