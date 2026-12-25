@@ -749,9 +749,52 @@ func TestKeyLostAtAnotherDCIsNoLostLogin(t *testing.T) {
 	user := telegramstore.ClientRunner{Factory: runner.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
 		return runner.factory.NewForAccount(&botSessionStorage{queries: runner.queries, cipher: runner.cipher, userID: 1001, botID: lostBotID, stored: bot().Session}, 1001, nil, nil)
 	})}
-	err := user.RunPooled(ctx, 1001, telegramstore.OperationDownload, 2, read)
+	err := user.RunPooled(ctx, 1001, telegramstore.OperationDownload, 2, func(ctx context.Context, api *tg.Client) error {
+		err := read(ctx, api)
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Error("the client goes on with a lost key")
+		}
+		return err
+	})
 	if _, lost := errors.AsType[*telegramstore.LoginLostError](err); lost || !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
 		t.Fatalf("err = %v, want the answer of DC 4 and no lost login", err)
+	}
+}
+
+// Two viewers share the client of the user, and DC 4 refuses the key of one for ever.
+func TestAnotherDCThatKeepsRefusingDoesNotBreakTheOtherViewerEachTime(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	server, bots, bot := startLoginServer(t)
+	if err := bots.runBot(ctx, 1001, bot(), 1, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	user := telegramstore.ClientRunner{Factory: bots.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
+		return bots.factory.NewForAccount(&botSessionStorage{queries: bots.queries, cipher: bots.cipher, userID: 1001, botID: lostBotID, stored: bot().Session}, 1001, nil, nil)
+	})}
+	const reads = 6
+	refused, served, breaks := 0, 0, 0
+	for refused < reads && ctx.Err() == nil {
+		_ = user.RunPooled(ctx, 1001, telegramstore.OperationDownload, 4, func(ctx context.Context, api *tg.Client) error {
+			for refused < reads {
+				refused++
+				if _, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}, Limit: 4096}); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || errors.Is(err, telegramstore.ErrSignedOut) {
+					t.Errorf("viewer on DC 4: %v, want its plain answer", err)
+				}
+				if _, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}}); err != nil {
+					breaks++
+					return err
+				}
+				served++
+			}
+			return nil
+		})
+	}
+	if refused != reads || served != reads-1 || breaks != 1 || server.count() != 1 {
+		t.Fatalf("%d refusals broke the other viewer %d times and it was served %d times, %d logins; want one break", refused, breaks, served, server.count())
 	}
 }
 

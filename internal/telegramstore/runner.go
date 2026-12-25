@@ -179,17 +179,19 @@ func (r ClientRunner) run(ctx context.Context, userID int64, operation Operation
 			defer closePool()
 			api = pooled
 		}
-		// A warm client would go on without a login, and fail every request.
+		// A warm client would go on with the lost key, also with that of another DC, and fail every request.
 		return fn(WithClientID(runCtx, status.User.ID), tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 			err := api.Invoker().Invoke(ctx, input, output)
 			if IsLoginLost(err) {
 				err = &LoginLostError{UserID: userID, Err: err}
 				cancel(err)
+			} else if telegram.IsAuthLost(err) && r.Factory.mayEndForOtherDC(status.User.ID) {
+				cancel(err)
 			}
 			return err
 		})))
 	})
-	if cause := context.Cause(clientCtx); err != nil && IsLoginLost(cause) {
+	if cause := context.Cause(clientCtx); err != nil && telegram.IsAuthLost(cause) {
 		err = cause
 	}
 	if err != nil {
