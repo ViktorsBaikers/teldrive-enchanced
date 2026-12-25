@@ -608,6 +608,185 @@ test("completed upload appears in the current directory without reloading", asyn
   ).toBeVisible({ timeout: 15_000 });
 });
 
+test("many uploads refresh the open folder at most once a second, own changes at once", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "the rename uses a keyboard shortcut");
+  const count = 300;
+  const list = page.getByRole("grid", { name: "Files and folders", exact: true });
+  const lists: number[] = [];
+  let completed = 0;
+  let finished = 0;
+  let slow = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/files") lists.push(Date.now());
+  });
+  await page.route(/\/api\/v1\/(files(\?|$)|uploads\/.*\/complete$)/, async (route) => {
+    const upload = route.request().method() === "POST";
+    await new Promise((resolve) => setTimeout(resolve, slow));
+    if (upload && ++completed === count) finished = Date.now();
+    await route.fallback();
+  });
+  await page.goto("/files");
+  await list.getByRole("row", { name: /alpha\.txt/ }).click();
+  slow = 200;
+  lists.length = 0;
+  const started = Date.now();
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(
+      Array.from({ length: count }, (_, index) => ({
+        name: `part ${index}.txt`,
+        mimeType: "text/plain",
+        buffer: Buffer.from("x"),
+      })),
+    );
+  // The next upload does not cut off a list that is on its way.
+  await expect(list.getByRole("row", { name: /part 0\.txt/ })).toBeVisible();
+  await page.keyboard.press("F2");
+  await page.getByRole("textbox", { name: "New name" }).fill("renamed.txt");
+  await page.keyboard.press("Enter");
+  await expect(list.getByRole("row", { name: /renamed\.txt/ })).toBeVisible();
+  expect(completed).toBeLessThan(count);
+
+  await expect.poll(() => completed, { timeout: 60_000 }).toBe(count);
+  await expect.poll(() => lists.at(-1)).toBeGreaterThanOrEqual(finished);
+  await page.waitForTimeout(1500);
+  // Besides one a second: the first, the last and the one after the rename.
+  expect(lists.length).toBeLessThanOrEqual((finished - started) / 1000 + 3);
+});
+
+test("an upload that ends while its list loads for the first time is shown", async ({ page }) => {
+  const list = page.getByRole("grid", { name: "Files and folders", exact: true });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let asked = false;
+  await page.route(/\/api\/v1\/(files\?|uploads\/.*\/complete$)/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/complete")) await expect.poll(() => asked).toBe(true);
+    if (asked || url.searchParams.get("order") !== "desc") return route.fallback();
+    asked = true;
+    // The server read the folder before the upload ended; the answer arrives after it.
+    await released;
+    return route.fulfill({
+      json: { items: [file({ id: alphaId, name: "alpha.txt", kind: "file", size: 10 })] },
+    });
+  });
+  await page.goto("/files");
+  await expect(list.getByRole("row", { name: /alpha\.txt/ })).toBeVisible();
+  const completed = page.waitForResponse((response) => response.url().endsWith("/complete"));
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "late.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await page.getByRole("button", { name: "Toggle sort order" }).click();
+  await completed;
+  await page.waitForTimeout(200);
+  release();
+  await expect(list.getByRole("row", { name: /late\.txt/ })).toBeVisible();
+});
+
+test("a list without an answer does not hide later uploads", async ({ page }) => {
+  const list = page.getByRole("grid", { name: "Files and folders", exact: true });
+  await page.clock.install();
+  let uploads = 0;
+  let unanswered = 0;
+  await page.route(/\/api\/v1\/(files\?|uploads\/.*\/complete$)/, async (route) => {
+    if (route.request().method() === "POST") {
+      if (++uploads === 2) await expect.poll(() => unanswered).toBe(1);
+    } else if (uploads > 0 && unanswered === 0) {
+      unanswered++;
+      return;
+    }
+    return route.fallback();
+  });
+  await page.goto("/files");
+  await expect(list.getByRole("row", { name: /alpha\.txt/ })).toBeVisible();
+  const completed = page.waitForResponse(
+    (response) => response.url().endsWith("/complete") && uploads === 2,
+  );
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(
+      ["one.txt", "two.txt"].map((name) => ({
+        name,
+        mimeType: "text/plain",
+        buffer: Buffer.from("x"),
+      })),
+    );
+  await completed;
+  await page.waitForTimeout(200);
+  await page.clock.fastForward(30_000);
+  await expect(list.getByRole("row", { name: /two\.txt/ })).toBeVisible();
+});
+
+test("a long list loads its next page while files arrive", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the same code as on the desktop");
+  const list = page.getByRole("grid", { name: "Files and folders", exact: true });
+  const count = 60;
+  const entries = Array.from({ length: 1000 }, (_, index) =>
+    file({ id: crypto.randomUUID(), name: `entry ${index}.txt`, kind: "file" }),
+  );
+  let completed = 0;
+  let last = 0;
+  let slow = 0;
+  await page.route(/\/api\/v1\/(files\?|uploads\/.*\/complete$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, slow));
+    if (route.request().method() === "POST") {
+      completed++;
+      return route.fallback();
+    }
+    const from = Number(new URL(route.request().url()).searchParams.get("cursor") ?? 0);
+    last = Math.max(last, from);
+    return route.fulfill({
+      json: { items: entries.slice(from, from + 100), nextCursor: String(from + 100) },
+    });
+  });
+  const scroll = (end: boolean) =>
+    list.evaluate((node, toEnd) => {
+      let element = node as HTMLElement;
+      while (element.scrollHeight <= element.clientHeight + 5 && element.parentElement)
+        element = element.parentElement;
+      element.scrollTop = toEnd ? element.scrollHeight : 0;
+    }, end);
+  await page.goto("/files");
+  await expect(list.getByRole("row", { name: /entry 0\.txt/ })).toBeVisible();
+  while (last < 400) {
+    await scroll(true);
+    await page.waitForTimeout(50);
+  }
+  await scroll(false);
+  await page.waitForTimeout(300);
+  slow = 300; // a refresh of the loaded pages takes longer than the second between two of them
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(
+      Array.from({ length: count }, (_, index) => ({
+        name: `part ${index}.txt`,
+        mimeType: "text/plain",
+        buffer: Buffer.from("x"),
+      })),
+    );
+  await expect.poll(() => completed).toBeGreaterThan(3);
+  const loaded = last;
+  await expect
+    .poll(
+      async () => {
+        await scroll(true);
+        return last;
+      },
+      { timeout: 25_000, intervals: [100] },
+    )
+    .toBeGreaterThan(loaded);
+  expect(completed).toBeLessThan(count);
+});
+
 test("upload menu preserves folder hierarchy and exposes byte-weighted tree progress", async ({
   page,
 }) => {
