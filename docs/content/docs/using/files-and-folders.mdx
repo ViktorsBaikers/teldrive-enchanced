@@ -32,6 +32,8 @@ Authenticated clients can resize images through the existing content URL:
 
 Resize requests cannot use `Range`, `download`, or `d`. They require authentication even when `security.public-file-content` is enabled. Access and encryption keys are checked before cache hits and conditional responses. Inputs are limited to 32 MiB and 24 million pixels; failed previews fall back to icons.
 
+Teldrive decodes two images at a time and cannot interrupt a decoder. A file built to decode slowly can therefore delay new previews until it is done. An image that crashes its decoder is refused until the file changes or Teldrive restarts; the log then shows `images.decoder_panic`.
+
 ## Selection
 
 Single-click selects. Open folders explicitly or by double-clicking so selection does not trigger navigation.
