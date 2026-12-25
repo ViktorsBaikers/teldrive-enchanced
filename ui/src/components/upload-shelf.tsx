@@ -235,14 +235,18 @@ function UploadTreeItem({ node, root = false }: { node: UploadNode; root?: boole
   );
 }
 
-// Every upload changes several times a second, and each change draws the whole shelf.
+// Every upload changes several times a second, and each change builds the whole shelf:
+// the more files it has, the longer that takes and the less often it happens.
 function subscribeTasks(notify: () => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const unsubscribe = useUploadStore.subscribe(() => {
-    timer ??= setTimeout(() => {
-      timer = undefined;
-      notify();
-    }, 100);
+  const unsubscribe = useUploadStore.subscribe(({ tasks }) => {
+    timer ??= setTimeout(
+      () => {
+        timer = undefined;
+        notify();
+      },
+      Math.max(100, tasks.length / 10),
+    );
   });
   return () => {
     clearTimeout(timer);
