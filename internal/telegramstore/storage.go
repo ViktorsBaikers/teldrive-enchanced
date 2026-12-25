@@ -170,6 +170,7 @@ func TooManyRefused(refused, total int) bool { return refused > max(1, total/4) 
 // ChannelUnavailableError ends an upload to a channel that Telegram refuses to the account of the user
 // too: it is deleted, or closed to that account. No repetition helps. A refused bot alone never gives it.
 type ChannelUnavailableError struct {
+	UserID    int64 // whose channel it is; the client can be somebody who shares a folder
 	ChannelID int64
 	Err       error
 }

@@ -169,7 +169,7 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 		if err != nil {
 			outside = bot && channelMissing(err)
 			if !bot && channelMissing(err) {
-				return &ChannelUnavailableError{ChannelID: request.ChannelID, Err: err}
+				return &ChannelUnavailableError{UserID: request.UserID, ChannelID: request.ChannelID, Err: err}
 			}
 			return err
 		}
@@ -196,7 +196,7 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 			}
 			removed = bot && missing
 			if !bot && (missing || tgerr.Is(err, "CHAT_WRITE_FORBIDDEN", "CHAT_ADMIN_REQUIRED")) {
-				return &ChannelUnavailableError{ChannelID: request.ChannelID, Err: err}
+				return &ChannelUnavailableError{UserID: request.UserID, ChannelID: request.ChannelID, Err: err}
 			}
 			return err
 		}
@@ -221,7 +221,7 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 		err = runWithConnections(ctx, s.runner, request.UserID, operation, threads, upload)
 	}
 	if removed && s.missingForAccount(ctx, request.UserID, request.ChannelID) {
-		err = &ChannelUnavailableError{ChannelID: request.ChannelID, Err: err}
+		err = &ChannelUnavailableError{UserID: request.UserID, ChannelID: request.ChannelID, Err: err}
 	}
 	if err != nil {
 		return stored, err

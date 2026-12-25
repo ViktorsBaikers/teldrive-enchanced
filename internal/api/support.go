@@ -293,6 +293,13 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 			code, message = "service_unavailable", "operation is not available" // a visitor cannot sign in for the owner
 		}
 	}
+	gone, unavailable := errors.AsType[*telegramstore.ChannelUnavailableError](err)
+	unavailable = unavailable && code == channelUnavailable
+	if unavailable {
+		if identity, _ := principal.FromContext(ctx); identity.UserID != gone.UserID {
+			message = "the storage channel of this folder is not available; its owner has to select another one"
+		}
+	}
 	if interrupted || status == http.StatusGatewayTimeout || (status == http.StatusServiceUnavailable && dbUnavailable(err)) {
 		w.Header().Set("Retry-After", "1")
 	} else if wait := floodWait(err); wait > 0 && status == http.StatusServiceUnavailable {
@@ -301,7 +308,11 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	notes := requestNotes(ctx)
 	if notes != nil {
 		notes.Attrs = append(notes.Attrs, slog.String("code", code))
-		if identity, ok := principal.FromContext(ctx); ok {
+		identity, ok := principal.FromContext(ctx)
+		if unavailable { // only the owner can select another channel, so the line is for the owner
+			identity.UserID, ok = gone.UserID, true
+		}
+		if ok {
 			notes.Attrs = append(notes.Attrs, slog.Int64("user_id", identity.UserID))
 		}
 		if part, ok := errors.AsType[*transfer.PartError](err); ok {
@@ -309,7 +320,7 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 				slog.String("consequence", "this part is not stored; the client has to send it again"))
 		}
 	}
-	if gone, ok := errors.AsType[*telegramstore.ChannelUnavailableError](err); ok && notes != nil && code == channelUnavailable {
+	if unavailable && notes != nil {
 		notes.Attrs = append(append(notes.Attrs, slog.Int64("channel_id", gone.ChannelID)), failureAttrs(err)...)
 	}
 	if status >= http.StatusInternalServerError && (failed || !canceled) {

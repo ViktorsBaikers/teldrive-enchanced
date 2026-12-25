@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -580,5 +581,25 @@ func TestLostTelegramLoginIsToldToItsUser(t *testing.T) {
 		assertErrorResponse(t, user(7), err, http.StatusServiceUnavailable, "telegram_login_lost", "")
 		assertErrorResponse(t, user(8), err, http.StatusServiceUnavailable, "service_unavailable", "")
 		assertErrorResponse(t, t.Context(), err, http.StatusServiceUnavailable, "service_unavailable", "")
+	}
+}
+
+// Only the owner can select another channel, also when somebody who shares a folder sent the part.
+func TestUnavailableChannelIsToldToItsOwner(t *testing.T) {
+	err := mapServiceError(fmt.Errorf("upload: %w", &telegramstore.ChannelUnavailableError{UserID: 7, ChannelID: 9, Err: tgerr.New(400, "CHANNEL_PRIVATE")}))
+	for _, sender := range []int64{7, 8, 0} {
+		ctx, notes := WithRequestNotes(t.Context())
+		if sender != 0 {
+			ctx = principal.WithIdentity(ctx, principal.Identity{UserID: sender})
+		}
+		response := httptest.NewRecorder()
+		ErrorHandler(ctx, response, httptest.NewRequest(http.MethodPut, "/", nil), err)
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), channelUnavailable) ||
+			strings.Contains(response.Body.String(), "in the settings") != (sender == 7) {
+			t.Errorf("user %d gets %d %s", sender, response.Code, response.Body)
+		}
+		if !slices.ContainsFunc(notes.Attrs, slog.Int64("user_id", 7).Equal) || !slices.ContainsFunc(notes.Attrs, slog.Int64("channel_id", 9).Equal) {
+			t.Errorf("user %d: the log line has %v, want the owner and the channel", sender, notes.Attrs)
+		}
 	}
 }
