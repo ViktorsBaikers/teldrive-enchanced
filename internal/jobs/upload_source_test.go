@@ -1,9 +1,11 @@
 package jobs
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -264,6 +266,27 @@ func TestRedirectFailureIsABadAnswer(t *testing.T) {
 		if failure := asSourceFailure(err); err == nil || failure.reason != sourceBadAnswer {
 			t.Errorf("redirect to %s: %v", target, err)
 		}
+	}
+}
+
+func TestSourceStatusErrorHoldsNoTextOfTheServer(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		connection, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer connection.Close()
+		_, _ = http.ReadRequest(bufio.NewReader(connection))
+		_, _ = io.WriteString(connection, "HTTP/1.1 404 a\x00b\r\nContent-Length: 0\r\n\r\n")
+	}()
+	_, err = inspectHTTPSource(t.Context(), &http.Client{Transport: &http.Transport{}}, UploadSource{Type: "http", URL: "http://" + listener.Addr().String() + "/a.mkv"}, nil)
+	if err == nil || err.Error() != "import source failed: not_found: inspect HTTP upload source: 404 Not Found" {
+		t.Fatalf("inspectHTTPSource() error = %q", err)
 	}
 }
 

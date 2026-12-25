@@ -420,7 +420,9 @@ func sourceStatusError(prefix string, response *http.Response) error {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		reason = sourceRefused
 	}
-	return &sourceFailure{reason, fmt.Errorf("%s: %s", prefix, response.Status)}
+	// Not response.Status: the server writes that text, and PostgreSQL refuses NUL in a stored reason.
+	text := strings.TrimSpace(strconv.Itoa(response.StatusCode) + " " + http.StatusText(response.StatusCode))
+	return &sourceFailure{reason, fmt.Errorf("%s: %s", prefix, text)}
 }
 
 // importSourceName names a source where its arguments are not encrypted: a URL can hold a token.
