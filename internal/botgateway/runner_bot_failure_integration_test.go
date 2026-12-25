@@ -204,11 +204,10 @@ func TestUploadAwareRunnerBacksOffOtherUploadFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newBotFailureFixture(t, []int64{101, 102}, map[int64]error{101: tc.err})
 			before := time.Now()
-			err := f.runner.Run(context.Background(), 1001, telegramstore.OperationUpload, func(context.Context, *tg.Client) error { return nil })
-			if err == nil || errors.Is(err, telegramstore.ErrAccountRevoked) {
-				t.Fatalf("Run() error = %v, want transient bot failure", err)
+			if err := f.runner.Run(context.Background(), 1001, telegramstore.OperationUpload, func(context.Context, *tg.Client) error { return nil }); err != nil {
+				t.Fatalf("Run() error = %v, want the next bot to do the work", err)
 			}
-			if want := []int64{101}; !slices.Equal(f.attempted(), want) {
+			if want := []int64{101, 102}; !slices.Equal(f.attempted(), want) {
 				t.Fatalf("attempted bots %v, want %v", f.attempted(), want)
 			}
 			state := f.bot(t, 101)
@@ -225,7 +224,7 @@ func TestUploadAwareRunnerBacksOffOtherUploadFailures(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if want := []int64{101, 102, 102}; !slices.Equal(f.attempted(), want) {
+			if want := []int64{101, 102, 102, 102}; !slices.Equal(f.attempted(), want) {
 				t.Fatalf("attempted bots %v, want %v", f.attempted(), want)
 			}
 		})
@@ -235,12 +234,12 @@ func TestUploadAwareRunnerBacksOffOtherUploadFailures(t *testing.T) {
 func TestUploadAwareRunnerBacksOffDownloadBotThatCannotConnect(t *testing.T) {
 	f := newBotFailureFixture(t, []int64{101, 102}, map[int64]error{101: errors.New("dial tcp: connection refused")})
 	before := time.Now()
-	called := false
+	called := 0
 	if err := f.runner.Run(context.Background(), 1001, telegramstore.OperationDownload, func(context.Context, *tg.Client) error {
-		called = true
+		called++
 		return nil
-	}); err == nil || called {
-		t.Fatalf("Run() error = %v, callback ran = %v; want connect failure before callback", err, called)
+	}); err != nil || called != 1 {
+		t.Fatalf("Run() error = %v, callback ran %d times; want it once on the next bot", err, called)
 	}
 	state := f.bot(t, 101)
 	if !state.enabled || !state.backedOff || state.failures != 1 {
@@ -255,7 +254,7 @@ func TestUploadAwareRunnerBacksOffDownloadBotThatCannotConnect(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if want := []int64{101, 102, 102}; !slices.Equal(f.attempted(), want) {
+	if want := []int64{101, 102, 102, 102}; !slices.Equal(f.attempted(), want) {
 		t.Fatalf("attempted bots %v, want %v", f.attempted(), want)
 	}
 }
@@ -352,22 +351,19 @@ func TestDownloadClientPoolBacksOffBotThatCannotConnect(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := pool.OpenDownloadSession(context.Background(), 1001); err == nil {
-		t.Fatal("OpenDownloadSession() error = nil, want connect failure")
-	}
-	if state := f.bot(t, 101); !state.enabled || !state.backedOff {
-		t.Fatalf("bot 101 state = %+v, want backed off", state)
-	}
-	for range 2 {
+	for range 3 {
 		session, err := pool.OpenDownloadSession(context.Background(), 1001)
 		if err != nil {
 			t.Fatalf("OpenDownloadSession() error = %v", err)
 		}
 		_ = session.Close()
 	}
-	// The second session reuses the warm client on bot 102.
+	// The later sessions reuse the warm client on bot 102.
 	if want := []int64{101, 102}; !slices.Equal(f.attempted(), want) {
 		t.Fatalf("attempted bots %v, want %v", f.attempted(), want)
+	}
+	if state := f.bot(t, 101); !state.enabled || !state.backedOff {
+		t.Fatalf("bot 101 state = %+v, want backed off", state)
 	}
 }
 
