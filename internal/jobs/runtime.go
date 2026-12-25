@@ -51,7 +51,6 @@ const (
 	orphanCleanupDefaultCron          = "@every 336h"
 	maintenanceTimezone               = "UTC"
 	maintenanceWorkers                = 2
-	cleanupPeriodicID                 = uploadCleanupPeriodicID // deprecated compatibility name
 )
 
 var ErrRuntimeNotConfigured = errors.New("job runtime is not configured")

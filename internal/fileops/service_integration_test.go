@@ -451,9 +451,6 @@ FROM children`, rootID)
 	if err := service.Purge(ctx, 1001, rootID); err != nil {
 		t.Fatalf("Purge() error = %v", err)
 	}
-	if got := tracer.count("TryAdvisoryLocks"); got != 0 {
-		t.Fatalf("obsolete root-only advisory lock queries = %d, want 0", got)
-	}
 	if got := tracer.count("LockHierarchyAdmissions"); got != 2 {
 		t.Fatalf("hierarchy locks = %d, want one to mark and one to finalize", got)
 	}
@@ -854,7 +851,7 @@ type purgeQueryTracer struct {
 }
 
 func (t *purgeQueryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	for _, name := range []string{"TryAdvisoryLocks", "LoadFileSubtrees", "DeleteFileCatalogRowsByIDs", "LockHierarchyAdmissions"} {
+	for _, name := range []string{"LoadFileSubtrees", "DeleteFileCatalogRowsByIDs", "LockHierarchyAdmissions"} {
 		if strings.Contains(data.SQL, "-- name: "+name) {
 			t.mu.Lock()
 			if t.counts == nil {

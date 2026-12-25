@@ -70,8 +70,8 @@ func TestRuntimePreservesPeriodicJobConfigurationOnRestart(t *testing.T) {
 	}
 
 	customCron := "15 3 * * *"
-	job, err := runtime.UpdatePeriodicJob(ctx, cleanupPeriodicID, PeriodicJobInput{
-		ID: cleanupPeriodicID, Kind: CleanupSweepKind,
+	job, err := runtime.UpdatePeriodicJob(ctx, uploadCleanupPeriodicID, PeriodicJobInput{
+		ID: uploadCleanupPeriodicID, Kind: CleanupSweepKind,
 		Args:  rawArgs(CleanupSweepArgs{}),
 		Queue: CleanupQueue, Priority: 2, MaxAttempts: 3,
 		Schedule: PeriodicSchedule{CronExpression: customCron, CronTimezone: maintenanceTimezone},
@@ -97,14 +97,14 @@ func TestRuntimePreservesPeriodicJobConfigurationOnRestart(t *testing.T) {
 		t.Fatalf("ListPeriodicJobs() error = %v", err)
 	}
 	for _, candidate := range jobs {
-		if candidate.ID == cleanupPeriodicID {
+		if candidate.ID == uploadCleanupPeriodicID {
 			if candidate.Schedule.CronExpression != customCron {
 				t.Fatalf("cron after restart = %q, want %q", candidate.Schedule.CronExpression, customCron)
 			}
 			return
 		}
 	}
-	t.Fatalf("periodic job %q not found", cleanupPeriodicID)
+	t.Fatalf("periodic job %q not found", uploadCleanupPeriodicID)
 }
 
 func TestRuntimeResetPeriodicJobsRestoresDefaults(t *testing.T) {
@@ -116,8 +116,8 @@ func TestRuntimeResetPeriodicJobsRestoresDefaults(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runtime.Stop(context.Background()) })
 
-	if _, err := runtime.UpdatePeriodicJob(ctx, cleanupPeriodicID, PeriodicJobInput{
-		ID: cleanupPeriodicID, Kind: CleanupSweepKind,
+	if _, err := runtime.UpdatePeriodicJob(ctx, uploadCleanupPeriodicID, PeriodicJobInput{
+		ID: uploadCleanupPeriodicID, Kind: CleanupSweepKind,
 		Args:  rawArgs(CleanupSweepArgs{}),
 		Queue: CleanupQueue, Priority: 2, MaxAttempts: 3,
 		Schedule: PeriodicSchedule{CronExpression: "15 3 * * *", CronTimezone: maintenanceTimezone},
