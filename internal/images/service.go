@@ -150,6 +150,9 @@ func (s *Service) cached(ctx context.Context, key string) ([]byte, error) {
 	if errors.Is(err, diskcache.ErrMiss) {
 		return nil, nil
 	}
+	if err != nil && s.stopped.Err() != nil {
+		return nil, process.ErrClosed
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: lookup: %w", process.ErrCache, err)
 	}

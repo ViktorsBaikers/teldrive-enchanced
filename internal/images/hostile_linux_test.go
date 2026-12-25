@@ -224,8 +224,7 @@ func TestHostilePicturesCannotTakeTheServer(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) || time.Since(begin) > tc.limit+5*time.Second {
 				t.Errorf("Transform() = %v after %v, want %q", err, time.Since(begin), tc.want)
 			}
-			s.decoders <- struct{}{} // the process has ended
-			<-s.decoders
+			waitForDecoders(s)
 			var children syscall.Rusage // the largest until now
 			if err := syscall.Getrusage(syscall.RUSAGE_CHILDREN, &children); err != nil {
 				t.Fatal(err)

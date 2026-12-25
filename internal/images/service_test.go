@@ -178,6 +178,16 @@ func asDecoder(t *testing.T, s *Service, script string) {
 	}
 }
 
+// waitForDecoders is for a request that ended before its decoder.
+func waitForDecoders(s *Service) {
+	for range cap(s.decoders) {
+		s.decoders <- struct{}{}
+	}
+	for range cap(s.decoders) {
+		<-s.decoders
+	}
+}
+
 func picture(t *testing.T, key string) process.Source {
 	t.Helper()
 	var input bytes.Buffer
@@ -226,6 +236,7 @@ func TestABrokenDecoderCostsItsPictureOnly(t *testing.T) {
 			if lines := strings.Count(log.String(), "images.decoder_failed"); quiet && lines != 0 || !quiet && lines != 1 {
 				t.Errorf("%d lines in the log:\n%s", lines, log)
 			}
+			waitForDecoders(s)
 			s.program = own
 			if err := s.Transform(t.Context(), io.Discard, picture(t, "file"), 40, 40, 85); err != nil {
 				t.Errorf("the next request: %v", err)
@@ -298,8 +309,9 @@ func TestManyRequestsRunTwoDecoders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	var running, most, made, busy atomic.Int32
-	var wg sync.WaitGroup
+	var opened, running, most, made, busy atomic.Int32
+	var wg, two sync.WaitGroup
+	two.Add(2)
 	for i := range 200 {
 		source := picture(t, strconv.Itoa(i))
 		open := source.Open
@@ -311,7 +323,10 @@ func TestManyRequestsRunTwoDecoders(t *testing.T) {
 					break
 				}
 			}
-			time.Sleep(time.Millisecond)
+			if opened.Add(1) <= 2 { // the first two are there at the same time
+				two.Done()
+				two.Wait()
+			}
 			return open(ctx)
 		}
 		wg.Go(func() {
