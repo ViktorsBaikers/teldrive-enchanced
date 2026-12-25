@@ -384,15 +384,6 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 	err = telegramstore.RunClientOperation(clientCtx, client.Run, func(runCtx context.Context) error {
 		connected.Store(true)
 		r.refusals.connected(bot.BotID, began)
-		status, err := client.Auth().Status(main.learn(runCtx))
-		if err != nil {
-			return fmt.Errorf("check authorization: %w", err)
-		}
-		if !status.Authorized {
-			if err := r.logIn(runCtx, client, bot, storage, login); err != nil {
-				return err
-			}
-		}
 		api := client.API()
 		if connections > 1 {
 			pooled, closePool, err := r.factory.PooledAPI(client, bot.BotID, connections)
@@ -401,6 +392,18 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			}
 			defer closePool()
 			api = pooled
+			if reads && storage.HasSession() {
+				telegramstore.OpenMediaConnections(api, connections) // while the login is checked
+			}
+		}
+		status, err := client.Auth().Status(main.learn(runCtx))
+		if err != nil {
+			return fmt.Errorf("check authorization: %w", err)
+		}
+		if !status.Authorized {
+			if err := r.logIn(runCtx, client, bot, storage, login); err != nil {
+				return err
+			}
 		}
 		return fn(telegramstore.WithClientID(runCtx, bot.BotID), tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 			invoke := api.Invoker().Invoke

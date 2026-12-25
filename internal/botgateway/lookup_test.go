@@ -94,6 +94,28 @@ func TestReadsHaveOneSessionAtTheHomeDC(t *testing.T) {
 	}
 }
 
+// The media-only connections open while the login is checked, and ask for nothing but the configuration.
+func TestMediaConnectionsOpenWithTheClient(t *testing.T) {
+	t.Parallel()
+	server, _, read := startFilms(t)
+	release := server.hold(tg.UsersGetUsersRequestTypeID)
+	defer release()
+	done := make(chan error, 1)
+	go func() { done <- read(t.Context(), 1) }()
+	for deadline := time.Now().Add(5 * time.Second); server.arrived(2, true, 0) < 4; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d media-only connections during the login check, want 4", server.arrived(2, true, 0))
+		}
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := server.arrived(2, true, tg.HelpGetConfigRequestTypeID); got != 4 || server.arrived(2, false, 0) != 1 {
+		t.Errorf("%d help.getConfig over 4 media-only connections and %d other connections, want 4 and 1", got, server.arrived(2, false, 0))
+	}
+}
+
 func TestLookupOverTheMainConnection(t *testing.T) {
 	const lookup = tg.ChannelsGetMessagesRequestTypeID
 	arrives := func(t *testing.T, server *loginServer, media bool, method uint32, want int) {

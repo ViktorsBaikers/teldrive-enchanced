@@ -329,6 +329,38 @@ func (m *mediaRoutes) route(dc int) tg.Invoker {
 	return route.api
 }
 
+// endedRequest is never sent: a pool only opens a connection for it.
+type endedRequest struct{}
+
+func (endedRequest) Encode(*bin.Buffer) error { return errRequestEnded }
+
+// openAhead opens connections to the home DC before it is known which file is read.
+func (m *mediaRoutes) openAhead(connections int) {
+	m.route(m.home)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	route := m.routes[m.home]
+	m.requests.Go(func() {
+		attempt, _ := route.attempt()
+		if attempt == nil {
+			return
+		}
+		select {
+		case <-attempt.opened:
+		case <-attempt.ctx.Done():
+			return
+		}
+		var opening sync.WaitGroup
+		for range connections {
+			opening.Go(func() { _ = attempt.pool.Invoke(attempt.ctx, endedRequest{}, nil) })
+		}
+		opening.Wait()
+	})
+}
+
 // close ends every attempt and waits until its pool is closed. The regular
 // pools must be closed before the wait for requests.
 func (m *mediaRoutes) close() error {
