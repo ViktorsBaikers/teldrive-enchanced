@@ -59,7 +59,7 @@ type Telegram struct {
 	MaxRetries                int             `koanf:"max-retries" default:"10" validate:"gte=0" description:"Maximum Telegram transport retry attempts"`
 	FloodWaitMaxWait          time.Duration   `koanf:"flood-wait-max-wait" default:"5m" validate:"gte=0" description:"Maximum single Telegram flood-wait sleep; zero waits up to the operation deadline"`
 	FloodWaitMaxRetries       int             `koanf:"flood-wait-max-retries" default:"5" validate:"gte=0" description:"Maximum Telegram flood-wait retries per request; zero retries indefinitely"`
-	RateLimit                 bool            `koanf:"rate-limit" default:"true" description:"Enable Telegram API request rate limiting per Telegram account (user or bot)"`
+	RateLimit                 bool            `koanf:"rate-limit" default:"false" description:"Enable Telegram API request rate limiting per Telegram account (user or bot)"`
 	RateInterval              time.Duration   `koanf:"rate-interval" default:"50ms" validate:"gt=0" description:"Minimum interval between Telegram API requests per Telegram account"`
 	RateBurst                 int             `koanf:"rate-burst" default:"10" validate:"gt=0" description:"Telegram API request burst allowance per Telegram account"`
 	Proxy                     string          `koanf:"proxy" default:"" description:"HTTP, HTTPS, or SOCKS5 proxy URL"`
@@ -69,7 +69,7 @@ type Telegram struct {
 	NTPServer                 string          `koanf:"ntp-server" default:"pool.ntp.org" validate:"required_if=NTP true" description:"NTP server queried once when the Telegram client factory starts; requires outbound UDP"`
 	UploadThreads             int             `koanf:"upload-threads" default:"8" validate:"min=1,max=32" description:"Concurrent Telegram upload workers"`
 	DownloadBots              int             `koanf:"download-bots" default:"0" validate:"min=0" description:"Maximum enabled bots used for download rotation; zero uses the authenticated user"`
-	DownloadClientPool        bool            `koanf:"download-client-pool" default:"false" description:"Keep authenticated Telegram download clients warm between HTTP requests"`
+	DownloadClientPool        bool            `koanf:"download-client-pool" default:"true" description:"Keep authenticated Telegram download clients warm between HTTP requests"`
 	DownloadReadBuffers       int             `koanf:"download-read-buffers" default:"32" validate:"min=1,max=256" description:"Number of prefetched Telegram download chunks buffered in memory per stream"`
 	DownloadReadParallel      int             `koanf:"download-read-parallel" default:"4" validate:"min=1,max=32" description:"Concurrent Telegram chunk fetches per download stream"`
 	DownloadStreamBots        int             `koanf:"download-stream-bots" default:"4" validate:"min=1,max=32" description:"Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while Telegram makes the others wait with a flood wait, or when its last account fails; 1 keeps every stream on one account; applies only with download-client-pool"`

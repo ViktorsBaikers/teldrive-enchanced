@@ -39,7 +39,7 @@ reconnect-timeout = "5m"
 max-retries = 10
 flood-wait-max-wait = "5m"
 flood-wait-max-retries = 5
-rate-limit = true
+rate-limit = false
 rate-interval = "50ms"
 rate-burst = 10
 proxy = ""
@@ -49,7 +49,7 @@ ntp-server = "pool.ntp.org"
 upload-threads = 8
 download-bots = 0
 # Keep this disabled to preserve request-scoped Telegram clients.
-download-client-pool = false
+download-client-pool = true
 download-read-buffers = 32
 download-read-parallel = 4
 # The four options below need download-client-pool.

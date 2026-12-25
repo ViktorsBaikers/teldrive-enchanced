@@ -51,10 +51,7 @@ See [Backup and restore](/deployment/backup-and-restore).
 
 ## Telegram rate limiting
 
-```yaml
-telegram:
-  rate-limit: true
-```
+Teldrive waits when Telegram answers with a flood wait. A limit of its own is off by default; see [Performance tuning](/advanced/performance#telegram-rate-limiting).
 
 Tune concurrency only after measuring throughput and Telegram errors.
 

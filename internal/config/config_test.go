@@ -75,14 +75,14 @@ func TestDefaultIncludesLegacyPublicTelegramClientIdentity(t *testing.T) {
 	if cfg.Telegram.DownloadBots != 0 {
 		t.Fatalf("Telegram DownloadBots = %d, want authenticated-user fallback", cfg.Telegram.DownloadBots)
 	}
-	if cfg.Telegram.DownloadClientPool || cfg.Telegram.DownloadReadBuffers != 32 || cfg.Telegram.DownloadReadParallel != 4 {
+	if !cfg.Telegram.DownloadClientPool || cfg.Telegram.DownloadReadBuffers != 32 || cfg.Telegram.DownloadReadParallel != 4 {
 		t.Fatalf("Telegram download defaults = %#v", cfg.Telegram)
 	}
 	if cfg.Telegram.ClientLogging {
 		t.Fatal("Telegram ClientLogging = true, want false")
 	}
-	if cfg.Telegram.RateInterval != 50*time.Millisecond || cfg.Telegram.RateBurst != 10 {
-		t.Fatalf("Telegram rate defaults = interval %s, burst %d", cfg.Telegram.RateInterval, cfg.Telegram.RateBurst)
+	if cfg.Telegram.RateLimit || cfg.Telegram.RateInterval != 50*time.Millisecond || cfg.Telegram.RateBurst != 10 {
+		t.Fatalf("Telegram rate defaults = enabled %t, interval %s, burst %d", cfg.Telegram.RateLimit, cfg.Telegram.RateInterval, cfg.Telegram.RateBurst)
 	}
 	if cfg.Uploads.SessionTTL != 7*24*time.Hour {
 		t.Fatalf("Uploads SessionTTL = %s, want 168h", cfg.Uploads.SessionTTL)
