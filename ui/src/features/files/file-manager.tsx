@@ -13,7 +13,7 @@ import { AppDialog } from "@/components/dialogs/app-dialog";
 import { isPreviewable } from "@/components/file-preview-dialog";
 import { LoadError, Page, PageContent, StaleHint, useLoadRetry } from "@/components/page";
 import { collectDroppedSources } from "@/features/uploads/drop";
-import { useUploadStore } from "@/features/uploads/store";
+import { type UploadSource, useUploadStore } from "@/features/uploads/store";
 import PasteIcon from "~icons/gravity-ui/arrow-right-to-square";
 import UploadIcon from "~icons/gravity-ui/arrow-up-from-line";
 import FileIcon from "~icons/gravity-ui/file";
@@ -30,7 +30,7 @@ import { FileBrowser } from "./file-browser";
 import { FileSelectionToolbar } from "./file-selection-toolbar";
 import { FileSortControls } from "./file-sort-controls";
 import { type CopyRetry, copyFailureMessage, useFileActions } from "./mutations";
-import { useInfiniteFilePages } from "./queries";
+import { openFolderId, useInfiniteFilePages } from "./queries";
 import { SearchControls } from "./search-controls";
 import {
   driveSearchOptions,
@@ -156,7 +156,7 @@ export function FileManagerPage({
 
   const clipboardMode = useFileClipboardStore((state) => state.mode);
   const clipboardItems = useFileClipboardStore((state) => state.items);
-  const clipboardSourceParentId = useFileClipboardStore((state) => state.sourceParentId);
+  const clipboardSourcePath = useFileClipboardStore((state) => state.sourcePath);
   const clipboardSourcePane = useFileClipboardStore((state) => state.sourcePane);
   const setClipboard = useFileClipboardStore((state) => state.set);
   const clipboardCopyRetry = useFileClipboardStore((state) => state.copyRetry);
@@ -240,6 +240,9 @@ export function FileManagerPage({
     pane === "secondary" && search.split ? secondarySelectedKeys : primarySelectedKeys;
   const paneSelectedFiles = (pane: PaneId) =>
     pane === "secondary" && search.split ? secondarySelectedFiles : primarySelectedFiles;
+  const cutFromHere = (pane: PaneId) =>
+    clipboardMode === "cut" &&
+    (search.bookmarked || clipboardSourcePath === paneLocation(pane).path);
   const setPaneSelectedKeys = (pane: PaneId, selection: Selection) => {
     if (searchMode && primaryFileQuery.isPlaceholderData) return;
     if (selection === "all") selection = new Set(paneFiles(pane).map((file) => file.id));
@@ -308,12 +311,20 @@ export function FileManagerPage({
     const name = folderName.trim();
     if (!name) return;
     try {
-      await fileActions.createFolder(name, activeLocation.parentId);
+      await fileActions.createFolder(name, await openFolderId(activeLocation));
       setFolderName("");
       setFolderDialogOpen(false);
       toast.success(t("files.folderCreated"));
     } catch (error) {
       toast.error(t("files.folderCreateFailed"), { description: userMessage(error) });
+    }
+  };
+
+  const uploadTo = async (location: PaneLocation, sources: UploadSource[]) => {
+    try {
+      enqueue(sources, await openFolderId(location), location.path);
+    } catch (error) {
+      toast.error(t("manager.uploadFailed"), { description: userMessage(error) });
     }
   };
 
@@ -456,7 +467,7 @@ export function FileManagerPage({
       return;
     }
     const location = paneLocation(pane);
-    setClipboard(mode, files, location.parentId, location.path, pane);
+    setClipboard(mode, files, search.bookmarked ? undefined : location.path, pane);
     setPaneSelectedKeys(pane, new Set());
   };
 
@@ -466,23 +477,24 @@ export function FileManagerPage({
   ) => {
     if (!clipboardMode || clipboardItems.length === 0 || operationLock.current) return;
     const location = paneLocation(pane);
-    if (clipboardMode === "cut" && clipboardSourceParentId === location.parentId) {
+    if (cutFromHere(pane)) {
       toast.info(t("manager.alreadyHere"));
       return;
     }
     operationLock.current = true;
     setOperationPending(true);
     try {
+      const parentId = await openFolderId(location);
       if (clipboardMode === "copy") {
-        await copyFiles(clipboardItems, location.parentId, clipboardCopyRetry, (failed) =>
+        await copyFiles(clipboardItems, parentId, clipboardCopyRetry, (failed) =>
           keepInClipboard(clipboardCopyRetry, failed),
         );
       } else if (clipboardItems.length === 1) {
-        await fileActions.move(clipboardItems[0], location.parentId, cutConflictPolicy);
+        await fileActions.move(clipboardItems[0], parentId, cutConflictPolicy);
       } else {
         await fileActions.bulkMove(
           clipboardItems.map((file) => file.id),
-          location.parentId,
+          parentId,
           cutConflictPolicy,
         );
       }
@@ -521,6 +533,13 @@ export function FileManagerPage({
     const parentPath = parts.length <= 1 ? "/" : `/${parts.slice(0, -1).join("/")}`;
     navigatePane(pane, { path: parentPath, query: "", view: location.view });
   };
+
+  // The opened row is gone with its focus, and no key reaches the shortcuts from the page itself.
+  const shortcutsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      shortcutsRef.current?.focus({ preventScroll: true });
+  }, [primaryLocation.path, secondaryLocation.path, primaryFiles.length, secondaryFiles.length]);
 
   const { keyboardProps } = useKeyboard({
     onKeyDown: (event) => {
@@ -740,7 +759,7 @@ export function FileManagerPage({
           <FileTrigger
             allowsMultiple
             onSelect={(list) => {
-              if (list?.length) enqueue(Array.from(list), location.parentId, location.path);
+              if (list?.length) void uploadTo(location, Array.from(list));
             }}
           >
             <Button ref={uploadFilesTriggerRef}>{t("files.chooseUpload")}</Button>
@@ -749,7 +768,7 @@ export function FileManagerPage({
             acceptDirectory
             allowsMultiple
             onSelect={(list) => {
-              if (list?.length) enqueue(Array.from(list), location.parentId, location.path);
+              if (list?.length) void uploadTo(location, Array.from(list));
             }}
           >
             <Button ref={uploadFolderTriggerRef}>{t("files.chooseFolder")}</Button>
@@ -772,9 +791,7 @@ export function FileManagerPage({
       !search.recent &&
       hasClipboard &&
       (!search.split || pane === clipboardTargetPane);
-    const canPasteHere =
-      showClipboard &&
-      !(clipboardMode === "cut" && clipboardSourceParentId === paneLocation(pane).parentId);
+    const canPasteHere = showClipboard && !cutFromHere(pane);
     if (showClipboard) {
       return (
         <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-4">
@@ -1011,7 +1028,7 @@ export function FileManagerPage({
               return;
             }
             const { sources, skipped } = collected;
-            if (sources.length) enqueue(sources, location.parentId, location.path);
+            if (sources.length) await uploadTo(location, sources);
             if (skipped > 0) {
               toast.error(
                 t(skipped === 1 ? "manager.dropSkippedOne" : "manager.dropSkippedMany", {
@@ -1041,7 +1058,12 @@ export function FileManagerPage({
   return (
     <Page className="h-full min-h-0 gap-0 overflow-x-hidden">
       <PageContent className="flex min-h-0 flex-1 overflow-x-hidden">
-        <div {...keyboardProps} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
+        <div
+          {...keyboardProps}
+          ref={shortcutsRef}
+          tabIndex={-1}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden outline-none"
+        >
           <div
             className={
               search.split

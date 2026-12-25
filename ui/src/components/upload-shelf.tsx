@@ -1,6 +1,13 @@
 import { Button, Card, Chip, ProgressBar } from "@heroui/react";
-import { type CSSProperties, useState } from "react";
-import { Button as AriaButton, Tree, TreeItem, TreeItemContent } from "react-aria-components";
+import { type CSSProperties, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  Button as AriaButton,
+  ListLayout,
+  Tree,
+  TreeItem,
+  TreeItemContent,
+  Virtualizer,
+} from "react-aria-components";
 import { type UploadTask, useUploadStore } from "@/features/uploads/store";
 import { FileTypeIcon } from "@/features/files/file-type-icon";
 import { useAppLocale } from "@/lib/locale";
@@ -228,17 +235,45 @@ function UploadTreeItem({ node, root = false }: { node: UploadNode; root?: boole
   );
 }
 
+// Every upload changes several times a second, and each change builds the whole shelf:
+// the more files it has, the longer that takes and the less often it happens.
+function subscribeTasks(notify: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const unsubscribe = useUploadStore.subscribe(({ tasks }) => {
+    timer ??= setTimeout(
+      () => {
+        timer = undefined;
+        notify();
+      },
+      Math.max(100, tasks.length / 10),
+    );
+  });
+  return () => {
+    clearTimeout(timer);
+    unsubscribe();
+  };
+}
+
 export function UploadShelf() {
-  const tasks = useUploadStore((state) => state.tasks);
+  const tasks = useSyncExternalStore(subscribeTasks, () => useUploadStore.getState().tasks);
   const clearCompleted = useUploadStore((state) => state.clearCompleted);
   const [expanded, setExpanded] = useState(true);
   const { t } = useAppLocale();
   const formatBytes = useFormatBytes();
+  const sending = tasks.some((task) => ["queued", "running"].includes(task.status));
+  useEffect(() => {
+    if (!sending) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [sending]);
   if (tasks.length === 0) return null;
 
   const tree = buildTree(tasks);
   const summary = summarize(tasks);
-  const active = tasks.filter((task) => !["completed", "cancelled"].includes(task.status)).length;
+  const active = tasks.filter(
+    (task) => !["completed", "cancelled", "failed"].includes(task.status),
+  ).length;
   const failed = tasks.filter((task) => task.status === "failed").length;
   const expandedKeys = new Set(
     tree.flatMap((batch) => [
@@ -291,16 +326,18 @@ export function UploadShelf() {
       </Card.Header>
       <ProgressBar aria-label={t("uploads.overall")} value={summary.progress} className="h-1" />
       {expanded ? (
-        <Card.Content className="max-h-[min(65vh,34rem)] overflow-y-auto px-2 pb-2">
-          <Tree
-            aria-label={t("uploads.queue")}
-            defaultExpandedKeys={expandedKeys}
-            className="outline-none"
-          >
-            {tree.map((node) => (
-              <UploadTreeItem key={node.id} node={node} root />
-            ))}
-          </Tree>
+        <Card.Content className="px-2 pb-2">
+          <Virtualizer layout={ListLayout} layoutOptions={{ estimatedRowSize: 66 }}>
+            <Tree
+              aria-label={t("uploads.queue")}
+              defaultExpandedKeys={expandedKeys}
+              className="max-h-[min(65vh,34rem)] overflow-y-auto outline-none"
+            >
+              {tree.map((node) => (
+                <UploadTreeItem key={node.id} node={node} root />
+              ))}
+            </Tree>
+          </Virtualizer>
         </Card.Content>
       ) : null}
     </Card>

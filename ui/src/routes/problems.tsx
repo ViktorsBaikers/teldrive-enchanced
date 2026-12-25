@@ -49,6 +49,7 @@ const LOG_EVENTS: Record<string, Advice> = {
     target: CHANNELS,
   },
   "channels.bot_provision_not_queued": { event: "botsNotQueued", step: "runBots", target: BOTS },
+  "download.cache_failed": { event: "downloadCache", step: "downloadCache" },
   "events.listener_disconnected": DATABASE_AUTO,
   "images.decoder_failed": { event: "preview", step: "preview" },
   "images.decoder_not_started": { event: "noPreviews", step: "log" },

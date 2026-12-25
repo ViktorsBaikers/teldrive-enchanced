@@ -623,6 +623,7 @@ WHERE file.id = input.file_id
   AND file.id = ANY(sqlc.arg(file_ids)::uuid[])
 RETURNING file.*;
 
+-- The root in any state with its active content; trashed entries stay behind.
 -- name: LoadFileSubtree :many
 WITH RECURSIVE tree AS (
     SELECT f.*, 0::integer AS depth
@@ -633,6 +634,7 @@ WITH RECURSIVE tree AS (
     FROM /* TEMPLATE: schema */files child
     JOIN tree ON child.parent_id = tree.id
     WHERE child.user_id = sqlc.arg(user_id)
+      AND child.status = 'active'
 )
 SELECT id, user_id, parent_id, name, kind, mime_type, size,
        hash_algorithm, hash_value, encryption, encryption_key_version, status,

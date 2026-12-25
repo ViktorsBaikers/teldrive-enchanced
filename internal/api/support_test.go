@@ -102,6 +102,19 @@ func TestMapServiceErrorCopyTooLargeIsFinal(t *testing.T) {
 	}
 }
 
+func TestMapServiceErrorRefusedText(t *testing.T) {
+	for _, cause := range []*pgconn.PgError{{Code: "22021"}, {Code: "22P05"}, {Code: "23514", ConstraintName: "files_name_not_blank"}} {
+		var problem *Problem
+		if err := mapServiceError(fmt.Errorf("create folder: %w", cause)); !errors.As(err, &problem) || problem.Status != http.StatusUnprocessableEntity {
+			t.Fatalf("mapServiceError(%s) = %#v, want HTTP 422", cause.Code, err)
+		}
+	}
+	var problem *Problem
+	if err := mapServiceError(&pgconn.PgError{Code: "23514", ConstraintName: "files_kind_size_check"}); !errors.As(err, &problem) || problem.Status != http.StatusInternalServerError {
+		t.Fatalf("another check = %#v, want HTTP 500", err)
+	}
+}
+
 // The cause is a database error that a retry outlives elsewhere; here it would run out of time again.
 func TestATooLargeStepIsFinal(t *testing.T) {
 	for code, tooLarge := range map[string]error{"trash_too_large": catalog.ErrTrashTooLarge, "restore_too_large": catalog.ErrRestoreTooLarge} {
