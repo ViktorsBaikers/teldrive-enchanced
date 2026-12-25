@@ -49,8 +49,9 @@ func NoteIdleTimeout(ctx context.Context) {
 // RequestNotes is what a handler adds to the access log line of its request, so that one event
 // makes one line. Only the goroutine of the request uses it.
 type RequestNotes struct {
-	FirstByte time.Time // when the answer of a content read began
+	FirstByte time.Time // when the answer of a content read or an ordered event stream began
 	Logged    bool      // another line tells the event
+	Routine   bool      // an event stream ended at the time the server had set for it
 	Attrs     []slog.Attr
 }
 
@@ -61,10 +62,17 @@ func WithRequestNotes(ctx context.Context) (context.Context, *RequestNotes) {
 	return context.WithValue(ctx, requestNotesKey{}, notes), notes
 }
 
-// NoteFirstByte records that the answer of a content read begins now.
+// NoteFirstByte records that the answer of a content read or an ordered event stream begins now.
 func NoteFirstByte(ctx context.Context) {
 	if notes := requestNotes(ctx); notes != nil {
 		notes.FirstByte = time.Now()
+	}
+}
+
+// NoteRoutine records that an event stream ends as planned. One that breaks does not.
+func NoteRoutine(ctx context.Context) {
+	if notes := requestNotes(ctx); notes != nil {
+		notes.Routine = true
 	}
 }
 

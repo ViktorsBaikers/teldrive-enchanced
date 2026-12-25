@@ -82,10 +82,11 @@ func TestJournalLeavesOutWhatIsNoFaultOrIsToldElsewhere(t *testing.T) {
 		t.Fatalf("faults = %+v, want none", faults)
 	}
 	logger.Warn("http.request", "status", 409, "code", "channel_full")
+	logger.Warn("http.request", "status", 409, "code", "channel_unavailable", "channel_id", int64(7))
 	logger.Warn("telegram.flood_wait", "account_id", int64(5), "wait_seconds", int64(300), "rpc_type", "upload.getFile")
 	faults := journal.List(nil)
-	if len(faults) != 2 {
-		t.Fatalf("faults = %+v, want a full channel and a long wait", faults)
+	if len(faults) != 3 {
+		t.Fatalf("faults = %+v, want a full channel, one that is gone and a long wait", faults)
 	}
 	for _, fault := range faults {
 		if fault.Event == "telegram.flood_wait" && !fault.Until.Equal(fault.Last.Add(5*time.Minute)) {

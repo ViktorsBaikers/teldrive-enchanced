@@ -40,13 +40,17 @@ WHERE f.user_id = $1 AND f.id = ANY($3::uuid[])
 UNION ALL
 SELECT 'bot', b.bot_id::text, COALESCE(b.username, 'bot-' || b.bot_id) FROM /* TEMPLATE: schema */bots b
 WHERE b.user_id = $1 AND b.bot_id = ANY($4::bigint[])
+UNION ALL
+SELECT 'channel', c.channel_id::text, c.name FROM /* TEMPLATE: schema */channels c
+WHERE c.user_id = $1 AND c.channel_id = ANY($5::bigint[])
 `
 
 type ListProblemNamesParams struct {
-	UserID  int64         `json:"user_id"`
-	Uploads []pgtype.UUID `json:"uploads"`
-	Files   []pgtype.UUID `json:"files"`
-	Bots    []int64       `json:"bots"`
+	UserID   int64         `json:"user_id"`
+	Uploads  []pgtype.UUID `json:"uploads"`
+	Files    []pgtype.UUID `json:"files"`
+	Bots     []int64       `json:"bots"`
+	Channels []int64       `json:"channels"`
 }
 
 type ListProblemNamesRow struct {
@@ -61,6 +65,7 @@ func (q *Queries) ListProblemNames(ctx context.Context, arg ListProblemNamesPara
 		arg.Uploads,
 		arg.Files,
 		arg.Bots,
+		arg.Channels,
 	)
 	if err != nil {
 		return nil, err

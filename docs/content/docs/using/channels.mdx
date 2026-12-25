@@ -33,4 +33,6 @@ Changing the active channel affects new parts only; existing files stay mapped t
 
 `channel-part-limit` counts parts, not logical files.
 
+If the upload channel was deleted in Telegram, or is closed to your account, every upload ends with `409 channel_unavailable`. Teldrive says so only after Telegram has refused the channel to your own account too, not when a single bot is outside it. Teldrive does not change the channel by itself: create or select another one. rclone keeps the files in its write-back cache and sends them by itself after that.
+
 Bots are added to storage channels through background jobs. See [Telegram bots](/using/bots).

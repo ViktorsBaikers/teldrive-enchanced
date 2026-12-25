@@ -171,7 +171,8 @@ var toldElsewhere = map[string]bool{
 // refusals are the answers to a client that are the owner's business. Any other answer below 500
 // tells the client about its own request.
 var refusals = map[string]bool{
-	"channel_full": true, "channel_not_selected": true, "channel_bots_refused": true, "hash_mismatch": true,
+	"channel_full": true, "channel_not_selected": true, "channel_unavailable": true, "channel_bots_refused": true,
+	"hash_mismatch": true,
 }
 
 var (

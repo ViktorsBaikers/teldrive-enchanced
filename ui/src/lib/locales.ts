@@ -76,6 +76,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.upload": "Upload ID",
     "problems.last.file": "Last file:",
     "problems.last.bot": "Last bot:",
+    "problems.last.channel": "Last channel:",
     "problems.answer.given": "Telegram answered: {answer}",
     "problems.answer.late": "Telegram did not answer in time.",
     "problems.answer.connection": "The connection to Telegram broke off.",
@@ -100,6 +101,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channel_full":
       "The upload channel is full, and new channels are not created automatically. Channel:",
     "problems.event.channel_not_selected": "No channel is selected for uploads.",
+    "problems.event.channel_unavailable":
+      "Telegram no longer has the upload channel, or it is closed to your account.",
     "problems.event.channel_unreadable": "Telegram does not show a large part of this channel:",
     "problems.event.login_ending": "Your Telegram login ends soon.",
     "problems.event.login_ended": "Your Telegram login has ended.",
@@ -1393,6 +1396,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.upload": "ID de la subida",
     "problems.last.file": "Último archivo:",
     "problems.last.bot": "Último bot:",
+    "problems.last.channel": "Último canal:",
     "problems.answer.given": "Telegram respondió: {answer}",
     "problems.answer.late": "Telegram no respondió a tiempo.",
     "problems.answer.connection": "Se cortó la conexión con Telegram.",
@@ -1417,6 +1421,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channel_full":
       "El canal de subida está lleno y no se crean canales nuevos automáticamente. Canal:",
     "problems.event.channel_not_selected": "No hay ningún canal seleccionado para las subidas.",
+    "problems.event.channel_unavailable":
+      "Telegram ya no tiene el canal de subida, o está cerrado para tu cuenta.",
     "problems.event.channel_unreadable": "Telegram no muestra una gran parte de este canal:",
     "problems.event.login_ending": "Tu sesión de Telegram termina pronto.",
     "problems.event.login_ended": "Tu sesión de Telegram ha terminado.",
@@ -2716,6 +2722,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.upload": "ID do envio",
     "problems.last.file": "Último arquivo:",
     "problems.last.bot": "Último bot:",
+    "problems.last.channel": "Último canal:",
     "problems.answer.given": "O Telegram respondeu: {answer}",
     "problems.answer.late": "O Telegram não respondeu a tempo.",
     "problems.answer.connection": "A conexão com o Telegram caiu.",
@@ -2741,6 +2748,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channel_full":
       "O canal de envio está cheio e novos canais não são criados automaticamente. Canal:",
     "problems.event.channel_not_selected": "Nenhum canal está selecionado para envios.",
+    "problems.event.channel_unavailable":
+      "O Telegram não tem mais o canal de envio, ou ele está fechado para sua conta.",
     "problems.event.channel_unreadable": "O Telegram não mostra uma grande parte deste canal:",
     "problems.event.login_ending": "Seu login do Telegram termina em breve.",
     "problems.event.login_ended": "Seu login do Telegram terminou.",
@@ -4034,6 +4043,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.upload": "ID загрузки",
     "problems.last.file": "Последний файл:",
     "problems.last.bot": "Последний бот:",
+    "problems.last.channel": "Последний канал:",
     "problems.answer.given": "Ответ Telegram: {answer}",
     "problems.answer.late": "Telegram не ответил вовремя.",
     "problems.answer.connection": "Соединение с Telegram оборвалось.",
@@ -4058,6 +4068,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channel_full":
       "Канал для загрузок заполнен, а новые каналы не создаются автоматически. Канал:",
     "problems.event.channel_not_selected": "Канал для загрузок не выбран.",
+    "problems.event.channel_unavailable":
+      "Канала для загрузок больше нет в Telegram, или он закрыт для вашего аккаунта.",
     "problems.event.channel_unreadable": "Telegram не показывает большую часть этого канала:",
     "problems.event.login_ending": "Ваш вход в Telegram скоро закончится.",
     "problems.event.login_ended": "Ваш вход в Telegram закончился.",
@@ -5347,6 +5359,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.upload": "ID de l’envoi",
     "problems.last.file": "Dernier fichier :",
     "problems.last.bot": "Dernier bot :",
+    "problems.last.channel": "Dernier canal :",
     "problems.answer.given": "Réponse de Telegram : {answer}",
     "problems.answer.late": "Telegram n’a pas répondu à temps.",
     "problems.answer.connection": "La connexion à Telegram s’est interrompue.",
@@ -5373,6 +5386,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channel_full":
       "Le canal d’envoi est plein et de nouveaux canaux ne sont pas créés automatiquement. Canal :",
     "problems.event.channel_not_selected": "Aucun canal n’est sélectionné pour les envois.",
+    "problems.event.channel_unavailable":
+      "Telegram n’a plus le canal d’envoi, ou il est fermé à votre compte.",
     "problems.event.channel_unreadable": "Telegram ne montre pas une grande partie de ce canal :",
     "problems.event.login_ending": "Votre connexion Telegram se termine bientôt.",
     "problems.event.login_ended": "Votre connexion Telegram est terminée.",
@@ -6681,6 +6696,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.upload": "Upload-ID",
     "problems.last.file": "Letzte Datei:",
     "problems.last.bot": "Letzter Bot:",
+    "problems.last.channel": "Letzter Kanal:",
     "problems.answer.given": "Telegram antwortete: {answer}",
     "problems.answer.late": "Telegram antwortete nicht rechtzeitig.",
     "problems.answer.connection": "Die Verbindung zu Telegram brach ab.",
@@ -6706,6 +6722,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channel_full":
       "Der Upload-Kanal ist voll, und neue Kanäle werden nicht automatisch erstellt. Kanal:",
     "problems.event.channel_not_selected": "Für Uploads ist kein Kanal ausgewählt.",
+    "problems.event.channel_unavailable":
+      "Telegram hat den Upload-Kanal nicht mehr, oder er ist für dein Konto geschlossen.",
     "problems.event.channel_unreadable": "Telegram zeigt einen großen Teil dieses Kanals nicht:",
     "problems.event.login_ending": "Deine Telegram-Anmeldung endet bald.",
     "problems.event.login_ended": "Deine Telegram-Anmeldung ist beendet.",
@@ -8014,6 +8032,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.upload": "上传 ID",
     "problems.last.file": "最近的文件：",
     "problems.last.bot": "最近的机器人：",
+    "problems.last.channel": "最近的频道：",
     "problems.answer.given": "Telegram 的响应：{answer}",
     "problems.answer.late": "Telegram 未及时响应。",
     "problems.answer.connection": "与 Telegram 的连接中断。",
@@ -8036,6 +8055,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.bot_failing": "机器人出现问题。最近的机器人：",
     "problems.event.channel_full": "上传频道已满，并且不会自动创建新频道。频道：",
     "problems.event.channel_not_selected": "未选择用于上传的频道。",
+    "problems.event.channel_unavailable": "Telegram 中已没有上传频道，或该频道对您的账号关闭。",
     "problems.event.channel_unreadable": "Telegram 未显示此频道的大部分内容：",
     "problems.event.login_ending": "你的 Telegram 登录即将到期。",
     "problems.event.login_ended": "你的 Telegram 登录已结束。",

@@ -254,6 +254,31 @@ test("a failed part of an upload names the file, the answer of Telegram and the 
   await expect(rows.nth(4)).not.toContainText("reach Telegram");
 });
 
+test("an upload channel that is gone is named and leads to the channels", async ({ page }) => {
+  await install(page, [
+    {
+      ...problems[0],
+      severity: "warning",
+      sqlState: undefined,
+      code: "channel_unavailable",
+      status: 409,
+      kind: "telegram_upload_failed",
+      telegramError: "CHANNEL_PRIVATE",
+      subject: "films",
+      channelId: 9001,
+      uploadId: "22222222-2222-4222-8222-222222222222",
+    },
+  ]);
+  await page.goto("/problems");
+  const row = page.getByRole("list", { name: "Problems" }).locator(":scope > li");
+  await expect(row).toContainText(
+    "Telegram no longer has the upload channel, or it is closed to your account. Last channel: films",
+  );
+  await expect(row).toContainText("Create or select another channel.");
+  await row.getByRole("link", { name: "Open channels" }).click();
+  await expect(page).toHaveURL(/\/settings\/channels$/);
+});
+
 test("a lost login names the bot and opens its row", async ({ page }) => {
   const bots = Array.from({ length: 40 }, (_, index) => ({
     id: 500 + index,

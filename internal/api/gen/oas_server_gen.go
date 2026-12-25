@@ -547,8 +547,9 @@ type Handler interface {
 	// exact body and verifies equality before returning stored metadata. Nonfinal parts use the negotiated
 	// aligned size; only the final part may be shorter. Completed-part retries recheck access to the
 	// actual current result after body verification. Closing/deleted storage channels return ordinary
-	// 409/conflict, not parent loss. Terminal destination loss returns 409/upload_parent_unavailable
-	// without relocation.
+	// 409/conflict, not parent loss. A channel that Telegram refuses to the account of its owner too
+	// returns 409/channel_unavailable: no repetition helps until another channel is selected. Terminal
+	// destination loss returns 409/upload_parent_unavailable without relocation.
 	//
 	// PUT /v1/uploads/{uploadId}/parts/{partNo}
 	PutUploadPart(ctx context.Context, req PutUploadPartReq, params PutUploadPartParams) (PutUploadPartRes, error)

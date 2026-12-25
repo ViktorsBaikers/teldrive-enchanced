@@ -371,7 +371,6 @@ type Querier interface {
 	TouchSession(ctx context.Context, sessionID pgtype.UUID) error
 	TrashFile(ctx context.Context, arg TrashFileParams) (*File, error)
 	TrashFileSubtrees(ctx context.Context, arg TrashFileSubtreesParams) ([]*File, error)
-	TryAdvisoryLocks(ctx context.Context, lockIds []int64) ([]*TryAdvisoryLocksRow, error)
 	UpdateBotSession(ctx context.Context, arg UpdateBotSessionParams) (int64, error)
 	// A bot can be renamed, and one from a version 1 database has no name yet.
 	UpdateBotUsername(ctx context.Context, arg UpdateBotUsernameParams) (int64, error)

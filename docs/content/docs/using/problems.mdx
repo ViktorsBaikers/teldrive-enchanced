@@ -33,9 +33,10 @@ The server keeps the lines for this page in memory only: up to 1,000 different f
 
 Only the names of events, codes, and operations, and IDs reach the page. Error texts, addresses, tokens, and file names of a log line do not. If a line concerns one of your own files, uploads, or bots, the page looks up its name for you. Nobody else sees that name, not even an administrator. For the full line, look in the [server log](/operations/troubleshooting) at the time of the line, or search the request ID.
 
-Two lines tell you more:
+Three lines tell you more:
 
 - **Part of an upload failed:** the file, what Telegram answered, and which step failed. rclone sends the part again by itself; in the browser, resume the upload.
+- **Telegram no longer has the upload channel:** the channel, with a link to **Settings → Storage channels**. Select another one there; the line stays until the server restarts, but its time no longer changes.
 - **A bot lost its Telegram login:** the bot, with a link to its row in **Settings → Bots**. There you can provision this bot alone.
 
 The page says that the server continues by itself only where it does. For an event that the page does not know, it shows the name and makes no promise.
