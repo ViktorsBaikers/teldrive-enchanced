@@ -139,7 +139,7 @@ func (s *Service) decode(ctx context.Context, source process.Source, width, heig
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	cmd := exec.CommandContext(ctx, s.program, decoderArgument, strconv.Itoa(width), strconv.Itoa(height), strconv.Itoa(quality))
-	cmd.Env = []string{} // nil would hand over the keys of the server
+	cmd.Env = []string{"GOMAXPROCS=2"} // nothing else: the environment of the server has its keys
 	cmd.SysProcAttr = decoderAttributes()
 	output, messages := &limitedBuffer{left: maxOutputBytes}, &limitedBuffer{left: maxMessageBytes}
 	cmd.Stdout, cmd.Stderr = output, messages

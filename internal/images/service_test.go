@@ -301,7 +301,7 @@ func TestDecoderGetsNoSecretsAndNoFiles(t *testing.T) {
 	asDecoder(t, s, "env >&2; echo files: $(ls /proc/self/fd) >&2; exit 3")
 	err = s.Transform(t.Context(), io.Discard, picture(t, "file"), 40, 40, 85)
 	// 3 is the folder that ls reads.
-	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "files: 0 1 2 3\n") {
+	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "GOMAXPROCS=2\n") || !strings.Contains(err.Error(), "files: 0 1 2 3\n") {
 		t.Fatalf("the decoder has: %v", err)
 	}
 }
