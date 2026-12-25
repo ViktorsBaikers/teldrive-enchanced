@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/tgdrive/teldrive/v2/db/migrations"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
@@ -58,8 +60,24 @@ FROM generate_series($1::int, $1::int + 499) AS g`, first); err != nil {
 		t.Fatal(err)
 	}
 
+	assertRecentQueryUsesIndex(t, db.Pool)
+
+	// The fork replaces the index of 000017 with one that serves the same listing.
+	migration, err = migrations.Files.ReadFile("900032_recent_files_index.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up = strings.Split(strings.Split(string(migration), "-- +goose Up")[1], "-- +goose Down")[0]
+	if _, err := db.Pool.Exec(ctx, strings.ReplaceAll(up, "/* TEMPLATE: schema */", "")); err != nil {
+		t.Fatal(err)
+	}
+	assertRecentQueryUsesIndex(t, db.Pool)
+}
+
+func assertRecentQueryUsesIndex(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
 	var plan strings.Builder
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := pool.Query(context.Background(), `
 EXPLAIN SELECT id FROM files
 WHERE user_id = 1001 AND status = 'active' AND kind = 'file'
   AND updated_at >= now() - interval '30 days'

@@ -466,7 +466,7 @@ func (f *RestoreFixture) Dump(ctx context.Context, stem string) (*Snapshot, erro
 	var snap Snapshot
 	err := f.Mutate(ctx, func(ctx context.Context, pool *pgxpool.Pool) error {
 		var version int64
-		if pool.QueryRow(ctx, "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || (version != 16 && version != 900031) {
+		if pool.QueryRow(ctx, "SELECT max(version_id) FROM teldrive.migrations WHERE is_applied").Scan(&version) != nil || (version != 16 && version != 900032) {
 			return errIsolation
 		}
 		path := filepath.Join(f.input.Directory, stem+".dump")
