@@ -62,7 +62,7 @@ func (c workContext) Value(key any) any {
 }
 
 // runWarm runs fn on client, which is no longer idle, or on a new one if it is nil.
-func (r *UploadAwareRunner) runWarm(ctx context.Context, client *warmClient, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, fn func(context.Context, *tg.Client) error) error {
+func (r *UploadAwareRunner) runWarm(ctx context.Context, client *warmClient, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
 	warm := client != nil
 	if !warm {
 		clientCtx, cancel := context.WithCancelCause(context.Background())
@@ -76,7 +76,7 @@ func (r *UploadAwareRunner) runWarm(ctx context.Context, client *warmClient, use
 					client.panicked = fmt.Sprintf("%v\n\n%s", cause, debug.Stack())
 				}
 			}()
-			client.err = r.runBot(clientCtx, userID, bot, connections, false, func(ctx context.Context, api *tg.Client) error {
+			client.err = r.runBot(clientCtx, userID, bot, connections, failFast, func(ctx context.Context, api *tg.Client) error {
 				return client.serve(ctx, api, &r.load, bot.BotID)
 			})
 		}()
@@ -98,7 +98,7 @@ func (r *UploadAwareRunner) runWarm(ctx context.Context, client *warmClient, use
 			panic(client.panicked) // on the goroutine of the caller, where the server recovers
 		}
 		if warm && !work.started {
-			return r.runOnBot(ctx, userID, operation, bot, connections, fn)
+			return r.runOnBot(ctx, userID, operation, bot, connections, failFast, fn)
 		}
 		return client.err
 	}
