@@ -140,6 +140,7 @@ func (s *Service) decode(ctx context.Context, source process.Source, width, heig
 	defer cancel(nil)
 	cmd := exec.CommandContext(ctx, s.program, decoderArgument, strconv.Itoa(width), strconv.Itoa(height), strconv.Itoa(quality))
 	cmd.Env = []string{"GOMAXPROCS=2"} // nothing else: the environment of the server has its keys
+	cmd.WaitDelay = time.Second        // a process left behind may hold the output open
 	cmd.SysProcAttr = decoderAttributes()
 	output, messages := &limitedBuffer{left: maxOutputBytes}, &limitedBuffer{left: maxMessageBytes}
 	cmd.Stdout, cmd.Stderr = output, messages
@@ -157,6 +158,12 @@ func (s *Service) decode(ctx context.Context, source process.Source, width, heig
 		return nil, size, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	s.refused.Store(false)
+	defer func() {
+		if cmd.ProcessState == nil { // a panic of the source
+			cancel(nil)
+			_ = cmd.Wait()
+		}
+	}()
 	reader, sourceErr := source.Open(ctx)
 	if sourceErr == nil {
 		_, err = io.Copy(stdin, reader)

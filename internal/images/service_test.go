@@ -214,6 +214,7 @@ func TestABrokenDecoderCostsItsPictureOnly(t *testing.T) {
 	log := logged(t)
 	for _, tc := range []struct{ name, script, want string }{
 		{"hangs", "exec sleep 60", "deadline exceeded"},
+		{"leaves a process behind", "sleep 5; :", "deadline exceeded"},
 		{"dies", "echo out of memory >&2; exit 2", "exit status 2"},
 		{"is killed", "kill -9 $$", "signal: killed"},
 		{"writes nonsense", "cat >/dev/null; echo nonsense", "image decoder failed"},
@@ -230,34 +231,25 @@ func TestABrokenDecoderCostsItsPictureOnly(t *testing.T) {
 			own := s.program
 			asDecoder(t, s, tc.script)
 			log.Reset()
+			begin := time.Now()
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			if err := s.Transform(ctx, io.Discard, picture(t, "file"), 40, 40, 85); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Transform() = %v, want %q", err, tc.want)
 			}
-			quiet := tc.name == "hangs" || tc.name == "refuses"
+			quiet := tc.want == "deadline exceeded" || tc.name == "refuses"
 			if lines := strings.Count(log.String(), "images.decoder_failed"); quiet && lines != 0 || !quiet && lines != 1 {
 				t.Errorf("%d lines in the log:\n%s", lines, log)
 			}
 			waitForDecoders(s)
+			if time.Since(begin) > 4*time.Second {
+				t.Error("a decoder kept its place after its end")
+			}
 			s.program = own
 			if err := s.Transform(t.Context(), io.Discard, picture(t, "file"), 40, 40, 85); err != nil {
 				t.Errorf("the next request: %v", err)
 			}
 		})
-	}
-}
-
-func TestAPanicOfTheSourceIsAnError(t *testing.T) {
-	log := logged(t)
-	s, err := New("", 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	err = s.Transform(t.Context(), io.Discard, process.Source{Open: func(context.Context) (io.ReadCloser, error) { panic("broken") }}, 40, 40, 85)
-	if err == nil || !strings.Contains(err.Error(), "broken") || !strings.Contains(log.String(), "images.decoder_failed") {
-		t.Fatalf("Transform() = %v, log:\n%s", err, log)
 	}
 }
 

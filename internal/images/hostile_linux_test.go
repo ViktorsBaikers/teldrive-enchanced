@@ -236,3 +236,19 @@ func TestHostilePicturesCannotTakeTheServer(t *testing.T) {
 		})
 	}
 }
+
+func TestAPanicOfTheSourceIsAnError(t *testing.T) {
+	log := logged(t)
+	s, err := New("", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	err = s.Transform(t.Context(), io.Discard, process.Source{Open: func(context.Context) (io.ReadCloser, error) { panic("broken") }}, 40, 40, 85)
+	if err == nil || !strings.Contains(err.Error(), "broken") || !strings.Contains(log.String(), "images.decoder_failed") {
+		t.Fatalf("Transform() = %v, log:\n%s", err, log)
+	}
+	if pid, err := syscall.Wait4(-1, nil, syscall.WNOHANG, nil); err != syscall.ECHILD {
+		t.Fatalf("the decoder is still there: %d, %v", pid, err)
+	}
+}
