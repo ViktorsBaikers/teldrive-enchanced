@@ -591,6 +591,65 @@ func TestBotWorkRunsOnceWhenItsLoginKeyIsLost(t *testing.T) {
 	}
 }
 
+// Telegram can refuse a dropped key before the bot asks for anything. Its token still counts.
+func TestBotWhoseKeyIsRefusedAtTheConnectionLogsInAgain(t *testing.T) {
+	t.Parallel()
+	nothing := func(context.Context, *tg.Client) error { return nil }
+	for _, test := range []struct {
+		lost   string
+		logins int // more after two losses, one soon after the other
+	}{{"AUTH_KEY_UNREGISTERED", 1}, {"SESSION_REVOKED", 1}, {"USER_DEACTIVATED", 0}} {
+		for _, reads := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, reads %t", test.lost, reads), func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+				defer cancel()
+				server, runner, bot := startLoginServer(t)
+				run := func() error { return runner.runBot(ctx, 1001, bot(), 2, reads, reads, nothing) }
+				if err := run(); err != nil {
+					t.Fatal(err)
+				}
+				for loss := range 2 {
+					server.loseKeys(tgerr.New(401, test.lost), tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID)
+					for range 3 {
+						err := run()
+						if want := loss < test.logins; want != (err == nil) || !want && !tgerr.Is(err, test.lost) {
+							t.Fatalf("loss %d: %v", loss+1, err)
+						}
+					}
+				}
+				if logins := server.count() - 1; logins != test.logins || runner.logins.waiting(userBot{1001, lostBotID}) != (logins > 0) {
+					t.Fatalf("%d more logins, want %d and then a pause", logins, test.logins)
+				}
+			})
+		}
+	}
+}
+
+// Only the next client can tell whether the login is lost: the refusal may be older than the login.
+func TestLateRefusalDoesNotPauseTheBot(t *testing.T) {
+	t.Parallel()
+	server, runner, bot := startLoginServer(t)
+	nothing := func(context.Context, *tg.Client) error { return nil }
+	if err := runner.runBot(t.Context(), 1001, bot(), 2, true, true, nothing); err != nil {
+		t.Fatal(err)
+	}
+	server.mu.Lock()
+	clear(server.loggedIn)
+	server.mu.Unlock()
+	err := runner.runBot(t.Context(), 1001, bot(), 2, true, true, func(ctx context.Context, api *tg.Client) error {
+		server.loseOnce(tgerr.New(401, "AUTH_KEY_UNREGISTERED"), tg.UsersGetUsersRequestTypeID)
+		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+		return err
+	})
+	if !tgerr.Is(err, "AUTH_KEY_UNREGISTERED") || runner.logins.waiting(userBot{1001, lostBotID}) {
+		t.Fatalf("%v, want the refusal and no pause", err)
+	}
+	if err := runner.runBot(t.Context(), 1001, bot(), 2, true, true, nothing); err != nil || server.count() != 2 {
+		t.Fatalf("%d logins, %v, want 2", server.count(), err)
+	}
+}
+
 // Telegram may refuse the new key as well: one attempt per run, and the reason.
 func TestBotWhoseNewLoginKeyIsLostToo(t *testing.T) {
 	t.Parallel()

@@ -311,6 +311,18 @@ test("a lost login names the bot and opens its row", async ({ page }) => {
       lastAt: at(2),
       botId: 9999, // the bot of another user, for an administrator
     },
+    {
+      id: "c3",
+      source: "server",
+      severity: "warning",
+      event: "telegram.bot_login_lost",
+      count: 1,
+      firstAt: at(0),
+      lastAt: at(1),
+      subject: "pool_34",
+      botId: 534,
+      telegramError: "SESSION_REVOKED",
+    },
   ]);
   await page.route("**/api/v1/bots?*", (route) => route.fulfill({ json: { items: bots } }));
   await page.goto("/problems");
@@ -318,6 +330,8 @@ test("a lost login names the bot and opens its row", async ({ page }) => {
   await expect(rows.nth(0)).toContainText("in use twice at once. Last bot: pool_33");
   await expect(rows.nth(0)).toContainText("only one Teldrive server uses this database");
   await expect(rows.nth(1).getByRole("link")).toHaveCount(0);
+  await expect(rows.nth(2)).toContainText("no longer accepted the login of a bot");
+  await expect(rows.nth(2)).not.toContainText("twice");
   await rows.nth(0).getByRole("link", { name: "Open bot", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/bots#bot-533$/);
   await expect(page.locator("#bot-533")).toBeFocused();

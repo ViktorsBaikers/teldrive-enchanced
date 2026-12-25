@@ -308,10 +308,10 @@ func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operatio
 // sooner would never learn that the bot is unreachable. With reads, lookups do
 // not open a second connection.
 //
-// Telegram drops the login key of a bot after AUTH_KEY_DUPLICATED: every client
-// with the stored session would fail from then on, so the bot logs in once more
-// by its token, with a new key, unless it has to wait before (see botLogins) or
-// another client has done it.
+// Telegram drops the login key of a bot after AUTH_KEY_DUPLICATED, and may refuse a
+// dropped key as soon as a client connects: every client with the stored session
+// would fail from then on, so the bot logs in once more by its token, with a new
+// key, unless it has to wait before (see botLogins) or another client has done it.
 func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, failFast, reads bool, fn func(context.Context, *tg.Client) error) error {
 	storage := &botSessionStorage{
 		queries: r.queries, cipher: r.cipher, userID: userID, botID: bot.BotID,
@@ -332,7 +332,9 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			login.since = time.Now()
 			continue
 		}
-		if loggedOut || !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || !telegramstore.IsLoginLost(err) {
+		// A client at work can get the other refusals from a connection older than its login: the next client tells.
+		lost := tgerr.Is(err, "AUTH_KEY_DUPLICATED") || !started && tgerr.Is(err, "AUTH_KEY_UNREGISTERED", "SESSION_REVOKED")
+		if loggedOut || !lost || !telegramstore.IsLoginLost(err) {
 			return err
 		}
 		if waitErr := r.mayLogIn(ctx, login, err); waitErr != nil {

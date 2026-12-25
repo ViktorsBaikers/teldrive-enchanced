@@ -29,6 +29,7 @@ type Advice = { event: string; step?: string; target?: Target };
 
 const SIGNED_OUT: Advice = { event: "signedOut", step: "signedOut", target: SESSIONS };
 const TELEGRAM_AUTO: Advice = { event: "telegram", step: "auto" };
+const DUPLICATED = "AUTH_KEY_DUPLICATED";
 const DATABASE_AUTO: Advice = { event: "database", step: "auto" };
 
 /**
@@ -86,7 +87,10 @@ function logLine(problem: Problem): Advice {
     case "telegram_login_lost":
       return SIGNED_OUT;
   }
-  const line = LOG_EVENTS[problem.event] ?? { event: "other", step: "log" };
+  let line = LOG_EVENTS[problem.event] ?? { event: "other", step: "log" };
+  // Only this answer says that the login was in use twice.
+  if (line.event === "botLoginLost" && (problem.telegramError ?? DUPLICATED) !== DUPLICATED)
+    line = { event: "botLogin", step: "auto" };
   if (
     problem.reason?.startsWith("database_") &&
     ["request", "stream", "other"].includes(line.event)
