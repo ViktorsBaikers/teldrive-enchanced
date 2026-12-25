@@ -128,7 +128,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "The server reported a problem.",
     "problems.next.task_failed": "Look at the error of the task, then start it again.",
     "problems.next.task_retrying": "You need to do nothing. Next try: {date}",
-    "problems.next.files_lost": "Upload these files again. The Storage page names them.",
+    "problems.next.files_lost":
+      "Open the Storage page: it names the files and says what to do.",
     "problems.next.lostNotListed":
       "Open the file again. If it does not open, upload it again. The server also looks for lost files by itself, by default every two weeks.",
     "problems.next.upload_failed": "Upload the file again.",
@@ -906,7 +907,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Broken files",
     "taskDetail.brokenDesc":
-      "Telegram no longer has a part of the content of these files. They stop at that place or do not open, and the server cannot repair them. Get each file again from where it came from, delete it here, then upload it. A file leaves this list once it is deleted or replaced.",
+      "Telegram did not find a part of the content of these files, and the server cannot repair them. Open a file first, at the place where it stopped: if it plays, leave it, the server checks the list again by itself. If it does not, get the file again from where it came from, delete it here (it goes to the trash), then upload it. A file leaves this list once it is deleted or replaced.",
     "taskDetail.brokenTruncated": "Showing the first {shown} of {total}.",
     "taskDetail.downloadList": "Download list",
     "taskDetail.missingOne": "{count} missing part",
@@ -1417,7 +1418,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Mira el error de la tarea y vuelve a iniciarla.",
     "problems.next.task_retrying": "No tienes que hacer nada. Próximo intento: {date}",
     "problems.next.files_lost":
-      "Vuelve a subir estos archivos. La página Almacenamiento los nombra.",
+      "Abre la página Almacenamiento: nombra los archivos y dice qué hacer.",
     "problems.next.lostNotListed":
       "Abre el archivo de nuevo. Si no se abre, vuelve a subirlo. El servidor también busca por sí mismo los archivos perdidos, por defecto cada dos semanas.",
     "problems.next.upload_failed": "Vuelve a subir el archivo.",
@@ -2201,7 +2202,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Traza",
     "taskDetail.broken": "Archivos dañados",
     "taskDetail.brokenDesc":
-      "Telegram ya no tiene una parte del contenido de estos archivos. Se detienen en ese punto o no se abren, y el servidor no puede repararlos. Consigue de nuevo cada archivo donde lo obtuviste, elimínalo aquí y luego súbelo. Un archivo sale de esta lista en cuanto se elimina o se reemplaza.",
+      "Telegram no encontró una parte del contenido de estos archivos y el servidor no puede repararlos. Abre primero el archivo en el punto donde se detuvo: si se reproduce, déjalo, el servidor vuelve a comprobar la lista por sí mismo. Si no, consigue de nuevo el archivo donde lo obtuviste, elimínalo aquí (va a la papelera) y luego súbelo. Un archivo sale de esta lista en cuanto se elimina o se reemplaza.",
     "taskDetail.brokenTruncated": "Se muestran los primeros {shown} de {total}.",
     "taskDetail.downloadList": "Descargar lista",
     "taskDetail.missingOne": "{count} parte ausente",
@@ -2711,7 +2712,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Veja o erro da tarefa e inicie-a de novo.",
     "problems.next.task_retrying": "Você não precisa fazer nada. Próxima tentativa: {date}",
     "problems.next.files_lost":
-      "Envie estes arquivos de novo. A página Armazenamento mostra os nomes.",
+      "Abra a página Armazenamento: ela mostra os nomes dos arquivos e diz o que fazer.",
     "problems.next.lostNotListed":
       "Abra o arquivo de novo. Se ele não abrir, envie-o de novo. O servidor também procura sozinho os arquivos perdidos, por padrão a cada duas semanas.",
     "problems.next.upload_failed": "Envie o arquivo de novo.",
@@ -3491,7 +3492,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Rastreamento",
     "taskDetail.broken": "Arquivos quebrados",
     "taskDetail.brokenDesc":
-      "O Telegram não tem mais uma parte do conteúdo destes arquivos. Eles param nesse ponto ou não abrem, e o servidor não consegue repará-los. Obtenha cada arquivo de novo onde você o conseguiu, exclua-o aqui e depois envie-o. Um arquivo sai desta lista assim que é excluído ou substituído.",
+      "O Telegram não encontrou uma parte do conteúdo destes arquivos, e o servidor não consegue repará-los. Abra primeiro o arquivo no ponto em que ele parou: se ele reproduzir, deixe-o, o servidor verifica a lista de novo sozinho. Se não, obtenha o arquivo de novo onde você o conseguiu, exclua-o aqui (ele vai para a lixeira) e depois envie-o. Um arquivo sai desta lista assim que é excluído ou substituído.",
     "taskDetail.brokenTruncated": "Mostrando os primeiros {shown} de {total}.",
     "taskDetail.downloadList": "Baixar lista",
     "taskDetail.missingOne": "{count} parte ausente",
@@ -3995,7 +3996,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Посмотрите ошибку задачи и запустите её снова.",
     "problems.next.task_retrying": "Ничего делать не нужно. Следующая попытка: {date}",
     "problems.next.files_lost":
-      "Загрузите эти файлы заново. Их имена есть на странице «Хранилище».",
+      "Откройте страницу «Хранилище»: там названы файлы и сказано, что делать.",
     "problems.next.lostNotListed":
       "Откройте файл ещё раз. Если он не открывается, загрузите его заново. Сервер и сам ищет потерянные файлы, по умолчанию раз в две недели.",
     "problems.next.upload_failed": "Загрузите файл заново.",
@@ -4777,7 +4778,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Трассировка",
     "taskDetail.broken": "Повреждённые файлы",
     "taskDetail.brokenDesc":
-      "В Telegram больше нет части содержимого этих файлов. Они останавливаются на этом месте или не открываются, и сервер не может их восстановить. Скачайте каждый файл заново там, где вы его брали, удалите его здесь и загрузите снова. Файл исчезнет из списка, как только он удалён или заменён.",
+      "Telegram не нашёл часть содержимого этих файлов, и сервер не может их восстановить. Сначала откройте файл на том месте, где он остановился: если он воспроизводится, оставьте его, сервер сам ещё раз проверит список. Если нет, скачайте файл заново там, где вы его брали, удалите его здесь (он попадёт в корзину) и загрузите снова. Файл исчезнет из списка, как только он удалён или заменён.",
     "taskDetail.brokenTruncated": "Показаны первые {shown} из {total}.",
     "taskDetail.downloadList": "Скачать список",
     "taskDetail.missingOne": "Отсутствует частей: {count}",
@@ -5286,7 +5287,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Consultez l’erreur de la tâche, puis relancez-la.",
     "problems.next.task_retrying": "Vous n’avez rien à faire. Prochain essai : {date}",
     "problems.next.files_lost":
-      "Envoyez de nouveau ces fichiers. La page Stockage donne leurs noms.",
+      "Ouvrez la page Stockage : elle donne les noms des fichiers et dit quoi faire.",
     "problems.next.lostNotListed":
       "Ouvrez de nouveau le fichier. S’il ne s’ouvre pas, envoyez-le de nouveau. Le serveur recherche aussi lui-même les fichiers perdus, par défaut toutes les deux semaines.",
     "problems.next.upload_failed": "Envoyez de nouveau le fichier.",
@@ -6073,7 +6074,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Fichiers endommagés",
     "taskDetail.brokenDesc":
-      "Telegram n’a plus une partie du contenu de ces fichiers. Ils s’arrêtent à cet endroit ou ne s’ouvrent pas, et le serveur ne peut pas les réparer. Récupérez chaque fichier là où vous l’aviez obtenu, supprimez-le ici, puis envoyez-le de nouveau. Un fichier quitte cette liste dès qu’il est supprimé ou remplacé.",
+      "Telegram n’a pas trouvé une partie du contenu de ces fichiers, et le serveur ne peut pas les réparer. Ouvrez d’abord le fichier à l’endroit où il s’est arrêté : s’il se lit, laissez-le, le serveur vérifie de nouveau la liste de lui-même. Sinon, récupérez le fichier là où vous l’aviez obtenu, supprimez-le ici (il va dans la corbeille), puis envoyez-le de nouveau. Un fichier quitte cette liste dès qu’il est supprimé ou remplacé.",
     "taskDetail.brokenTruncated": "Affichage des {shown} premiers sur {total}.",
     "taskDetail.downloadList": "Télécharger la liste",
     "taskDetail.missingOne": "{count} partie manquante",
@@ -6589,7 +6590,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "Der Server hat ein Problem gemeldet.",
     "problems.next.task_failed": "Sieh dir den Fehler der Aufgabe an und starte sie dann neu.",
     "problems.next.task_retrying": "Du musst nichts tun. Nächster Versuch: {date}",
-    "problems.next.files_lost": "Lade diese Dateien erneut hoch. Die Seite „Speicher“ nennt sie.",
+    "problems.next.files_lost":
+      "Öffne die Seite „Speicher“: Sie nennt die Dateien und sagt, was zu tun ist.",
     "problems.next.lostNotListed":
       "Öffne die Datei noch einmal. Wenn sie sich nicht öffnen lässt, lade sie erneut hoch. Der Server sucht auch selbst nach verlorenen Dateien, standardmäßig alle zwei Wochen.",
     "problems.next.upload_failed": "Lade die Datei erneut hoch.",
@@ -7375,7 +7377,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Defekte Dateien",
     "taskDetail.brokenDesc":
-      "Telegram hat einen Teil des Inhalts dieser Dateien nicht mehr. Sie brechen an dieser Stelle ab oder lassen sich nicht öffnen, und der Server kann sie nicht reparieren. Besorge jede Datei erneut dort, woher du sie hattest, lösche sie hier und lade sie dann hoch. Eine Datei verschwindet aus der Liste, sobald sie gelöscht oder ersetzt ist.",
+      "Telegram hat einen Teil des Inhalts dieser Dateien nicht gefunden, und der Server kann sie nicht reparieren. Öffne eine Datei zuerst an der Stelle, an der sie abbrach: Wenn sie läuft, lass sie, der Server prüft die Liste von selbst noch einmal. Wenn nicht, besorge die Datei erneut dort, woher du sie hattest, lösche sie hier (sie kommt in den Papierkorb) und lade sie dann hoch. Eine Datei verschwindet aus der Liste, sobald sie gelöscht oder ersetzt ist.",
     "taskDetail.brokenTruncated": "Angezeigt werden die ersten {shown} von {total}.",
     "taskDetail.downloadList": "Liste herunterladen",
     "taskDetail.missingOne": "{count} fehlender Teil",
@@ -7877,7 +7879,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "服务器报告了一个问题。",
     "problems.next.task_failed": "查看任务的错误，然后重新启动任务。",
     "problems.next.task_retrying": "无需操作。下次尝试：{date}",
-    "problems.next.files_lost": "请重新上传这些文件。“存储”页面列出了它们的名称。",
+    "problems.next.files_lost":
+      "请打开“存储”页面：那里列出了这些文件并说明该怎么做。",
     "problems.next.lostNotListed":
       "请再次打开该文件。如果打不开，请重新上传。服务器也会自行查找丢失的文件，默认每两周一次。",
     "problems.next.upload_failed": "请重新上传文件。",
@@ -8631,7 +8634,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "堆栈",
     "taskDetail.broken": "损坏的文件",
     "taskDetail.brokenDesc":
-      "Telegram 中已没有这些文件的部分内容。它们会在该处中断或无法打开，服务器无法修复。请从原来的来源重新获取每个文件，在此处删除它，然后重新上传。文件被删除或替换后即从此列表中消失。",
+      "Telegram 没有找到这些文件的部分内容，服务器无法修复。请先从中断的位置打开文件：如果可以播放，就保留它，服务器会自行再次检查此列表。如果不能播放，请从原来的来源重新获取该文件，在此处删除它（会移到回收站），然后重新上传。文件被删除或替换后即从此列表中消失。",
     "taskDetail.brokenTruncated": "显示前 {shown} 个，共 {total} 个。",
     "taskDetail.downloadList": "下载列表",
     "taskDetail.missingOne": "{count} 个缺失分片",

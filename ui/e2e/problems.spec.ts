@@ -144,6 +144,7 @@ test("problems say what happened, how often, what it concerns and what helps", a
 
   await expect(request).toContainText("The server could not carry out a request.");
   await expect(request).toContainText("Count: 4");
+  await expect(lost).toContainText("Open the Storage page: it names the files and says what to do.");
   await expect(request).toContainText("Request ID: 4f6c2f0e-request");
   await expect(request).toContainText(
     "http.request · uploadPart · service_unavailable · HTTP 500 · SQLSTATE 42P01",

@@ -216,11 +216,12 @@ Tune parallelism only after ruling out client/proxy/host bottlenecks. Add bots o
 WARN  api.content_unavailable  file_id=…  name=…  reason="the content of this file is gone from Telegram"  consequence="it cannot be played or downloaded; upload the file again"  repeated=0
 ```
 
-Teldrive still lists the file, but the Telegram message with its content, or with a part of it, no longer exists. A film stops at that place each time. A retry, a restart, or another bot does not help, and nothing can restore the part.
+Teldrive still lists the file, but the Telegram message with its content, or with a part of it, was not there when Teldrive asked. In most cases it no longer exists: the film then stops at that place each time, a retry, a restart, or another bot does not help, and nothing can restore the part.
 
 1. Open **Storage** in the web interface. **Broken files** at the top names every such file with its folder. You see only your own files.
-2. Get the file again from where you had it.
-3. Delete the broken file in Teldrive, then upload the new copy. Without deleting it first, `rclone copy` finds a file with the same size and time and skips it; `rclone copy --ignore-times` uploads it anyway.
+2. Open the file first, at the place where it stopped. If it plays, leave it: the message is there again, and the next check takes the file off the list.
+3. If it does not play, get the file again from where you had it.
+4. Delete the broken file in Teldrive, then upload the new copy. A deleted file stays in the trash for 30 days by default. Without deleting it first, `rclone copy` finds a file with the same size and time and skips it; `rclone copy --ignore-times` uploads it anyway.
 
 The file leaves the list as soon as it is deleted or replaced.
 

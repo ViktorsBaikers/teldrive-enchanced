@@ -888,7 +888,7 @@ test("a broken file says what to do and shows its whole name, also on a phone", 
   );
   await page.goto("/storage");
   await expect(
-    page.getByText(/Get each file again .* delete it here, then upload it/),
+    page.getByText(/Open a file first, .* if it plays, leave it, .* If it does not, get the file again/),
   ).toBeVisible();
   const name = page.getByRole("link", { name: /S06E03/ });
   await expect(name).toBeVisible();
