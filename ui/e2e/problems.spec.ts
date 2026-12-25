@@ -207,6 +207,10 @@ const logLines: Record<string, { says: string; helps: string }> = {
     says: "Bots are missing in a new channel",
     helps: "Run all bots",
   },
+  "download.cache_failed": {
+    says: "The disk of the download cache cannot be used",
+    helps: "Make room on this disk",
+  },
   "events.listener_disconnected": {
     says: "The database did not answer",
     helps: "continues by itself",

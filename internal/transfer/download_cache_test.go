@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -396,6 +400,112 @@ func TestDownloadCacheFailsOnAShortStoredPart(t *testing.T) {
 				t.Fatalf("range opens = %d, want at most 50", opens)
 			}
 		})
+	}
+}
+
+// failingSection fails with the error of a full disk once it has given limit bytes.
+type failingSection struct {
+	*bytes.Reader
+	limit  int64
+	err    error
+	closed *atomic.Int32
+}
+
+func (r failingSection) Read(p []byte) (int, error) {
+	position, _ := r.Seek(0, io.SeekCurrent)
+	if position >= r.limit {
+		return 0, r.err
+	}
+	n, _ := r.Reader.Read(p[:min(int64(len(p)), r.limit-position)])
+	if position+int64(n) == r.limit && n < len(p) {
+		return n, r.err // a full disk also ends a read in its middle
+	}
+	return n, nil
+}
+
+func (r failingSection) Close() error { r.closed.Add(1); return nil }
+
+func TestDownloadGoesOnWhenTheCacheDiskFills(t *testing.T) {
+	const content = "abcdefghij"
+	full := map[string]error{
+		"write":  fmt.Errorf("vfs reader: %w", &fs.PathError{Op: "write", Path: "/private", Err: syscall.ENOSPC}),
+		"rename": &os.LinkError{Op: "rename", Old: "/private", New: "/private", Err: syscall.ENOSPC},
+	}
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	for name, cause := range full {
+		for _, limit := range []int64{0, 1, 5, int64(len(content)) - 1, int64(len(content))} {
+			for _, size := range []int{1, 3, 100} {
+				var log bytes.Buffer
+				slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+				catalog, storage, request := cachedDownloadFixture()
+				downloader := NewDownloader(catalog, storage, nil).WithCache(newTestDownloadCache(t, t.TempDir()))
+				var closed atomic.Int32
+				reader := &cachedDownloadReader{
+					DownloadReader: failingSection{bytes.NewReader([]byte(content)), limit, cause, &closed},
+					diskFailed:     downloader.cacheDiskFailed,
+					origin: func() (DownloadReader, error) {
+						download, err := downloader.openOrigin(t.Context(), request)
+						if err != nil {
+							return nil, err
+						}
+						return download.Reader, nil
+					},
+				}
+				var got []byte
+				buffer := make([]byte, size)
+				for {
+					n, err := reader.Read(buffer)
+					got = append(got, buffer[:n]...)
+					if err == io.EOF {
+						break
+					}
+					if err != nil || len(got) > len(content) {
+						t.Fatalf("%s after %d bytes: %q, %v", name, limit, got, err)
+					}
+				}
+				if err := reader.Close(); err != nil || string(got) != content || closed.Load() != 1 {
+					t.Fatalf("%s after %d bytes: %q, close error %v, cache closed %d times", name, limit, got, err, closed.Load())
+				}
+				// The cache is passed by now, and nothing more is written to the log.
+				readCachedDownload(t, downloader, request, content)
+				if stats := downloader.cache.Stats(); stats.Items != 0 || !downloader.cacheDiskFailed(cause) {
+					t.Fatalf("%s after %d bytes: the failed cache is still in use: %+v", name, limit, stats)
+				}
+				if lines := strings.Count(log.String(), "msg=download.cache_failed"); lines != 1 || strings.Count(log.String(), "\n") != 1 || strings.Contains(log.String(), "private") {
+					t.Fatalf("%s after %d bytes: log %q, want one line without a path", name, limit, log.String())
+				}
+				if storage.sessionOpens.Load() != storage.sessionCloses.Load() {
+					t.Fatal("a Telegram session is left open")
+				}
+				// After the pause the cache is used again.
+				downloader.cachePause.Store(time.Now().UnixNano() - 1)
+				readCachedDownload(t, downloader, request, content)
+				if downloader.cache.Stats().Items != 1 {
+					t.Fatal("the cache is not used again after the pause")
+				}
+			}
+		}
+	}
+}
+
+func TestDownloadDoesNotMixVersionsWhenTheCacheDiskFills(t *testing.T) {
+	catalog, storage, request := cachedDownloadFixture()
+	downloader := NewDownloader(catalog, storage, nil).WithCache(newTestDownloadCache(t, t.TempDir()))
+	download, err := downloader.Open(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.Reader.Close()
+	reader := download.Reader.(*cachedDownloadReader)
+	_ = reader.DownloadReader.Close()
+	var closed atomic.Int32
+	reader.DownloadReader = failingSection{bytes.NewReader([]byte("abcdefghij")), 5, &fs.PathError{Op: "write", Err: syscall.ENOSPC}, &closed}
+	catalog.mu.Lock()
+	catalog.file.Generation++
+	catalog.mu.Unlock()
+	if got, err := io.ReadAll(reader); !errors.Is(err, source.ErrObjectChanged) || string(got) != "abcde" {
+		t.Fatalf("read %q, %v; want the old bytes and then a failure", got, err)
 	}
 }
 

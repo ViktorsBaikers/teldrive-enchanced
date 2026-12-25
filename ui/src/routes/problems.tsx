@@ -51,6 +51,7 @@ const LOG_EVENTS: Record<string, Advice> = {
     target: CHANNELS,
   },
   "channels.bot_provision_not_queued": { event: "botsNotQueued", step: "runBots", target: BOTS },
+  "download.cache_failed": { event: "downloadCache", step: "downloadCache" },
   "events.listener_disconnected": DATABASE_AUTO,
   "jobs.purge_not_queued": { event: "deletionLate", step: "auto" },
   "orphan_cleanup.listing_interrupted": TELEGRAM_AUTO,

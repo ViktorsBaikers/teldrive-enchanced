@@ -116,6 +116,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channelNotReady": "The server could not finish a new upload channel.",
     "problems.event.deletionLate":
       "The content of a deleted file could not be cleared away at once.",
+    "problems.event.downloadCache":
+      "The disk of the download cache cannot be used, for example because it is full.",
     "problems.event.other": "The server reported a problem.",
     "problems.next.task_failed": "Look at the error of the task, then start it again.",
     "problems.next.task_retrying": "You need to do nothing. Next try: {date}",
@@ -154,6 +156,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.runBots": "Run all bots on the Bots page.",
     "problems.next.channelNotReady":
       "The next upload tries again. A channel that you create yourself needs another try on the Channels page.",
+    "problems.next.downloadCache":
+      "Files are read directly from Telegram until then. Make room on this disk, or check that the server may write to it.",
     "problems.next.auto":
       "The server continues by itself. If the counter grows, look in the log of the server at the time of this line.",
     "app.tagline": "Cloud drive",
@@ -1392,6 +1396,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channelNotReady": "El servidor no pudo terminar un canal de subida nuevo.",
     "problems.event.deletionLate":
       "El contenido de un archivo eliminado no se pudo borrar de inmediato.",
+    "problems.event.downloadCache":
+      "No se puede usar el disco de la caché de descargas, por ejemplo porque está lleno.",
     "problems.event.other": "El servidor informó de un problema.",
     "problems.next.task_failed": "Mira el error de la tarea y vuelve a iniciarla.",
     "problems.next.task_retrying": "No tienes que hacer nada. Próximo intento: {date}",
@@ -1431,6 +1437,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.runBots": "Ejecuta todos los bots en la página Bots.",
     "problems.next.channelNotReady":
       "La próxima subida lo intenta de nuevo. Un canal que creas tú mismo necesita otro intento en la página Canales.",
+    "problems.next.downloadCache":
+      "Hasta entonces los archivos se leen directamente de Telegram. Libera espacio en ese disco o comprueba que el servidor pueda escribir en él.",
     "problems.next.auto":
       "El servidor continúa por sí solo. Si el contador aumenta, mira el registro del servidor a la hora de esta línea.",
     "app.tagline": "Unidad en la nube",
@@ -2674,6 +2682,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channelNotReady": "O servidor não conseguiu concluir um novo canal de envio.",
     "problems.event.deletionLate":
       "O conteúdo de um arquivo excluído não pôde ser removido na hora.",
+    "problems.event.downloadCache":
+      "Não é possível usar o disco do cache de downloads, por exemplo porque está cheio.",
     "problems.event.other": "O servidor informou um problema.",
     "problems.next.task_failed": "Veja o erro da tarefa e inicie-a de novo.",
     "problems.next.task_retrying": "Você não precisa fazer nada. Próxima tentativa: {date}",
@@ -2712,6 +2722,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.runBots": "Execute todos os bots na página Bots.",
     "problems.next.channelNotReady":
       "O próximo envio tenta de novo. Um canal que você mesmo cria precisa de outra tentativa na página Canais.",
+    "problems.next.downloadCache":
+      "Até lá os arquivos são lidos diretamente do Telegram. Libere espaço nesse disco ou verifique se o servidor pode gravar nele.",
     "problems.next.auto":
       "O servidor continua sozinho. Se o contador crescer, veja o log do servidor no horário desta linha.",
     "app.tagline": "Disco em nuvem",
@@ -3946,6 +3958,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "В новом канале не хватает ботов, а задачу, которая их добавит, создать не удалось.",
     "problems.event.channelNotReady": "Сервер не смог подготовить новый канал для загрузок.",
     "problems.event.deletionLate": "Содержимое удалённого файла не удалось убрать сразу.",
+    "problems.event.downloadCache":
+      "Диск кеша загрузок нельзя использовать, например потому что он заполнен.",
     "problems.event.other": "Сервер сообщил о проблеме.",
     "problems.next.task_failed": "Посмотрите ошибку задачи и запустите её снова.",
     "problems.next.task_retrying": "Ничего делать не нужно. Следующая попытка: {date}",
@@ -3985,6 +3999,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.runBots": "Запустите всех ботов на странице ботов.",
     "problems.next.channelNotReady":
       "Следующая загрузка попробует снова. Канал, который вы создаёте сами, нужно создать ещё раз на странице каналов.",
+    "problems.next.downloadCache":
+      "До тех пор файлы читаются прямо из Telegram. Освободите место на этом диске или проверьте, что сервер может на него писать.",
     "problems.next.auto":
       "Сервер продолжает работу сам. Если счётчик растёт, посмотрите журнал сервера за время этой строки.",
     "app.tagline": "Облачный диск",
@@ -5225,6 +5241,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.channelNotReady": "Le serveur n’a pas pu terminer un nouveau canal d’envoi.",
     "problems.event.deletionLate":
       "Le contenu d’un fichier supprimé n’a pas pu être effacé tout de suite.",
+    "problems.event.downloadCache":
+      "Le disque du cache de téléchargement est inutilisable, par exemple parce qu’il est plein.",
     "problems.event.other": "Le serveur a signalé un problème.",
     "problems.next.task_failed": "Consultez l’erreur de la tâche, puis relancez-la.",
     "problems.next.task_retrying": "Vous n’avez rien à faire. Prochain essai : {date}",
@@ -5263,6 +5281,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.runBots": "Lancez tous les bots sur la page Bots.",
     "problems.next.channelNotReady":
       "Le prochain envoi réessaie. Pour un canal que vous créez vous-même, réessayez sur la page Canaux.",
+    "problems.next.downloadCache":
+      "D’ici là, les fichiers sont lus directement depuis Telegram. Libérez de la place sur ce disque ou vérifiez que le serveur peut y écrire.",
     "problems.next.auto":
       "Le serveur continue de lui-même. Si le compteur augmente, regardez le journal du serveur à l’heure de cette ligne.",
     "app.tagline": "Disque cloud",
@@ -6517,6 +6537,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Der Server konnte einen neuen Upload-Kanal nicht fertigstellen.",
     "problems.event.deletionLate":
       "Der Inhalt einer gelöschten Datei konnte nicht sofort entfernt werden.",
+    "problems.event.downloadCache":
+      "Der Datenträger des Download-Caches ist nicht nutzbar, zum Beispiel weil er voll ist.",
     "problems.event.other": "Der Server hat ein Problem gemeldet.",
     "problems.next.task_failed": "Sieh dir den Fehler der Aufgabe an und starte sie dann neu.",
     "problems.next.task_retrying": "Du musst nichts tun. Nächster Versuch: {date}",
@@ -6555,6 +6577,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.runBots": "Führe auf der Seite „Bots“ alle Bots aus.",
     "problems.next.channelNotReady":
       "Der nächste Upload versucht es erneut. Einen Kanal, den du selbst anlegst, musst du auf der Seite „Kanäle“ noch einmal anlegen.",
+    "problems.next.downloadCache":
+      "Bis dahin werden Dateien direkt aus Telegram gelesen. Schaffe Platz auf diesem Datenträger oder prüfe, ob der Server darauf schreiben darf.",
     "problems.next.auto":
       "Der Server macht von selbst weiter. Wenn der Zähler steigt, sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
     "app.tagline": "Cloud-Speicher",
@@ -7793,6 +7817,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.botsNotQueued": "新频道中缺少机器人，并且无法创建添加它们的任务。",
     "problems.event.channelNotReady": "服务器无法完成新的上传频道。",
     "problems.event.deletionLate": "无法立即清除已删除文件的内容。",
+    "problems.event.downloadCache": "下载缓存所在的磁盘无法使用，例如空间已满。",
     "problems.event.other": "服务器报告了一个问题。",
     "problems.next.task_failed": "查看任务的错误，然后重新启动任务。",
     "problems.next.task_retrying": "无需操作。下次尝试：{date}",
@@ -7825,6 +7850,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.botAnswers": "如果“机器人”页面缺少响应，请在那里单独运行该机器人。",
     "problems.next.runBots": "请在“机器人”页面运行所有机器人。",
     "problems.next.channelNotReady": "下一次上传会重试。你自己创建的频道需要在“频道”页面再试一次。",
+    "problems.next.downloadCache":
+      "在此之前将直接从 Telegram 读取文件。请释放该磁盘的空间，或检查服务器是否有写入权限。",
     "problems.next.auto": "服务器会自动继续。如果计数增加，请查看服务器日志中此行时间的内容。",
     "app.tagline": "云盘",
     "title.app": "Teldrive",
