@@ -262,7 +262,8 @@ func runSeries(parent context.Context, l limits, first int, out *csvWriter, do a
 			}
 		}
 		if err != nil {
-			if cause := context.Cause(ctx); cause != nil {
+			// The attempt can be given up before the deadline of ctx has taken effect.
+			if cause := context.Cause(ctx); cause != nil || errors.Is(err, errOverrun) {
 				switch {
 				case halt != nil:
 					return errors.Join(halt, finish(safeReason(halt), total))

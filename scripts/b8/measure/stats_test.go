@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -92,11 +93,24 @@ func TestLimitStopsAtBytes(t *testing.T) {
 }
 
 func TestLimitStopsAtTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		err := runSeries(t.Context(), limits{attempts: 10, maxBytes: 1, maxTime: 20 * time.Millisecond}, 1, newCSV(&out, "s", "v", "http"),
+			func(ctx context.Context, _ int, _ *budget) ([]window, error) { <-ctx.Done(); return nil, ctx.Err() })
+		if err != nil || !strings.Contains(out.String(), "stop_reason,time_limit") {
+			t.Fatalf("err %v, csv %s", err, out.String())
+		}
+	})
+}
+
+// On a busy machine an attempt is given up before its context has ended.
+func TestOverrunEndsTheRun(t *testing.T) {
 	var out bytes.Buffer
-	err := runSeries(t.Context(), limits{attempts: 10, maxBytes: 1, maxTime: 20 * time.Millisecond}, 1, newCSV(&out, "s", "v", "http"),
-		func(ctx context.Context, _ int, _ *budget) ([]window, error) { <-ctx.Done(); return nil, ctx.Err() })
-	if err != nil || !strings.Contains(out.String(), "stop_reason,time_limit") {
-		t.Fatalf("err %v, csv %s", err, out.String())
+	calls := 0
+	err := runSeries(t.Context(), limits{attempts: 10, maxBytes: 1, maxTime: time.Minute}, 1, newCSV(&out, "s", "v", "http"),
+		func(context.Context, int, *budget) ([]window, error) { calls++; return nil, errOverrun })
+	if !errors.Is(err, errOverrun) || calls != 1 || !strings.Contains(out.String(), "stop_reason,teardown_overrun") {
+		t.Fatalf("err %v after %d attempts, csv %s", err, calls, out.String())
 	}
 }
 
