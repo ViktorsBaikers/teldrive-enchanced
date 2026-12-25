@@ -29,7 +29,7 @@ const (
 	decoderRefused  = 3           // exit status: the message is about the picture
 	maxOutputBytes  = 4*MaxDimension*MaxDimension + 1<<10
 	maxMessageBytes = 4 << 10
-	maxSourcePixels = 24_000_000
+	maxSourcePixels = 25_000_000
 )
 
 // The decoder begins here, before the packages of the server are set up, in every program that has

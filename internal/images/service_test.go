@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -401,13 +402,16 @@ func TestRejectsOversizedDecodedImageBeforeAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := encoded.Bytes()
-	binary.BigEndian.PutUint32(input[16:20], 5000)
-	binary.BigEndian.PutUint32(input[20:24], 5000)
-	binary.BigEndian.PutUint32(input[29:33], crc32.ChecksumIEEE(input[12:29]))
-	source := process.Source{Key: "large", Version: "1", Open: func(context.Context) (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(input)), nil
-	}}
-	if err := s.Transform(context.Background(), io.Discard, source, 20, 20, 85); err == nil {
-		t.Fatal("accepted image exceeding the source pixel limit")
+	// The first one is a phone picture of 24 megapixels; here its content is missing.
+	for size, refused := range map[[2]uint32]bool{{5712, 4284}: false, {5001, 5000}: true} {
+		binary.BigEndian.PutUint32(input[16:20], size[0])
+		binary.BigEndian.PutUint32(input[20:24], size[1])
+		binary.BigEndian.PutUint32(input[29:33], crc32.ChecksumIEEE(input[12:29]))
+		source := process.Source{Key: fmt.Sprint(size), Version: "1", Open: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(input)), nil
+		}}
+		if err := s.Transform(context.Background(), io.Discard, source, 20, 20, 85); err == nil || strings.Contains(err.Error(), "pixel limit") != refused {
+			t.Errorf("%v: %v; refused for its size: %t", size, err, refused)
+		}
 	}
 }
