@@ -54,6 +54,9 @@ type mediaSim struct {
 	mu    sync.Mutex
 	parts map[int][]byte         // of a file, as they arrived
 	saves map[string]map[int]int // how often each part arrived, by route
+	// loses, if set, tells whether the connection ends before the answer to this copy of a
+	// part, which has arrived over the media-only addresses.
+	loses func(part, copies int) bool
 
 	sent   atomic.Pointer[func()] // tells the watch that the link has taken bytes
 	saving atomic.Int32           // parts of small files on the regular addresses
@@ -78,6 +81,9 @@ func (s *mediaSim) save(route string, request *bin.Buffer, output bin.Decoder) e
 	}
 	s.parts[part.FilePart] = part.Bytes
 	s.saves[route][part.FilePart]++
+	if route == "media_only" && s.loses != nil && s.loses(part.FilePart, s.saves[route][part.FilePart]) {
+		return fmt.Errorf("%w: %w", rpc.ErrResultLost, context.Canceled)
+	}
 	output.(*tg.BoolBox).Bool = &tg.BoolTrue{}
 	return nil
 }

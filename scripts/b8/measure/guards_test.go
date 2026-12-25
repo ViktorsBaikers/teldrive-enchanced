@@ -518,20 +518,22 @@ func TestDeadlineCoversTeardown(t *testing.T) {
 		}
 	})
 	t.Run("attempt ignores its context", func(t *testing.T) {
-		var out bytes.Buffer
-		release := make(chan struct{})
-		defer close(release)
-		started := time.Now()
-		err := runSeries(t.Context(), limits{attempts: 2, maxBytes: 1, maxTime: 200 * time.Millisecond}, 1, newCSV(&out, "s", "v", "load"),
-			func(_ context.Context, _ int, b *budget) ([]window, error) {
-				b.track("attempt-1.bin")
-				<-release
-				return nil, nil
-			})
-		if !errors.Is(err, errOverrun) || time.Since(started) > 200*time.Millisecond ||
-			!strings.Contains(out.String(), "not_deleted,attempt-1.bin") || !strings.Contains(out.String(), "stop_reason,teardown_overrun") {
-			t.Fatalf("err %v after %v, csv %s", err, time.Since(started), out.String())
-		}
+		synctest.Test(t, func(t *testing.T) {
+			var out bytes.Buffer
+			release := make(chan struct{})
+			defer close(release)
+			started := time.Now()
+			err := runSeries(t.Context(), limits{attempts: 2, maxBytes: 1, maxTime: 200 * time.Millisecond}, 1, newCSV(&out, "s", "v", "load"),
+				func(_ context.Context, _ int, b *budget) ([]window, error) {
+					b.track("attempt-1.bin")
+					<-release
+					return nil, nil
+				})
+			if !errors.Is(err, errOverrun) || time.Since(started) > 200*time.Millisecond ||
+				!strings.Contains(out.String(), "not_deleted,attempt-1.bin") || !strings.Contains(out.String(), "stop_reason,teardown_overrun") {
+				t.Fatalf("err %v after %v, csv %s", err, time.Since(started), out.String())
+			}
+		})
 	})
 	t.Run("preparation counts", func(t *testing.T) {
 		var out bytes.Buffer

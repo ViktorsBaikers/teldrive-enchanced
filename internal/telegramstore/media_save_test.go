@@ -373,28 +373,43 @@ func TestMediaRouteSaveLostDuringFlood(t *testing.T) {
 	})
 }
 
-// The answer of a part that arrived is lost with its connection: it is sent again.
+// The answer of a part that arrived is lost with its connection: it is sent again,
+// mediaResends times over the media-only addresses and then over the regular ones.
 func TestMediaRouteSaveTwiceIsHarmless(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		sim := newMediaSim(t, true)
-		api, closePool := sim.client(8)
-		defer closePool()
-		var mu sync.Mutex
-		answers := 0
-		sim.answer = func(context.Context, *fakeConn, bin.Decoder) error {
-			mu.Lock()
-			defer mu.Unlock()
-			if answers++; answers%3 == 0 {
-				return fmt.Errorf("%w: %w", rpc.ErrResultLost, context.Canceled)
-			}
-			return nil
-		}
-		sim.upload(api)
-		sim.expectSaves(24, 0)
-		if answers <= 24 {
-			t.Errorf("requests = %d", answers)
-		}
-	})
+	for _, test := range []struct {
+		name            string
+		loses           func(part, copies int) bool
+		copies, seventh int // over the media-only addresses
+		regular         int
+	}{
+		{"every first answer", func(_, copies int) bool { return copies == 1 }, 2, 2, 0},
+		{"as often as an attempt is repeated", func(_, copies int) bool { return copies <= mediaResends }, mediaResends + 1, mediaResends + 1, 0},
+		{"one part once more", func(part, copies int) bool { return part == 7 && copies <= mediaResends+1 }, 1, mediaResends + 1, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sim := newMediaSim(t, true)
+				api, closePool := sim.client(8)
+				defer closePool()
+				sim.answer = func(context.Context, *fakeConn, bin.Decoder) error { time.Sleep(10 * time.Millisecond); return nil }
+				sim.loses = test.loses
+				sim.upload(api)
+				sim.expectSaves(24, test.regular)
+				for part, copies := range sim.saves["media_only"] {
+					want := test.copies
+					if part == 7 {
+						want = test.seventh
+					}
+					if copies != want {
+						t.Errorf("part %d arrived %d times, want %d", part, copies, want)
+					}
+				}
+				if sim.closed.Load() != 0 {
+					t.Error("the route ended")
+				}
+			})
+		})
+	}
 }
 
 func TestMediaRouteSaveCancel(t *testing.T) {
