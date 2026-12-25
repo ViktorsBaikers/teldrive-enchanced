@@ -339,7 +339,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 			return waitErr
 		}
 		slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_login_lost", append([]slog.Attr{
-			slog.Int64("client_id", bot.BotID), slog.Bool("in_use", started),
+			slog.Int64("bot_id", bot.BotID), slog.Bool("in_use", started),
 			slog.String("consequence", "the bot logs in again by its token"),
 		}, logging.ErrorAttrs(err)...)...)
 		if started {
@@ -466,7 +466,7 @@ func (r *UploadAwareRunner) mayLogIn(ctx context.Context, login *loginUse, cause
 	}
 	if first {
 		slog.LogAttrs(ctx, slog.LevelWarn, "telegram.bot_login_dropped_again", append([]slog.Attr{
-			slog.Int64("client_id", login.bot.botID), slog.Duration("login_lasted", lasted), slog.Duration("retry_in", wait),
+			slog.Int64("bot_id", login.bot.botID), slog.Duration("login_lasted", lasted), slog.Duration("retry_in", wait),
 			slog.String("consequence", "the bot is not used until then; the wait doubles each time, up to an hour"),
 		}, logging.ErrorAttrs(err)...)...)
 	}

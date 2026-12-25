@@ -3,6 +3,7 @@ package telegramstore
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -77,6 +78,77 @@ func TestGotdUploadReturnsFloodWaitTheGateGaveUp(t *testing.T) {
 					t.Errorf("Upload() took %s", took)
 				}
 			})
+		})
+	}
+}
+
+// nextAccountRunner gives each run the next account, as the runner of the bots does after a failure.
+type nextAccountRunner struct {
+	accounts []int64
+	api      func(accountID int64) *tg.Client
+	ran      []int64
+}
+
+func (r *nextAccountRunner) Run(ctx context.Context, userID int64, operation Operation, fn func(context.Context, *tg.Client) error) error {
+	account := r.accounts[min(len(r.ran), len(r.accounts)-1)]
+	if operation == OperationManage {
+		account = userID
+	}
+	r.ran = append(r.ran, account)
+	return fn(WithClientID(ctx, account), r.api(account))
+}
+
+func TestUploadGoesOnWhenABotIsNotInTheChannel(t *testing.T) {
+	refused := tgerr.New(400, "CHANNEL_INVALID")
+	for _, tt := range []struct {
+		name     string
+		accounts []int64 // 1 is the owner
+		outside  []int64
+		sendErr  error
+		ran      []int64
+		stored   int
+	}{
+		{"next bot", []int64{101, 102, 1}, []int64{101}, nil, []int64{101, 102}, 1},
+		{"account of the owner", []int64{101, 102, 1}, []int64{101, 102}, nil, []int64{101, 102, 1}, 1},
+		{"many bots outside", []int64{101, 102, 103, 104, 105, 1}, []int64{101, 102, 103, 104, 105}, nil, []int64{101, 102, 103, 104, 1}, 1},
+		{"nobody is in the channel", []int64{101, 1}, []int64{101, 1}, nil, []int64{101, 1}, 0},
+		{"refused after the body was read", []int64{101, 1}, nil, refused, []int64{101}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var saved string
+			stored := 0
+			runner := &nextAccountRunner{accounts: tt.accounts, api: func(accountID int64) *tg.Client {
+				return tg.NewClient(telegram.InvokeFunc(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+					switch in := input.(type) {
+					case *tg.ChannelsGetChannelsRequest:
+						if slices.Contains(tt.outside, accountID) {
+							return refused
+						}
+						output.(*tg.MessagesChatsBox).Chats = &tg.MessagesChats{Chats: []tg.ChatClass{&tg.Channel{ID: 2, AccessHash: accountID}}}
+					case *tg.UploadSaveFilePartRequest:
+						saved += string(in.Bytes)
+						output.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+					case *tg.MessagesSendMediaRequest:
+						if tt.sendErr != nil {
+							return tt.sendErr
+						}
+						stored++
+						output.(*tg.UpdatesBox).Updates = &tg.Updates{Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: &tg.Message{
+							ID: 5, PeerID: &tg.PeerChannel{ChannelID: 2}, Media: &tg.MessageMediaDocument{Document: &tg.Document{ID: 9, Size: int64(len(saved))}},
+						}}}}
+					default:
+						t.Errorf("unexpected request %T", input)
+					}
+					return nil
+				}))
+			}}
+			part, err := NewGotdStorage(runner, nil).Upload(t.Context(), UploadRequest{UserID: 1, ChannelID: 2, Name: "part", Size: 4, Reader: strings.NewReader("data")})
+			if !slices.Equal(runner.ran, tt.ran) || stored != tt.stored {
+				t.Fatalf("Upload() ran on %v and stored %d messages, want %v and %d", runner.ran, stored, tt.ran, tt.stored)
+			}
+			if tt.stored == 0 && !errors.Is(err, refused) || tt.stored == 1 && (err != nil || part.MessageID != 5 || saved != "data") {
+				t.Fatalf("Upload() = %+v, %v with the bytes %q", part, err, saved)
+			}
 		})
 	}
 }

@@ -144,6 +144,7 @@ test("problems say what happened, how often, what it concerns and what helps", a
 
   await expect(request).toContainText("The server could not carry out a request.");
   await expect(request).toContainText("Count: 4");
+  await expect(lost).toContainText("Open the Storage page: it names the files and says what to do.");
   await expect(request).toContainText("Request ID: 4f6c2f0e-request");
   await expect(request).toContainText(
     "http.request · uploadPart · service_unavailable · HTTP 500 · SQLSTATE 42P01",
@@ -180,6 +181,87 @@ test("problems say what happened, how often, what it concerns and what helps", a
   );
 });
 
+test("a failed part of an upload names the file, the answer of Telegram and the next step", async ({
+  page,
+}) => {
+  const part: Problem = {
+    ...problems[0],
+    id: "b1",
+    sqlState: undefined,
+    code: "internal_error",
+    kind: "telegram_upload_failed",
+    subject: "The.Dark.River.S01E02.WEBDL-1080p.mkv",
+    uploadId: "22222222-2222-4222-8222-222222222222",
+  };
+  await install(page, [
+    { ...part, telegramError: "FILE_PARTS_INVALID", reason: "upstream" },
+    { ...part, id: "b2", reason: "deadline_exceeded" },
+    { ...part, id: "b3", reason: "connection_reset", subject: undefined },
+    { ...part, id: "b4", reason: "database_busy" },
+    { ...part, id: "b5", kind: "receipt_reservation_failed", sqlState: "23505" },
+  ]);
+  await page.goto("/problems");
+  const rows = page.getByRole("list", { name: "Problems" }).locator(":scope > li");
+  await expect(rows.nth(0)).toContainText(
+    "A part of an upload did not reach Telegram. Last file: The.Dark.River.S01E02.WEBDL-1080p.mkv",
+  );
+  await expect(rows.nth(0)).toContainText("Telegram answered: FILE_PARTS_INVALID");
+  await expect(rows.nth(0)).toContainText("has to send this part again. rclone does so by itself");
+  await expect(rows.nth(0).getByRole("link", { name: "Open bots" })).toBeVisible();
+  await expect(rows.nth(1)).toContainText("Telegram did not answer in time.");
+  await expect(rows.nth(2)).toContainText("The connection to Telegram broke off.");
+  await expect(rows.nth(2)).not.toContainText("Last file:");
+  await expect(rows.nth(3)).toContainText("The database did not answer in time");
+  await expect(rows.nth(4)).toContainText("The server could not carry out a request. Last file:");
+  await expect(rows.nth(3)).not.toContainText("reach Telegram");
+  await expect(rows.nth(4)).not.toContainText("reach Telegram");
+});
+
+test("a lost login names the bot and opens its row", async ({ page }) => {
+  const bots = Array.from({ length: 40 }, (_, index) => ({
+    id: 500 + index,
+    username: `pool_${index}`,
+    enabled: true,
+    consecutiveFailures: 0,
+    failedChannels: 0,
+    createdAt: at(0),
+  }));
+  await install(page, [
+    {
+      id: "c1",
+      source: "server",
+      severity: "warning",
+      event: "telegram.bot_login_lost",
+      count: 3,
+      firstAt: at(1),
+      lastAt: at(9),
+      subject: "pool_33",
+      botId: 533,
+      telegramError: "AUTH_KEY_DUPLICATED",
+    },
+    {
+      id: "c2",
+      source: "server",
+      severity: "warning",
+      event: "telegram.bot_login_lost",
+      count: 1,
+      firstAt: at(1),
+      lastAt: at(2),
+      botId: 9999, // the bot of another user, for an administrator
+    },
+  ]);
+  await page.route("**/api/v1/bots?*", (route) => route.fulfill({ json: { items: bots } }));
+  await page.goto("/problems");
+  const rows = page.getByRole("list", { name: "Problems" }).locator(":scope > li");
+  await expect(rows.nth(0)).toContainText("in use twice at once. Last bot: pool_33");
+  await expect(rows.nth(0)).toContainText("only one Teldrive server uses this database");
+  await expect(rows.nth(1).getByRole("link")).toHaveCount(0);
+  await rows.nth(0).getByRole("link", { name: "Open bot", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/bots#bot-533$/);
+  await expect(page.locator("#bot-533")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Provision bot pool_33" })).toBeInViewport();
+});
+
 /** What each name of the server log says on the page. Only a server that really goes on says so. */
 const logLines: Record<string, { says: string; helps: string }> = {
   "http.request": { says: "could not carry out a request", helps: "Try it again." },
@@ -188,12 +270,8 @@ const logLines: Record<string, { says: string; helps: string }> = {
   "api.image_write_failed": { says: "transfer broke off", helps: "start it again" },
   "api.event_list_failed": { says: "The database did not answer", helps: "continues by itself" },
   "api.content_unavailable": {
-    says: "could not be put on the list of lost files",
-    helps: "If it does not open, upload it again.",
-  },
-  "api.lost_content_not_recorded": {
-    says: "could not be put on the list of lost files",
-    helps: "If it does not open, upload it again.",
+    says: "did not find a part of the content of a file",
+    helps: "If it plays, leave it.",
   },
   "bots.provision_not_recorded": {
     says: "answered for a bot could not be saved",
@@ -215,6 +293,10 @@ const logLines: Record<string, { says: string; helps: string }> = {
     says: "could not be cleared away at once",
     helps: "continues by itself",
   },
+  "lost_parts.recheck_failed": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "continues by itself",
+  },
   "orphan_cleanup.listing_interrupted": {
     says: "Telegram did not answer a request as expected.",
     helps: "continues by itself",
@@ -225,7 +307,10 @@ const logLines: Record<string, { says: string; helps: string }> = {
   },
   "telegram.bot_check_inconclusive": { says: "gave no clear result", helps: "continues by itself" },
   "telegram.bot_login_dropped_again": { says: "login of a bot", helps: "continues by itself" },
-  "telegram.bot_login_lost": { says: "login of a bot", helps: "continues by itself" },
+  "telegram.bot_login_lost": {
+    says: "ended the login of a bot, because the same login was in use twice",
+    helps: "continues by itself",
+  },
   "telegram.default_application_credentials": {
     says: "The server uses the sample application of Telegram, not one of its own.",
     helps: "Create your own application at my.telegram.org",
@@ -267,6 +352,7 @@ const neverShown: Record<string, string> = {
   "job.panicked": "the task has a line of its own",
   "telegram.bot_disabled": "the bot has a line of its own",
   "orphan_cleanup.channel_not_readable": "the channel has a line of its own",
+  "api.lost_content_not_recorded": "api.content_unavailable came before it",
   "channel.created": "nothing is wrong",
   "api.auth_failed": "an answer below 500 is about the request of the client",
   "http.connections_closed": "the server ends",

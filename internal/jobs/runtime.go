@@ -125,7 +125,8 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 		return nil, ErrRuntimeNotConfigured
 	}
 	workers := river.NewWorkers()
-	if err := river.AddWorkerSafely(workers, NewBotHealthWorker(pool, botService)); err != nil {
+	lister, orphanCleanupEnabled := storage.(telegramstore.DocumentMessageLister)
+	if err := river.AddWorkerSafely(workers, NewBotHealthWorker(pool, botService, lister)); err != nil {
 		return nil, fmt.Errorf("register bot health worker: %w", err)
 	}
 	if err := river.AddWorkerSafely(workers, NewUploadCleanupWorker(pool, policy)); err != nil {
@@ -155,7 +156,6 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 			return nil, fmt.Errorf("register trash cleanup worker: %w", err)
 		}
 	}
-	lister, orphanCleanupEnabled := storage.(telegramstore.DocumentMessageLister)
 	if orphanCleanupEnabled {
 		minimumAge := 7 * 24 * time.Hour
 		if uploadSessionTTL > 0 {

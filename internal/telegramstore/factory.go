@@ -97,6 +97,19 @@ type Factory struct {
 	sessionLimits sync.Map // tmp_sessions already logged
 
 	pacers sync.Map // weak.Pointer[telegram.Client] to *redialPacer
+
+	otherDCEnds sync.Map // account ID to the last time that mayEndForOtherDC allowed it
+}
+
+// otherDCEndPause is the least time between two clients that end as another DC refuses its key.
+const otherDCEndPause = time.Minute
+
+// mayEndForOtherDC reports whether a client of the account may end for a new key of another DC.
+// That breaks its other streams, so a DC that goes on refusing must not do it at each read.
+func (f *Factory) mayEndForOtherDC(accountID int64) bool {
+	now := time.Now()
+	last, ended := f.otherDCEnds.LoadOrStore(accountID, now)
+	return !ended || now.Sub(last.(time.Time)) >= otherDCEndPause && f.otherDCEnds.CompareAndSwap(accountID, last, now)
 }
 
 func NewFactory(config FactoryConfig) (*Factory, error) {
@@ -367,12 +380,16 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 	open := func(ctx context.Context, dc int, dial func(context.Context, int, int64) (telegram.CloseInvoker, error)) (*cancelSafePool, error) {
 		pacer.wait(true)
 		defer pacer.wait(false)
+		otherDC := dc != client.Config().ThisDC
 		pool, err := dial(ctx, dc, int64(size))
 		if err != nil {
+			if otherDC {
+				err = lostAtOtherDC(err)
+			}
 			return nil, err
 		}
 		safe := newCancelSafePool(pool, size, pacer)
-		safe.otherDC = dc != client.Config().ThisDC
+		safe.otherDC = otherDC
 		return safe, nil
 	}
 	wrap := func(invoker tg.Invoker) tg.Invoker { return f.wrapInvoker(accountID, invoker) }

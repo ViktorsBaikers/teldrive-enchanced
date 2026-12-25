@@ -2,11 +2,13 @@ package telegramstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 )
 
 type channelSelectionRunner struct{ api *tg.Client }
@@ -18,6 +20,7 @@ func (r channelSelectionRunner) Run(ctx context.Context, _ int64, _ Operation, f
 type channelSelectionInvoker struct {
 	chats      []tg.ChatClass
 	adminCalls int
+	adminErr   error
 }
 
 func (i *channelSelectionInvoker) Invoke(_ context.Context, input bin.Encoder, output bin.Decoder) error {
@@ -46,6 +49,7 @@ func (i *channelSelectionInvoker) Invoke(_ context.Context, input bin.Encoder, o
 	case *tg.ChannelsEditAdminRequest:
 		i.adminCalls++
 		output.(*tg.UpdatesBox).Updates = &tg.Updates{}
+		return i.adminErr
 	default:
 		return fmt.Errorf("unexpected RPC %T", input)
 	}
@@ -83,8 +87,8 @@ func TestInviteBotSkipsPreviouslyRegisteredGroups(t *testing.T) {
 		t.Run(fmt.Sprintf("broadcast=%v,mega=%v,giga=%v", channel.Broadcast, channel.Megagroup, channel.Gigagroup), func(t *testing.T) {
 			invoker := &channelSelectionInvoker{chats: []tg.ChatClass{channel}}
 			storage := &GotdStorage{runner: channelSelectionRunner{api: tg.NewClient(invoker)}}
-			if err := storage.InviteBot(context.Background(), 1001, 1, "storage_bot"); err != nil {
-				t.Fatal(err)
+			if err := storage.InviteBot(context.Background(), 1001, 1, "storage_bot"); errors.Is(err, ErrNotBroadcast) == channel.Broadcast || channel.Broadcast && err != nil {
+				t.Fatalf("InviteBot() = %v", err)
 			}
 			want := 0
 			if channel.Broadcast {
@@ -105,6 +109,15 @@ func TestInviteBotDoesNotModifyBasicGroup(t *testing.T) {
 	}
 	if invoker.adminCalls != 0 {
 		t.Fatal("bot added to basic group")
+	}
+}
+
+func TestInviteBotNamesAMissingChannel(t *testing.T) {
+	refused := tgerr.New(400, "CHANNEL_PRIVATE")
+	invoker := &channelSelectionInvoker{chats: []tg.ChatClass{&tg.Channel{ID: 1, Broadcast: true}}, adminErr: refused}
+	storage := &GotdStorage{runner: channelSelectionRunner{api: tg.NewClient(invoker)}}
+	if err := storage.InviteBot(context.Background(), 1001, 1, "storage_bot"); !errors.Is(err, ErrInvalidChannel) || !errors.Is(err, refused) {
+		t.Fatalf("InviteBot() = %v, want a missing channel and the answer of Telegram", err)
 	}
 }
 

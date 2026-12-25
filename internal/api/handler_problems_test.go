@@ -51,3 +51,23 @@ func TestServerProblemsNameTheBot(t *testing.T) {
 		}
 	}
 }
+
+// The page tells a part that Telegram did not take from one that the server could not store.
+func TestServerProblemsTellTheStepOfAFailedPart(t *testing.T) {
+	logger, journal := logging.WithJournal(slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	for _, reason := range []string{"telegram_upload_failed", "part_storage_failed"} {
+		logger.Error("http.request", "status", 500, "reason", reason, "telegram_error", "FILE_PARTS_INVALID")
+	}
+	ctx := principal.WithIdentity(context.Background(), principal.Identity{UserID: 1, Roles: []string{"owner"}})
+	items, err := (&Handler{Journal: journal}).serverProblems(ctx, 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	for _, item := range items {
+		kinds[item.Kind.Value] = item.TelegramError.Value == "FILE_PARTS_INVALID"
+	}
+	if len(items) != 2 || !kinds["telegram_upload_failed"] || !kinds["part_storage_failed"] {
+		t.Errorf("problems = %+v", items)
+	}
+}

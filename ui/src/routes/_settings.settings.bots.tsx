@@ -1,6 +1,6 @@
 import { Button, Chip, Label, Spinner, TextArea, TextField } from "@heroui/react";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import TrashIcon from "~icons/gravity-ui/trash-bin";
@@ -176,7 +176,11 @@ function BotRetry({ bot, onChange }: { bot: BotSummary; onChange: () => void }) 
 
   let result = "";
   if (error) result = userMessage(error);
-  else if (status === "completed") result = t(wasOn ? "bots.checkDone" : "bots.retryDone");
+  else if (status === "completed" && !wasOn) result = t("bots.retryDone");
+  else if (status === "completed")
+    result = bot.failedChannels
+      ? t("bots.channelsFailed", { count: bot.failedChannels })
+      : t("bots.checkDone");
   else if (status === "discarded" || status === "cancelled") result = t("bots.retryFailed");
   else if (job && (status === "retryable" || status === "scheduled"))
     result = t("bots.retryNext", { date: formatDateTime.format(new Date(job.scheduledAt)) });
@@ -289,6 +293,13 @@ function BotsSettings() {
       client.invalidateQueries({ queryKey: ["get", "/v1/bots/{botId}/channels"] }),
     ]);
   };
+  // The Problems page links to the row of one bot.
+  const hash = useLocation({ select: (location) => location.hash });
+  useEffect(() => {
+    const row = document.getElementById(hash);
+    row?.scrollIntoView({ block: "center" });
+    row?.focus({ preventScroll: true });
+  }, [hash]);
   const allDone = doneIn(query.data);
   useEffect(() => {
     if (allDone > 0)
@@ -393,7 +404,12 @@ function BotsSettings() {
         ) : null}
         {bots.length ? (
           bots.map((bot) => (
-            <div key={bot.id} className="border-border border-b last:border-b-0">
+            <div
+              key={bot.id}
+              id={`bot-${bot.id}`}
+              tabIndex={-1}
+              className="border-border border-b outline-none last:border-b-0 focus:bg-accent/10"
+            >
               <SettingsRow
                 label={`@${bot.username || `bot-${bot.id}`}`}
                 description={

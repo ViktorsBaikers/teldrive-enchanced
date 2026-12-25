@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -533,4 +534,20 @@ func TestLogTellsASilentDialFromARefusedOne(t *testing.T) {
 			t.Errorf("Primary() = %v, want one line with %s and no address, log:\n%s", err, test.want, got)
 		}
 	}
+}
+
+func TestClientEndsForAnotherDCOnceAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var factory Factory
+		for _, step := range []struct {
+			after   time.Duration
+			account int64
+			want    bool
+		}{{0, 7, true}, {0, 7, false}, {0, 8, true}, {59 * time.Second, 7, false}, {time.Second, 7, true}, {59 * time.Second, 7, false}} {
+			time.Sleep(step.after)
+			if got := factory.mayEndForOtherDC(step.account); got != step.want {
+				t.Fatalf("account %d after %s more: %t, want %t", step.account, step.after, got, step.want)
+			}
+		}
+	})
 }

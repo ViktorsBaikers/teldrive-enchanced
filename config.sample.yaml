@@ -39,7 +39,7 @@ telegram:
   max-retries: 10
   flood-wait-max-wait: 5m
   flood-wait-max-retries: 5
-  rate-limit: true
+  rate-limit: false
   rate-interval: 50ms
   rate-burst: 10
   proxy: ""
@@ -51,8 +51,8 @@ telegram:
     secret: ""
   upload-threads: 8
   download-bots: 0
-  # Keep this disabled to preserve request-scoped Telegram clients.
-  download-client-pool: false
+  # false connects a new Telegram client for each read.
+  download-client-pool: true
   download-read-buffers: 32
   download-read-parallel: 4
   # The four options below need download-client-pool.

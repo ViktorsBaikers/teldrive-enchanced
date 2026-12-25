@@ -34,7 +34,7 @@ type lostFile struct {
 // lostContent logs a file whose content is gone from Telegram once in lostContentInterval:
 // players and mounts ask for such a file again and again.
 type lostContent struct {
-	mark    func(context.Context, *transfer.StoredPartError) error // puts the file on its owner's list
+	mark    func(context.Context, *transfer.StoredPartError) error // a second loss puts the file on its owner's list
 	marking atomic.Int32
 	mu      sync.Mutex
 	files   map[uuid.UUID]lostFile // at most lostContentFiles
@@ -57,8 +57,8 @@ func (l *lostContent) report(ctx context.Context, now time.Time, fileID uuid.UUI
 	attrs := []any{
 		"file_id", fileID,
 		"name", name,
-		"reason", "the content of this file is gone from Telegram",
-		"consequence", "it cannot be played or downloaded; upload the file again",
+		"reason", "Telegram did not find a part of the content of this file",
+		"consequence", "it stops at this place; open it again there, and upload it again only if it still stops",
 		"repeated", repeated,
 		"error_kind", ErrorKind(err),
 		"request_id", middleware.GetReqID(ctx),
@@ -66,12 +66,10 @@ func (l *lostContent) report(ctx context.Context, now time.Time, fileID uuid.UUI
 	if part != nil {
 		attrs = append(attrs, "user_id", part.UserID) // the owner, who need not be the reader
 	}
-	if !asked {
-		// A later read or the orphan sweep makes up for it. Until then this line is all the owner gets.
-		slog.WarnContext(ctx, "api.content_unavailable", append(attrs, "not_listed", true)...)
+	slog.WarnContext(ctx, "api.content_unavailable", attrs...)
+	if !asked { // a later read or the orphan sweep makes up for it
 		return
 	}
-	slog.WarnContext(ctx, "api.content_unavailable", attrs...)
 	go func() {
 		defer l.marking.Add(-1)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lostContentMark)

@@ -36,6 +36,7 @@ type simTelegram struct {
 	source        []byte
 	rejectPrecise bool
 	bots          []*simBot
+	owner         *simBot
 	started       time.Time
 
 	mu         sync.Mutex
@@ -90,11 +91,16 @@ func (s *simTelegram) violate(format string, args ...any) {
 	s.violations = append(s.violations, fmt.Sprintf(format, args...))
 }
 
-func (s *simTelegram) LeaseAccount(_ context.Context, _ int64, _ Operation, connections int, used ...int64) (AccountLease, error) {
+func (s *simTelegram) LeaseAccount(_ context.Context, _ int64, operation Operation, connections int, used ...int64) (AccountLease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var best *simBot
-	for _, bot := range s.bots {
+	best, bots := s.owner, s.bots
+	if operation != OperationManage {
+		best = nil
+	} else {
+		bots = nil
+	}
+	for _, bot := range bots {
 		if len(used) > 0 {
 			if left, _ := bot.gate.remaining(tg.UploadGetFileRequestTypeID); left > 0 || bot.coolingDown || slices.Contains(used, bot.id) {
 				continue
@@ -526,6 +532,35 @@ func TestStreamBotsLimitTheAccountsAfterFailures(t *testing.T) {
 	}
 }
 
+// The user's own account is in the channel, also when none of the bots is.
+func TestStreamGoesOnWithTheOwnerWhenNoBotIsInTheChannel(t *testing.T) {
+	refused := tgerr.New(400, "CHANNEL_INVALID")
+	for _, tt := range []struct {
+		name   string
+		bots   int
+		fail   error
+		leased []int64
+		reads  bool
+	}{
+		{"only bot", 1, refused, []int64{101, 7}, true},
+		{"each bot that a stream may ask", 8, refused, []int64{101, 102, 103, 104, 7}, true},
+		{"another fault", 1, tgerr.New(401, "AUTH_KEY_UNREGISTERED"), []int64{101}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inSim(t, 4*telegramReadChunk, tt.bots, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+				for _, bot := range sim.bots {
+					bot.channelErr = tt.fail
+				}
+				sim.owner = newSim(0, 1).bots[0]
+				sim.owner.sim, sim.owner.id = sim, 7
+				if _, err := readSim(t, sim, pool, 0); (err == nil) != tt.reads || !slices.Equal(sim.leased, tt.leased) {
+					t.Fatalf("read = %v on the accounts %v, want %v", err, sim.leased, tt.leased)
+				}
+			})
+		})
+	}
+}
+
 // In a fault of Telegram itself every account fails. The option may allow many more accounts than a stream then tries.
 func TestStreamBotsStopEarlyWhenAllAccountsFail(t *testing.T) {
 	for _, tt := range []struct {
@@ -621,7 +656,7 @@ func TestStreamBotsFindABotBesideUnreachableOnes(t *testing.T) {
 				}
 				for _, bot := range sim.bots[2:] {
 					bot.connectErr = ErrAccountUnreachable
-					if _, err := pool.openDownloadSession(t.Context(), 7, 101, 102); err == nil {
+					if _, err := pool.openDownloadSession(t.Context(), 7, OperationDownload, 101, 102); err == nil {
 						t.Fatal("leased a bot that cannot connect")
 					}
 				}
@@ -934,7 +969,7 @@ func TestStreamAccountsReleaseAnAccountAfterTheSearchTimeout(t *testing.T) {
 		defer first.accounts.close()
 		for range 2 {
 			first.accounts.mu.Lock()
-			first.accounts.widen()
+			first.accounts.widen(true, false)
 			first.accounts.mu.Unlock()
 			time.Sleep(searchTimeout + 3*time.Second)
 		}
@@ -969,7 +1004,7 @@ func TestStreamAccountsReleaseALateAccount(t *testing.T) {
 			return &gotdDownloadSession{closeFn: func() error { released = true; return nil }}, nil
 		})
 		first.accounts.mu.Lock()
-		first.accounts.widen()
+		first.accounts.widen(true, false)
 		first.accounts.mu.Unlock()
 		first.accounts.close()
 		time.Sleep(time.Second)

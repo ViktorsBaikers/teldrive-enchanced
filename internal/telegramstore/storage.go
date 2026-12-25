@@ -15,8 +15,10 @@ import (
 )
 
 var (
-	ErrInvalidRequest   = errors.New("invalid Telegram storage request")
-	ErrInvalidChannel   = errors.New("invalid Telegram channel")
+	ErrInvalidRequest = errors.New("invalid Telegram storage request")
+	ErrInvalidChannel = errors.New("invalid Telegram channel")
+	// ErrNotBroadcast means that the chat is a group: TelDrive adds no bots there.
+	ErrNotBroadcast     = errors.New("not a broadcast channel")
 	ErrMessageNotFound  = errors.New("Telegram message not found")
 	ErrDocumentNotFound = errors.New("Telegram document not found")
 	// ErrSignedOut means that the account of the user has no Telegram session that is still valid.

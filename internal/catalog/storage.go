@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
@@ -189,9 +190,21 @@ func (s *Service) LostFiles(ctx context.Context, userID int64) (*sqlcgen.Summari
 	return row, nil
 }
 
-// MarkPartLost puts the file of a part on the list of BrokenFiles.
-func (s *Service) MarkPartLost(ctx context.Context, channelID, messageID int64) error {
-	if err := s.queries.SetPartsLost(ctx, sqlcgen.SetPartsLostParams{Lost: true, ChannelID: channelID, MessageIds: []int64{messageID}}); err != nil {
+// ProblemNames names those of the uploads, files and bots that belong to the user.
+func (s *Service) ProblemNames(ctx context.Context, userID int64, uploads, files []pgtype.UUID, bots []int64) ([]*sqlcgen.ListProblemNamesRow, error) {
+	rows, err := s.queries.ListProblemNames(ctx, sqlcgen.ListProblemNamesParams{
+		UserID: userID, Uploads: uploads, Files: files, Bots: bots,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("name what problems concern: %w", err)
+	}
+	return rows, nil
+}
+
+// MarkPartLost records what Telegram answered about the message of a part. Its file is on the list of
+// BrokenFiles after two losses at least an hour apart.
+func (s *Service) MarkPartLost(ctx context.Context, channelID, messageID int64, lost bool) error {
+	if err := s.queries.SetPartsLost(ctx, sqlcgen.SetPartsLostParams{Lost: lost, ChannelID: channelID, MessageIds: []int64{messageID}}); err != nil {
 		return fmt.Errorf("mark lost part: %w", err)
 	}
 	return nil

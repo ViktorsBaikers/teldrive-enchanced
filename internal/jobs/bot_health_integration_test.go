@@ -61,7 +61,7 @@ func TestBotHealthSweepPagesAcrossOwners(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, "UPDATE bots SET enabled=TRUE WHERE bot_id<>778"); err != nil {
 		t.Fatal(err)
 	}
-	worker := NewBotHealthWorker(db.Pool, svc)
+	worker := NewBotHealthWorker(db.Pool, svc, nil)
 	if err := worker.Work(ctx, nil); err == nil {
 		t.Fatal("inconclusive check not reported")
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -641,6 +642,71 @@ func TestUserWithLostLogin(t *testing.T) {
 	run(true)
 }
 
+type userLeaser struct{ telegramstore.ClientRunner }
+
+func (l userLeaser) LeaseAccount(context.Context, int64, telegramstore.Operation, int, ...int64) (telegramstore.AccountLease, error) {
+	return userLease{l.ClientRunner}, nil
+}
+
+type userLease struct{ telegramstore.ClientRunner }
+
+func (userLease) AccountID() int64 { return 1001 }
+func (userLease) Release()         {}
+func (l userLease) RunPooled(ctx context.Context, connections int, fn func(context.Context, *tg.Client) error) error {
+	return l.ClientRunner.RunPooled(ctx, 1001, telegramstore.OperationDownload, connections, fn)
+}
+
+// The warm client of the old login must not outlive it, or each read after a new sign-in fails.
+func TestReadsGoOnAfterTheUserSignsInAgain(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	server, bots, bot := startLoginServer(t)
+	signIn := func() []byte {
+		row := bot()
+		row.Session = nil
+		if err := bots.runBot(ctx, 1001, row, 1, false, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return bot().Session
+	}
+	session := signIn()
+	runner := telegramstore.ClientRunner{Factory: bots.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
+		return bots.factory.NewForAccount(&botSessionStorage{queries: bots.queries, cipher: bots.cipher, userID: 1001, botID: lostBotID, stored: session}, 1001, nil, nil)
+	})}
+	pool, err := telegramstore.NewDownloadClientPool(userLeaser{runner}, telegramstore.DownloadClientPoolConfig{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close(context.Background())
+	read := func(want func(error) bool) {
+		t.Helper()
+		warm, err := pool.OpenDownloadSession(ctx, 1001)
+		if err == nil {
+			defer warm.Close()
+			_, err = warm.Metadata(ctx, telegramstore.MetadataRequest{UserID: 1001, ChannelID: 9001, MessageID: 5})
+		}
+		if !want(err) {
+			t.Errorf("read: %v", err)
+		}
+	}
+	served := func(err error) bool { return tgerr.Is(err, "METHOD_INVALID") } // the server knows no channels
+	read(served)
+
+	server.loseKeys(tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 0, tg.UsersGetUsersRequestTypeID)
+	logins := server.count()
+	for range 2 {
+		read(func(err error) bool { return errors.Is(err, telegramstore.ErrSignedOut) })
+	}
+	if server.count() != logins {
+		t.Error("the user account signed in by itself")
+	}
+	session = signIn()
+	for range 5 {
+		read(served)
+	}
+}
+
 // Without a pause a bot whose every new login is dropped would log in at each start.
 func TestBotWaitsWhenItsNewLoginIsLostToo(t *testing.T) {
 	var out bytes.Buffer
@@ -694,6 +760,10 @@ func TestBotWaitsWhenItsNewLoginIsLostToo(t *testing.T) {
 			}
 			if lines := strings.Count(out.String(), "telegram.bot_login_dropped_again") - before; lines != 1 {
 				t.Fatalf("%s: %d lines, want one:\n%s", lost.Type, lines, out.String())
+			}
+			// The Problems page takes only bot_id for a bot.
+			if named := strings.Count(out.String(), fmt.Sprintf(" bot_id=%d ", lostBotID)); named != strings.Count(out.String(), "telegram.bot_login_") {
+				t.Fatalf("%s: %d lines name the bot:\n%s", lost.Type, named, out.String())
 			}
 			runner.logins.bots[id].until = time.Now()
 			if err := start(logins + 1); err != nil {
@@ -836,9 +906,52 @@ func TestKeyLostAtAnotherDCIsNoLostLogin(t *testing.T) {
 	user := telegramstore.ClientRunner{Factory: runner.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
 		return runner.factory.NewForAccount(&botSessionStorage{queries: runner.queries, cipher: runner.cipher, userID: 1001, botID: lostBotID, stored: bot().Session}, 1001, nil, nil)
 	})}
-	err := user.RunPooled(ctx, 1001, telegramstore.OperationDownload, 2, read)
+	err := user.RunPooled(ctx, 1001, telegramstore.OperationDownload, 2, func(ctx context.Context, api *tg.Client) error {
+		err := read(ctx, api)
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Error("the client goes on with a lost key")
+		}
+		return err
+	})
 	if _, lost := errors.AsType[*telegramstore.LoginLostError](err); lost || !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
 		t.Fatalf("err = %v, want the answer of DC 4 and no lost login", err)
+	}
+}
+
+// Two viewers share the client of the user, and DC 4 refuses the key of one for ever.
+func TestAnotherDCThatKeepsRefusingDoesNotBreakTheOtherViewerEachTime(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	server, bots, bot := startLoginServer(t)
+	if err := bots.runBot(ctx, 1001, bot(), 1, false, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	user := telegramstore.ClientRunner{Factory: bots.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
+		return bots.factory.NewForAccount(&botSessionStorage{queries: bots.queries, cipher: bots.cipher, userID: 1001, botID: lostBotID, stored: bot().Session}, 1001, nil, nil)
+	})}
+	const reads = 6
+	refused, served, breaks := 0, 0, 0
+	for refused < reads && ctx.Err() == nil {
+		_ = user.RunPooled(ctx, 1001, telegramstore.OperationDownload, 4, func(ctx context.Context, api *tg.Client) error {
+			for refused < reads {
+				refused++
+				if _, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}, Limit: 4096}); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") || errors.Is(err, telegramstore.ErrSignedOut) {
+					t.Errorf("viewer on DC 4: %v, want its plain answer", err)
+				}
+				if _, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}}); err != nil {
+					breaks++
+					return err
+				}
+				served++
+			}
+			return nil
+		})
+	}
+	if refused != reads || served != reads-1 || breaks != 1 || server.count() != 1 {
+		t.Fatalf("%d refusals broke the other viewer %d times and it was served %d times, %d logins; want one break", refused, breaks, served, server.count())
 	}
 }
 
