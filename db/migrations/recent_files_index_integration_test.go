@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/tgdrive/teldrive/v2/db/migrations"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
@@ -42,18 +44,40 @@ SELECT indexdef FROM pg_indexes WHERE indexname = 'files_recent_updated_idx'`).
 		}
 	}
 
-	if _, err := db.Pool.Exec(ctx, `
-INSERT INTO users(user_id) VALUES (1001);
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users(user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	for first := 1; first < 20000; first += 500 { // a transaction may write 512 events in five seconds
+		if _, err := db.Pool.Exec(ctx, `
 INSERT INTO files (user_id, name, kind, mime_type, size, status, mod_time, updated_at)
 SELECT 1001, 'recent-' || g, 'file', 'text/plain', 1, 'active', now(),
        now() - make_interval(mins => g)
-FROM generate_series(1, 20000) AS g;
-ANALYZE files`); err != nil {
+FROM generate_series($1::int, $1::int + 499) AS g`, first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Pool.Exec(ctx, "ANALYZE files"); err != nil {
 		t.Fatal(err)
 	}
 
+	assertRecentQueryUsesIndex(t, db.Pool)
+
+	// The fork replaces the index of 000017 with one that serves the same listing.
+	migration, err = migrations.Files.ReadFile("900032_recent_files_index.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up = strings.Split(strings.Split(string(migration), "-- +goose Up")[1], "-- +goose Down")[0]
+	if _, err := db.Pool.Exec(ctx, strings.ReplaceAll(up, "/* TEMPLATE: schema */", "")); err != nil {
+		t.Fatal(err)
+	}
+	assertRecentQueryUsesIndex(t, db.Pool)
+}
+
+func assertRecentQueryUsesIndex(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
 	var plan strings.Builder
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := pool.Query(context.Background(), `
 EXPLAIN SELECT id FROM files
 WHERE user_id = 1001 AND status = 'active' AND kind = 'file'
   AND updated_at >= now() - interval '30 days'

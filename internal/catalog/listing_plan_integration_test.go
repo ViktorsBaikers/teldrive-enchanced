@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
@@ -158,6 +159,68 @@ func TestFolderLookupsDoNotScanAllFiles(t *testing.T) {
 		}
 		if strings.Contains(plan.String(), "Seq Scan on files") {
 			t.Errorf("%s reads all files with a generic plan:\n%s", tc.name, plan.String())
+		}
+	}
+}
+
+// The statistics do not know a user who came after the last ANALYZE. PostgreSQL then expects one row of the
+// user in every index, and an index without the parent or the name reads all of them.
+func TestLookupsOfANewUserDoNotReadAllTheirFiles(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedTree(t, db.Pool)
+	seedUser(t, db.Pool, 3003)
+	for _, sql := range []string{
+		"ALTER TABLE files SET (autovacuum_enabled = off)",
+		`INSERT INTO files (id, user_id, name, kind, status, mod_time)
+SELECT md5('new' || i)::uuid, 3003, 'new ' || i, 'folder', 'active', now() FROM generate_series(1, 20) i`,
+		`INSERT INTO files (id, user_id, parent_id, name, kind, size, status, mod_time)
+SELECT md5('new file' || i)::uuid, 3003, md5('new' || i % 20 + 1)::uuid, 'new file ' || i, 'file', 1, 'active', now() FROM generate_series(1, 400) i`,
+	} {
+		if _, err := db.Pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var folder, file uuid.UUID
+	if err := db.Pool.QueryRow(ctx, "SELECT parent_id, id FROM files WHERE name = 'new file 100'").Scan(&folder, &file); err != nil {
+		t.Fatal(err)
+	}
+	last := &lastStatement{}
+	config := db.Pool.Config()
+	config.ConnConfig.Tracer = last
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	svc, queries := catalog.NewService(pool, nil), sqlcgen.New(pool)
+	for name, run := range map[string]func() error{
+		"exact name": func() error {
+			_, err := queries.GetActiveChildByParent(ctx, sqlcgen.GetActiveChildByParentParams{UserID: 3003, ParentID: dbtypes.UUID(folder), Name: "new file 100"})
+			return err
+		},
+		"path": func() error {
+			_, err := queries.ResolveActiveChild(ctx, sqlcgen.ResolveActiveChildParams{UserID: 3003, ParentID: dbtypes.UUID(folder), Name: "new file 100"})
+			return err
+		},
+		"names": func() error {
+			_, err := queries.ListActiveNames(ctx, sqlcgen.ListActiveNamesParams{UserID: 3003, ParentID: dbtypes.UUID(folder)})
+			return err
+		},
+		"list": func() error {
+			_, err := svc.List(ctx, catalog.ListInput{UserID: 3003, ParentID: &folder, Limit: 100})
+			return err
+		},
+		"lock": func() error {
+			_, err := queries.LockActiveFiles(ctx, sqlcgen.LockActiveFilesParams{UserID: 3003, FileIds: []pgtype.UUID{dbtypes.UUID(file)}})
+			return err
+		},
+	} {
+		if err := run(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if text := last.plan(t, db.Pool); strings.Contains(text, "files_recent_updated_idx") || strings.Contains(text, "Seq Scan on files") {
+			t.Errorf("%s reads all files of the user:\n%s", name, text)
 		}
 	}
 }
