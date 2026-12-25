@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-// refusalMemory is how long a refused connection counts. A bot that stays broken is
-// tried about every 30 seconds, when its pause is over.
-const refusalMemory = time.Minute
+// refusalMemory is how long a refused connection counts. With many bots and few uploads
+// it takes minutes until it is the turn of a broken bot again.
+const refusalMemory = time.Hour
 
 // botRefusals tells a bot that cannot connect from a network that is gone. While the
 // network is gone every bot is refused, and right after it another bot connects although

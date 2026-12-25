@@ -36,6 +36,21 @@ func TestRefusalsTellABotFromTheNetwork(t *testing.T) {
 			b.connected(2, time.Now())
 			time.Sleep(30 * time.Second)
 		}, true},
+		{"its turn comes every two minutes", func(b *botRefusals) {
+			b.refused(1)
+			time.Sleep(step)
+			b.connected(2, time.Now())
+			time.Sleep(2 * time.Minute)
+		}, true},
+		{"it has connected between two losses of the network", func(b *botRefusals) {
+			b.refused(1)
+			b.refused(2)
+			time.Sleep(step)
+			b.connected(2, time.Now())
+			b.connected(1, time.Now())
+			time.Sleep(refusalMemory / 2)
+			b.refused(2)
+		}, false},
 		{"long ago", func(b *botRefusals) {
 			b.refused(1)
 			time.Sleep(step)
