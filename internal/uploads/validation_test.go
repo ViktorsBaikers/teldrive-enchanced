@@ -94,3 +94,14 @@ func TestNormalizeExpectedHash(t *testing.T) {
 		}
 	}
 }
+
+func TestImportSegmentsRefusesABlankFolder(t *testing.T) {
+	for _, value := range []string{"/ /films", "/films/  /new", "/a\x00b"} {
+		if parts, err := importSegments(value, true); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("%q: %q, %v", value, parts, err)
+		}
+	}
+	if parts, err := importSegments("/my films/ ", true); err != nil || len(parts) != 1 || parts[0] != "my films" {
+		t.Errorf("a blank at the end: %q, %v", parts, err)
+	}
+}

@@ -114,6 +114,9 @@ func TestUploadBatchImportsTheOtherSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if row.Priority != 2 {
+		t.Fatalf("a source that failed has priority %d, want it behind other imports", row.Priority)
+	}
 	encoded, err := riverencrypt.DecryptArgs(f.cipher, row.EncodedArgs)
 	if err != nil {
 		t.Fatal(err)

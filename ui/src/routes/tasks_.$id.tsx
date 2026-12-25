@@ -107,6 +107,7 @@ function TaskDetailPage() {
     void invalidateTaskQueries(qc, id);
   };
 
+  const missed = missedSourcesText(t, task);
   const errors = [...(task.errors ?? [])].sort((a, b) => (b.attempt ?? 0) - (a.attempt ?? 0));
 
   return (
@@ -170,7 +171,7 @@ function TaskDetailPage() {
           <div className="border-border p-5 lg:border-r sm:p-6">
             <div className="grid gap-x-8 gap-y-5 sm:grid-cols-3">
               <Fact label={t("taskDetail.state")} value={taskStatusLabel(t, task.status)}>
-                <TaskStatusChip status={task.status} />
+                <TaskStatusChip status={task.status} partial={!!missed} />
               </Fact>
               <Fact
                 label={t("taskDetail.attempt")}
@@ -193,7 +194,7 @@ function TaskDetailPage() {
                 {t("taskDetail.currentStatus")}
               </div>
               <div className="mt-2 text-base font-semibold">
-                {missedSourcesText(t, task) || task.message || statusSummary(t, task.status)}
+                {missed || task.message || statusSummary(t, task.status)}
               </div>
               <ImportResult output={task.output} />
             </div>

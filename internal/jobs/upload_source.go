@@ -351,6 +351,7 @@ const (
 	sourceNotFound       = "not_found"
 	sourceRefused        = "refused"
 	sourceUnreachable    = "unreachable"
+	sourceNotAsked       = "not_asked"
 	sourceCertificate    = "certificate"
 	sourcePrivateAddress = "private_address"
 	sourceNoLength       = "no_length"
@@ -458,6 +459,10 @@ func (w *UploadBatchWorker) expandAll(ctx context.Context, args UploadBatchArgs,
 	silent := silentHosts{timeouts: make(map[string]int)}
 	for ordinal, source := range args.Sources {
 		group.Go(func() error {
+			if source.Type == "http" && reading.Err() != nil {
+				failures[ordinal] = &sourceFailure{sourceNotAsked, errors.New("not asked: the time for reading the sources was used up")}
+				return nil
+			}
 			host := sourceHost(source)
 			if silent.skip(host) {
 				failures[ordinal] = &sourceFailure{sourceUnreachable, errors.New("not read: the server did not answer for the links before this one")}
@@ -466,8 +471,7 @@ func (w *UploadBatchWorker) expandAll(ctx context.Context, args UploadBatchArgs,
 			files, err := w.expand(reading, source, args.Headers, filter)
 			silent.answered(host, !errors.Is(err, errSourceTimeout))
 			for _, file := range files {
-				// PostgreSQL refuses NUL in a name and other bytes than UTF-8 in the name of a folder.
-				if folder, name := path.Split(file.DestinationPath); name == "" || name == "." || strings.ContainsRune(file.DestinationPath, 0) || !utf8.ValidString(folder) {
+				if !storableImportPath(file.DestinationPath) {
 					err = errInvalidUploadSource
 				}
 			}
@@ -487,6 +491,21 @@ func (w *UploadBatchWorker) expandAll(ctx context.Context, args UploadBatchArgs,
 		return nil, nil, failures[0]
 	}
 	return expanded, failures, nil
+}
+
+// storableImportPath tells whether PostgreSQL takes the folders of a file: one that it refuses ends the import of all sources.
+func storableImportPath(value string) bool {
+	folder, name := path.Split(value)
+	if name == "" || name == "." || strings.ContainsRune(value, 0) || !utf8.ValidString(folder) {
+		return false
+	}
+	// As the folder is created: a blank name at its end is left out.
+	for part := range strings.SplitSeq(path.Clean(strings.TrimSpace(strings.TrimSuffix(folder, "/"))), "/") {
+		if strings.Trim(part, " ") == "" || utf8.RuneCountInString(part) > 255 {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *UploadBatchWorker) expand(ctx context.Context, source UploadSource, defaults map[string]string, batchFilter uploadFilter) ([]UploadFileSource, error) {
