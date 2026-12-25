@@ -1,5 +1,5 @@
 import { Button, Card, Chip, ProgressBar } from "@heroui/react";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { Button as AriaButton, Tree, TreeItem, TreeItemContent } from "react-aria-components";
 import { type UploadTask, useUploadStore } from "@/features/uploads/store";
 import { FileTypeIcon } from "@/features/files/file-type-icon";
@@ -234,11 +234,20 @@ export function UploadShelf() {
   const [expanded, setExpanded] = useState(true);
   const { t } = useAppLocale();
   const formatBytes = useFormatBytes();
+  const sending = tasks.some((task) => ["queued", "running"].includes(task.status));
+  useEffect(() => {
+    if (!sending) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [sending]);
   if (tasks.length === 0) return null;
 
   const tree = buildTree(tasks);
   const summary = summarize(tasks);
-  const active = tasks.filter((task) => !["completed", "cancelled"].includes(task.status)).length;
+  const active = tasks.filter(
+    (task) => !["completed", "cancelled", "failed"].includes(task.status),
+  ).length;
   const failed = tasks.filter((task) => task.status === "failed").length;
   const expandedKeys = new Set(
     tree.flatMap((batch) => [

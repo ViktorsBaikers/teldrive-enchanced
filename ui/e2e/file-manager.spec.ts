@@ -1638,6 +1638,39 @@ test("an action after going up stays in the open folder", async ({ page, isMobil
   await expect(page.getByRole("dialog")).toBeVisible();
 });
 
+test("leaving the page asks while an upload runs, and a failed upload is not active", async ({
+  page,
+}) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/v1/uploads/*/parts/*", async (route) => {
+    await held;
+    await route.fulfill({
+      status: 400,
+      json: { error: { code: "invalid_request", message: "refused" } },
+    });
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "New folder" }).click();
+  await page.keyboard.press("Escape");
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "up.txt", mimeType: "text/plain", buffer: Buffer.from("up") });
+  const shelf = page.getByTestId("upload-shelf");
+  await expect(shelf).toContainText("1 active");
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  answer();
+  await expect(shelf).toContainText("1 failed");
+  await expect(shelf).not.toContainText("active");
+});
+
 test("shortcuts work in a folder that was just opened", async ({ page, isMobile }) => {
   test.skip(isMobile, "keyboard");
   await page.goto("/files");
