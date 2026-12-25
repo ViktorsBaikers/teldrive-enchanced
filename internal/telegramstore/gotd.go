@@ -147,6 +147,9 @@ func (u uploadParts) UploadSaveBigFilePart(ctx context.Context, request *tg.Uplo
 	return hideUploadFlood(u.api.UploadSaveBigFilePart(ctx, request))
 }
 
+// maxOutsideBots is how many bots that are not in the channel one upload passes over.
+const maxOutsideBots = 50
+
 func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (StoredPart, error) {
 	if s.runner == nil || request.UserID <= 0 || request.ChannelID == 0 || request.Reader == nil || request.Size < 0 || strings.TrimSpace(request.Name) == "" {
 		return StoredPart{}, ErrInvalidRequest
@@ -157,9 +160,12 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 	}
 
 	var stored StoredPart
-	err := s.runUpload(ctx, request.UserID, threads, func(runCtx context.Context, api *tg.Client) error {
+	outside := false // the bot is not in the channel; nothing was read or sent
+	upload := func(runCtx context.Context, api *tg.Client) error {
 		channel, err := inputChannelCached(runCtx, api, request.ChannelID, s.globalCache)
 		if err != nil {
+			clientID, known := ClientID(runCtx)
+			outside = known && clientID != request.UserID && channelMissing(err)
 			return err
 		}
 		uploaded, err := uploader.NewUploader(uploadParts{api}).
@@ -189,7 +195,13 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 			return fmt.Errorf("%w: got %d, want %d", ErrSizeMismatch, documentSize, request.Size)
 		}
 		return nil
-	})
+	}
+	err := s.runUpload(ctx, request.UserID, threads, upload)
+	// The runner backs that bot off, so another one or the account of the user is next.
+	for tried := 1; outside && tried < maxOutsideBots && ctx.Err() == nil; tried++ {
+		outside = false
+		err = s.runUpload(ctx, request.UserID, threads, upload)
+	}
 	if err != nil {
 		return stored, err
 	}
@@ -1137,7 +1149,7 @@ func (s *GotdStorage) FinishChannel(ctx context.Context, userID, channelID int64
 		}
 		if err != nil {
 			// Only this answer says that the channel is gone. From a later request it must not cost one more channel.
-			if errors.Is(err, ErrInvalidChannel) || tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE") {
+			if channelMissing(err) {
 				found = Channel{}
 			}
 			return err
@@ -1355,6 +1367,11 @@ func setBotAdmin(ctx context.Context, api *tg.Client, channel tg.InputChannelCla
 type cachedInputChannel struct {
 	ChannelID  int64 `msgpack:"channel_id"`
 	AccessHash int64 `msgpack:"access_hash"`
+}
+
+// channelMissing reports that Telegram has no such channel for the account: it is gone, or the account is not in it.
+func channelMissing(err error) bool {
+	return errors.Is(err, ErrInvalidChannel) || tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE")
 }
 
 func inputChannelCached(ctx context.Context, api *tg.Client, channelID int64, c cache.Cacher) (*tg.InputChannel, error) {

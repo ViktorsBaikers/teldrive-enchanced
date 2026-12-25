@@ -40,7 +40,7 @@ type AccountLease interface {
 // AccountLeaser chooses the Telegram account that serves the next unit of work.
 // With used accounts it chooses a further one for the same work: a bot that is
 // not used and may send upload.getFile now, never the user's own account, or it
-// returns ErrNoFurtherAccount.
+// returns ErrNoFurtherAccount. OperationManage always gets the user's own account.
 type AccountLeaser interface {
 	LeaseAccount(ctx context.Context, userID int64, operation Operation, connections int, used ...int64) (AccountLease, error)
 }
@@ -150,6 +150,9 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 			}
 			return p.leaseSession(ctx, userID, used...)
 		})
+		session.accounts.owner = func(ctx context.Context) (*gotdDownloadSession, error) {
+			return p.openDownloadSession(ctx, userID, OperationManage)
+		}
 	}
 	return session, nil
 }
@@ -162,15 +165,15 @@ func (p *DownloadClientPool) networkGone() bool {
 
 func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
 	for {
-		session, err := p.openDownloadSession(ctx, userID, used...)
+		session, err := p.openDownloadSession(ctx, userID, OperationDownload, used...)
 		if !errors.Is(err, ErrAccountRevoked) {
 			return session, err
 		}
 	}
 }
 
-func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
-	lease, err := p.leaser.LeaseAccount(ctx, userID, OperationDownload, p.config.ReadParallel, used...)
+func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64, operation Operation, used ...int64) (*gotdDownloadSession, error) {
+	lease, err := p.leaser.LeaseAccount(ctx, userID, operation, p.config.ReadParallel, used...)
 	if err != nil {
 		return nil, err
 	}
