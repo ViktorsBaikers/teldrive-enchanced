@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
@@ -16,6 +17,17 @@ var ErrClientUnavailable = errors.New("Telegram client is unavailable")
 // credentials were permanently rejected. The account has already been taken out
 // of selection, so the same work may be retried on a newly chosen account.
 var ErrAccountRevoked = errors.New("Telegram account credentials revoked")
+
+// ErrAccountUnreachable marks a failure caused by an account that could not
+// connect to Telegram, so it says nothing about the account itself.
+var ErrAccountUnreachable = errors.New("could not connect to Telegram")
+
+// MayTryAnotherAccount reports whether work that has not begun may go on to a
+// further account, after tried ones failed since started. A second one that got
+// no answer in time shows that Telegram or the network is at fault.
+func MayTryAnotherAccount(tried int, started time.Time) bool {
+	return tried < 2 || tried < maxSearchAccounts && time.Since(started) < searchTimeout
+}
 
 // LoginLostError reports that Telegram no longer accepts the login of a user
 // account, or that no session of the user is valid any more. Only the user can

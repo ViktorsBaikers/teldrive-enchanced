@@ -564,7 +564,7 @@ func TestStreamBotsKeepTheOthersWhenNoneCanConnect(t *testing.T) {
 	inSim(t, 40*telegramReadChunk, 48, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 		sim.bots[0].fileErr = errors.New("engine was closed")
 		for _, bot := range sim.bots[1:] {
-			bot.connectErr = errors.New("no route")
+			bot.connectErr = ErrAccountUnreachable
 		}
 		read := func() error {
 			_, err := readSim(t, sim, pool, 0)
@@ -620,8 +620,8 @@ func TestStreamBotsFindABotBesideUnreachableOnes(t *testing.T) {
 					_ = session.Close()
 				}
 				for _, bot := range sim.bots[2:] {
-					bot.connectErr = errors.New("no route")
-					if _, err := pool.leaseSession(t.Context(), 7, 101, 102); err == nil {
+					bot.connectErr = ErrAccountUnreachable
+					if _, err := pool.openDownloadSession(t.Context(), 7, 101, 102); err == nil {
 						t.Fatal("leased a bot that cannot connect")
 					}
 				}
@@ -637,6 +637,51 @@ func TestStreamBotsFindABotBesideUnreachableOnes(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A bot whose client does not start must not end a read while others are free.
+func TestOpenDownloadSessionGoesOnToTheNextBot(t *testing.T) {
+	noToken := errors.New("decrypt token")
+	for _, tt := range []struct {
+		name   string
+		err    error
+		broken int
+		delay  time.Duration
+		leased int
+		works  bool
+	}{
+		{"all healthy", nil, 0, 0, 1, true},
+		{"one unreachable", ErrAccountUnreachable, 1, 0, 2, true},
+		{"three without a login", noToken, 3, 0, 4, true},
+		{"four without a login", noToken, 4, 0, 4, false},
+		{"none reachable", ErrAccountUnreachable, 8, 0, unreachableLimit, false},
+		{"none reachable in time", ErrAccountUnreachable, 8, searchTimeout, 2, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inSim(t, 4*telegramReadChunk, 8, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+				for _, bot := range sim.bots[:tt.broken] {
+					bot.connectErr, bot.connectDelay = tt.err, tt.delay
+				}
+				_, err := readSim(t, sim, pool, 0)
+				if tt.works && err != nil || !tt.works && !errors.Is(err, tt.err) || len(sim.leased) != tt.leased {
+					t.Errorf("read = %v on bots %v, want %d", err, sim.leased, tt.leased)
+				}
+			})
+		})
+	}
+	t.Run("the client has gone", func(t *testing.T) {
+		inSim(t, 4*telegramReadChunk, 8, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			sim.bots[0].connectErr, sim.bots[0].connectDelay = noToken, time.Second
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			_, err := pool.OpenDownloadSession(ctx, 7)
+			if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second || len(sim.leased) != 1 {
+				t.Errorf("session = %v after %s on bots %v", err, time.Since(start), sim.leased)
+			}
+			time.Sleep(time.Second)
+		})
+	})
 }
 
 // ReadParallel is 1, as time in a synctest bubble stands still while a chunk waits for the mutex of a refresh.

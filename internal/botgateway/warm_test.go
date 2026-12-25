@@ -25,7 +25,7 @@ func TestWarmClientRunsOneWorkAfterTheOther(t *testing.T) {
 	failure := errors.New("failed")
 	// run returns the client of the work, and checks that the client works.
 	run := func(ctx context.Context, operation telegramstore.Operation, connections int, fn func(context.Context) error) (client *tg.Client, err error) {
-		err = runner.runOnBot(ctx, 1001, operation, bot(), connections, func(ctx context.Context, api *tg.Client) error {
+		err = runner.runOnBot(ctx, 1001, operation, bot(), connections, false, func(ctx context.Context, api *tg.Client) error {
 			if client != nil {
 				t.Error("the work ran twice")
 			}
@@ -154,7 +154,7 @@ func TestWarmClientWorksWithTheValuesOfItsCaller(t *testing.T) {
 		key       key
 	}{{telegramstore.OperationUpload, "first"}, {telegramstore.OperationUpload, "second"}, {telegramstore.OperationDownload, "third"}} {
 		ctx, cancel := context.WithTimeoutCause(context.WithValue(telegramstore.WithClientID(t.Context(), 7), caller.key, true), 20*time.Second, errors.New("too late"))
-		err := runner.runOnBot(ctx, 1001, caller.operation, bot(), 2, func(ctx context.Context, api *tg.Client) error {
+		err := runner.runOnBot(ctx, 1001, caller.operation, bot(), 2, false, func(ctx context.Context, api *tg.Client) error {
 			if client != nil && client != api {
 				t.Errorf("the %s caller got another client", caller.key)
 			}

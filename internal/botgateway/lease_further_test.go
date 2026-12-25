@@ -71,7 +71,7 @@ func TestLeaseFurtherAccount(t *testing.T) {
 
 	flooded = 101
 	runner.uploadFlooded = func(botID int64) bool { return botID != 101 }
-	bot, err := runner.acquireBot(t.Context(), 1001, telegramstore.OperationUpload, 4)
+	bot, _, err := runner.acquireBot(t.Context(), 1001, telegramstore.OperationUpload, 4)
 	if err != nil || bot.BotID != 101 {
 		t.Fatalf("upload got bot %+v, %v; want the one that may upload", bot, err)
 	}

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/gotd/td/tg"
-	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 )
@@ -133,8 +133,7 @@ func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig
 }
 
 // OpenDownloadSession leases an account and returns a session on its warm
-// client. When the leased account turns out to be revoked before the client is
-// ready, the leaser has already dropped it, so another account is leased.
+// client. When that client does not start, another account is leased.
 func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
 	if p == nil || userID <= 0 {
 		return nil, ErrInvalidRequest
@@ -175,12 +174,25 @@ func (p *DownloadClientPool) networkGone() bool {
 	return false
 }
 
+// leaseSession goes on to another account when one is revoked or its client does not start.
 func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
-	for {
+	started := time.Now()
+	var failure error
+	for tried := 1; ; tried++ {
 		session, err := p.openDownloadSession(ctx, userID, used...)
-		if !errors.Is(err, ErrAccountRevoked) {
+		if errors.Is(err, ErrNoFurtherAccount) && failure != nil {
+			return nil, failure
+		}
+		if errors.Is(err, ErrAccountRevoked) {
+			tried--
+			continue
+		}
+		failed, ok := errors.AsType[*accountStartError](err)
+		if !ok || ctx.Err() != nil || !MayTryAnotherAccount(tried, started) || p.networkGone() {
 			return session, err
 		}
+		failure = err
+		used = append(slices.Clip(used), failed.accountID)
 	}
 }
 
@@ -211,7 +223,7 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 			if runErr == nil {
 				runErr = ErrClientUnavailable
 			}
-			return nil, runErr
+			return nil, &accountStartError{accountID: entry.key.accountID, err: runErr}
 		}
 		return &gotdDownloadSession{
 			clientID:             entry.clientID,
@@ -241,6 +253,15 @@ type accountStuckError struct {
 
 func (e *accountStuckError) Error() string { return e.err.Error() }
 func (e *accountStuckError) Unwrap() error { return e.err }
+
+// accountStartError reports that the client of the leased account ended before it was ready.
+type accountStartError struct {
+	accountID int64
+	err       error
+}
+
+func (e *accountStartError) Error() string { return e.err.Error() }
+func (e *accountStartError) Unwrap() error { return e.err }
 
 // lease returns the live warm client for key, or registers a new one that the
 // caller must start.
@@ -279,9 +300,8 @@ func (p *DownloadClientPool) start(entry *downloadClientEntry, lease AccountLeas
 			<-runCtx.Done()
 			return runCtx.Err()
 		})
-		_, answered := tgerr.As(err)
 		p.mu.Lock()
-		if !connected && !answered {
+		if !connected && errors.Is(err, ErrAccountUnreachable) {
 			p.unreachable++
 			p.unreachableAt = time.Now()
 		}

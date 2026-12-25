@@ -25,6 +25,8 @@ const (
 	// furtherTimeout is how long one chunk may take on a further account,
 	// document lookup included, while the stream has another account.
 	furtherTimeout = 5 * time.Second
+	// maxSearchAccounts is how many accounts may fail before the work of one request fails.
+	maxSearchAccounts = 4
 )
 
 // streamAccounts are the Telegram accounts of one download session. It starts
@@ -147,7 +149,7 @@ func searchLimit(cause error) int {
 	if errors.Is(cause, context.DeadlineExceeded) || answered && (failure.Code >= 500 || failure.Code <= -500) {
 		return 2
 	}
-	return 4
+	return maxSearchAccounts
 }
 
 // aboutDocument reports a failure that every account would answer with.
