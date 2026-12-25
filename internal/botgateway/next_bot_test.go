@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gotd/td/tg"
@@ -93,18 +94,21 @@ func TestRunGoesOnToTheNextBot(t *testing.T) {
 func TestUploadLeavesAnUnreachableBot(t *testing.T) {
 	const patience = 1500 * time.Millisecond
 	for _, bots := range [][]int64{{101}, {101, 102}} {
-		runner, db := nextBotRunner(t, telegramstore.FactoryConfig{Proxy: "socks5://127.0.0.1:1", DialTimeout: 50 * time.Millisecond}, bots...)
-		ctx, cancel := context.WithTimeout(t.Context(), patience)
-		defer cancel()
-		started := time.Now()
-		if err := runner.Run(ctx, 1001, telegramstore.OperationUpload, func(context.Context, *tg.Client) error { return nil }); err == nil {
-			t.Fatal("upload without a connection")
-		}
-		if len(db.marks) != len(bots) || db.marks[len(bots)-1].Sub(started) < patience {
-			t.Fatalf("%d bots: failures recorded %v after %s", len(bots), db.marks, started)
-		}
-		if len(bots) > 1 && db.marks[0].Sub(started) > patience/2 {
-			t.Fatalf("the first bot failed after %s", db.marks[0].Sub(started))
-		}
+		// The time that the machine needs for a refused dial does not count in the bubble.
+		synctest.Test(t, func(t *testing.T) {
+			runner, db := nextBotRunner(t, telegramstore.FactoryConfig{Proxy: "socks5://127.0.0.1:1", DialTimeout: 50 * time.Millisecond}, bots...)
+			ctx, cancel := context.WithTimeout(t.Context(), patience)
+			defer cancel()
+			started := time.Now()
+			if err := runner.Run(ctx, 1001, telegramstore.OperationUpload, func(context.Context, *tg.Client) error { return nil }); err == nil {
+				t.Fatal("upload without a connection")
+			}
+			if len(db.marks) != len(bots) || db.marks[len(bots)-1].Sub(started) < patience {
+				t.Fatalf("%d bots: failures recorded %v after %s", len(bots), db.marks, started)
+			}
+			if len(bots) > 1 && db.marks[0].Sub(started) > patience/2 {
+				t.Fatalf("the first bot failed after %s", db.marks[0].Sub(started))
+			}
+		})
 	}
 }
