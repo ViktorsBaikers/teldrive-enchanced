@@ -90,6 +90,8 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 		case errors.Is(err, images.ErrBusy):
 			w.Header().Set("Retry-After", "1")
 			return problem(http.StatusTooManyRequests, "image_processor_busy", "image processor is busy; retry", err)
+		case errors.Is(err, images.ErrUnavailable):
+			return mapServiceError(ErrOperationUnavailable)
 		case errors.Is(err, context.Canceled):
 			return mapStreamError(err)
 		case errors.Is(err, context.DeadlineExceeded):

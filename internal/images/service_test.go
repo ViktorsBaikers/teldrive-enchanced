@@ -11,11 +11,15 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/divyam234/gimg/process"
@@ -164,73 +168,198 @@ func TestJPEGOrientationAndNoUpscaling(t *testing.T) {
 	}
 }
 
-type stuckReader func()
-
-func (r stuckReader) Read([]byte) (int, error) { r(); return 0, io.EOF }
-
-func TestTransformLeavesAStuckDecoder(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, err := New("", 0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		release := make(chan struct{})
-		source := func(read stuckReader) process.Source {
-			return process.Source{Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(read), nil }}
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		defer cancel()
-		begin := time.Now()
-		err = s.Transform(ctx, io.Discard, source(func() { <-release }), 8, 8, 85)
-		if left := time.Since(begin); !errors.Is(err, context.DeadlineExceeded) || left > 32*time.Second || len(s.requests) != 1 {
-			t.Fatalf("Transform() = %v after %v with %d slots in use; want the deadline, at once, and the slot of the decoder", err, left, len(s.requests))
-		}
-		close(release)
-		synctest.Wait()
-		err = s.Transform(t.Context(), io.Discard, source(func() { panic("broken codec") }), 8, 8, 85)
-		if err == nil || !strings.Contains(err.Error(), "broken codec") {
-			t.Fatalf("Transform() = %v, want the panic as an error", err)
-		}
-		if err := s.Close(); err != nil || len(s.requests) != 0 {
-			t.Fatalf("Close() = %v with %d slots in use", err, len(s.requests))
-		}
-	})
+// asDecoder makes a script run in place of the decoder.
+func asDecoder(t *testing.T, s *Service, script string) {
+	t.Helper()
+	s.program = filepath.Join(t.TempDir(), "decoder")
+	if err := os.WriteFile(s.program, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestAPictureThatBreaksTheDecoderIsRefusedAtOnce(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, err := New(t.TempDir(), 1<<20, time.Hour)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer s.Close()
-		opens := 0
-		source := process.Source{Key: "file", Version: "1", Open: func(context.Context) (io.ReadCloser, error) {
-			opens++
-			return io.NopCloser(stuckReader(func() { panic("broken codec") })), nil
-		}}
-		begin := time.Now()
-		for _, width := range []int{40, 40, 80} {
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			err := s.Transform(ctx, io.Discard, source, width, 40, 85)
-			cancel()
-			if err == nil || !strings.Contains(err.Error(), "broken codec") {
-				t.Errorf("width %d: %v after %v, want the panic", width, err, time.Since(begin))
+func picture(t *testing.T, key string) process.Source {
+	t.Helper()
+	var input bytes.Buffer
+	if err := png.Encode(&input, image.NewGray(image.Rect(0, 0, 80, 40))); err != nil {
+		t.Fatal(err)
+	}
+	return process.Source{Key: key, Version: "1", Open: func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(input.Bytes())), nil
+	}}
+}
+
+func logged(t *testing.T) *bytes.Buffer {
+	var log bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return &log
+}
+
+func TestABrokenDecoderCostsItsPictureOnly(t *testing.T) {
+	log := logged(t)
+	for _, tc := range []struct{ name, script, want string }{
+		{"hangs", "exec sleep 60", "deadline exceeded"},
+		{"dies", "echo out of memory >&2; exit 2", "exit status 2"},
+		{"is killed", "kill -9 $$", "signal: killed"},
+		{"writes nonsense", "cat >/dev/null; echo nonsense", "image decoder failed"},
+		{"writes nothing", "cat >/dev/null", "image decoder failed"},
+		{"writes too much", "cat >/dev/null; head -c 20000000 /dev/zero", "image decoder failed"},
+		{"refuses", "echo not a picture >&2; exit 3", "not a picture"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := New(t.TempDir(), 1<<20, time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			own := s.program
+			asDecoder(t, s, tc.script)
+			log.Reset()
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if err := s.Transform(ctx, io.Discard, picture(t, "file"), 40, 40, 85); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Transform() = %v, want %q", err, tc.want)
+			}
+			quiet := tc.name == "hangs" || tc.name == "refuses"
+			if lines := strings.Count(log.String(), "images.decoder_failed"); quiet && lines != 0 || !quiet && lines != 1 {
+				t.Errorf("%d lines in the log:\n%s", lines, log)
+			}
+			s.program = own
+			if err := s.Transform(t.Context(), io.Discard, picture(t, "file"), 40, 40, 85); err != nil {
+				t.Errorf("the next request: %v", err)
+			}
+		})
+	}
+}
+
+func TestAPanicOfTheSourceIsAnError(t *testing.T) {
+	log := logged(t)
+	s, err := New("", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	err = s.Transform(t.Context(), io.Discard, process.Source{Open: func(context.Context) (io.ReadCloser, error) { panic("broken") }}, 40, 40, 85)
+	if err == nil || !strings.Contains(err.Error(), "broken") || !strings.Contains(log.String(), "images.decoder_failed") {
+		t.Fatalf("Transform() = %v, log:\n%s", err, log)
+	}
+}
+
+func TestADecoderThatCannotStartIsLoggedOnce(t *testing.T) {
+	log := logged(t)
+	s, err := New("", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	own := s.program
+	for round := range 2 {
+		s.program = filepath.Join(t.TempDir(), "missing")
+		for range 3 {
+			if err := s.Transform(t.Context(), io.Discard, picture(t, "file"), 40, 40, 85); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("Transform() = %v", err)
 			}
 		}
-		if waited := time.Since(begin); waited != 0 || opens != 1 {
-			t.Errorf("waited %v and read the picture %d times", waited, opens)
-		}
-		var input bytes.Buffer
-		if err := png.Encode(&input, image.NewGray(image.Rect(0, 0, 80, 40))); err != nil {
+		s.program = own
+		if err := s.Transform(t.Context(), io.Discard, picture(t, "file"), 40, 40, 85); err != nil {
 			t.Fatal(err)
 		}
-		source.Version = "2"
-		source.Open = func(context.Context) (io.ReadCloser, error) { return io.NopCloser(&input), nil }
-		if err := s.Transform(t.Context(), io.Discard, source, 40, 40, 85); err != nil {
-			t.Errorf("the next version: %v", err)
+		if lines := strings.Count(log.String(), "images.decoder_not_started"); lines != round+1 {
+			t.Errorf("%d lines after %d breaks:\n%s", lines, round+1, log)
 		}
-	})
+	}
+}
+
+func TestDecoderGetsNoSecretsAndNoFiles(t *testing.T) {
+	t.Setenv("TELDRIVE_SECURITY_DATA_KEY", "secret")
+	inherited, err := syscall.Open(os.DevNull, syscall.O_RDONLY, 0) // without O_CLOEXEC, as from the parent of the server
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(inherited)
+	s, err := New("", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	asDecoder(t, s, "env >&2; echo files: $(ls /proc/self/fd) >&2; exit 3")
+	err = s.Transform(t.Context(), io.Discard, picture(t, "file"), 40, 40, 85)
+	// 3 is the folder that ls reads.
+	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "files: 0 1 2 3\n") {
+		t.Fatalf("the decoder has: %v", err)
+	}
+}
+
+func TestManyRequestsRunTwoDecoders(t *testing.T) {
+	s, err := New(t.TempDir(), 1<<20, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var running, most, made, busy atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 200 {
+		source := picture(t, strconv.Itoa(i))
+		open := source.Open
+		source.Open = func(ctx context.Context) (io.ReadCloser, error) {
+			now := running.Add(1)
+			defer running.Add(-1)
+			for {
+				if before := most.Load(); now <= before || most.CompareAndSwap(before, now) {
+					break
+				}
+			}
+			time.Sleep(time.Millisecond)
+			return open(ctx)
+		}
+		wg.Go(func() {
+			switch err := s.Transform(t.Context(), io.Discard, source, 40, 40, 85); {
+			case err == nil:
+				made.Add(1)
+			case errors.Is(err, ErrBusy):
+				busy.Add(1)
+			default:
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if most.Load() != 2 || made.Load() < 32 || made.Load()+busy.Load() != 200 || len(s.requests)+len(s.decoders) != 0 {
+		t.Fatalf("%d at once, %d made, %d busy, %d and %d places in use", most.Load(), made.Load(), busy.Load(), len(s.requests), len(s.decoders))
+	}
+}
+
+func TestCloseEndsTheDecoders(t *testing.T) {
+	s, err := New(t.TempDir(), 1<<20, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asDecoder(t, s, "exec sleep 60")
+	results := make(chan error)
+	opened := make(chan struct{}, 2)
+	for i := range 5 {
+		source := picture(t, strconv.Itoa(i))
+		open := source.Open
+		source.Open = func(ctx context.Context) (io.ReadCloser, error) { opened <- struct{}{}; return open(ctx) }
+		go func() { results <- s.Transform(t.Context(), io.Discard, source, 40, 40, 85) }()
+	}
+	<-opened
+	<-opened
+	begin := time.Now()
+	closed := make(chan error)
+	go func() { closed <- s.Close() }()
+	for range 5 {
+		if err := <-results; !errors.Is(err, process.ErrClosed) {
+			t.Errorf("Transform() = %v", err)
+		}
+	}
+	if err := errors.Join(<-closed, s.Close()); err != nil || time.Since(begin) > 5*time.Second {
+		t.Fatalf("Close() = %v after %v", err, time.Since(begin))
+	}
+	if err := s.Transform(t.Context(), io.Discard, picture(t, "late"), 40, 40, 85); !errors.Is(err, process.ErrClosed) {
+		t.Fatalf("Transform() after Close() = %v", err)
+	}
 }
 
 func TestCMYKJPEGKeepsItsColours(t *testing.T) {

@@ -12,10 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/divyam234/gimg/process"
-
 	api "github.com/tgdrive/teldrive/v2/internal/api"
-	"github.com/tgdrive/teldrive/v2/internal/images"
 )
 
 type streamRoutes struct{}
@@ -78,30 +75,6 @@ func TestShutdownWithAStalledClient(t *testing.T) {
 				t.Fatalf("Shutdown() = %v after %v, context %v; want nil within %v and a live context", err, elapsed, ctx.Err(), test.limit)
 			}
 		})
-	}
-}
-
-type readerFunc func()
-
-func (r readerFunc) Read([]byte) (int, error) { r(); return 0, io.EOF }
-
-func TestShutdownLeavesAStuckImageDecoder(t *testing.T) {
-	service, err := images.New("", 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	begun, release := make(chan struct{}), make(chan struct{})
-	defer close(release)
-	go func() {
-		_ = service.Transform(context.Background(), io.Discard, process.Source{Open: func(context.Context) (io.ReadCloser, error) {
-			return io.NopCloser(readerFunc(func() { close(begun); <-release })), nil
-		}}, 1, 1, 85)
-	}()
-	<-begun
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := (&App{images: service}).Shutdown(ctx); err == nil || ctx.Err() != nil {
-		t.Fatalf("Shutdown() = %v, context %v; want the decoder named and time left for the other steps", err, ctx.Err())
 	}
 }
 
