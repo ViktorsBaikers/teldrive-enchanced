@@ -1035,29 +1035,38 @@ test("an import tells how many sources were read and which ones were not", async
     scheduledAt: "2026-07-22T12:00:00Z",
     output: {
       sources: 10,
-      read: 9,
-      files: 9,
-      failed: [{ source: 3, name: "gone.mkv", reason: "not_found", jobId: "44" }],
+      read: 8,
+      files: 8,
+      failed: [
+        { source: 3, name: "gone.mkv", reason: "not_found", jobId: "44" },
+        { source: 10, name: "late.mkv", reason: "not_asked", jobId: "45" },
+      ],
     },
   };
+  const warning = page.locator(".chip--warning", { hasText: "Completed" });
   await page.route("**/api/v1/jobs/43", (route) => route.fulfill({ json: job }));
   await page.goto("/tasks/43");
-  await expect(page.getByText("Completed, but 1 of 10 sources could not be read")).toBeVisible();
+  await expect(page.getByText("Completed, but 2 of 10 sources could not be read")).toBeVisible();
   await expect(page.getByText("Task completed successfully")).toHaveCount(0);
-  await expect(page.getByText("Sources read: 9 of 10. Files queued: 9.")).toBeVisible();
+  await expect(page.getByText("Sources read: 8 of 10. Files queued: 8.")).toBeVisible();
   const failed = page.getByRole("listitem").filter({ hasText: "3. gone.mkv" });
   await expect(failed).toContainText("The file does not exist there.");
   await expect(failed.getByRole("link")).toHaveAttribute("href", "/tasks/44");
+  await expect(page.getByRole("listitem").filter({ hasText: "10. late.mkv" })).toContainText(
+    "Not asked: the time for reading the list was used up.",
+  );
+  await expect(warning).toHaveCount(1);
 
   await page.route(/\/api\/v1\/jobs(\?|$)/, (route) =>
     route.fulfill({ json: { tasks: [job], meta: {} } }),
   );
   await page.goto("/tasks?status=completed");
-  await expect(page.getByText("Completed, but 1 of 10 sources could not be read")).toBeVisible();
+  await expect(page.getByText("Completed, but 2 of 10 sources could not be read")).toBeVisible();
+  await expect(warning).toHaveCount(1);
 
   job.status = "available";
   await page.goto("/tasks/43");
-  await expect(page.getByText("Sources read: 9 of 10. Files queued: 9.")).toBeVisible();
+  await expect(page.getByText("Sources read: 8 of 10. Files queued: 8.")).toBeVisible();
   await expect(page.getByText(/^Completed, but/)).toHaveCount(0);
 });
 

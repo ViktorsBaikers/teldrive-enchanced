@@ -949,6 +949,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "imports.reason.not_found": "The file does not exist there.",
     "imports.reason.refused": "The server may not read it.",
     "imports.reason.unreachable": "The other server did not answer.",
+    "imports.reason.not_asked": "Not asked: the time for reading the list was used up.",
     "imports.reason.certificate": "The certificate of the other server is not valid.",
     "imports.reason.private_address":
       "The address belongs to a private network. Such addresses are not read.",
@@ -2272,6 +2273,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "imports.reason.not_found": "El archivo no existe allí.",
     "imports.reason.refused": "El servidor no tiene permiso para leerlo.",
     "imports.reason.unreachable": "El otro servidor no respondió.",
+    "imports.reason.not_asked": "No se consultó: se agotó el tiempo para leer la lista.",
     "imports.reason.certificate": "El certificado del otro servidor no es válido.",
     "imports.reason.private_address":
       "La dirección pertenece a una red privada. Esas direcciones no se leen.",
@@ -3593,6 +3595,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "imports.reason.not_found": "O arquivo não existe lá.",
     "imports.reason.refused": "O servidor não tem permissão para ler.",
     "imports.reason.unreachable": "O outro servidor não respondeu.",
+    "imports.reason.not_asked": "Não consultada: o tempo para ler a lista acabou.",
     "imports.reason.certificate": "O certificado do outro servidor não é válido.",
     "imports.reason.private_address":
       "O endereço pertence a uma rede privada. Esses endereços não são lidos.",
@@ -4906,6 +4909,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "imports.reason.not_found": "Файла там нет.",
     "imports.reason.refused": "У сервера нет права его читать.",
     "imports.reason.unreachable": "Другой сервер не ответил.",
+    "imports.reason.not_asked": "Не запрашивался: время на чтение списка вышло.",
     "imports.reason.certificate": "Сертификат другого сервера недействителен.",
     "imports.reason.private_address": "Адрес принадлежит частной сети. Такие адреса не читаются.",
     "imports.reason.no_length": "Другой сервер не сообщает размер файла.",
@@ -6230,6 +6234,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "imports.reason.not_found": "Le fichier n’existe pas à cet endroit.",
     "imports.reason.refused": "Le serveur n’a pas le droit de la lire.",
     "imports.reason.unreachable": "L’autre serveur n’a pas répondu.",
+    "imports.reason.not_asked": "Non interrogée : le temps prévu pour lire la liste est écoulé.",
     "imports.reason.certificate": "Le certificat de l’autre serveur n’est pas valide.",
     "imports.reason.private_address":
       "L’adresse appartient à un réseau privé. Ces adresses ne sont pas lues.",
@@ -7564,6 +7569,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "imports.reason.not_found": "Die Datei gibt es dort nicht.",
     "imports.reason.refused": "Der Server darf sie nicht lesen.",
     "imports.reason.unreachable": "Der andere Server hat nicht geantwortet.",
+    "imports.reason.not_asked": "Nicht abgefragt: Die Zeit zum Lesen der Liste war abgelaufen.",
     "imports.reason.certificate": "Das Zertifikat des anderen Servers ist ungültig.",
     "imports.reason.private_address":
       "Die Adresse gehört zu einem privaten Netz. Solche Adressen werden nicht gelesen.",
@@ -8847,6 +8853,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "imports.reason.not_found": "该位置没有此文件。",
     "imports.reason.refused": "服务器无权读取。",
     "imports.reason.unreachable": "对方服务器没有响应。",
+    "imports.reason.not_asked": "未请求：读取列表的时间已用完。",
     "imports.reason.certificate": "对方服务器的证书无效。",
     "imports.reason.private_address": "该地址属于专用网络，不会读取此类地址。",
     "imports.reason.no_length": "对方服务器没有提供文件大小。",

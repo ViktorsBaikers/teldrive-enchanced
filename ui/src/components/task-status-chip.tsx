@@ -27,19 +27,28 @@ export function missedSourcesText(
   t: (key: string, vars?: Record<string, string | number>) => string,
   { status, output }: { status: string; output?: Record<string, unknown> },
 ) {
-  if (status !== "completed" || !Array.isArray(output?.failed) || output.failed.length === 0) return undefined;
+  if (status !== "completed" || !Array.isArray(output?.failed) || output.failed.length === 0)
+    return undefined;
   return t("taskDetail.sum.partial", {
     failed: output.failed.length,
     sources: Number(output.sources),
   });
 }
 
-export function TaskStatusChip({ status, animate = true }: { status: string; animate?: boolean }) {
+export function TaskStatusChip({
+  status,
+  animate = true,
+  partial = false,
+}: {
+  status: string;
+  animate?: boolean;
+  partial?: boolean;
+}) {
   const active = ACTIVE_STATUSES.has(status);
   const { t } = useAppLocale();
 
   return (
-    <Chip size="sm" variant="soft" color={taskStatusColor(status)}>
+    <Chip size="sm" variant="soft" color={partial ? "warning" : taskStatusColor(status)}>
       <span className="flex items-center gap-1.5">
         <span className="relative flex size-2 shrink-0" aria-hidden="true">
           {active && animate ? (

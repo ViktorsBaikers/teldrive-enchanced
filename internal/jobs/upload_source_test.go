@@ -236,6 +236,36 @@ func TestExpandAllWaitsOnceForASilentServer(t *testing.T) {
 	})
 }
 
+func TestExpandAllNamesTheSourcesItHadNoTimeFor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: uploadRoundTripper(func(r *http.Request) (*http.Response, error) {
+			select {
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			case <-time.After(4 * time.Minute):
+				return &http.Response{StatusCode: http.StatusOK, ContentLength: 4, Header: http.Header{}, Body: http.NoBody}, nil
+			}
+		})}
+		var args UploadBatchArgs
+		for range 4 * sourceReaders {
+			args.Sources = append(args.Sources, UploadSource{Type: "http", URL: "http://slow.invalid/a.mkv"})
+		}
+		_, failures, err := NewUploadBatchWorker(nil, client, nil, nil, nil).expandAll(t.Context(), args, uploadFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[string]int)
+		for _, failure := range failures {
+			if failure != nil {
+				got[failure.reason]++
+			}
+		}
+		if len(got) != 2 || got[sourceUnreachable] != sourceReaders || got[sourceNotAsked] != sourceReaders {
+			t.Fatalf("reasons: %v", got)
+		}
+	})
+}
+
 // A server that is only slow for some links is asked for all the others.
 func TestSilentHostNeedsTimeoutsInARow(t *testing.T) {
 	silent := silentHosts{timeouts: make(map[string]int)}

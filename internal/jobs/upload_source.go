@@ -351,6 +351,7 @@ const (
 	sourceNotFound       = "not_found"
 	sourceRefused        = "refused"
 	sourceUnreachable    = "unreachable"
+	sourceNotAsked       = "not_asked"
 	sourceCertificate    = "certificate"
 	sourcePrivateAddress = "private_address"
 	sourceNoLength       = "no_length"
@@ -458,6 +459,10 @@ func (w *UploadBatchWorker) expandAll(ctx context.Context, args UploadBatchArgs,
 	silent := silentHosts{timeouts: make(map[string]int)}
 	for ordinal, source := range args.Sources {
 		group.Go(func() error {
+			if source.Type == "http" && reading.Err() != nil {
+				failures[ordinal] = &sourceFailure{sourceNotAsked, errors.New("not asked: the time for reading the sources was used up")}
+				return nil
+			}
 			host := sourceHost(source)
 			if silent.skip(host) {
 				failures[ordinal] = &sourceFailure{sourceUnreachable, errors.New("not read: the server did not answer for the links before this one")}

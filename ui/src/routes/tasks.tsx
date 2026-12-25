@@ -406,7 +406,7 @@ function TaskRow({
       <div className="relative grid min-w-0 gap-3 px-3 py-3 sm:px-4 sm:py-4 lg:grid-cols-[minmax(0,1fr)_6rem_auto] lg:items-center lg:gap-4">
         <div className="min-w-0 pr-11 lg:pr-0">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-            <TaskStatusChip status={task.status} />
+            <TaskStatusChip status={task.status} partial={!!missed} />
             {task.parentId ? (
               <Chip size="sm" variant="tertiary">
                 {t("tasks.child")}
