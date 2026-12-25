@@ -560,13 +560,20 @@ func (r *Runtime) insertBotProvision(ctx context.Context, userID int64, botIDs [
 	if err != nil {
 		return nil, fmt.Errorf("insert bot provisioning jobs: %w", err)
 	}
+	var again []int64
 	for _, result := range results {
+		if result.UniqueSkippedAsDuplicate {
+			again = append(again, result.Job.ID)
+		}
 		// The same job may wait hours for its next attempt, and whoever asks now wants it now.
 		if result.UniqueSkippedAsDuplicate && result.Job.State == rivertype.JobStateRetryable {
 			if _, err := r.client.JobRetryTx(ctx, tx, result.Job.ID); err != nil {
 				return nil, fmt.Errorf("repeat bot provisioning job: %w", err)
 			}
 		}
+	}
+	if err := r.askAgainTx(ctx, tx, again...); err != nil {
+		return nil, fmt.Errorf("renew bot provisioning jobs: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit bot provisioning jobs: %w", err)

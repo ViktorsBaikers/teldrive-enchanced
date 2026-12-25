@@ -132,6 +132,26 @@ func TestProvisionBotRequiresOwnershipAndQueuesManualJob(t *testing.T) {
 	if list, err := handler.ListBots(ownerCtx, gen.ListBotsParams{Limit: gen.NewOptInt32(10)}); err != nil || !list.(*gen.ListBotsOK).Items[0].NextTryAt.Value.After(time.Now()) {
 		t.Fatalf("the bot does not tell the next try: %+v, %v", list, err)
 	}
+	// Both buttons make the run ask every channel again.
+	for name, again := range map[string]func() error{
+		"bot": func() error { _, err := handler.ProvisionBot(ownerCtx, params); return err },
+		"task": func() error {
+			_, err := handler.RetryJob(ownerCtx, gen.RetryJobParams{JobId: result.JobId})
+			return err
+		},
+	} {
+		if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state='retryable', scheduled_at=now()+interval '1 hour', metadata=metadata-'asked_at'"); err != nil {
+			t.Fatal(err)
+		}
+		if err := again(); err != nil {
+			t.Fatal(err)
+		}
+		var state string
+		var asked bool
+		if err := db.Pool.QueryRow(ctx, "SELECT state, COALESCE((metadata->>'asked_at')::timestamptz >= created_at, false) FROM river_job WHERE id=$1", result.JobId).Scan(&state, &asked); err != nil || state != "available" || !asked {
+			t.Fatalf("asked again with the button of the %s: state %s, noted %t, %v", name, state, asked, err)
+		}
+	}
 	if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9001, 'storage')"); err != nil {
 		t.Fatal(err)
 	}

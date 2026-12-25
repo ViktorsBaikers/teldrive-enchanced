@@ -487,3 +487,34 @@ func TestProvisionWaitsForAFloodAfterARefusal(t *testing.T) {
 		})
 	}
 }
+
+// The owner who asks again can have taken the bot out of a channel since the last attempt.
+func TestProvisionAskedForAgainAsksEveryChannel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		refused := true
+		telegram := &provisionTelegram{refuse: func(method string, channelID, _ int64) error {
+			if method == "admin" && channelID == 9003 && refused {
+				return tgerr.New(400, "ADMINS_TOO_MUCH")
+			}
+			return nil
+		}}
+		r := newProvisionRuns(t, telegram, 1)
+		run := r.runs[0]
+		_ = r.attempt(t.Context(), run)
+		if !telegram.admins[9001][700] {
+			t.Fatal("the first channel did not take the bot")
+		}
+		time.Sleep(time.Minute)
+		delete(telegram.admins[9001], 700)
+		refused = false
+		run.job.Metadata = fmt.Appendf(nil, `{"bot_id":700,"asked_at":%q}`, time.Now().Format(time.RFC3339Nano))
+		if err := r.attempt(t.Context(), run); err != nil || !run.row.Enabled {
+			t.Fatalf("Work() = %v, enabled %t", err, run.row.Enabled)
+		}
+		for _, channel := range provisionChannels {
+			if !telegram.admins[channel][700] {
+				t.Errorf("the bot is on without channel %d", channel)
+			}
+		}
+	})
+}

@@ -324,6 +324,9 @@ func (r *Runtime) retry(ctx context.Context, id int64, reopen bool) (Job, error)
 		if err != nil || row.State == rivertype.JobStateRunning {
 			return err
 		}
+		if err = r.askAgainTx(ctx, tx, id); err != nil {
+			return err
+		}
 
 		jobTable := pgx.Identifier{r.schema, "river_job"}.Sanitize()
 		return tx.QueryRow(ctx,

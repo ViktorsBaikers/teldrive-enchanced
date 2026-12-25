@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,8 +11,10 @@ import (
 	"time"
 
 	"github.com/gotd/td/tgerr"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
@@ -110,13 +113,13 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		if row.CreatedAt.Time.After(job.CreatedAt) {
 			known = nil // the owner deleted it and added it again
 		}
-		report := bots.Report(row, channels)
+		report, since := bots.Report(row, channels), askedAt(job.JobRow)
 		var ask, missing []int64
 		var inviteErr, missingErr error
 		accepted, freshAdminRestriction := false, false
 		for _, channel := range channels {
 			last := report.Channels[channel.ChannelID]
-			ofThisJob := !last.At.Before(job.CreatedAt)
+			ofThisJob := !last.At.Before(since)
 			switch {
 			case slices.Contains(known, channel.ChannelID):
 				accepted = true
@@ -199,6 +202,24 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		return river.JobCancel(gone)
 	}
 	return nil
+}
+
+// askAgainTx notes that the owner asked for these jobs once more, for those that provision a bot.
+func (r *Runtime) askAgainTx(ctx context.Context, tx pgx.Tx, jobIDs ...int64) error {
+	_, err := tx.Exec(ctx, "UPDATE "+pgx.Identifier{r.schema, "river_job"}.Sanitize()+
+		" SET metadata = metadata || jsonb_build_object('asked_at', $3::timestamptz) WHERE id = ANY($1) AND kind = $2", jobIDs, BotProvisionKind, time.Now())
+	return err
+}
+
+// askedAt is when the owner asked last. The bot can have lost a channel since an older answer.
+func askedAt(job *rivertype.JobRow) time.Time {
+	var metadata struct {
+		AskedAt time.Time `json:"asked_at"`
+	}
+	if json.Unmarshal(job.Metadata, &metadata) != nil || metadata.AskedAt.Before(job.CreatedAt) {
+		return job.CreatedAt
+	}
+	return metadata.AskedAt
 }
 
 // record keeps the answers of Telegram for the page of the bots. They cost requests, so a failure
