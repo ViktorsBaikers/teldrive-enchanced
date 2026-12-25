@@ -237,6 +237,9 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 
 // missingForAccount tells a channel that is gone from one that only a bot was removed from.
 func (s *GotdStorage) missingForAccount(ctx context.Context, userID, channelID int64) bool {
+	// The part has failed already, and the client sends it again only after the answer.
+	ctx, cancel := context.WithTimeout(ctx, defaultTelegramReadTimeout)
+	defer cancel()
 	return channelMissing(s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
 		_, err := fullChannel(runCtx, api, channelID)
 		return err

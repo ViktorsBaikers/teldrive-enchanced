@@ -226,3 +226,31 @@ func TestUploadForgetsAChannelThatIsGone(t *testing.T) {
 		}
 	}
 }
+
+// Another bot can store the part, so its failure must not wait for an account that does not answer.
+func TestUploadDoesNotWaitLongForTheAccount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runner := &nextAccountRunner{accounts: []int64{101}, api: func(accountID int64) *tg.Client {
+			return tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+				switch input.(type) {
+				case *tg.UploadSaveFilePartRequest:
+					output.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+				case *tg.ChannelsGetChannelsRequest:
+					if accountID == 1 {
+						<-ctx.Done()
+						return ctx.Err()
+					}
+					output.(*tg.MessagesChatsBox).Chats = &tg.MessagesChats{Chats: []tg.ChatClass{&tg.Channel{ID: 2, AccessHash: 3}}}
+				default:
+					return tgerr.New(400, "CHANNEL_PRIVATE")
+				}
+				return nil
+			}))
+		}}
+		started := time.Now()
+		_, err := NewGotdStorage(runner, nil).Upload(t.Context(), UploadRequest{UserID: 1, ChannelID: 2, Name: "part", Size: 4, Reader: strings.NewReader("data")})
+		if _, gone := errors.AsType[*ChannelUnavailableError](err); gone || !tgerr.Is(err, "CHANNEL_PRIVATE") || time.Since(started) > time.Minute {
+			t.Errorf("Upload() = %v after %s", err, time.Since(started))
+		}
+	})
+}
