@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -337,16 +338,33 @@ type ListInput struct {
 // releaseWords returns the words of a release name such as Some.Film.1950.WEBDL-1080p, in which dots
 // or underscores stand for the spaces of the file name. Names that resemble one that long are too
 // many, while shorter searches find what they mean by resemblance. If no name has all the words, the
-// search stays as it is.
+// search stays as it is. Words are found anywhere in a name, so without two longer ones they fit too many.
 func releaseWords(in ListInput) string {
 	if in.SearchType == "regex" || strings.ContainsFunc(strings.TrimSpace(in.Search), unicode.IsSpace) {
 		return ""
 	}
 	words := strings.FieldsFunc(in.Search, func(r rune) bool { return r == '.' || r == '_' })
-	if len(words) < 3 {
+	long := 0
+	afterLetter := false
+	var text strings.Builder
+	for i, word := range words {
+		if utf8.RuneCountInString(word) >= 4 {
+			long++
+		}
+		first, size := utf8.DecodeRuneInString(word)
+		letter := size == len(word) && unicode.IsLetter(first)
+		if letter && afterLetter { // S.W.A.T has its dots in the file name too
+			text.WriteByte('.')
+		} else if i > 0 {
+			text.WriteByte(' ')
+		}
+		text.WriteString(word)
+		afterLetter = letter
+	}
+	if len(words) < 3 || long < 2 {
 		return ""
 	}
-	return strings.TrimSpace(strings.Join(words, " "))
+	return strings.TrimSpace(text.String())
 }
 
 func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.File, error) {

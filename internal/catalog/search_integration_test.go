@@ -165,7 +165,8 @@ func TestSearchByReleaseName(t *testing.T) {
 INSERT INTO files (id, user_id, name, kind, size, encryption, status, mod_time)
 SELECT gen_random_uuid(), 1001, name, 'file', 1, false, 'active', now()
 FROM unnest($1::text[] || ARRAY(SELECT 'The Dark Road - S01E0' || n || ' [WEBDL-1080p].mkv' FROM generate_series(1, 9) n)) name`,
-		[]string{wanted + ".mkv", wanted + ".srt", "foo.bar.txt", "foo bar.md", "S01E02.mkv", ".hidden", "wait...txt"}); err != nil {
+		[]string{wanted + ".mkv", wanted + ".srt", "foo.bar.txt", "foo bar.md", "S01E02.mkv", ".hidden", "wait...txt",
+			"S.W.A.T. - S01E02 [WEBDL-1080p].mkv", "Wolf and Tiger - S01E02 [WEBDL-1080p].mkv", "The Water Lost 1.mkv"}); err != nil {
 		t.Fatal(err)
 	}
 	svc := catalog.NewService(db.Pool, nil)
@@ -187,7 +188,10 @@ FROM unnest($1::text[] || ARRAY(SELECT 'The Dark Road - S01E0' || n || ' [WEBDL-
 		for search, want := range map[string][]string{
 			"The.Dark.River.S01E02.WEBDL-1080p": {wanted + ".mkv", wanted + ".srt"},
 			"the_dark_river_s01e02_webdl-1080p": {wanted + ".mkv", wanted + ".srt"},
-			"foo.bar.txt":                       {"foo.bar.txt"},
+			"foo.bar.txt":                       {"foo bar.md", "foo.bar.txt"},
+			"S.W.A.T.S01E02.WEBDL-1080p":        {"S.W.A.T. - S01E02 [WEBDL-1080p].mkv"},
+			"S.W.A.T":                           {"S.W.A.T. - S01E02 [WEBDL-1080p].mkv"},
+			"1.2.10":                            nil,
 			".hidden":                           {".hidden"},
 			"...":                               {"wait...txt"},
 		} {
