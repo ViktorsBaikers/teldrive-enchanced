@@ -44,7 +44,7 @@ telegram:
 
 `download-read-parallel` controls concurrent chunk fetches per stream. `download-read-buffers` controls prefetched chunks in memory. Both multiply across simultaneous downloads.
 
-With `download-client-pool` enabled and several download bots, a stream that Telegram makes wait, or whose only bot fails, goes on through further bots, up to `download-stream-bots` (default `4`). See [Telegram settings](/configuration/telegram).
+With `download-client-pool` (on by default) and several download bots, a stream that Telegram makes wait, or whose only bot fails, goes on through further bots, up to `download-stream-bots` (default `4`). See [Telegram settings](/configuration/telegram).
 
 Use bots only after normal user-client downloads work correctly.
 
@@ -88,7 +88,9 @@ If transfers fail at a consistent duration, check the shortest timeout across th
 
 ## Telegram rate limiting
 
-By default Teldrive limits its own requests, for each Telegram account (your user account and every bot) separately:
+By default Teldrive does not limit its own requests. When Telegram answers with a flood wait, Teldrive waits and then sends the request again. It does so up to five times and for at most five minutes each (`flood-wait-max-retries`, `flood-wait-max-wait`); after that the request fails.
+
+As a precaution you can limit the requests of each Telegram account (your user account and every bot) separately:
 
 ```yaml
 telegram:
@@ -97,9 +99,7 @@ telegram:
   rate-burst: 10
 ```
 
-This is 20 requests per second after a burst of 10. An upload request carries 512 KiB and a download request 1 MiB, so one account sends at most about 10 MiB/s and reads at most about 20 MiB/s, however many threads it uses.
-
-The limit is a precaution, not what keeps you within Telegram's own limits: with or without it, Teldrive waits when Telegram answers with a flood wait, and then sends the request again. It does so up to five times and for at most five minutes each (`flood-wait-max-retries`, `flood-wait-max-wait`); after that the request fails. If a single upload stays at 10 MiB/s for each bot in use while network and CPU are free, measure the same transfer with `rate-limit: false`. Keep that setting only if the transfer gets faster and flood waits in the log do not increase.
+This is 20 requests per second after a burst of 10. An upload request carries 512 KiB and a download request 1 MiB, so one account sends at most about 10 MiB/s and reads at most about 20 MiB/s, however many threads it uses. Keep the limit only if flood waits in the log become fewer and the same transfer does not get slower.
 
 ## Tuning order
 

@@ -21,6 +21,10 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
 
+// imageVersion names the pictures of one set of decoders and settings. Raise it when an update
+// changes what they draw: copies in browsers and in the disk cache are used for as long as it stays.
+const imageVersion = "webp-v2"
+
 func resizeDimensions(params gen.DownloadFileParams) (width, height, quality int, err error) {
 	width, height, quality = int(params.W.Or(images.MaxDimension)), int(params.H.Or(images.MaxDimension)), int(params.Q.Or(85))
 	if (!params.W.IsSet() && !params.H.IsSet()) || width < 1 || height < 1 ||
@@ -51,7 +55,7 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 	if err != nil {
 		return mapServiceError(err)
 	}
-	etag := fmt.Sprintf(`"%x"`, sha256.Sum256(fmt.Appendf(nil, "webp-v1/%d/%s/%s/%d/%d/%d", file.UserID, fileID, version, width, height, quality)))
+	etag := fmt.Sprintf(`"%x"`, sha256.Sum256(fmt.Appendf(nil, imageVersion+"/%d/%s/%s/%d/%d/%d", file.UserID, fileID, version, width, height, quality)))
 	// A browser may keep a private copy, but must revalidate access and version.
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Add("Vary", "Cookie")
@@ -64,7 +68,7 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 	}
 	var output bytes.Buffer
 	source := process.Source{
-		Key: fmt.Sprintf("%d/%s", file.UserID, fileID), Version: version,
+		Key: fmt.Sprintf(imageVersion+"/%d/%s", file.UserID, fileID), Version: version,
 		Open: func(ctx context.Context) (io.ReadCloser, error) {
 			download, err := h.handler.Downloader.Open(ctx, transfer.DownloadRequest{UserID: file.UserID, FileID: fileID, Length: -1})
 			if err != nil {
@@ -86,6 +90,8 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 		case errors.Is(err, images.ErrBusy):
 			w.Header().Set("Retry-After", "1")
 			return problem(http.StatusTooManyRequests, "image_processor_busy", "image processor is busy; retry", err)
+		case errors.Is(err, images.ErrUnavailable):
+			return mapServiceError(ErrOperationUnavailable)
 		case errors.Is(err, context.Canceled):
 			return mapStreamError(err)
 		case errors.Is(err, context.DeadlineExceeded):

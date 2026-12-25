@@ -55,7 +55,7 @@ func TestUploadCancelledByTheCallerIsNoBotFailure(t *testing.T) {
 				// Like telegramstore.RunClientOperation, which adds the cause of a cancelled context.
 				return errors.Join(context.Cause(ctx), fn(ctx, nil))
 			}
-			_, err := runner.runOnBotRecorded(ctx, 1001, telegramstore.OperationUpload, &sqlcgen.Bot{BotID: 101}, 1, func(ctx context.Context, _ *tg.Client) error {
+			_, err := runner.runOnBotRecorded(ctx, 1001, telegramstore.OperationUpload, &sqlcgen.Bot{BotID: 101}, 1, true, func(ctx context.Context, _ *tg.Client) error {
 				return test.fn(ctx)
 			})
 			if err == nil || execs.count != test.marked {

@@ -176,7 +176,11 @@ function BotRetry({ bot, onChange }: { bot: BotSummary; onChange: () => void }) 
 
   let result = "";
   if (error) result = userMessage(error);
-  else if (status === "completed") result = t(wasOn ? "bots.checkDone" : "bots.retryDone");
+  else if (status === "completed" && !wasOn) result = t("bots.retryDone");
+  else if (status === "completed")
+    result = bot.failedChannels
+      ? t("bots.channelsFailed", { count: bot.failedChannels })
+      : t("bots.checkDone");
   else if (status === "discarded" || status === "cancelled") result = t("bots.retryFailed");
   else if (job && (status === "retryable" || status === "scheduled"))
     result = t("bots.retryNext", { date: formatDateTime.format(new Date(job.scheduledAt)) });

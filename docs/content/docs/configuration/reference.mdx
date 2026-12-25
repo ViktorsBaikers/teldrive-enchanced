@@ -177,7 +177,7 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"telegram.download-client-idle-timeout"} flag={"--telegram-download-client-idle-timeout"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_CLIENT_IDLE_TIMEOUT"} defaultValue={"5m0s"} description={"Idle time after which a warm Telegram download client is closed; applies only with download-client-pool"} />
 
-<ConfigOption name={"telegram.download-client-pool"} flag={"--telegram-download-client-pool"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_CLIENT_POOL"} defaultValue={"false"} description={"Keep authenticated Telegram download clients warm between HTTP requests"} />
+<ConfigOption name={"telegram.download-client-pool"} flag={"--telegram-download-client-pool"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_CLIENT_POOL"} defaultValue={"true"} description={"Keep authenticated Telegram download clients warm between HTTP requests"} />
 
 <ConfigOption name={"telegram.download-media-only"} flag={"--telegram-download-media-only"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_MEDIA_ONLY"} defaultValue={"true"} description={"Read file content, and upload the parts of Telegram documents, over the media-only addresses of a Telegram data center, which are not limited in speed like the regular ones; a data center without them, or whose media-only addresses do not work, is used over the regular ones; needs more than one connection per bot, and for reads download-client-pool"} />
 
@@ -217,7 +217,7 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"telegram.rate-interval"} flag={"--telegram-rate-interval"} env={"TELDRIVE_TELEGRAM_RATE_INTERVAL"} defaultValue={"50ms"} description={"Minimum interval between Telegram API requests per Telegram account"} />
 
-<ConfigOption name={"telegram.rate-limit"} flag={"--telegram-rate-limit"} env={"TELDRIVE_TELEGRAM_RATE_LIMIT"} defaultValue={"true"} description={"Enable Telegram API request rate limiting per Telegram account (user or bot)"} />
+<ConfigOption name={"telegram.rate-limit"} flag={"--telegram-rate-limit"} env={"TELDRIVE_TELEGRAM_RATE_LIMIT"} defaultValue={"false"} description={"Enable Telegram API request rate limiting per Telegram account (user or bot)"} />
 
 <ConfigOption name={"telegram.reconnect-timeout"} flag={"--telegram-reconnect-timeout"} env={"TELDRIVE_TELEGRAM_RECONNECT_TIMEOUT"} defaultValue={"5m0s"} description={"Maximum Telegram reconnect backoff duration"} />
 

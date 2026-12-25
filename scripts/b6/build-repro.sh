@@ -196,7 +196,7 @@ ui_manifest() {
 }
 
 build_go() {
-  local repo="$1" run="$2" root="$WORK/build$run/$repo" out="$3" pkg="$4" ldflags="$5"
+  local repo="$1" run="$2" root="$WORK/build$run/$repo" out="$3" pkg="$4" ldflags="$5" tags="${6:-}"
   (
     cd "$root"
     GOCACHE="$WORK/cache$run" GOMODCACHE="$WORK/mod$run" \
@@ -204,7 +204,7 @@ build_go() {
       go mod download
     GOCACHE="$WORK/cache$run" GOMODCACHE="$WORK/mod$run" \
       GOFLAGS=-mod=readonly GOPROXY=off GOSUMDB=off CGO_ENABLED=0 GOTOOLCHAIN=local \
-      go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "$out" "$pkg"
+      go build -trimpath -buildvcs=false -tags "$tags" -ldflags "$ldflags" -o "$out" "$pkg"
   ) || fail "$repo build failed (module cache must already contain every dependency; no download is permitted)"
 }
 
@@ -227,7 +227,7 @@ build_teldrive() {
     build_ui_tree "$root" "$run"
     ui_manifest "$root" "$WORK/ui-manifest$run.txt"
     out="$WORK/out$run/teldrive"
-    build_go "$repo" "$run" "$out" ./cmd/teldrive "$ldflags"
+    build_go "$repo" "$run" "$out" ./cmd/teldrive "$ldflags" validator_novalidatefn
   done
 
   a1="$(sha256sum "$WORK/out1/teldrive" | cut -d' ' -f1)"
@@ -252,7 +252,7 @@ build_teldrive() {
     --argjson commands "$(json_commands \
       "docker run --network none --pull=never $BUN_IMAGE bun install --frozen-lockfile --cwd ui" \
       "VERSION=$VERSION_STRING bun run --cwd ui build" \
-      "GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=off CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags '$ldflags' -o out/teldrive ./cmd/teldrive")" \
+      "GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=off CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags validator_novalidatefn -ldflags '$ldflags' -o out/teldrive ./cmd/teldrive")" \
     --arg outcome "$([[ "$bin_eq" == true && "$ui_eq" == true ]] && echo PASS || echo FAIL)" \
     '{repo:$repo, head:$head, dirty:($dirty=="true"), go_version:$go,
       artifact_sha256_run1:$a1, artifact_sha256_run2:$a2, binary_equal:$bin_eq,

@@ -13,6 +13,8 @@ Bots are optional. Add them only when you need additional Telegram clients for t
 
 Verification and channel invitations run as background jobs. Check **Tasks** if a bot stays disabled. Recently signed-in Telegram accounts may need to wait before granting admin permissions.
 
+A registered channel that no longer exists does not keep a bot off that another channel accepts: after four attempts, about 100 seconds, the bot is on. The page goes on naming that channel, and **Provision** tries it again.
+
 Teldrive switches off a bot when Telegram rejects its token, or when Telegram refuses it in a new storage channel. The log then has one `telegram.bot_disabled` line with the bot, the reason and, for a refusal, the channel. After a refusal a background job tries that channel again for about four hours; a deleted bot is left alone. After that, use the button of the bot.
 
 ## Check one bot

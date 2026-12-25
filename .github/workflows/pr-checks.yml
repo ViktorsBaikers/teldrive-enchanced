@@ -79,7 +79,7 @@ jobs:
         run: just build
 
       - name: Vet Go code, also behind build tags
-        run: go vet -tags=integration,telegramlive ./...
+        run: go vet -tags=integration,telegramlive,validator_novalidatefn ./...
 
       - name: Run unit and PostgreSQL integration tests
         env:

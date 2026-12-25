@@ -51,7 +51,7 @@ var failureMarks = []struct {
 	{FailureTooManyAdmins, []string{"ADMINS_TOO_MUCH", "BOTS_TOO_MUCH"}},
 	{FailureAdminChangeTooEarly, []string{"FRESH_CHANGE_ADMINS_FORBIDDEN"}},
 	{FailureAdminRightsMissing, []string{"CHAT_ADMIN_REQUIRED", "RIGHT_FORBIDDEN", "CHAT_WRITE_FORBIDDEN", "USER_NOT_PARTICIPANT"}},
-	{FailureChannelUnavailable, []string{"CHANNEL_PRIVATE", "CHANNEL_INVALID"}},
+	{FailureChannelUnavailable, []string{"CHANNEL_PRIVATE", "CHANNEL_INVALID", telegramstore.ErrInvalidChannel.Error()}},
 	{FailureSignedOut, []string{"AUTH_KEY_UNREGISTERED", "AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "SESSION_EXPIRED", new(telegramstore.LoginLostError).Error()}},
 	{FailureRateLimited, []string{"FLOOD_WAIT", "FLOOD_PREMIUM_WAIT", "PEER_FLOOD"}},
 	// Before the network: PostgreSQL can be the one that refused the connection.

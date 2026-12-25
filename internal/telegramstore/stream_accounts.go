@@ -25,6 +25,8 @@ const (
 	// furtherTimeout is how long one chunk may take on a further account,
 	// document lookup included, while the stream has another account.
 	furtherTimeout = 5 * time.Second
+	// maxSearchAccounts is how many accounts may fail before the work of one request fails.
+	maxSearchAccounts = 4
 )
 
 // streamAccounts are the Telegram accounts of one download session. It starts
@@ -35,6 +37,9 @@ type streamAccounts struct {
 	cancel context.CancelFunc
 	max    int
 	lease  func(ctx context.Context, used []int64) (*gotdDownloadSession, error)
+	owner  func(ctx context.Context) (*gotdDownloadSession, error) // the user's own account
+	// answered is called when Telegram answered an account of the stream, so the network works.
+	answered func()
 
 	mu      sync.Mutex
 	live    []*streamAccount // never empty: the last one is not dropped
@@ -54,7 +59,7 @@ type streamAccount struct {
 
 func newStreamAccounts(ctx context.Context, first *gotdDownloadSession, limit int, lease func(context.Context, []int64) (*gotdDownloadSession, error)) *streamAccounts {
 	ctx, cancel := context.WithCancel(ctx)
-	a := &streamAccounts{ctx: ctx, cancel: cancel, max: limit, lease: lease}
+	a := &streamAccounts{ctx: ctx, cancel: cancel, max: limit, lease: lease, answered: func() {}}
 	a.join(first)
 	return a
 }
@@ -107,8 +112,14 @@ func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.live) == 1 && a.live[0] == account && !aboutDocument(cause) {
-		if len(a.used) < min(a.max, searchLimit(cause)) {
-			a.widen()
+		if _, answer := tgerr.As(cause); answer {
+			a.answered()
+		}
+		further := len(a.used) < min(a.max, searchLimit(cause))
+		// The user's own account is in the channel, also when none of the bots is.
+		owner := a.owner != nil && channelMissing(cause) && !slices.Contains(a.used, account.session.userID)
+		if further || owner {
+			a.widen(further, owner)
 		}
 		if opening := a.opening; opening != nil {
 			a.mu.Unlock()
@@ -142,7 +153,7 @@ func searchLimit(cause error) int {
 	if errors.Is(cause, context.DeadlineExceeded) || answered && (failure.Code >= 500 || failure.Code <= -500) {
 		return 2
 	}
-	return 4
+	return maxSearchAccounts
 }
 
 // aboutDocument reports a failure that every account would answer with.
@@ -152,6 +163,9 @@ func aboutDocument(err error) bool {
 }
 
 func (a *streamAccounts) done(account *streamAccount, served bool) {
+	if served {
+		a.answered()
+	}
 	a.mu.Lock()
 	account.active--
 	account.trusted = account.trusted || served
@@ -203,7 +217,7 @@ func (a *streamAccounts) acquire(ctx context.Context, floods map[*streamAccount]
 			return free, shared, nil
 		}
 		if !trustedOnly {
-			a.widen()
+			a.widen(true, false)
 		}
 		opening, retryIn := a.opening, time.Until(a.retryAt)
 		canWiden := !trustedOnly && !a.closed && len(a.live) < a.max
@@ -256,8 +270,9 @@ func waitEither(a, b context.Context) {
 }
 
 // widen starts the search for a further account unless one runs, the limit is
-// reached, or the last search was just now. The caller holds the lock.
-func (a *streamAccounts) widen() {
+// reached, or the last search was just now. With owner, the user's own account
+// follows when no further one is found. The caller holds the lock.
+func (a *streamAccounts) widen(further, owner bool) {
 	if a.closed || a.opening != nil || len(a.live) >= a.max || time.Now().Before(a.retryAt) {
 		return
 	}
@@ -268,7 +283,14 @@ func (a *streamAccounts) widen() {
 		defer opened()
 		ctx, cancel := context.WithTimeout(a.ctx, searchTimeout)
 		defer cancel()
-		session, err := a.lease(ctx, used)
+		var session *gotdDownloadSession
+		err := ErrNoFurtherAccount
+		if further {
+			session, err = a.lease(ctx, used)
+		}
+		if owner && err != nil && ctx.Err() == nil {
+			session, err = a.owner(ctx)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.opening = nil

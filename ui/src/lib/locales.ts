@@ -119,6 +119,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "The server uses the sample application of Telegram, not one of its own.",
     "problems.event.serverFault":
       "An error in the program of the server ended a request to Telegram.",
+    "problems.event.preview": "The server could not make the preview of a picture.",
+    "problems.event.noPreviews":
+      "The server cannot make new previews of pictures. Everything else goes on.",
     "problems.event.botCheck": "The check of a bot gave no clear result. The bot stays as it is.",
     "problems.event.contentMissing": "Telegram did not find a part of the content of a file.",
     "problems.event.botAnswersLost": "What Telegram answered for a bot could not be saved.",
@@ -158,6 +161,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "The program that uploads has to send this part again. rclone does so by itself; in the browser, resume the upload. If the count grows and the file does not appear, run the bots on the Bots page: their answers show the cause.",
     "problems.next.flood": "The server continues by itself after {date}.",
     "problems.next.log": "Look in the log of the server at the time of this line.",
+    "problems.next.preview":
+      "The picture is not changed; you can still open and download it. It is damaged, or its preview needs too much memory.",
     "problems.next.again":
       "If something broke off at this time, start it again. If this happens again, look in the log of the server at the time of this line.",
     "problems.next.signedOut":
@@ -1429,6 +1434,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "El servidor usa la aplicación de ejemplo de Telegram, no una propia.",
     "problems.event.serverFault":
       "Un error en el programa del servidor interrumpió una solicitud a Telegram.",
+    "problems.event.preview": "El servidor no pudo crear la vista previa de una imagen.",
+    "problems.event.noPreviews":
+      "El servidor no puede crear vistas previas nuevas de imágenes. Todo lo demás sigue funcionando.",
     "problems.event.botCheck":
       "La comprobación de un bot no dio un resultado claro. El bot queda como está.",
     "problems.event.contentMissing": "Telegram no encontró una parte del contenido de un archivo.",
@@ -1470,6 +1478,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "El programa que sube el archivo debe enviar esta parte de nuevo. rclone lo hace por sí solo; en el navegador, reanuda la subida. Si el contador aumenta y el archivo no aparece, ejecuta los bots en la página Bots: sus respuestas muestran la causa.",
     "problems.next.flood": "El servidor continúa por sí solo después del {date}.",
     "problems.next.log": "Mira el registro del servidor a la hora de esta línea.",
+    "problems.next.preview":
+      "La imagen no ha cambiado; puedes seguir abriéndola y descargándola. Está dañada o su vista previa necesita demasiada memoria.",
     "problems.next.again":
       "Si algo se interrumpió a esa hora, inícialo de nuevo. Si se repite, mira el registro del servidor a la hora de esta línea.",
     "problems.next.signedOut":
@@ -2747,6 +2757,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "O servidor usa o aplicativo de exemplo do Telegram, não um próprio.",
     "problems.event.serverFault":
       "Um erro no programa do servidor encerrou uma solicitação ao Telegram.",
+    "problems.event.preview": "O servidor não conseguiu criar a prévia de uma imagem.",
+    "problems.event.noPreviews":
+      "O servidor não consegue criar novas prévias de imagens. Todo o resto continua funcionando.",
     "problems.event.botCheck":
       "A verificação de um bot não deu um resultado claro. O bot fica como está.",
     "problems.event.contentMissing":
@@ -2790,6 +2803,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "O programa que envia o arquivo precisa mandar esta parte de novo. O rclone faz isso sozinho; no navegador, retome o envio. Se o contador crescer e o arquivo não aparecer, execute os bots na página Bots: as respostas mostram a causa.",
     "problems.next.flood": "O servidor continua sozinho depois de {date}.",
     "problems.next.log": "Veja o log do servidor no horário desta linha.",
+    "problems.next.preview":
+      "A imagem não mudou; você ainda pode abri-la e baixá-la. Ela está danificada ou a prévia precisa de memória demais.",
     "problems.next.again":
       "Se algo foi interrompido nesse horário, inicie de novo. Se acontecer outra vez, veja o log do servidor no horário desta linha.",
     "problems.next.signedOut":
@@ -4057,6 +4072,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.defaultApplication":
       "Сервер использует пример приложения Telegram, а не собственное приложение.",
     "problems.event.serverFault": "Ошибка в программе сервера прервала запрос к Telegram.",
+    "problems.event.preview": "Сервер не смог создать превью изображения.",
+    "problems.event.noPreviews":
+      "Сервер не может создавать новые превью изображений. Всё остальное работает.",
     "problems.event.botCheck": "Проверка бота не дала ясного результата. Бот остаётся как есть.",
     "problems.event.contentMissing": "Telegram не нашёл часть содержимого файла.",
     "problems.event.botAnswersLost": "Не удалось сохранить, что Telegram ответил по боту.",
@@ -4096,6 +4114,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Программа, которая загружает файл, должна отправить эту часть ещё раз. rclone делает это сам; в браузере продолжите загрузку. Если счётчик растёт, а файл не появляется, запустите ботов на странице ботов: их ответы покажут причину.",
     "problems.next.flood": "Сервер продолжит сам после {date}.",
     "problems.next.log": "Посмотрите журнал сервера за время этой строки.",
+    "problems.next.preview":
+      "Само изображение не изменилось: его по-прежнему можно открыть и скачать. Оно повреждено, или для превью нужно слишком много памяти.",
     "problems.next.again":
       "Если в это время что-то прервалось, запустите это снова. Если это повторится, посмотрите журнал сервера за время этой строки.",
     "problems.next.signedOut":
@@ -5368,6 +5388,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Le serveur utilise l’application d’exemple de Telegram, pas la sienne.",
     "problems.event.serverFault":
       "Une erreur dans le programme du serveur a interrompu une requête à Telegram.",
+    "problems.event.preview": "Le serveur n’a pas pu créer l’aperçu d’une image.",
+    "problems.event.noPreviews":
+      "Le serveur ne peut pas créer de nouveaux aperçus d’images. Tout le reste continue.",
     "problems.event.botCheck":
       "La vérification d’un bot n’a pas donné de résultat clair. Le bot reste tel quel.",
     "problems.event.contentMissing": "Telegram n’a pas trouvé une partie du contenu d’un fichier.",
@@ -5410,6 +5433,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Le programme qui envoie le fichier doit renvoyer cette partie. rclone le fait de lui-même ; dans le navigateur, reprenez l’envoi. Si le compteur augmente et que le fichier n’apparaît pas, lancez les bots sur la page Bots : leurs réponses montrent la cause.",
     "problems.next.flood": "Le serveur continue de lui-même après le {date}.",
     "problems.next.log": "Regardez le journal du serveur à l’heure de cette ligne.",
+    "problems.next.preview":
+      "L’image n’a pas changé ; vous pouvez toujours l’ouvrir et la télécharger. Elle est endommagée, ou son aperçu demande trop de mémoire.",
     "problems.next.again":
       "Si quelque chose s’est interrompu à cette heure, relancez-le. Si cela se reproduit, regardez le journal du serveur à l’heure de cette ligne.",
     "problems.next.signedOut":
@@ -6696,6 +6721,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Der Server benutzt die Beispielanwendung von Telegram, keine eigene.",
     "problems.event.serverFault":
       "Ein Fehler im Programm des Servers hat eine Anfrage an Telegram beendet.",
+    "problems.event.preview": "Der Server konnte die Vorschau eines Bildes nicht erstellen.",
+    "problems.event.noPreviews":
+      "Der Server kann keine neuen Vorschauen von Bildern erstellen. Alles andere läuft weiter.",
     "problems.event.botCheck":
       "Die Prüfung eines Bots ergab kein klares Ergebnis. Der Bot bleibt, wie er ist.",
     "problems.event.contentMissing":
@@ -6740,6 +6768,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Das Programm, das hochlädt, muss diesen Teil noch einmal senden. rclone macht das von selbst; im Browser setze den Upload fort. Wenn der Zähler steigt und die Datei nicht erscheint, führe die Bots auf der Seite „Bots“ aus: Ihre Antworten zeigen die Ursache.",
     "problems.next.flood": "Der Server macht nach dem {date} von selbst weiter.",
     "problems.next.log": "Sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
+    "problems.next.preview":
+      "Das Bild selbst ist unverändert; du kannst es weiterhin öffnen und herunterladen. Es ist beschädigt, oder seine Vorschau braucht zu viel Speicher.",
     "problems.next.again":
       "Wenn zu dieser Zeit etwas abgebrochen ist, starte es neu. Wenn es wieder passiert, sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
     "problems.next.signedOut":
@@ -8015,6 +8045,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.database": "数据库未及时响应或不可用。",
     "problems.event.defaultApplication": "服务器使用的是 Telegram 的示例应用，而不是自己的应用。",
     "problems.event.serverFault": "服务器程序中的错误中断了对 Telegram 的请求。",
+    "problems.event.preview": "服务器无法生成某张图片的预览。",
+    "problems.event.noPreviews": "服务器无法生成新的图片预览。其他功能不受影响。",
     "problems.event.botCheck": "对某个机器人的检查没有得出明确结果。该机器人保持原状。",
     "problems.event.contentMissing": "Telegram 没有找到某个文件的部分内容。",
     "problems.event.botAnswersLost": "无法保存 Telegram 对某个机器人的响应。",
@@ -8047,6 +8079,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "执行上传的程序必须重新发送此分片。rclone 会自动重发；在浏览器中请继续上传。如果计数增加而文件仍未出现，请在“机器人”页面运行机器人：它们的响应会显示原因。",
     "problems.next.flood": "服务器会在 {date} 之后自动继续。",
     "problems.next.log": "请查看服务器日志中此行时间的内容。",
+    "problems.next.preview":
+      "图片本身没有改变，仍然可以打开和下载。图片已损坏，或者生成预览需要过多内存。",
     "problems.next.again":
       "如果此时有操作中断，请重新开始。如果再次发生，请查看服务器日志中此行时间的内容。",
     "problems.next.signedOut":

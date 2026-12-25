@@ -33,9 +33,12 @@ var ErrUploadRunnerConfiguration = errors.New("upload-aware Telegram runner is n
 // USER_DEACTIVATED and similar errors concern user-account logins.
 var revokedBotTokenErrors = []string{"ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_INVALID"}
 
-// errBotUnreachable reports that a download bot's first connection attempt
-// failed before the bot was ready.
-var errBotUnreachable = errors.New("could not connect to Telegram")
+// errBotUnreachable reports that the first connection attempt of a bot failed
+// before the bot was ready.
+var errBotUnreachable = fmt.Errorf("bot is unreachable: %w", telegramstore.ErrAccountUnreachable)
+
+// errMaybeNetwork is errBotUnreachable while nothing shows that the bot is at fault (see botRefusals).
+var errMaybeNetwork = fmt.Errorf("%w, and maybe no other bot can", errBotUnreachable)
 
 // UploadAwareRunner executes uploads and optionally downloads through an enabled
 // bot. Each call goes to the eligible bot with the fewest Telegram connections
@@ -47,6 +50,7 @@ type UploadAwareRunner struct {
 	selector      botSelector
 	load          botLoad
 	logins        botLogins
+	refusals      botRefusals
 	cipher        *secureblob.Cipher
 	factory       *telegramstore.Factory
 	fallback      telegramstore.Runner
@@ -92,26 +96,43 @@ func (r *UploadAwareRunner) run(ctx context.Context, userID int64, operation tel
 	if fn == nil {
 		return ErrUploadRunnerConfiguration
 	}
+	since := time.Now()
+	var failed []int64
+	var failure error
 	for {
-		bot, err := r.acquireBot(ctx, userID, operation, connections)
+		bot, others, err := r.acquireBot(ctx, userID, operation, connections, failed...)
+		if err == nil && bot == nil && operation == telegramstore.OperationUpload && errors.Is(failure, errBotUnreachable) {
+			// The other bots are gone meanwhile: wait for the network on one of those that failed.
+			bot, _, err = r.acquireBot(ctx, userID, operation, connections)
+		}
 		if err != nil {
 			return err
+		}
+		if bot == nil && failure != nil {
+			return failure
 		}
 		if bot == nil {
 			return r.runFallback(ctx, userID, operation, connections, fn)
 		}
-		started, err := r.runAcquired(ctx, userID, operation, bot, connections, fn)
-		// A revoked bot is disabled and no longer eligible. Retrying on the
-		// next bot is safe only while fn has not run on the revoked one.
-		if started || !errors.Is(err, telegramstore.ErrAccountRevoked) {
+		more := others && telegramstore.MayTryAnotherAccount(len(failed)+1, since)
+		started, err := r.runAcquired(ctx, userID, operation, bot, connections, more, fn)
+		// Going on to the next bot is safe only while fn has not run.
+		if started {
 			return err
 		}
+		if errors.Is(err, telegramstore.ErrAccountRevoked) { // it is disabled now
+			continue
+		}
+		if !more || ctx.Err() != nil {
+			return err
+		}
+		failed, failure = append(failed, bot.BotID), err
 	}
 }
 
-func (r *UploadAwareRunner) runAcquired(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, fn func(context.Context, *tg.Client) error) (bool, error) {
+func (r *UploadAwareRunner) runAcquired(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, failFast bool, fn func(context.Context, *tg.Client) error) (bool, error) {
 	defer r.load.release(bot.BotID, connections)
-	started, err := r.runOnBotRecorded(ctx, userID, operation, bot, connections, fn)
+	started, err := r.runOnBotRecorded(ctx, userID, operation, bot, connections, failFast, fn)
 	if err != nil {
 		return started, err
 	}
@@ -122,11 +143,12 @@ func (r *UploadAwareRunner) runAcquired(ctx context.Context, userID int64, opera
 }
 
 // runOnBotRecorded runs fn on bot, records any failure against the bot, and
-// reports whether fn started.
-func (r *UploadAwareRunner) runOnBotRecorded(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, fn func(context.Context, *tg.Client) error) (bool, error) {
+// reports whether fn started. With failFast another bot is free, so a failure that
+// may be the network's is not recorded: it would back off one healthy bot after the other.
+func (r *UploadAwareRunner) runOnBotRecorded(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, failFast bool, fn func(context.Context, *tg.Client) error) (bool, error) {
 	started := false
 	var fnErr error
-	err := r.runOnBot(ctx, userID, operation, bot, connections, func(runCtx context.Context, api *tg.Client) error {
+	err := r.runOnBot(ctx, userID, operation, bot, connections, failFast, func(runCtx context.Context, api *tg.Client) error {
 		started = true
 		fnErr = fn(runCtx, api)
 		return fnErr
@@ -137,7 +159,10 @@ func (r *UploadAwareRunner) runOnBotRecorded(ctx context.Context, userID int64, 
 		if fnErr != nil {
 			canceled = canceledByCaller(ctx, fnErr)
 		}
-		err = fmt.Errorf("%s with bot %d: %w", operation, bot.BotID, r.recordBotFailure(ctx, userID, operation, bot.BotID, started, canceled, err))
+		if !failFast || !errors.Is(err, errMaybeNetwork) {
+			err = r.recordBotFailure(ctx, userID, operation, bot.BotID, started, canceled, err)
+		}
+		err = fmt.Errorf("%s with bot %d: %w", operation, bot.BotID, err)
 	}
 	return started, err
 }
@@ -183,7 +208,7 @@ func (r *UploadAwareRunner) recordBotFailure(ctx context.Context, userID int64, 
 // With used accounts it leases only a further bot that may send upload.getFile
 // now, or returns telegramstore.ErrNoFurtherAccount.
 func (r *UploadAwareRunner) LeaseAccount(ctx context.Context, userID int64, operation telegramstore.Operation, connections int, used ...int64) (telegramstore.AccountLease, error) {
-	bot, err := r.acquireBot(ctx, userID, operation, connections, used...)
+	bot, _, err := r.acquireBot(ctx, userID, operation, connections, used...)
 	if err != nil {
 		return nil, err
 	}
@@ -198,14 +223,14 @@ func (r *UploadAwareRunner) LeaseAccount(ctx context.Context, userID int64, oper
 
 // acquireBot reserves connections on the least-loaded eligible bot. It returns
 // nil when the operation must use the fallback runner. It prefers bots
-// that need not wait before the requests of the operation. With used accounts, those and
-// the waiting bots are not eligible.
-func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operation telegramstore.Operation, connections int, used ...int64) (*sqlcgen.Bot, error) {
+// that need not wait before the requests of the operation. Used accounts are not
+// eligible, and for a download then neither are the waiting bots. others reports
+// that further bots were eligible.
+func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operation telegramstore.Operation, connections int, used ...int64) (bot *sqlcgen.Bot, others bool, err error) {
 	if r == nil || r.queries == nil || r.selector == nil || r.cipher == nil || r.factory == nil || r.fallback == nil || userID <= 0 || connections < 1 {
-		return nil, ErrUploadRunnerConfiguration
+		return nil, false, ErrUploadRunnerConfiguration
 	}
 	var bots []*sqlcgen.Bot
-	var err error
 	switch operation {
 	case telegramstore.OperationUpload:
 		bots, err = r.listUploadBots(ctx, userID)
@@ -213,35 +238,35 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 		if telegramstore.IsAttachmentDownload(ctx) {
 			bots, err = r.listUploadBots(ctx, userID)
 		} else if r.downloadBots == 0 {
-			return nil, nil
+			return nil, false, nil
 		} else {
 			bots, err = r.listDownloadBots(ctx, userID)
 		}
 	default:
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("list %s bots: %w", operation, err)
+		return nil, false, fmt.Errorf("list %s bots: %w", operation, err)
 	}
-	bots = slices.DeleteFunc(bots, func(bot *sqlcgen.Bot) bool { return r.logins.waiting(userBot{userID, bot.BotID}) })
+	bots = slices.DeleteFunc(bots, func(bot *sqlcgen.Bot) bool {
+		return slices.Contains(used, bot.BotID) || r.logins.waiting(userBot{userID, bot.BotID})
+	})
 	flooded := r.flooded
 	if operation == telegramstore.OperationUpload {
 		flooded = r.uploadFlooded
 	}
-	ready := slices.DeleteFunc(slices.Clone(bots), func(bot *sqlcgen.Bot) bool {
-		return slices.Contains(used, bot.BotID) || flooded(bot.BotID)
-	})
-	if len(ready) > 0 || len(used) > 0 {
+	ready := slices.DeleteFunc(slices.Clone(bots), func(bot *sqlcgen.Bot) bool { return flooded(bot.BotID) })
+	if len(ready) > 0 || len(used) > 0 && operation == telegramstore.OperationDownload {
 		bots = ready
 	}
 	if len(bots) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	selection, err := r.selector.Next(ctx, userID, operation)
 	if err != nil {
-		return nil, fmt.Errorf("select %s bot: %w", operation, err)
+		return nil, false, fmt.Errorf("select %s bot: %w", operation, err)
 	}
-	return r.load.acquire(bots, selection, connections, operation == telegramstore.OperationUpload), nil
+	return r.load.acquire(bots, selection, connections, operation == telegramstore.OperationUpload), len(bots) > 1, nil
 }
 
 // The listed bots have only what a sign-in needs: their IDs, token and session.
@@ -263,9 +288,10 @@ func (r *UploadAwareRunner) listDownloadBots(ctx context.Context, userID int64) 
 	return bots, err
 }
 
-func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, fn func(context.Context, *tg.Client) error) error {
+// runOnBot ends at the first failed connection attempt of a download, and with failFast also of an upload.
+func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operation telegramstore.Operation, bot *sqlcgen.Bot, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
 	if client := r.load.takeIdle(bot.BotID, userID, connections); client != nil || operation == telegramstore.OperationUpload && r.runBotFunc == nil {
-		return r.runWarm(ctx, client, userID, operation, bot, connections, fn)
+		return r.runWarm(ctx, client, userID, operation, bot, connections, failFast, fn)
 	}
 	defer r.load.running(bot.BotID)()
 	if r.runBotFunc != nil {
@@ -333,12 +359,18 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 		}
 	}
 	var connected atomic.Bool
-	var onConnectionState func(telegram.ConnectionState)
-	if failFast {
-		onConnectionState = func(state telegram.ConnectionState) {
-			if state == telegram.ConnectionStateDisconnected && !connected.Load() {
-				cancel(errBotUnreachable)
-			}
+	began := time.Now()
+	suspect := r.refusals.suspect(bot.BotID)
+	onConnectionState := func(state telegram.ConnectionState) {
+		if state != telegram.ConnectionStateDisconnected || connected.Load() {
+			return
+		}
+		cause := errMaybeNetwork
+		if r.refusals.refused(bot.BotID); suspect {
+			cause = errBotUnreachable
+		}
+		if failFast {
+			cancel(cause)
 		}
 	}
 	client, err := r.factory.NewForAccount(storage, bot.BotID, onConnectionState, func(event telegram.ConnDeadEvent) { endIfLost(event.Err) })
@@ -347,6 +379,7 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 	}
 	err = telegramstore.RunClientOperation(clientCtx, client.Run, func(runCtx context.Context) error {
 		connected.Store(true)
+		r.refusals.connected(bot.BotID, began)
 		status, err := client.Auth().Status(runCtx)
 		if err != nil {
 			return fmt.Errorf("check authorization: %w", err)
@@ -517,7 +550,7 @@ type botLease struct {
 func (l *botLease) AccountID() int64 { return l.bot.BotID }
 
 func (l *botLease) RunPooled(ctx context.Context, connections int, fn func(context.Context, *tg.Client) error) error {
-	_, err := l.runner.runOnBotRecorded(ctx, l.userID, l.operation, l.bot, connections, fn)
+	_, err := l.runner.runOnBotRecorded(ctx, l.userID, l.operation, l.bot, connections, false, fn)
 	return err
 }
 

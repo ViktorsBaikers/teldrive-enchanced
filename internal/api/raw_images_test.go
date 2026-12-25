@@ -3,15 +3,19 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/divyam234/gimg/process"
@@ -96,6 +100,60 @@ func TestResizeImageHeadersValidationAndOriginal(t *testing.T) {
 	}
 }
 
+func TestResizeImageLeavesPicturesOfTheOldDecoder(t *testing.T) {
+	encode := func(c color.Color) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, 80, 40))
+		draw.Draw(img, img.Bounds(), image.NewUniform(c), image.Point{}, draw.Src)
+		var out bytes.Buffer
+		if err := png.Encode(&out, img); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	white, black := encode(color.White), encode(color.Black)
+	file, parts := streamTestFile(int64(len(white)))
+	service, err := images.New(t.TempDir(), 1<<20, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	downloader := transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{data: white}, nil)
+	handler := &RawHandler{handler: &Handler{Images: service, Downloader: downloader}}
+	id := uuid.UUID(file.ID.Bytes)
+	version, err := downloader.ContentVersion(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The decoder of version 1 made some photographs black. Both copies are named as it named them.
+	old := process.Source{Key: fmt.Sprintf("%d/%s", file.UserID, id), Version: version, Open: func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(black)), nil
+	}}
+	if err := service.Transform(t.Context(), io.Discard, old, 40, 40, 85); err != nil {
+		t.Fatal(err)
+	}
+	etag := fmt.Sprintf(`"%x"`, sha256.Sum256(fmt.Appendf(nil, "webp-v1/%d/%s/%s/%d/%d/%d", file.UserID, id, version, 40, 40, 85)))
+	response := httptest.NewRecorder()
+	if err := handler.resizeImage(t.Context(), response, id, file, gen.DownloadFileParams{
+		W: gen.NewOptInt32(40), H: gen.NewOptInt32(40), IfNoneMatch: gen.NewOptETag(gen.ETag(etag)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusOK || response.Header().Get("ETag") == etag {
+		t.Errorf("status %d with ETag %s; the browser keeps its old picture", response.Code, response.Header().Get("ETag"))
+	}
+	response = httptest.NewRecorder()
+	if err := handler.resizeImage(t.Context(), response, id, file, gen.DownloadFileParams{W: gen.NewOptInt32(40), H: gen.NewOptInt32(40)}); err != nil {
+		t.Fatal(err)
+	}
+	img, err := webp.Decode(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _, _ := img.At(5, 5).RGBA(); r>>8 < 128 {
+		t.Errorf("red is %d; the disk cache gave the old picture", r>>8)
+	}
+}
+
 func TestImageBusySendsRetryAfter(t *testing.T) {
 	service, err := images.New("", 0, 0)
 	if err != nil {
@@ -103,20 +161,17 @@ func TestImageBusySendsRetryAfter(t *testing.T) {
 	}
 	defer service.Close()
 	const slots = 32
-	opened, release, done := make(chan struct{}, slots), make(chan struct{}), make(chan struct{}, slots)
-	blocked := process.Source{Open: func(context.Context) (io.ReadCloser, error) {
-		opened <- struct{}{}
-		<-release
-		return nil, io.EOF
-	}}
-	for range slots {
+	release, done := make(chan struct{}), make(chan error, slots+1)
+	for i := range slots + 1 {
 		go func() {
-			_ = service.Transform(context.Background(), io.Discard, blocked, 1, 1, 85)
-			done <- struct{}{}
+			done <- service.Transform(context.Background(), io.Discard, process.Source{Key: fmt.Sprint(i), Open: func(context.Context) (io.ReadCloser, error) {
+				<-release
+				return nil, io.EOF
+			}}, 1, 1, 85)
 		}()
 	}
-	for range slots {
-		<-opened
+	if err := <-done; !errors.Is(err, images.ErrBusy) { // the others have all slots
+		t.Fatal(err)
 	}
 	defer func() {
 		close(release)
@@ -157,30 +212,28 @@ func TestResizeImageMapsUpstreamCancel(t *testing.T) {
 
 func TestResizeImageMapsAReadErrorForEveryWaitingRequest(t *testing.T) {
 	file, parts := streamTestFile(1)
-	synctest.Test(t, func(t *testing.T) {
-		service, err := images.New(t.TempDir(), 1<<20, time.Hour)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer service.Close()
-		opened := 0
-		storage := &failingReadStorage{err: errors.New("engine was closed"), before: func() { opened++; time.Sleep(time.Second) }}
-		handler := &RawHandler{handler: &Handler{Images: service, Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil)}}
-		statuses := make([]int, 3)
-		for i := range statuses {
-			go func() {
-				response := httptest.NewRecorder()
-				err := handler.resizeImage(t.Context(), response, uuid.UUID(file.ID.Bytes), file, gen.DownloadFileParams{W: gen.NewOptInt32(40)})
-				ErrorHandler(t.Context(), response, httptest.NewRequest(http.MethodGet, "/", nil), err)
-				statuses[i] = response.Code
-			}()
-		}
-		time.Sleep(2 * time.Second)
-		synctest.Wait()
-		if want := []int{502, 502, 502}; !slices.Equal(statuses, want) || opened != 1 {
-			t.Fatalf("statuses = %v after %d reads, want %v after one", statuses, opened, want)
-		}
-	})
+	service, err := images.New(t.TempDir(), 1<<20, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	opened := 0
+	storage := &failingReadStorage{err: errors.New("engine was closed"), before: func() { opened++; time.Sleep(500 * time.Millisecond) }}
+	handler := &RawHandler{handler: &Handler{Images: service, Downloader: transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil)}}
+	statuses := make([]int, 3)
+	var requests sync.WaitGroup
+	for i := range statuses {
+		requests.Go(func() {
+			response := httptest.NewRecorder()
+			err := handler.resizeImage(t.Context(), response, uuid.UUID(file.ID.Bytes), file, gen.DownloadFileParams{W: gen.NewOptInt32(40)})
+			ErrorHandler(t.Context(), response, httptest.NewRequest(http.MethodGet, "/", nil), err)
+			statuses[i] = response.Code
+		})
+	}
+	requests.Wait()
+	if want := []int{502, 502, 502}; !slices.Equal(statuses, want) || opened != 1 {
+		t.Fatalf("statuses = %v after %d reads, want %v after one", statuses, opened, want)
+	}
 }
 
 type failingReadStorage struct {

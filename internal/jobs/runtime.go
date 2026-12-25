@@ -215,11 +215,14 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 		// Ten missed heartbeats: the jobs of a killed process start again after this time.
 		// RiverPro compares the clocks of the two processes, see multi-instance.mdx.
 		ProducerStaleRetentionPeriod: 5 * time.Minute,
+		// We use no sequences and no workflows; RiverPro asks for them every second by default.
+		SequenceSchedulerInterval:   24 * time.Hour,
+		WorkflowTimerPollerInterval: 24 * time.Hour,
 		DurablePeriodicJobs: riverpro.DurablePeriodicJobsConfig{
 			Enabled: true,
 			// The pgx listener adds a second schema prefix to RiverPro's topic.
 			PollOnly:     true,
-			PollInterval: time.Second,
+			PollInterval: 5 * time.Second,
 		},
 	})
 	if err != nil {

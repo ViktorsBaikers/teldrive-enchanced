@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/gotd/td/tg"
-	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 )
@@ -40,7 +40,7 @@ type AccountLease interface {
 // AccountLeaser chooses the Telegram account that serves the next unit of work.
 // With used accounts it chooses a further one for the same work: a bot that is
 // not used and may send upload.getFile now, never the user's own account, or it
-// returns ErrNoFurtherAccount.
+// returns ErrNoFurtherAccount. OperationManage always gets the user's own account.
 type AccountLeaser interface {
 	LeaseAccount(ctx context.Context, userID int64, operation Operation, connections int, used ...int64) (AccountLease, error)
 }
@@ -62,7 +62,8 @@ type DownloadClientPoolConfig struct {
 }
 
 // Accounts that cannot connect are out of use for a while, also for uploads. When unreachableLimit
-// of them fail in a row, the network is at fault: streams look for no further one for unreachablePause.
+// of them fail and no account gets an answer in between, the network is at fault: then streams look
+// for no further one for unreachablePause.
 const (
 	unreachableLimit = 3
 	unreachablePause = 30 * time.Second
@@ -84,7 +85,7 @@ type DownloadClientPool struct {
 	closed  bool
 	done    chan struct{}
 
-	unreachable   int // accounts in a row that got no answer from Telegram
+	unreachable   int // accounts that could not connect since the last answer of Telegram
 	unreachableAt time.Time
 }
 
@@ -101,6 +102,7 @@ type downloadClientEntry struct {
 	ready    chan struct{}
 	done     chan struct{}
 	api      *tg.Client
+	running  context.Context // of the client; nil until it is ready
 	err      error
 	refs     int
 	lastUsed time.Time
@@ -132,8 +134,7 @@ func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig
 }
 
 // OpenDownloadSession leases an account and returns a session on its warm
-// client. When the leased account turns out to be revoked before the client is
-// ready, the leaser has already dropped it, so another account is leased.
+// client. When that client does not start, another account is leased.
 func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
 	if p == nil || userID <= 0 {
 		return nil, ErrInvalidRequest
@@ -149,27 +150,58 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 			}
 			return p.leaseSession(ctx, userID, used...)
 		})
+		session.accounts.owner = func(ctx context.Context) (*gotdDownloadSession, error) {
+			return p.openDownloadSession(ctx, userID, OperationManage)
+		}
+		session.accounts.answered = p.answered
 	}
 	return session, nil
 }
 
+func (p *DownloadClientPool) answered() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.unreachable = 0
+}
+
+// networkGone lets one search for all streams pass after each pause.
 func (p *DownloadClientPool) networkGone() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.unreachable >= unreachableLimit && time.Since(p.unreachableAt) < unreachablePause
+	if p.unreachable < unreachableLimit {
+		return false
+	}
+	if time.Since(p.unreachableAt) < unreachablePause {
+		return true
+	}
+	p.unreachableAt = time.Now()
+	return false
 }
 
+// leaseSession goes on to another account when one is revoked or its client does not start.
 func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
-	for {
-		session, err := p.openDownloadSession(ctx, userID, used...)
-		if !errors.Is(err, ErrAccountRevoked) {
+	started := time.Now()
+	var failure error
+	for tried := 1; ; tried++ {
+		session, err := p.openDownloadSession(ctx, userID, OperationDownload, used...)
+		if errors.Is(err, ErrNoFurtherAccount) && failure != nil {
+			return nil, failure
+		}
+		if errors.Is(err, ErrAccountRevoked) {
+			tried--
+			continue
+		}
+		failed, ok := errors.AsType[*accountStartError](err)
+		if !ok || ctx.Err() != nil || !MayTryAnotherAccount(tried, started) || p.networkGone() {
 			return session, err
 		}
+		failure = err
+		used = append(slices.Clip(used), failed.accountID)
 	}
 }
 
-func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
-	lease, err := p.leaser.LeaseAccount(ctx, userID, OperationDownload, p.config.ReadParallel, used...)
+func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64, operation Operation, used ...int64) (*gotdDownloadSession, error) {
+	lease, err := p.leaser.LeaseAccount(ctx, userID, operation, p.config.ReadParallel, used...)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +227,7 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 			if runErr == nil {
 				runErr = ErrClientUnavailable
 			}
-			return nil, runErr
+			return nil, &accountStartError{accountID: entry.key.accountID, err: runErr}
 		}
 		return &gotdDownloadSession{
 			clientID:             entry.clientID,
@@ -226,6 +258,15 @@ type accountStuckError struct {
 func (e *accountStuckError) Error() string { return e.err.Error() }
 func (e *accountStuckError) Unwrap() error { return e.err }
 
+// accountStartError reports that the client of the leased account ended before it was ready.
+type accountStartError struct {
+	accountID int64
+	err       error
+}
+
+func (e *accountStartError) Error() string { return e.err.Error() }
+func (e *accountStartError) Unwrap() error { return e.err }
+
 // lease returns the live warm client for key, or registers a new one that the
 // caller must start.
 func (p *DownloadClientPool) lease(key downloadClientKey) (*downloadClientEntry, bool, error) {
@@ -234,7 +275,7 @@ func (p *DownloadClientPool) lease(key downloadClientKey) (*downloadClientEntry,
 	if p.closed {
 		return nil, false, ErrDownloadClientPoolClosed
 	}
-	if entry := p.entries[key]; entry != nil && entry.err == nil && entry.ctx.Err() == nil {
+	if entry := p.entries[key]; entry != nil && entry.err == nil && entry.ctx.Err() == nil && (entry.running == nil || entry.running.Err() == nil) {
 		entry.refs++
 		return entry, false, nil
 	}
@@ -256,16 +297,15 @@ func (p *DownloadClientPool) start(entry *downloadClientEntry, lease AccountLeas
 			p.mu.Lock()
 			p.unreachable = 0
 			connected = true
-			entry.api = api
+			entry.api, entry.running = api, runCtx
 			entry.clientID, _ = ClientID(runCtx)
 			p.mu.Unlock()
 			ready.Do(func() { close(entry.ready) })
 			<-runCtx.Done()
 			return runCtx.Err()
 		})
-		_, answered := tgerr.As(err)
 		p.mu.Lock()
-		if !connected && !answered {
+		if !connected && errors.Is(err, ErrAccountUnreachable) {
 			p.unreachable++
 			p.unreachableAt = time.Now()
 		}

@@ -21,7 +21,7 @@ RUN go mod download
 COPY . .
 COPY --from=ui-build /src/ui/dist ./ui/dist
 RUN mkdir -p /out/cache/images
-RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags validator_novalidatefn \
     -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE} -X main.snapshot=${SNAPSHOT} -X main.dirty=${DIRTY}" \
     -o /out/teldrive ./cmd/teldrive
 RUN touch -d "@${SOURCE_DATE_EPOCH}" /out/teldrive /out/cache /out/cache/images
