@@ -68,3 +68,9 @@ func TestConversions(t *testing.T) {
 		t.Fatalf("OptionalInt8 conversion mismatch: %#v", got)
 	}
 }
+
+func TestLikeLiteral(t *testing.T) {
+	if got, want := LikeLiteral(`50%_a\b`), `50\%\_a\\b`; got != want {
+		t.Fatalf("LikeLiteral() = %q, want %q", got, want)
+	}
+}

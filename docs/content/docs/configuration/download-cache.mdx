@@ -70,6 +70,7 @@ Ensure the mounted directory is writable by the container's non-root user. Keep 
 - HEAD requests do not fetch file bytes. Uploads, listings, events, and other APIs are not cached by varc.
 - **The cache stores plaintext file bytes, including decrypted content from encrypted uploads.** Keep it private, do not expose it through a static file server, and use encrypted local storage if required. Telegram upload encryption does not encrypt this cache.
 - Revoking access or deleting a file prevents subsequent authorized opens but does not securely erase its cached bytes. Unused entries remain until eviction; stop Teldrive before clearing the cache directory manually.
+- If the disk of the cache fails while Teldrive runs, for example because it is full, files are read from Telegram, also in the middle of a stream. Teldrive tries the cache again after a minute, and the **Problems** page shows `download.cache_failed`.
 - Use a separate cache directory per Teldrive process. Varc does not provide multi-process directory locking. Do not mount one writable cache directory into multiple replicas.
 
 ## Tuning

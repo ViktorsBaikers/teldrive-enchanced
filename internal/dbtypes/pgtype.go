@@ -1,6 +1,7 @@
 package dbtypes
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,6 +39,13 @@ func OptionalText(v *string) pgtype.Text {
 		return pgtype.Text{}
 	}
 	return Text(*v)
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+// LikeLiteral escapes text that a LIKE or ILIKE pattern matches as it stands.
+func LikeLiteral(v string) string {
+	return likeEscaper.Replace(v)
 }
 
 func Int4(v int32) pgtype.Int4 {

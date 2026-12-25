@@ -1,7 +1,7 @@
 import { type InfiniteData, useInfiniteQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { $api, fetchClient } from "@/api/client";
-import { invalidResponse } from "@/api/errors";
+import { ApiError, invalidResponse } from "@/api/errors";
 import type { paths } from "@/api/schema";
 import type { FileCategory, FileSort, FileStatus } from "@/api/types";
 
@@ -159,6 +159,20 @@ export function useInfiniteFilePages(search: FileRouteSearch, status: FileStatus
     enabled,
     placeholderData: search.scope && search.scope !== "folder" ? (previous) => previous : undefined,
   });
+}
+
+/** The id of an open folder. A location reached by its path alone has none, and no id means the root. */
+export async function openFolderId({ path, parentId }: { path: string; parentId?: string }) {
+  if (parentId || path === "/") return parentId;
+  const slash = path.lastIndexOf("/");
+  const { data } = await fetchClient.GET("/v1/files", {
+    params: { query: { path: path.slice(0, slash) || "/", name: path.slice(slash + 1) } },
+  });
+  const folder = data?.items[0];
+  if (folder?.kind !== "folder") {
+    throw new ApiError({ status: 404, code: "not_found", message: "folder was not found" });
+  }
+  return folder.id;
 }
 
 export type DriveSearchOptions = {

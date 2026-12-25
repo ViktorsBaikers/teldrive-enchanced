@@ -8,14 +8,12 @@ export type FileClipboardPane = "primary" | "secondary";
 type FileClipboardState = {
   mode?: FileClipboardMode;
   items: FileEntry[];
-  sourceParentId?: string;
   sourcePath?: string;
   sourcePane?: FileClipboardPane;
   copyRetry: CopyRetry;
   set: (
     mode: FileClipboardMode,
     items: FileEntry[],
-    sourceParentId?: string,
     sourcePath?: string,
     sourcePane?: FileClipboardPane,
   ) => void;
@@ -26,11 +24,10 @@ type FileClipboardState = {
 export const useFileClipboardStore = create<FileClipboardState>((set) => ({
   items: [],
   copyRetry: { keys: new Map() },
-  set: (mode, items, sourceParentId, sourcePath, sourcePane) =>
+  set: (mode, items, sourcePath, sourcePane) =>
     set({
       mode,
       items: [...items],
-      sourceParentId,
       sourcePath,
       sourcePane,
       copyRetry: { keys: new Map() },
@@ -41,7 +38,6 @@ export const useFileClipboardStore = create<FileClipboardState>((set) => ({
     set({
       mode: undefined,
       items: [],
-      sourceParentId: undefined,
       sourcePath: undefined,
       sourcePane: undefined,
       copyRetry: { keys: new Map() },

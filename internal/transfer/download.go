@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,6 +51,8 @@ type Downloader struct {
 	keys    KeyProvider
 	cache   *varccache.Cache
 	headers cache.Cacher
+	// cachePause is the time in nanoseconds until which reads pass the cache by.
+	cachePause atomic.Int64
 }
 
 func NewDownloader(catalog FileCatalog, storage telegramstore.Storage, keys KeyProvider) *Downloader {
