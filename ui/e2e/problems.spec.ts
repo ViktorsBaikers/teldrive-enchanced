@@ -293,6 +293,14 @@ const logLines: Record<string, { says: string; helps: string }> = {
     says: "The database did not answer",
     helps: "continues by itself",
   },
+  "images.decoder_failed": {
+    says: "could not make the preview of a picture",
+    helps: "you can still open and download it",
+  },
+  "images.decoder_not_started": {
+    says: "Everything else goes on.",
+    helps: "Look in the log of the server",
+  },
   "jobs.purge_not_queued": {
     says: "could not be cleared away at once",
     helps: "continues by itself",

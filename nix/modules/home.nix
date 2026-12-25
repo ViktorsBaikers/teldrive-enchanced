@@ -42,6 +42,8 @@ in
       Service = {
         ExecStart = "${cfg.package}/bin/teldrive run";
         Restart = "on-failure";
+        # A picture decoder that takes the last memory is ended by the kernel; the server goes on.
+        OOMPolicy = "continue";
         Environment = lib.mapAttrsToList (name: value: "${name}=${value}") (toEnv cfg.settings);
       }
       // lib.optionalAttrs (cfg.environmentFile != null) {

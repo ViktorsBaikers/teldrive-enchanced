@@ -94,9 +94,9 @@ check_manual_commands() {
     "go mod tidy"
     "bun run --cwd typespec lint"
     "bun run --cwd ui lint"
-    "go vet ./..."
-    "go test ./..."
-    "./scripts/test-postgres.sh go test -tags=integration ./..."
+    "go vet -tags validator_novalidatefn ./..."
+    "go test -tags validator_novalidatefn ./..."
+    "./scripts/test-postgres.sh go test -tags=integration,validator_novalidatefn ./..."
     "bun run --cwd ui build"
     "bun run --cwd ui typecheck"
     "bun run --cwd ui test"
@@ -315,7 +315,7 @@ case "$PROFILE" in
     if [[ "$JUST_AVAILABLE" == true ]]; then
       run_cmd "$TD_REPO" race-just 2400 "just test-race" || true
     else
-      run_cmd "$TD_REPO" race 2400 "./scripts/test-postgres.sh go test -race -tags=integration ./..." || true
+      run_cmd "$TD_REPO" race 2400 "./scripts/test-postgres.sh go test -race -tags=integration,validator_novalidatefn ./..." || true
     fi
     ;;
   rclone)

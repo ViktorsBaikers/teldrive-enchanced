@@ -13,6 +13,9 @@ snapshot := env_var_or_default("SNAPSHOT", "unknown")
 dirty := env_var_or_default("DIRTY", "unknown")
 ldflags := "-s -w -X main.version=" + version + " -X main.commit=" + commit + " -X main.date=" + build_date + " -X main.snapshot=" + snapshot + " -X main.dirty=" + dirty
 
+# Without this tag the linker keeps every exported method: the program is 31 MB larger.
+go_tags := "validator_novalidatefn"
+
 _default:
     @just --list
 
@@ -29,7 +32,7 @@ format:
 lint:
     bun run --cwd typespec lint
     bun run --cwd {{ui_dir}} lint
-    go vet ./...
+    go vet -tags '{{go_tags}}' ./...
 
 # TypeSpec is the source of truth for the HTTP contract.
 generate-openapi:
@@ -78,7 +81,7 @@ docs-build: docs-generate
 build: generate-ui
     VERSION="{{version}}" bun run --cwd {{ui_dir}} build
     mkdir -p bin
-    CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags '{{ldflags}}' -o {{binary}} ./cmd/teldrive
+    CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags '{{go_tags}}' -ldflags '{{ldflags}}' -o {{binary}} ./cmd/teldrive
 
 # Regenerate the Nix module options from the Go config structs.
 nix-generate:
@@ -141,7 +144,7 @@ dev:
     trap 'cleanup; exit 143' TERM
     trap cleanup EXIT
 
-    go run ./cmd/teldrive run &
+    go run -tags '{{go_tags}}' ./cmd/teldrive run &
     backend_pid=$!
 
 
@@ -160,18 +163,18 @@ image:
     podman build --build-arg VERSION={{version}} --build-arg COMMIT={{commit}} --build-arg BUILD_DATE={{build_date}} --build-arg SNAPSHOT={{snapshot}} --build-arg DIRTY={{dirty}} --build-arg SOURCE_DATE_EPOCH={{env_var_or_default("SOURCE_DATE_EPOCH", "0")}} --build-arg DISTROLESS_DIGEST={{env_var_or_default("DISTROLESS_DIGEST", "unknown")}} -t teldrive-backend:{{version}} .
 
 test-unit:
-    go test ./...
+    go test -tags '{{go_tags}}' ./...
 
 # Apply all pending database migrations without starting the server.
 [positional-arguments]
 migrate-up *args:
-    go run ./cmd/teldrive migrate up "$@"
+    go run -tags '{{go_tags}}' ./cmd/teldrive migrate up "$@"
 
 # Undo one application migration. Stop the server first; rollback can delete data.
 # Server startup reapplies pending migrations. River migrations are not downgraded.
 [positional-arguments]
 migrate-down *args:
-    go run ./cmd/teldrive migrate down "$@"
+    go run -tags '{{go_tags}}' ./cmd/teldrive migrate down "$@"
 
 # Preview a stable SemVer release; pass --tag or --push to opt into mutation.
 release version *args:
@@ -183,10 +186,10 @@ update-bin version="":
 
 # The PostgreSQL tests need the approval that only the CI workflow gives; see CONTRIBUTING.md.
 test-integration:
-    ./scripts/test-postgres.sh go test -tags=integration ./...
+    ./scripts/test-postgres.sh go test -tags 'integration,{{go_tags}}' ./...
 
 test-race:
-    ./scripts/test-postgres.sh go test -race -tags=integration ./...
+    ./scripts/test-postgres.sh go test -race -tags 'integration,{{go_tags}}' ./...
 
 check: generate lint test-unit test-integration
     bun run --cwd {{ui_dir}} build

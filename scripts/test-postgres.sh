@@ -114,7 +114,7 @@ fi
 export TEST_DATABASE_URL="postgres://${user}:${password}@$host:${port}/${database}?sslmode=disable"
 
 if [[ "$#" -eq 0 ]]; then
-  set -- go test -p 1 -tags=integration ./...
+  set -- go test -p 1 -tags=integration,validator_novalidatefn ./...
 fi
 
 "$@"
