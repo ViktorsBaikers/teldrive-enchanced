@@ -486,13 +486,14 @@ async function refreshUploadedFiles() {
       }) > 0;
     // A failed refresh must not turn a completed upload into a failure.
     const refreshed = Promise.allSettled([
-      wait(1000),
       queryClient.invalidateQueries({ queryKey: ["get", "/v1/files"] }),
       queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/{fileId}"] }),
       queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/statistics/drive"] }),
       queryClient.invalidateQueries({ queryKey: ["get", "/v1/storage/broken-files"] }),
     ]);
     await Promise.race([refreshed, wait(30_000)]);
+    // Between two refreshes the list has time to load its next page.
+    await wait(1000);
   }
   refreshingListings = false;
 }

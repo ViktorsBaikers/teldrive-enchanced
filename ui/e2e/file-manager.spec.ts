@@ -725,6 +725,68 @@ test("a list without an answer does not hide later uploads", async ({ page }) =>
   await expect(list.getByRole("row", { name: /two\.txt/ })).toBeVisible();
 });
 
+test("a long list loads its next page while files arrive", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the same code as on the desktop");
+  const list = page.getByRole("grid", { name: "Files and folders", exact: true });
+  const count = 60;
+  const entries = Array.from({ length: 1000 }, (_, index) =>
+    file({ id: crypto.randomUUID(), name: `entry ${index}.txt`, kind: "file" }),
+  );
+  let completed = 0;
+  let last = 0;
+  let slow = 0;
+  await page.route(/\/api\/v1\/(files\?|uploads\/.*\/complete$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, slow));
+    if (route.request().method() === "POST") {
+      completed++;
+      return route.fallback();
+    }
+    const from = Number(new URL(route.request().url()).searchParams.get("cursor") ?? 0);
+    last = Math.max(last, from);
+    return route.fulfill({
+      json: { items: entries.slice(from, from + 100), nextCursor: String(from + 100) },
+    });
+  });
+  const scroll = (end: boolean) =>
+    list.evaluate((node, toEnd) => {
+      let element = node as HTMLElement;
+      while (element.scrollHeight <= element.clientHeight + 5 && element.parentElement)
+        element = element.parentElement;
+      element.scrollTop = toEnd ? element.scrollHeight : 0;
+    }, end);
+  await page.goto("/files");
+  await expect(list.getByRole("row", { name: /entry 0\.txt/ })).toBeVisible();
+  while (last < 400) {
+    await scroll(true);
+    await page.waitForTimeout(50);
+  }
+  await scroll(false);
+  await page.waitForTimeout(300);
+  slow = 300; // a refresh of the loaded pages takes longer than the second between two of them
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(
+      Array.from({ length: count }, (_, index) => ({
+        name: `part ${index}.txt`,
+        mimeType: "text/plain",
+        buffer: Buffer.from("x"),
+      })),
+    );
+  await expect.poll(() => completed).toBeGreaterThan(3);
+  const loaded = last;
+  await expect
+    .poll(
+      async () => {
+        await scroll(true);
+        return last;
+      },
+      { timeout: 25_000, intervals: [100] },
+    )
+    .toBeGreaterThan(loaded);
+  expect(completed).toBeLessThan(count);
+});
+
 test("upload menu preserves folder hierarchy and exposes byte-weighted tree progress", async ({
   page,
 }) => {
