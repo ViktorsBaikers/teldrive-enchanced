@@ -34,6 +34,7 @@ var (
 type Service struct {
 	cache    *diskcache.Cache
 	program  string
+	patience time.Duration // for a decoder that has the whole picture
 	requests chan struct{} // waiting for a picture that is not in the cache
 	decoders chan struct{} // running
 	flights  singleflight.Group
@@ -44,7 +45,7 @@ type Service struct {
 
 func New(directory string, maxBytes int64, maxAge time.Duration) (*Service, error) {
 	stopped, stop := context.WithCancel(context.Background())
-	s := &Service{program: ownProgram(), requests: make(chan struct{}, 32), decoders: make(chan struct{}, 2), stopped: stopped}
+	s := &Service{program: ownProgram(), patience: 15 * time.Second, requests: make(chan struct{}, 32), decoders: make(chan struct{}, 2), stopped: stopped}
 	if directory != "" {
 		var err error
 		s.cache, err = diskcache.Open(diskcache.Config{

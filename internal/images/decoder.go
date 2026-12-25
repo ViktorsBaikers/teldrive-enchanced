@@ -200,6 +200,7 @@ func (s *Service) decode(ctx context.Context, source process.Source, width, heig
 		cancel(sourceErr) // the decoder must not take a part for the whole
 	}
 	_ = stdin.Close()
+	defer time.AfterFunc(s.patience, func() { cancel(context.DeadlineExceeded) }).Stop()
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
 		return nil, size, context.Cause(ctx)

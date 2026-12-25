@@ -214,6 +214,7 @@ func TestABrokenDecoderCostsItsPictureOnly(t *testing.T) {
 	log := logged(t)
 	for _, tc := range []struct{ name, script, want string }{
 		{"hangs", "exec sleep 60", "deadline exceeded"},
+		{"is slow", "exec sleep 60", "deadline exceeded"},
 		{"leaves a process behind", "sleep 5; :", "deadline exceeded"},
 		{"dies", "echo out of memory >&2; exit 2", "exit status 2"},
 		{"is killed", "kill -9 $$", "signal: killed"},
@@ -232,7 +233,11 @@ func TestABrokenDecoderCostsItsPictureOnly(t *testing.T) {
 			asDecoder(t, s, tc.script)
 			log.Reset()
 			begin := time.Now()
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			limit := time.Second
+			if tc.name == "is slow" {
+				limit, s.patience = time.Minute, time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), limit)
 			defer cancel()
 			if err := s.Transform(ctx, io.Discard, picture(t, "file"), 40, 40, 85); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Transform() = %v, want %q", err, tc.want)
@@ -245,7 +250,7 @@ func TestABrokenDecoderCostsItsPictureOnly(t *testing.T) {
 			if time.Since(begin) > 4*time.Second {
 				t.Error("a decoder kept its place after its end")
 			}
-			s.program = own
+			s.program, s.patience = own, time.Minute
 			if err := s.Transform(t.Context(), io.Discard, picture(t, "file"), 40, 40, 85); err != nil {
 				t.Errorf("the next request: %v", err)
 			}
