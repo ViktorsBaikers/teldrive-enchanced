@@ -197,6 +197,42 @@ func TestTransformLeavesAStuckDecoder(t *testing.T) {
 	})
 }
 
+func TestAPictureThatBreaksTheDecoderIsRefusedAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, err := New(t.TempDir(), 1<<20, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		opens := 0
+		source := process.Source{Key: "file", Version: "1", Open: func(context.Context) (io.ReadCloser, error) {
+			opens++
+			return io.NopCloser(stuckReader(func() { panic("broken codec") })), nil
+		}}
+		begin := time.Now()
+		for _, width := range []int{40, 40, 80} {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			err := s.Transform(ctx, io.Discard, source, width, 40, 85)
+			cancel()
+			if err == nil || !strings.Contains(err.Error(), "broken codec") {
+				t.Errorf("width %d: %v after %v, want the panic", width, err, time.Since(begin))
+			}
+		}
+		if waited := time.Since(begin); waited != 0 || opens != 1 {
+			t.Errorf("waited %v and read the picture %d times", waited, opens)
+		}
+		var input bytes.Buffer
+		if err := png.Encode(&input, image.NewGray(image.Rect(0, 0, 80, 40))); err != nil {
+			t.Fatal(err)
+		}
+		source.Version = "2"
+		source.Open = func(context.Context) (io.ReadCloser, error) { return io.NopCloser(&input), nil }
+		if err := s.Transform(t.Context(), io.Discard, source, 40, 40, 85); err != nil {
+			t.Errorf("the next version: %v", err)
+		}
+	})
+}
+
 func TestCMYKJPEGKeepsItsColours(t *testing.T) {
 	s, err := New("", 0, 0)
 	if err != nil {

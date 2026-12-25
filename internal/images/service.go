@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	gimg "github.com/divyam234/gimg"
@@ -32,6 +33,7 @@ type Service struct {
 	processor *process.Processor
 	cache     *diskcache.Cache
 	requests  chan struct{}
+	broken    sync.Map // from the key and version of a picture to the error of its panic
 }
 
 func New(directory string, maxBytes int64, maxAge time.Duration) (*Service, error) {
@@ -99,11 +101,18 @@ func (s *Service) Transform(ctx context.Context, dst io.Writer, source process.S
 }
 
 func (s *Service) transform(ctx context.Context, dst io.Writer, source process.Source, opts process.Options) (err error) {
+	// The processor never ends the entry of a cached picture whose decoder panicked: whoever asks
+	// for that picture again would wait for it in vain.
+	picture := [2]string{source.Key, source.Version}
+	if err, ok := s.broken.Load(picture); ok {
+		return err.(error)
+	}
 	// net/http catches a panic only in the goroutine of the request.
 	defer func() {
 		if cause := recover(); cause != nil {
 			slog.ErrorContext(ctx, "images.decoder_panic", "panic", fmt.Sprintf("%v\n\n%s", cause, debug.Stack()))
 			err = fmt.Errorf("image decoder panicked: %v", cause)
+			s.broken.Store(picture, err)
 		}
 	}()
 	open := source.Open
