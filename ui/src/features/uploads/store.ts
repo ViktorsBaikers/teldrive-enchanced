@@ -449,7 +449,7 @@ async function runTask(taskId: string) {
       fileId: completed.id,
       error: undefined,
     });
-    refreshUploadedFiles();
+    void refreshUploadedFiles();
   } catch (error) {
     if (controller.signal.aborted) {
       const current = useUploadStore.getState().tasks.find((item) => item.id === taskId);
@@ -462,16 +462,39 @@ async function runTask(taskId: string) {
   }
 }
 
-function refreshUploadedFiles() {
+let listingsChanged = false;
+let refreshingListings = false;
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Refreshes active listings and marks other directories stale for the next visit: at once, then at
+ * most once a second. The next upload does not cut off a refresh, or a long list would not load
+ * before the last one; only a refresh without an answer is given up.
+ */
+async function refreshUploadedFiles() {
+  listingsChanged = true;
+  if (refreshingListings) return;
+  refreshingListings = true;
   const queryClient = getQueryClient();
-  // Refresh active listings and mark other directories stale for the next visit.
-  // Refetch failures must not turn a successfully completed upload into a failure.
-  void Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["get", "/v1/files"] }),
-    queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/{fileId}"] }),
-    queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/statistics/drive"] }),
-    queryClient.invalidateQueries({ queryKey: ["get", "/v1/storage/broken-files"] }),
-  ]).catch(() => undefined);
+  while (listingsChanged) {
+    // The first answer for a folder is not asked for again, and it can be older than the upload.
+    listingsChanged =
+      queryClient.isFetching({
+        queryKey: ["get", "/v1/files"],
+        predicate: (query) => query.state.data === undefined,
+      }) > 0;
+    // A failed refresh must not turn a completed upload into a failure.
+    const refreshed = Promise.allSettled([
+      wait(1000),
+      queryClient.invalidateQueries({ queryKey: ["get", "/v1/files"] }),
+      queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/{fileId}"] }),
+      queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/statistics/drive"] }),
+      queryClient.invalidateQueries({ queryKey: ["get", "/v1/storage/broken-files"] }),
+    ]);
+    await Promise.race([refreshed, wait(30_000)]);
+  }
+  refreshingListings = false;
 }
 
 function schedule() {
