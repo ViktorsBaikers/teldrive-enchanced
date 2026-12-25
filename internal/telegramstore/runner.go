@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 )
@@ -145,7 +146,9 @@ func (r ClientRunner) run(ctx context.Context, userID int64, operation Operation
 	if client == nil {
 		return ErrClientUnavailable
 	}
-	if err := RunClientOperation(ctx, client.Run, func(runCtx context.Context) error {
+	clientCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	err = RunClientOperation(clientCtx, client.Run, func(runCtx context.Context) error {
 		status, err := client.Auth().Status(runCtx)
 		if err != nil {
 			return fmt.Errorf("get Telegram authorization status: %w", err)
@@ -176,9 +179,23 @@ func (r ClientRunner) run(ctx context.Context, userID int64, operation Operation
 			defer closePool()
 			api = pooled
 		}
-		return fn(WithClientID(runCtx, status.User.ID), api)
-	}); err != nil {
-		if IsLoginLost(err) {
+		// A warm client would go on with the lost key, also with that of another DC, and fail every request.
+		return fn(WithClientID(runCtx, status.User.ID), tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+			err := api.Invoker().Invoke(ctx, input, output)
+			if IsLoginLost(err) {
+				err = &LoginLostError{UserID: userID, Err: err}
+				cancel(err)
+			} else if telegram.IsAuthLost(err) && r.Factory.mayEndForOtherDC(status.User.ID) {
+				cancel(err)
+			}
+			return err
+		})))
+	})
+	if cause := context.Cause(clientCtx); err != nil && telegram.IsAuthLost(cause) {
+		err = cause
+	}
+	if err != nil {
+		if IsLoginLost(err) && !errors.Is(err, ErrSignedOut) {
 			err = &LoginLostError{UserID: userID, Err: err}
 		}
 		return fmt.Errorf("run Telegram client for %s: %w", operation, err)

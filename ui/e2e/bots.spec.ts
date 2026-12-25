@@ -247,6 +247,13 @@ test("a working bot can be run alone and says how it ended", async ({ page }) =>
     page.getByText("Done. The bot is an administrator in every channel.", { exact: true }),
   ).toBeVisible({ timeout: 10_000 });
   expect(state.provisions).toEqual(["POST /v1/bots/7001/provision"]);
+
+  // The run also ends well when a channel is gone.
+  state.bots[last + 2].failedChannels = 1;
+  await page.getByRole("button", { name: "Provision bot pool_2", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Channels with a problem: 1" }),
+  ).toBeVisible({ timeout: 10_000 });
 });
 
 test("each bot shows its channels, the code of Telegram and only a proven advice", async ({

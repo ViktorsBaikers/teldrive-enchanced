@@ -35,6 +35,7 @@ type streamAccounts struct {
 	cancel context.CancelFunc
 	max    int
 	lease  func(ctx context.Context, used []int64) (*gotdDownloadSession, error)
+	owner  func(ctx context.Context) (*gotdDownloadSession, error) // the user's own account
 
 	mu      sync.Mutex
 	live    []*streamAccount // never empty: the last one is not dropped
@@ -107,8 +108,11 @@ func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.live) == 1 && a.live[0] == account && !aboutDocument(cause) {
-		if len(a.used) < min(a.max, searchLimit(cause)) {
-			a.widen()
+		further := len(a.used) < min(a.max, searchLimit(cause))
+		// The user's own account is in the channel, also when none of the bots is.
+		owner := a.owner != nil && channelMissing(cause) && !slices.Contains(a.used, account.session.userID)
+		if further || owner {
+			a.widen(further, owner)
 		}
 		if opening := a.opening; opening != nil {
 			a.mu.Unlock()
@@ -203,7 +207,7 @@ func (a *streamAccounts) acquire(ctx context.Context, floods map[*streamAccount]
 			return free, shared, nil
 		}
 		if !trustedOnly {
-			a.widen()
+			a.widen(true, false)
 		}
 		opening, retryIn := a.opening, time.Until(a.retryAt)
 		canWiden := !trustedOnly && !a.closed && len(a.live) < a.max
@@ -256,8 +260,9 @@ func waitEither(a, b context.Context) {
 }
 
 // widen starts the search for a further account unless one runs, the limit is
-// reached, or the last search was just now. The caller holds the lock.
-func (a *streamAccounts) widen() {
+// reached, or the last search was just now. With owner, the user's own account
+// follows when no further one is found. The caller holds the lock.
+func (a *streamAccounts) widen(further, owner bool) {
 	if a.closed || a.opening != nil || len(a.live) >= a.max || time.Now().Before(a.retryAt) {
 		return
 	}
@@ -268,7 +273,14 @@ func (a *streamAccounts) widen() {
 		defer opened()
 		ctx, cancel := context.WithTimeout(a.ctx, searchTimeout)
 		defer cancel()
-		session, err := a.lease(ctx, used)
+		var session *gotdDownloadSession
+		err := ErrNoFurtherAccount
+		if further {
+			session, err = a.lease(ctx, used)
+		}
+		if owner && err != nil && ctx.Err() == nil {
+			session, err = a.owner(ctx)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.opening = nil

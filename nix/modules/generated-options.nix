@@ -177,7 +177,7 @@
     "rate-limit" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);
       default = null;
-      description = "Enable Telegram API request rate limiting per Telegram account (user or bot) (Default: true)";
+      description = "Enable Telegram API request rate limiting per Telegram account (user or bot) (Default: false)";
     };
     "rate-interval" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
@@ -234,7 +234,7 @@
     "download-client-pool" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);
       default = null;
-      description = "Keep authenticated Telegram download clients warm between HTTP requests (Default: false)";
+      description = "Keep authenticated Telegram download clients warm between HTTP requests (Default: true)";
     };
     "download-read-buffers" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
