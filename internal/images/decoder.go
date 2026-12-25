@@ -10,9 +10,11 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	gimg "github.com/divyam234/gimg"
@@ -42,6 +44,7 @@ func init() {
 
 func runDecoder(args []string) {
 	time.AfterFunc(decoderTime, func() { panic("the decoder ran too long") })
+	signal.Ignore(os.Interrupt, syscall.SIGTERM) // a stop of the service reaches it too; the server ends it
 	limitMemory()
 	var values [3]int
 	for i := range values {
