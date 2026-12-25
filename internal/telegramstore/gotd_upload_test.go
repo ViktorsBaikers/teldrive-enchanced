@@ -3,9 +3,11 @@ package telegramstore
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -78,6 +80,32 @@ func TestGotdUploadReturnsFloodWaitTheGateGaveUp(t *testing.T) {
 					t.Errorf("Upload() took %s", took)
 				}
 			})
+		})
+	}
+}
+
+func TestGotdUploadTellsThatItsSourceFailed(t *testing.T) {
+	gone := errors.New("the client has gone")
+	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+		switch input.(type) {
+		case *tg.ChannelsGetChannelsRequest:
+			output.(*tg.MessagesChatsBox).Chats = &tg.MessagesChats{Chats: []tg.ChatClass{&tg.Channel{ID: 2, AccessHash: 3}}}
+		case *tg.UploadSaveFilePartRequest, *tg.UploadSaveBigFilePartRequest:
+			output.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+		default:
+			t.Errorf("%T after the source failed", input)
+		}
+		return nil
+	}))
+	for name, size := range map[string]int64{"small": 4, "big": 11 << 20} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewGotdStorage(channelSelectionRunner{api: api}, nil).Upload(t.Context(), UploadRequest{
+				UserID: 1, ChannelID: 2, Name: "part", Size: size,
+				Reader: io.MultiReader(strings.NewReader(strings.Repeat("x", int(size/2))), iotest.ErrReader(gone)),
+			})
+			if !errors.Is(err, ErrUploadSource) || !errors.Is(err, gone) {
+				t.Errorf("Upload() = %v, want %v and %v", err, ErrUploadSource, gone)
+			}
 		})
 	}
 }

@@ -175,8 +175,8 @@ func canceledByCaller(ctx context.Context, err error) bool {
 // recordBotFailure disables a bot whose token Telegram revoked and returns err
 // wrapped with telegramstore.ErrAccountRevoked. Other failures that point at
 // the bot back it off briefly, since they may succeed on a later attempt:
-// every upload failure except a cancellation by the caller, and download failures where the bot could not connect
-// or authenticate. Downloads that fail once fn runs usually fail on any bot
+// every upload failure except a cancellation by the caller or a content that could not be read, and download
+// failures where the bot could not connect or authenticate. Downloads that fail once fn runs usually fail on any bot
 // (expired file reference, deleted message), and a done ctx means the caller
 // gave up, so neither says anything about the bot unless a connection attempt
 // had already failed.
@@ -193,7 +193,7 @@ func (r *UploadAwareRunner) recordBotFailure(ctx context.Context, userID int64, 
 		}
 		return fmt.Errorf("%w: %w", telegramstore.ErrAccountRevoked, err)
 	}
-	if operation == telegramstore.OperationUpload && !canceled ||
+	if operation == telegramstore.OperationUpload && !canceled && !errors.Is(err, telegramstore.ErrUploadSource) ||
 		operation == telegramstore.OperationDownload && !started && (ctx.Err() == nil || errors.Is(err, errBotUnreachable)) {
 		_, _ = r.queries.MarkBotFailure(context.WithoutCancel(ctx), sqlcgen.MarkBotFailureParams{
 			UserID: userID, BotID: botID, LastError: err.Error(),

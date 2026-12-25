@@ -147,6 +147,16 @@ func (u uploadParts) UploadSaveBigFilePart(ctx context.Context, request *tg.Uplo
 	return hideUploadFlood(u.api.UploadSaveBigFilePart(ctx, request))
 }
 
+type uploadSource struct{ io.Reader }
+
+func (s uploadSource) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		err = fmt.Errorf("%w: %w", ErrUploadSource, err)
+	}
+	return n, err
+}
+
 // maxOutsideBots is how many bots that are not in the channel one upload passes over. The account of the user is next.
 const maxOutsideBots = 4
 
@@ -171,7 +181,7 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 		uploaded, err := uploader.NewUploader(uploadParts{api}).
 			WithThreads(threads).
 			WithPartSize(telegramUploadPart).
-			Upload(runCtx, uploader.NewUpload(request.Name, request.Reader, request.Size))
+			Upload(runCtx, uploader.NewUpload(request.Name, uploadSource{request.Reader}, request.Size))
 		if flood, ok := errors.AsType[*uploadFloodError](err); ok {
 			err = flood.err
 		}
