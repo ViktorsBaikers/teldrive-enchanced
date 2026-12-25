@@ -10015,8 +10015,8 @@ components:
         missingParts:
           type: integer
           format: int64
-          description: Parts known to be missing. A failed read finds one, the orphan
-            cleanup finds all.
+          description: Parts that Telegram missed twice, at least an hour apart. A failed
+            read finds one, the orphan cleanup finds all.
     BrokenFileList:
       type: object
       required:
@@ -10079,7 +10079,8 @@ components:
           format: date-time
         subject:
           type: string
-          description: Name of the file, upload, bot or channel.
+          description: Name of the file, upload, bot or channel, for the server log only
+            if it belongs to the user.
         reason:
           type: string
           description: Stable name of the cause.
@@ -10101,7 +10102,8 @@ components:
           description: API operation that failed.
         kind:
           type: string
-          description: Kind of the task or of the Telegram request.
+          description: Kind of the task or of the Telegram request, or the step at which a
+            part of an upload failed.
         advice:
           $ref: "#/components/schemas/BotAdvice"
         until:

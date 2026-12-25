@@ -975,7 +975,7 @@ func restoreRows(t *testing.T, pool *pgxpool.Pool, candidate bool) map[string]js
 			expr += "-'terminal_failure_code'"
 		}
 		if name == "file_parts" && !candidate {
-			expr += "-'lost_at'"
+			expr += "-'lost_at'-'lost_confirmed'"
 		}
 		var b []byte
 		if err := pool.QueryRow(context.Background(), "SELECT COALESCE(jsonb_agg(j ORDER BY j::text),'[]'::jsonb) FROM (SELECT "+expr+" j FROM teldrive."+name+" t) x").Scan(&b); err != nil {

@@ -63,6 +63,7 @@ export function useFileActions() {
       queryClient.invalidateQueries({ queryKey: ["get", "/v1/files"], predicate }),
       queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/{fileId}"] }),
       queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/statistics/drive"] }),
+      queryClient.invalidateQueries({ queryKey: ["get", "/v1/storage/broken-files"] }),
     ]);
   }
 

@@ -47,6 +47,9 @@ An authorized session may keep working after token revocation; the check measure
 operational health rather than proactively validating every token.
 The schedule can be changed or paused in **Periodic jobs**.
 
+The same job asks Telegram again for the parts of files that were missing before, with one request per channel
+and 100 parts. See [how Teldrive finds broken files](/operations/troubleshooting#how-teldrive-finds-broken-files).
+
 ## API
 
 Use the [API Reference](/api/) for exact queue/job/periodic-job operations and request schemas.

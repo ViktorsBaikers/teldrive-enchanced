@@ -1231,6 +1231,20 @@ test("file operation shortcuts are guarded and update visible state", async ({
   await expect(page.getByText(/selected$/)).toBeHidden();
 });
 
+test("a broken file that is deleted leaves the count at once", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the count is in the navigation, closed on a phone");
+  let total = 1;
+  await page.route("**/v1/storage/broken-files", (route) =>
+    route.fulfill({ json: { total, items: [] } }),
+  );
+  await page.goto("/files");
+  await expect(page.getByRole("link", { name: "Storage Broken files: 1" })).toBeVisible();
+  await page.getByRole("row", { name: /alpha\.txt/ }).click();
+  total = 0;
+  await page.keyboard.press("Delete");
+  await expect(page.getByRole("link", { name: "Storage", exact: true })).toBeVisible();
+});
+
 test("file shortcuts stay within the browser and do not act inside inputs or dialogs", async ({
   page,
   isMobile,

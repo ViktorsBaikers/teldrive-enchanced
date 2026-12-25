@@ -17,9 +17,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 
+	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
+	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	fixture "github.com/tgdrive/teldrive/v2/internal/testutil/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
@@ -205,6 +207,13 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,$4,$5 
 		t.Fatalf("broken files without a loss: %v", none)
 	}
 	want := []string{"/Films/film-17", "/Films/film-500", "/Films/film-999"}
+	if names, _, _ := sweep(17, 500, 999); len(names) != 0 {
+		t.Fatalf("one answer of Telegram put %v on the list", names)
+	}
+	if names, _, _ := sweep(17, 500, 999); len(names) != 0 {
+		t.Fatalf("a second answer right after the first put %v on the list", names)
+	}
+	ageMarks(t, f)
 	names, callsWithLoss, output := sweep(17, 500, 999)
 	if !slices.Equal(names, want) || callsWithLoss != calls {
 		t.Fatalf("broken files = %v with %d listing calls, want %v with %d", names, callsWithLoss, want, calls)
@@ -216,8 +225,17 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,$4,$5 
 		t.Fatalf("another user sees %v", other)
 	}
 
-	// A failed read adds a file at once, for its owner.
-	if err := files.MarkPartLost(ctx, 9002, 5000); err != nil {
+	// Failed reads add a file as well, for its owner.
+	for range 2 {
+		if err := files.MarkPartLost(ctx, 9002, 5000, true); err != nil {
+			t.Fatal(err)
+		}
+		if other := brokenNames(t, files, 1002); len(other) != 0 {
+			t.Fatalf("after two failed reads at the same time = %v", other)
+		}
+	}
+	ageMarks(t, f)
+	if err := files.MarkPartLost(ctx, 9002, 5000, true); err != nil {
 		t.Fatal(err)
 	}
 	if other := brokenNames(t, files, 1002); !slices.Equal(other, []string{"/film-5000"}) {
@@ -281,6 +299,10 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,s
 	}
 
 	f.storage.withheld = []int64{700}
+	if health, _ := sweep(func(id int64) bool { return id != 17 && id != 700 }); health != "unknown" {
+		t.Fatalf("health %q, want unknown", health)
+	}
+	ageMarks(t, f)
 	if health, asked := sweep(func(id int64) bool { return id != 17 && id != 700 }); health != "unknown" || asked != 2 {
 		t.Fatalf("health %q, %d messages asked for, want unknown and 2", health, asked)
 	}
@@ -298,6 +320,70 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,s
 	}
 	if names := brokenNames(t, files, 1001); len(names) != 0 {
 		t.Fatalf("broken files after a complete listing = %v", names)
+	}
+}
+
+type noVerifier struct{ bots.Verifier }
+
+// Between the sweeps, the job of the bots asks for exactly the marked messages.
+func TestBotHealthAsksAgainForLostParts(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	files := catalog.NewService(f.pool, nil)
+	if _, err := f.pool.Exec(ctx, `WITH f AS (INSERT INTO files(id,user_id,name,kind,size,status,mod_time) SELECT gen_random_uuid(),1001,'film-'||n,'file',5,'active',now() FROM generate_series(1,4) n RETURNING id,name)
+INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,right(name,1)::bigint FROM f`); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secureblob.New("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := bots.NewService(f.pool, cipher, noVerifier{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want []int64) {
+		t.Helper()
+		f.storage.asked = nil
+		if err := jobs.NewBotHealthWorker(f.pool, service, f.storage).Work(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(f.storage.asked, want) {
+			t.Fatalf("asked for %v, want %v", f.storage.asked, want)
+		}
+	}
+	check(nil)
+	for _, message := range []int64{1, 2, 3} {
+		if err := files.MarkPartLost(ctx, 9001, message, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.storage.withheld = []int64{2, 4}
+	check([]int64{1, 2, 3})
+	if names := brokenNames(t, files, 1001); len(names) != 0 {
+		t.Fatalf("broken files within the hour = %v", names)
+	}
+	ageMarks(t, f)
+	check([]int64{1, 3}) // 2 was there again
+	if names := brokenNames(t, files, 1001); !slices.Equal(names, []string{"/film-1", "/film-3"}) {
+		t.Fatalf("broken files after the second loss = %v", names)
+	}
+	f.storage.withheld = []int64{1, 2, 4}
+	check([]int64{1, 3})
+	if names := brokenNames(t, files, 1001); !slices.Equal(names, []string{"/film-3"}) {
+		t.Fatalf("broken files after 1 came back = %v", names)
+	}
+	f.storage.withheld = []int64{1, 2, 3, 4}
+	if _, err := f.pool.Exec(ctx, `UPDATE channels SET health='degraded' WHERE channel_id=9001`); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+}
+
+func ageMarks(t *testing.T, f *cleanupFixture) {
+	t.Helper()
+	if _, err := f.pool.Exec(context.Background(), `UPDATE file_parts SET lost_at=lost_at-interval '1 hour' WHERE lost_at IS NOT NULL`); err != nil {
+		t.Fatal(err)
 	}
 }
 

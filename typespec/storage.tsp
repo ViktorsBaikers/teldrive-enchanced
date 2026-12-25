@@ -59,7 +59,7 @@ model BrokenFile {
   name: string;
   size: int64;
 
-  /** Parts known to be missing. A failed read finds one, the orphan cleanup finds all. */
+  /** Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan cleanup finds all. */
   missingParts: int64;
 }
 

@@ -116,8 +116,9 @@ func TestFewLostFilesAreAskedForAtATime(t *testing.T) {
 	}
 }
 
-// A lost file that is on no list has its line in the journal, for its owner and not for the reader.
-func TestLostContentThatIsNotListedIsToldToItsOwner(t *testing.T) {
+// A file gets on the list only when it is lost a second time. Until then its line in the journal tells
+// the owner, and not the reader.
+func TestLostContentIsToldToItsOwner(t *testing.T) {
 	logger, journal := logging.WithJournal(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	previous := slog.Default()
 	slog.SetDefault(logger)
@@ -151,10 +152,7 @@ func TestLostContentThatIsNotListedIsToldToItsOwner(t *testing.T) {
 		}
 	}
 	for range lostContentMarks {
-		read()
-	}
-	if faults := journal.List(nil); len(faults) != 0 {
-		t.Fatalf("files that go on the list have lines of their own: %+v", faults)
+		told("api.content_unavailable", read())
 	}
 	told("api.content_unavailable", read()) // Telegram is asked about too many already
 	close(release)
@@ -162,7 +160,7 @@ func TestLostContentThatIsNotListedIsToldToItsOwner(t *testing.T) {
 	answer = errors.New("flood wait")
 	file := read()
 	settle()
-	told("api.lost_content_not_recorded", file)
+	told("api.content_unavailable", file)
 }
 
 func TestLostContentIsMarkedOncePerFileAndInterval(t *testing.T) {

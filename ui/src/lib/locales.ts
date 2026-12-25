@@ -74,10 +74,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "Channel ID",
     "problems.id.file": "File ID",
     "problems.id.upload": "Upload ID",
+    "problems.last.file": "Last file:",
+    "problems.last.bot": "Last bot:",
+    "problems.answer.given": "Telegram answered: {answer}",
+    "problems.answer.late": "Telegram did not answer in time.",
+    "problems.answer.connection": "The connection to Telegram broke off.",
     "problems.open.task": "Open task",
     "problems.open.tasks": "Open tasks",
     "problems.open.storage": "Open storage",
     "problems.open.bots": "Open bots",
+    "problems.open.bot": "Open bot",
     "problems.open.channels": "Open channels",
     "problems.open.sessions": "Open sessions",
     "problems.event.task_failed": "A task failed for good.",
@@ -95,11 +101,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Your Telegram login ends soon.",
     "problems.event.login_ended": "Your Telegram login has ended.",
     "problems.event.request": "The server could not carry out a request.",
+    "problems.event.uploadPart": "A part of an upload did not reach Telegram.",
     "problems.event.stream": "A download or another transfer broke off.",
     "problems.event.flood": "Telegram makes an account or a bot wait.",
     "problems.event.telegram": "Telegram did not answer a request as expected.",
     "problems.event.botLogin":
       "Telegram no longer accepted the login of a bot. The server signs it in again.",
+    "problems.event.botLoginLost":
+      "Telegram ended the login of a bot, because the same login was in use twice at once.",
     "problems.event.signedOut":
       "Telegram no longer accepts the login of an account on this server.",
     "problems.event.database": "The database did not answer in time or was not available.",
@@ -108,8 +117,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.serverFault":
       "An error in the program of the server ended a request to Telegram.",
     "problems.event.botCheck": "The check of a bot gave no clear result. The bot stays as it is.",
-    "problems.event.lostNotListed":
-      "The content of a file seems to be gone from Telegram, but the file could not be put on the list of lost files.",
+    "problems.event.contentMissing": "Telegram did not find a part of the content of a file.",
     "problems.event.botAnswersLost": "What Telegram answered for a bot could not be saved.",
     "problems.event.botsNotQueued":
       "Bots are missing in a new channel, and the task that adds them could not be created.",
@@ -121,9 +129,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "The server reported a problem.",
     "problems.next.task_failed": "Look at the error of the task, then start it again.",
     "problems.next.task_retrying": "You need to do nothing. Next try: {date}",
-    "problems.next.files_lost": "Upload these files again. The Storage page names them.",
-    "problems.next.lostNotListed":
-      "Open the file again. If it does not open, upload it again. The server also looks for lost files by itself, by default every two weeks.",
+    "problems.next.files_lost":
+      "Open the Storage page: it names the files and says what to do.",
+    "problems.next.contentMissing":
+      "Open the file again at the same place. If it plays, leave it. The server asks Telegram again by itself, and a file that is really lost is on the Storage page, normally within a day.",
     "problems.next.upload_failed": "Upload the file again.",
     "problems.next.upload_expired":
       "Upload the file again. The server deletes the parts that had arrived.",
@@ -141,6 +150,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Sign out and sign in again.",
     "problems.next.request":
       "Try it again. If it happens again, look for the request ID in the log of the server.",
+    "problems.next.uploadPart":
+      "The program that uploads has to send this part again. rclone does so by itself; in the browser, resume the upload. If the count grows and the file does not appear, run the bots on the Bots page: their answers show the cause.",
     "problems.next.flood": "The server continues by itself after {date}.",
     "problems.next.log": "Look in the log of the server at the time of this line.",
     "problems.next.again":
@@ -160,6 +171,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Files are read directly from Telegram until then. Make room on this disk, or check that the server may write to it.",
     "problems.next.auto":
       "The server continues by itself. If the counter grows, look in the log of the server at the time of this line.",
+    "problems.next.botLoginLost":
+      "The server continues by itself: it signs the bot in again with its token. If this happens often, check that only one Teldrive server uses this database, then press “Provision” for this bot alone.",
     "app.tagline": "Cloud drive",
     "title.app": "Teldrive",
     "title.recent": "Recent",
@@ -898,7 +911,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Broken files",
     "taskDetail.brokenDesc":
-      "Files with messages missing from Telegram — re-upload the originals to repair them.",
+      "Telegram did not find a part of the content of these files, and the server cannot repair them. Open a file first, at the place where it stopped: if it plays, leave it, the server checks the list again by itself. If it does not, get the file again from where it came from, delete it here (it goes to the trash), then upload it. A file leaves this list once it is deleted or replaced.",
     "taskDetail.brokenTruncated": "Showing the first {shown} of {total}.",
     "taskDetail.downloadList": "Download list",
     "taskDetail.missingOne": "{count} missing part",
@@ -1354,10 +1367,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "ID del canal",
     "problems.id.file": "ID del archivo",
     "problems.id.upload": "ID de la subida",
+    "problems.last.file": "Último archivo:",
+    "problems.last.bot": "Último bot:",
+    "problems.answer.given": "Telegram respondió: {answer}",
+    "problems.answer.late": "Telegram no respondió a tiempo.",
+    "problems.answer.connection": "Se cortó la conexión con Telegram.",
     "problems.open.task": "Abrir tarea",
     "problems.open.tasks": "Abrir tareas",
     "problems.open.storage": "Abrir almacenamiento",
     "problems.open.bots": "Abrir bots",
+    "problems.open.bot": "Abrir bot",
     "problems.open.channels": "Abrir canales",
     "problems.open.sessions": "Abrir sesiones",
     "problems.event.task_failed": "Una tarea falló definitivamente.",
@@ -1375,11 +1394,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Tu sesión de Telegram termina pronto.",
     "problems.event.login_ended": "Tu sesión de Telegram ha terminado.",
     "problems.event.request": "El servidor no pudo realizar una solicitud.",
+    "problems.event.uploadPart": "Una parte de una subida no llegó a Telegram.",
     "problems.event.stream": "Se interrumpió una descarga u otra transferencia.",
     "problems.event.flood": "Telegram hace esperar a una cuenta o a un bot.",
     "problems.event.telegram": "Telegram no respondió a una solicitud como se esperaba.",
     "problems.event.botLogin":
       "Telegram dejó de aceptar la sesión de un bot. El servidor la inicia de nuevo.",
+    "problems.event.botLoginLost":
+      "Telegram terminó la sesión de un bot porque la misma sesión se usaba dos veces a la vez.",
     "problems.event.signedOut": "Telegram ya no acepta la sesión de una cuenta de este servidor.",
     "problems.event.database": "La base de datos no respondió a tiempo o no estaba disponible.",
     "problems.event.defaultApplication":
@@ -1388,8 +1410,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Un error en el programa del servidor interrumpió una solicitud a Telegram.",
     "problems.event.botCheck":
       "La comprobación de un bot no dio un resultado claro. El bot queda como está.",
-    "problems.event.lostNotListed":
-      "Parece que el contenido de un archivo ya no está en Telegram, pero no se pudo añadir el archivo a la lista de archivos perdidos.",
+    "problems.event.contentMissing": "Telegram no encontró una parte del contenido de un archivo.",
     "problems.event.botAnswersLost": "No se pudo guardar lo que Telegram respondió sobre un bot.",
     "problems.event.botsNotQueued":
       "Faltan bots en un canal nuevo y no se pudo crear la tarea que los añade.",
@@ -1402,9 +1423,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Mira el error de la tarea y vuelve a iniciarla.",
     "problems.next.task_retrying": "No tienes que hacer nada. Próximo intento: {date}",
     "problems.next.files_lost":
-      "Vuelve a subir estos archivos. La página Almacenamiento los nombra.",
-    "problems.next.lostNotListed":
-      "Abre el archivo de nuevo. Si no se abre, vuelve a subirlo. El servidor también busca por sí mismo los archivos perdidos, por defecto cada dos semanas.",
+      "Abre la página Almacenamiento: nombra los archivos y dice qué hacer.",
+    "problems.next.contentMissing":
+      "Abre el archivo de nuevo en el mismo punto. Si se reproduce, déjalo. El servidor vuelve a preguntar a Telegram por sí mismo, y un archivo realmente perdido aparece en la página Almacenamiento, normalmente en el plazo de un día.",
     "problems.next.upload_failed": "Vuelve a subir el archivo.",
     "problems.next.upload_expired":
       "Vuelve a subir el archivo. El servidor elimina las partes que habían llegado.",
@@ -1422,6 +1443,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Cierra la sesión y vuelve a iniciarla.",
     "problems.next.request":
       "Inténtalo de nuevo. Si se repite, busca el ID de solicitud en el registro del servidor.",
+    "problems.next.uploadPart":
+      "El programa que sube el archivo debe enviar esta parte de nuevo. rclone lo hace por sí solo; en el navegador, reanuda la subida. Si el contador aumenta y el archivo no aparece, ejecuta los bots en la página Bots: sus respuestas muestran la causa.",
     "problems.next.flood": "El servidor continúa por sí solo después del {date}.",
     "problems.next.log": "Mira el registro del servidor a la hora de esta línea.",
     "problems.next.again":
@@ -1441,6 +1464,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Hasta entonces los archivos se leen directamente de Telegram. Libera espacio en ese disco o comprueba que el servidor pueda escribir en él.",
     "problems.next.auto":
       "El servidor continúa por sí solo. Si el contador aumenta, mira el registro del servidor a la hora de esta línea.",
+    "problems.next.botLoginLost":
+      "El servidor continúa por sí solo: vuelve a iniciar la sesión del bot con su token. Si ocurre a menudo, comprueba que solo un servidor Teldrive use esta base de datos y pulsa «Aprovisionar» solo para este bot.",
     "app.tagline": "Unidad en la nube",
     "title.app": "Teldrive",
     "title.recent": "Recientes",
@@ -2185,7 +2210,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Traza",
     "taskDetail.broken": "Archivos dañados",
     "taskDetail.brokenDesc":
-      "Archivos con mensajes ausentes en Telegram; vuelve a subir los originales para repararlos.",
+      "Telegram no encontró una parte del contenido de estos archivos y el servidor no puede repararlos. Abre primero el archivo en el punto donde se detuvo: si se reproduce, déjalo, el servidor vuelve a comprobar la lista por sí mismo. Si no, consigue de nuevo el archivo donde lo obtuviste, elimínalo aquí (va a la papelera) y luego súbelo. Un archivo sale de esta lista en cuanto se elimina o se reemplaza.",
     "taskDetail.brokenTruncated": "Se muestran los primeros {shown} de {total}.",
     "taskDetail.downloadList": "Descargar lista",
     "taskDetail.missingOne": "{count} parte ausente",
@@ -2638,10 +2663,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "ID do canal",
     "problems.id.file": "ID do arquivo",
     "problems.id.upload": "ID do envio",
+    "problems.last.file": "Último arquivo:",
+    "problems.last.bot": "Último bot:",
+    "problems.answer.given": "O Telegram respondeu: {answer}",
+    "problems.answer.late": "O Telegram não respondeu a tempo.",
+    "problems.answer.connection": "A conexão com o Telegram caiu.",
     "problems.open.task": "Abrir tarefa",
     "problems.open.tasks": "Abrir tarefas",
     "problems.open.storage": "Abrir armazenamento",
     "problems.open.bots": "Abrir bots",
+    "problems.open.bot": "Abrir bot",
     "problems.open.channels": "Abrir canais",
     "problems.open.sessions": "Abrir sessões",
     "problems.event.task_failed": "Uma tarefa falhou definitivamente.",
@@ -2660,11 +2691,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Seu login do Telegram termina em breve.",
     "problems.event.login_ended": "Seu login do Telegram terminou.",
     "problems.event.request": "O servidor não conseguiu executar uma solicitação.",
+    "problems.event.uploadPart": "Uma parte de um envio não chegou ao Telegram.",
     "problems.event.stream": "Um download ou outra transferência foi interrompido.",
     "problems.event.flood": "O Telegram faz uma conta ou um bot esperar.",
     "problems.event.telegram": "O Telegram não respondeu a uma solicitação como esperado.",
     "problems.event.botLogin":
       "O Telegram deixou de aceitar o login de um bot. O servidor entra novamente.",
+    "problems.event.botLoginLost":
+      "O Telegram encerrou o login de um bot porque o mesmo login estava em uso duas vezes ao mesmo tempo.",
     "problems.event.signedOut": "O Telegram não aceita mais o login de uma conta deste servidor.",
     "problems.event.database": "O banco de dados não respondeu a tempo ou não estava disponível.",
     "problems.event.defaultApplication":
@@ -2673,8 +2707,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Um erro no programa do servidor encerrou uma solicitação ao Telegram.",
     "problems.event.botCheck":
       "A verificação de um bot não deu um resultado claro. O bot fica como está.",
-    "problems.event.lostNotListed":
-      "O conteúdo de um arquivo parece ter sumido do Telegram, mas não foi possível colocá-lo na lista de arquivos perdidos.",
+    "problems.event.contentMissing":
+      "O Telegram não encontrou uma parte do conteúdo de um arquivo.",
     "problems.event.botAnswersLost":
       "Não foi possível salvar o que o Telegram respondeu sobre um bot.",
     "problems.event.botsNotQueued":
@@ -2688,9 +2722,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Veja o erro da tarefa e inicie-a de novo.",
     "problems.next.task_retrying": "Você não precisa fazer nada. Próxima tentativa: {date}",
     "problems.next.files_lost":
-      "Envie estes arquivos de novo. A página Armazenamento mostra os nomes.",
-    "problems.next.lostNotListed":
-      "Abra o arquivo de novo. Se ele não abrir, envie-o de novo. O servidor também procura sozinho os arquivos perdidos, por padrão a cada duas semanas.",
+      "Abra a página Armazenamento: ela mostra os nomes dos arquivos e diz o que fazer.",
+    "problems.next.contentMissing":
+      "Abra o arquivo de novo no mesmo ponto. Se ele reproduzir, deixe-o. O servidor pergunta de novo ao Telegram sozinho, e um arquivo realmente perdido aparece na página Armazenamento, normalmente em até um dia.",
     "problems.next.upload_failed": "Envie o arquivo de novo.",
     "problems.next.upload_expired":
       "Envie o arquivo de novo. O servidor exclui as partes que tinham chegado.",
@@ -2708,6 +2742,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Saia e entre de novo.",
     "problems.next.request":
       "Tente de novo. Se acontecer outra vez, procure o ID da solicitação no log do servidor.",
+    "problems.next.uploadPart":
+      "O programa que envia o arquivo precisa mandar esta parte de novo. O rclone faz isso sozinho; no navegador, retome o envio. Se o contador crescer e o arquivo não aparecer, execute os bots na página Bots: as respostas mostram a causa.",
     "problems.next.flood": "O servidor continua sozinho depois de {date}.",
     "problems.next.log": "Veja o log do servidor no horário desta linha.",
     "problems.next.again":
@@ -2726,6 +2762,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Até lá os arquivos são lidos diretamente do Telegram. Libere espaço nesse disco ou verifique se o servidor pode gravar nele.",
     "problems.next.auto":
       "O servidor continua sozinho. Se o contador crescer, veja o log do servidor no horário desta linha.",
+    "problems.next.botLoginLost":
+      "O servidor continua sozinho: entra de novo com o token do bot. Se isso acontecer com frequência, verifique se só um servidor Teldrive usa este banco de dados e clique em “Provisionar” só para este bot.",
     "app.tagline": "Disco em nuvem",
     "title.app": "Teldrive",
     "title.recent": "Recentes",
@@ -3467,7 +3505,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Rastreamento",
     "taskDetail.broken": "Arquivos quebrados",
     "taskDetail.brokenDesc":
-      "Arquivos com mensagens ausentes no Telegram; reenvie os originais para repará-los.",
+      "O Telegram não encontrou uma parte do conteúdo destes arquivos, e o servidor não consegue repará-los. Abra primeiro o arquivo no ponto em que ele parou: se ele reproduzir, deixe-o, o servidor verifica a lista de novo sozinho. Se não, obtenha o arquivo de novo onde você o conseguiu, exclua-o aqui (ele vai para a lixeira) e depois envie-o. Um arquivo sai desta lista assim que é excluído ou substituído.",
     "taskDetail.brokenTruncated": "Mostrando os primeiros {shown} de {total}.",
     "taskDetail.downloadList": "Baixar lista",
     "taskDetail.missingOne": "{count} parte ausente",
@@ -3919,10 +3957,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "ID канала",
     "problems.id.file": "ID файла",
     "problems.id.upload": "ID загрузки",
+    "problems.last.file": "Последний файл:",
+    "problems.last.bot": "Последний бот:",
+    "problems.answer.given": "Ответ Telegram: {answer}",
+    "problems.answer.late": "Telegram не ответил вовремя.",
+    "problems.answer.connection": "Соединение с Telegram оборвалось.",
     "problems.open.task": "Открыть задачу",
     "problems.open.tasks": "Открыть задачи",
     "problems.open.storage": "Открыть хранилище",
     "problems.open.bots": "Открыть ботов",
+    "problems.open.bot": "Открыть бота",
     "problems.open.channels": "Открыть каналы",
     "problems.open.sessions": "Открыть сеансы",
     "problems.event.task_failed": "Задача окончательно не выполнена.",
@@ -3940,10 +3984,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Ваш вход в Telegram скоро закончится.",
     "problems.event.login_ended": "Ваш вход в Telegram закончился.",
     "problems.event.request": "Сервер не смог выполнить запрос.",
+    "problems.event.uploadPart": "Часть загружаемого файла не дошла до Telegram.",
     "problems.event.stream": "Скачивание или другая передача прервалась.",
     "problems.event.flood": "Telegram заставляет ждать аккаунт или бота.",
     "problems.event.telegram": "Telegram ответил на запрос не так, как ожидалось.",
     "problems.event.botLogin": "Telegram перестал принимать вход бота. Сервер входит заново.",
+    "problems.event.botLoginLost":
+      "Telegram завершил вход бота, потому что один и тот же вход использовался дважды одновременно.",
     "problems.event.signedOut":
       "Telegram больше не принимает вход одного из аккаунтов этого сервера.",
     "problems.event.database": "База данных не ответила вовремя или была недоступна.",
@@ -3951,8 +3998,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Сервер использует пример приложения Telegram, а не собственное приложение.",
     "problems.event.serverFault": "Ошибка в программе сервера прервала запрос к Telegram.",
     "problems.event.botCheck": "Проверка бота не дала ясного результата. Бот остаётся как есть.",
-    "problems.event.lostNotListed":
-      "Содержимое файла, похоже, пропало из Telegram, но файл не удалось внести в список потерянных.",
+    "problems.event.contentMissing": "Telegram не нашёл часть содержимого файла.",
     "problems.event.botAnswersLost": "Не удалось сохранить, что Telegram ответил по боту.",
     "problems.event.botsNotQueued":
       "В новом канале не хватает ботов, а задачу, которая их добавит, создать не удалось.",
@@ -3964,9 +4010,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Посмотрите ошибку задачи и запустите её снова.",
     "problems.next.task_retrying": "Ничего делать не нужно. Следующая попытка: {date}",
     "problems.next.files_lost":
-      "Загрузите эти файлы заново. Их имена есть на странице «Хранилище».",
-    "problems.next.lostNotListed":
-      "Откройте файл ещё раз. Если он не открывается, загрузите его заново. Сервер и сам ищет потерянные файлы, по умолчанию раз в две недели.",
+      "Откройте страницу «Хранилище»: там названы файлы и сказано, что делать.",
+    "problems.next.contentMissing":
+      "Откройте файл ещё раз на том же месте. Если он воспроизводится, оставьте его. Сервер сам ещё раз спросит Telegram, и действительно потерянный файл появится на странице «Хранилище», обычно в течение суток.",
     "problems.next.upload_failed": "Загрузите файл заново.",
     "problems.next.upload_expired":
       "Загрузите файл заново. Сервер удалит части, которые успели прийти.",
@@ -3984,6 +4030,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Выйдите и войдите снова.",
     "problems.next.request":
       "Попробуйте ещё раз. Если это повторится, найдите ID запроса в журнале сервера.",
+    "problems.next.uploadPart":
+      "Программа, которая загружает файл, должна отправить эту часть ещё раз. rclone делает это сам; в браузере продолжите загрузку. Если счётчик растёт, а файл не появляется, запустите ботов на странице ботов: их ответы покажут причину.",
     "problems.next.flood": "Сервер продолжит сам после {date}.",
     "problems.next.log": "Посмотрите журнал сервера за время этой строки.",
     "problems.next.again":
@@ -4003,6 +4051,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "До тех пор файлы читаются прямо из Telegram. Освободите место на этом диске или проверьте, что сервер может на него писать.",
     "problems.next.auto":
       "Сервер продолжает работу сам. Если счётчик растёт, посмотрите журнал сервера за время этой строки.",
+    "problems.next.botLoginLost":
+      "Сервер продолжает работу сам: он снова входит с токеном бота. Если это случается часто, проверьте, что эту базу данных использует только один сервер Teldrive, затем нажмите «Подготовить» только для этого бота.",
     "app.tagline": "Облачный диск",
     "title.app": "Teldrive",
     "title.recent": "Недавние",
@@ -4745,7 +4795,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Трассировка",
     "taskDetail.broken": "Повреждённые файлы",
     "taskDetail.brokenDesc":
-      "Файлы с отсутствующими сообщениями в Telegram — загрузите оригиналы повторно.",
+      "Telegram не нашёл часть содержимого этих файлов, и сервер не может их восстановить. Сначала откройте файл на том месте, где он остановился: если он воспроизводится, оставьте его, сервер сам ещё раз проверит список. Если нет, скачайте файл заново там, где вы его брали, удалите его здесь (он попадёт в корзину) и загрузите снова. Файл исчезнет из списка, как только он удалён или заменён.",
     "taskDetail.brokenTruncated": "Показаны первые {shown} из {total}.",
     "taskDetail.downloadList": "Скачать список",
     "taskDetail.missingOne": "Отсутствует частей: {count}",
@@ -5196,10 +5246,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "ID du canal",
     "problems.id.file": "ID du fichier",
     "problems.id.upload": "ID de l’envoi",
+    "problems.last.file": "Dernier fichier :",
+    "problems.last.bot": "Dernier bot :",
+    "problems.answer.given": "Réponse de Telegram : {answer}",
+    "problems.answer.late": "Telegram n’a pas répondu à temps.",
+    "problems.answer.connection": "La connexion à Telegram s’est interrompue.",
     "problems.open.task": "Ouvrir la tâche",
     "problems.open.tasks": "Ouvrir les tâches",
     "problems.open.storage": "Ouvrir le stockage",
     "problems.open.bots": "Ouvrir les bots",
+    "problems.open.bot": "Ouvrir le bot",
     "problems.open.channels": "Ouvrir les canaux",
     "problems.open.sessions": "Ouvrir les sessions",
     "problems.event.task_failed": "Une tâche a définitivement échoué.",
@@ -5218,11 +5274,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Votre connexion Telegram se termine bientôt.",
     "problems.event.login_ended": "Votre connexion Telegram est terminée.",
     "problems.event.request": "Le serveur n’a pas pu exécuter une requête.",
+    "problems.event.uploadPart": "Une partie d’un envoi n’est pas arrivée sur Telegram.",
     "problems.event.stream": "Un téléchargement ou un autre transfert s’est interrompu.",
     "problems.event.flood": "Telegram fait attendre un compte ou un bot.",
     "problems.event.telegram": "Telegram n’a pas répondu à une requête comme prévu.",
     "problems.event.botLogin":
       "Telegram n’acceptait plus la connexion d’un bot. Le serveur le reconnecte.",
+    "problems.event.botLoginLost":
+      "Telegram a mis fin à la connexion d’un bot, car la même connexion était utilisée deux fois en même temps.",
     "problems.event.signedOut": "Telegram n’accepte plus la connexion d’un compte de ce serveur.",
     "problems.event.database":
       "La base de données n’a pas répondu à temps ou n’était pas disponible.",
@@ -5232,8 +5291,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Une erreur dans le programme du serveur a interrompu une requête à Telegram.",
     "problems.event.botCheck":
       "La vérification d’un bot n’a pas donné de résultat clair. Le bot reste tel quel.",
-    "problems.event.lostNotListed":
-      "Le contenu d’un fichier semble avoir disparu de Telegram, mais le fichier n’a pas pu être ajouté à la liste des fichiers perdus.",
+    "problems.event.contentMissing": "Telegram n’a pas trouvé une partie du contenu d’un fichier.",
     "problems.event.botAnswersLost":
       "La réponse de Telegram au sujet d’un bot n’a pas pu être enregistrée.",
     "problems.event.botsNotQueued":
@@ -5247,9 +5305,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.task_failed": "Consultez l’erreur de la tâche, puis relancez-la.",
     "problems.next.task_retrying": "Vous n’avez rien à faire. Prochain essai : {date}",
     "problems.next.files_lost":
-      "Envoyez de nouveau ces fichiers. La page Stockage donne leurs noms.",
-    "problems.next.lostNotListed":
-      "Ouvrez de nouveau le fichier. S’il ne s’ouvre pas, envoyez-le de nouveau. Le serveur recherche aussi lui-même les fichiers perdus, par défaut toutes les deux semaines.",
+      "Ouvrez la page Stockage : elle donne les noms des fichiers et dit quoi faire.",
+    "problems.next.contentMissing":
+      "Ouvrez de nouveau le fichier au même endroit. S’il se lit, laissez-le. Le serveur interroge de nouveau Telegram de lui-même, et un fichier vraiment perdu figure sur la page Stockage, normalement dans la journée qui suit.",
     "problems.next.upload_failed": "Envoyez de nouveau le fichier.",
     "problems.next.upload_expired":
       "Envoyez de nouveau le fichier. Le serveur supprime les parties déjà arrivées.",
@@ -5267,6 +5325,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Déconnectez-vous et reconnectez-vous.",
     "problems.next.request":
       "Réessayez. Si cela se reproduit, cherchez l’ID de la requête dans le journal du serveur.",
+    "problems.next.uploadPart":
+      "Le programme qui envoie le fichier doit renvoyer cette partie. rclone le fait de lui-même ; dans le navigateur, reprenez l’envoi. Si le compteur augmente et que le fichier n’apparaît pas, lancez les bots sur la page Bots : leurs réponses montrent la cause.",
     "problems.next.flood": "Le serveur continue de lui-même après le {date}.",
     "problems.next.log": "Regardez le journal du serveur à l’heure de cette ligne.",
     "problems.next.again":
@@ -5285,6 +5345,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "D’ici là, les fichiers sont lus directement depuis Telegram. Libérez de la place sur ce disque ou vérifiez que le serveur peut y écrire.",
     "problems.next.auto":
       "Le serveur continue de lui-même. Si le compteur augmente, regardez le journal du serveur à l’heure de cette ligne.",
+    "problems.next.botLoginLost":
+      "Le serveur continue de lui-même : il reconnecte le bot avec son jeton. Si cela arrive souvent, vérifiez qu’un seul serveur Teldrive utilise cette base de données, puis cliquez sur « Provisionner » pour ce bot seulement.",
     "app.tagline": "Disque cloud",
     "title.app": "Teldrive",
     "title.recent": "Récents",
@@ -6033,7 +6095,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Fichiers endommagés",
     "taskDetail.brokenDesc":
-      "Fichiers dont des messages manquent sur Telegram — téléversez de nouveau les originaux pour les réparer.",
+      "Telegram n’a pas trouvé une partie du contenu de ces fichiers, et le serveur ne peut pas les réparer. Ouvrez d’abord le fichier à l’endroit où il s’est arrêté : s’il se lit, laissez-le, le serveur vérifie de nouveau la liste de lui-même. Sinon, récupérez le fichier là où vous l’aviez obtenu, supprimez-le ici (il va dans la corbeille), puis envoyez-le de nouveau. Un fichier quitte cette liste dès qu’il est supprimé ou remplacé.",
     "taskDetail.brokenTruncated": "Affichage des {shown} premiers sur {total}.",
     "taskDetail.downloadList": "Télécharger la liste",
     "taskDetail.missingOne": "{count} partie manquante",
@@ -6491,10 +6553,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "Kanal-ID",
     "problems.id.file": "Datei-ID",
     "problems.id.upload": "Upload-ID",
+    "problems.last.file": "Letzte Datei:",
+    "problems.last.bot": "Letzter Bot:",
+    "problems.answer.given": "Telegram antwortete: {answer}",
+    "problems.answer.late": "Telegram antwortete nicht rechtzeitig.",
+    "problems.answer.connection": "Die Verbindung zu Telegram brach ab.",
     "problems.open.task": "Aufgabe öffnen",
     "problems.open.tasks": "Aufgaben öffnen",
     "problems.open.storage": "Speicher öffnen",
     "problems.open.bots": "Bots öffnen",
+    "problems.open.bot": "Bot öffnen",
     "problems.open.channels": "Kanäle öffnen",
     "problems.open.sessions": "Sitzungen öffnen",
     "problems.event.task_failed": "Eine Aufgabe ist endgültig fehlgeschlagen.",
@@ -6512,11 +6580,14 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "Deine Telegram-Anmeldung endet bald.",
     "problems.event.login_ended": "Deine Telegram-Anmeldung ist beendet.",
     "problems.event.request": "Der Server konnte eine Anfrage nicht ausführen.",
+    "problems.event.uploadPart": "Ein Teil eines Uploads kam nicht bei Telegram an.",
     "problems.event.stream": "Ein Download oder eine andere Übertragung brach ab.",
     "problems.event.flood": "Telegram lässt ein Konto oder einen Bot warten.",
     "problems.event.telegram": "Telegram hat auf eine Anfrage nicht wie erwartet geantwortet.",
     "problems.event.botLogin":
       "Telegram nahm die Anmeldung eines Bots nicht mehr an. Der Server meldet ihn neu an.",
+    "problems.event.botLoginLost":
+      "Telegram beendete die Anmeldung eines Bots, weil dieselbe Anmeldung zweimal gleichzeitig benutzt wurde.",
     "problems.event.signedOut":
       "Telegram nimmt die Anmeldung eines Kontos auf diesem Server nicht mehr an.",
     "problems.event.database":
@@ -6527,8 +6598,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Ein Fehler im Programm des Servers hat eine Anfrage an Telegram beendet.",
     "problems.event.botCheck":
       "Die Prüfung eines Bots ergab kein klares Ergebnis. Der Bot bleibt, wie er ist.",
-    "problems.event.lostNotListed":
-      "Der Inhalt einer Datei scheint aus Telegram verschwunden zu sein, aber die Datei kam nicht auf die Liste der verlorenen Dateien.",
+    "problems.event.contentMissing":
+      "Telegram hat einen Teil des Inhalts einer Datei nicht gefunden.",
     "problems.event.botAnswersLost":
       "Was Telegram zu einem Bot geantwortet hat, konnte nicht gespeichert werden.",
     "problems.event.botsNotQueued":
@@ -6542,9 +6613,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "Der Server hat ein Problem gemeldet.",
     "problems.next.task_failed": "Sieh dir den Fehler der Aufgabe an und starte sie dann neu.",
     "problems.next.task_retrying": "Du musst nichts tun. Nächster Versuch: {date}",
-    "problems.next.files_lost": "Lade diese Dateien erneut hoch. Die Seite „Speicher“ nennt sie.",
-    "problems.next.lostNotListed":
-      "Öffne die Datei noch einmal. Wenn sie sich nicht öffnen lässt, lade sie erneut hoch. Der Server sucht auch selbst nach verlorenen Dateien, standardmäßig alle zwei Wochen.",
+    "problems.next.files_lost":
+      "Öffne die Seite „Speicher“: Sie nennt die Dateien und sagt, was zu tun ist.",
+    "problems.next.contentMissing":
+      "Öffne die Datei noch einmal an derselben Stelle. Wenn sie läuft, lass sie. Der Server fragt Telegram von selbst noch einmal, und eine wirklich verlorene Datei steht normalerweise innerhalb eines Tages auf der Seite „Speicher“.",
     "problems.next.upload_failed": "Lade die Datei erneut hoch.",
     "problems.next.upload_expired":
       "Lade die Datei erneut hoch. Der Server löscht die schon angekommenen Teile.",
@@ -6562,6 +6634,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ended": "Melde dich ab und wieder an.",
     "problems.next.request":
       "Versuche es erneut. Wenn es wieder passiert, suche die Anfrage-ID im Protokoll des Servers.",
+    "problems.next.uploadPart":
+      "Das Programm, das hochlädt, muss diesen Teil noch einmal senden. rclone macht das von selbst; im Browser setze den Upload fort. Wenn der Zähler steigt und die Datei nicht erscheint, führe die Bots auf der Seite „Bots“ aus: Ihre Antworten zeigen die Ursache.",
     "problems.next.flood": "Der Server macht nach dem {date} von selbst weiter.",
     "problems.next.log": "Sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
     "problems.next.again":
@@ -6581,6 +6655,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Bis dahin werden Dateien direkt aus Telegram gelesen. Schaffe Platz auf diesem Datenträger oder prüfe, ob der Server darauf schreiben darf.",
     "problems.next.auto":
       "Der Server macht von selbst weiter. Wenn der Zähler steigt, sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
+    "problems.next.botLoginLost":
+      "Der Server macht von selbst weiter: Er meldet den Bot mit seinem Token neu an. Wenn das oft geschieht, prüfe, ob nur ein Teldrive-Server diese Datenbank benutzt, und klicke dann nur für diesen Bot auf „Bereitstellen“.",
     "app.tagline": "Cloud-Speicher",
     "title.app": "Teldrive",
     "title.recent": "Zuletzt verwendet",
@@ -7327,7 +7403,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Defekte Dateien",
     "taskDetail.brokenDesc":
-      "Dateien mit fehlenden Nachrichten in Telegram — lade die Originale erneut hoch, um sie zu reparieren.",
+      "Telegram hat einen Teil des Inhalts dieser Dateien nicht gefunden, und der Server kann sie nicht reparieren. Öffne eine Datei zuerst an der Stelle, an der sie abbrach: Wenn sie läuft, lass sie, der Server prüft die Liste von selbst noch einmal. Wenn nicht, besorge die Datei erneut dort, woher du sie hattest, lösche sie hier (sie kommt in den Papierkorb) und lade sie dann hoch. Eine Datei verschwindet aus der Liste, sobald sie gelöscht oder ersetzt ist.",
     "taskDetail.brokenTruncated": "Angezeigt werden die ersten {shown} von {total}.",
     "taskDetail.downloadList": "Liste herunterladen",
     "taskDetail.missingOne": "{count} fehlender Teil",
@@ -7782,10 +7858,16 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.id.channel": "频道 ID",
     "problems.id.file": "文件 ID",
     "problems.id.upload": "上传 ID",
+    "problems.last.file": "最近的文件：",
+    "problems.last.bot": "最近的机器人：",
+    "problems.answer.given": "Telegram 的响应：{answer}",
+    "problems.answer.late": "Telegram 未及时响应。",
+    "problems.answer.connection": "与 Telegram 的连接中断。",
     "problems.open.task": "打开任务",
     "problems.open.tasks": "打开任务列表",
     "problems.open.storage": "打开存储",
     "problems.open.bots": "打开机器人",
+    "problems.open.bot": "打开该机器人",
     "problems.open.channels": "打开频道",
     "problems.open.sessions": "打开会话",
     "problems.event.task_failed": "任务最终失败。",
@@ -7802,17 +7884,19 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.login_ending": "你的 Telegram 登录即将到期。",
     "problems.event.login_ended": "你的 Telegram 登录已结束。",
     "problems.event.request": "服务器无法执行请求。",
+    "problems.event.uploadPart": "上传文件的一个分片未能到达 Telegram。",
     "problems.event.stream": "下载或其他传输中断。",
     "problems.event.flood": "Telegram 要求某个账号或机器人等待。",
     "problems.event.telegram": "Telegram 未按预期响应请求。",
     "problems.event.botLogin": "Telegram 不再接受某个机器人的登录。服务器会重新登录。",
+    "problems.event.botLoginLost":
+      "Telegram 结束了某个机器人的登录，因为同一登录同时被使用了两次。",
     "problems.event.signedOut": "Telegram 不再接受此服务器上某个账号的登录。",
     "problems.event.database": "数据库未及时响应或不可用。",
     "problems.event.defaultApplication": "服务器使用的是 Telegram 的示例应用，而不是自己的应用。",
     "problems.event.serverFault": "服务器程序中的错误中断了对 Telegram 的请求。",
     "problems.event.botCheck": "对某个机器人的检查没有得出明确结果。该机器人保持原状。",
-    "problems.event.lostNotListed":
-      "某个文件的内容似乎已从 Telegram 消失，但无法将该文件加入丢失文件列表。",
+    "problems.event.contentMissing": "Telegram 没有找到某个文件的部分内容。",
     "problems.event.botAnswersLost": "无法保存 Telegram 对某个机器人的响应。",
     "problems.event.botsNotQueued": "新频道中缺少机器人，并且无法创建添加它们的任务。",
     "problems.event.channelNotReady": "服务器无法完成新的上传频道。",
@@ -7821,9 +7905,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "服务器报告了一个问题。",
     "problems.next.task_failed": "查看任务的错误，然后重新启动任务。",
     "problems.next.task_retrying": "无需操作。下次尝试：{date}",
-    "problems.next.files_lost": "请重新上传这些文件。“存储”页面列出了它们的名称。",
-    "problems.next.lostNotListed":
-      "请再次打开该文件。如果打不开，请重新上传。服务器也会自行查找丢失的文件，默认每两周一次。",
+    "problems.next.files_lost":
+      "请打开“存储”页面：那里列出了这些文件并说明该怎么做。",
+    "problems.next.contentMissing":
+      "请从同一位置再次打开该文件。如果可以播放，就保留它。服务器会自行再次询问 Telegram，真正丢失的文件通常会在一天内显示在“存储”页面。",
     "problems.next.upload_failed": "请重新上传文件。",
     "problems.next.upload_expired": "请重新上传文件。服务器会删除已收到的部分。",
     "problems.next.upload_idle": "使用开始上传的程序继续上传，或重新上传文件。",
@@ -7837,6 +7922,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.login_ending": "请在 {date} 之前退出并重新登录。",
     "problems.next.login_ended": "请退出并重新登录。",
     "problems.next.request": "请重试。如果再次发生，请在服务器日志中查找请求 ID。",
+    "problems.next.uploadPart":
+      "执行上传的程序必须重新发送此分片。rclone 会自动重发；在浏览器中请继续上传。如果计数增加而文件仍未出现，请在“机器人”页面运行机器人：它们的响应会显示原因。",
     "problems.next.flood": "服务器会在 {date} 之后自动继续。",
     "problems.next.log": "请查看服务器日志中此行时间的内容。",
     "problems.next.again":
@@ -7853,6 +7940,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.downloadCache":
       "在此之前将直接从 Telegram 读取文件。请释放该磁盘的空间，或检查服务器是否有写入权限。",
     "problems.next.auto": "服务器会自动继续。如果计数增加，请查看服务器日志中此行时间的内容。",
+    "problems.next.botLoginLost":
+      "服务器会自动继续：用机器人的令牌重新登录。如果经常发生，请确认只有一个 Teldrive 服务器在使用此数据库，然后只对该机器人点击“预配”。",
     "app.tagline": "云盘",
     "title.app": "Teldrive",
     "title.recent": "最近",
@@ -8573,7 +8662,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.attemptWord": "第 {n} 次",
     "taskDetail.trace": "堆栈",
     "taskDetail.broken": "损坏的文件",
-    "taskDetail.brokenDesc": "Telegram 中缺少消息的文件——重新上传原始文件以修复。",
+    "taskDetail.brokenDesc":
+      "Telegram 没有找到这些文件的部分内容，服务器无法修复。请先从中断的位置打开文件：如果可以播放，就保留它，服务器会自行再次检查此列表。如果不能播放，请从原来的来源重新获取该文件，在此处删除它（会移到回收站），然后重新上传。文件被删除或替换后即从此列表中消失。",
     "taskDetail.brokenTruncated": "显示前 {shown} 个，共 {total} 个。",
     "taskDetail.downloadList": "下载列表",
     "taskDetail.missingOne": "{count} 个缺失分片",

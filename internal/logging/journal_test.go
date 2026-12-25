@@ -49,7 +49,7 @@ func TestJournalTakesOnlyNamedAttributes(t *testing.T) {
 	for _, key := range []string{"error", "panic", "payload", "name", "ip", "user_agent", "query.path", "phone", "token", "dsn", "url", "method", "route"} {
 		logger.Error("telegram.pool_panic", key, "s3cr3t")
 	}
-	for _, key := range []string{"code", "operation", "job_kind", "rpc_type", "telegram_error", "error_reason", "error_kind", "sqlstate", "request_id", "file_id", "upload_id", "status", "account_id"} {
+	for _, key := range []string{"code", "operation", "job_kind", "rpc_type", "telegram_error", "error_reason", "reason", "error_kind", "sqlstate", "request_id", "file_id", "upload_id", "status", "account_id"} {
 		logger.Error("telegram.pool_panic", key, secret)
 	}
 	for _, state := range []any{"42p01", "42P0", "42P011", "4 P01", 42101} {
@@ -76,7 +76,7 @@ func TestJournalLeavesOutWhatIsNoFaultOrIsToldElsewhere(t *testing.T) {
 	logger.Warn("http.request", "status", 404, "code", "not_found")
 	logger.Warn("http.request", "status", 503, "completion", "client_cancel")
 	logger.Warn("job.failed", "job_kind", "uploads.import")
-	logger.Warn("api.content_unavailable", "file_id", uuid.New())
+	logger.Warn("api.lost_content_not_recorded", "file_id", uuid.New())
 	logger.Warn("telegram.flood_wait", "account_id", int64(5), "wait_seconds", int64(3), "rpc_type", "upload.getFile")
 	if faults := journal.List(nil); len(faults) != 0 {
 		t.Fatalf("faults = %+v, want none", faults)

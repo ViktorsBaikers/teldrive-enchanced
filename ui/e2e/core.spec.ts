@@ -867,6 +867,37 @@ test("broken files are flagged in the sidebar and listed on the storage page", a
   await expect(page).toHaveURL(/\/files\?.*parentId=77777777-7777-4777-8777-777777777777/);
 });
 
+test("a broken file says what to do and shows its whole name, also on a phone", async ({
+  page,
+}) => {
+  await page.route("**/v1/storage/broken-files", (route) =>
+    route.fulfill({
+      json: {
+        total: 1,
+        items: [
+          {
+            fileId,
+            parentPath: "/TV/The Crimson City/Season 06",
+            name: "The Crimson City - S06E03 - The Long Way Home [WEBDL-1080p].mkv",
+            size: 2048,
+            missingParts: 1,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/storage");
+  await expect(
+    page.getByText(/Open a file first, .* if it plays, leave it, .* If it does not, get the file again/),
+  ).toBeVisible();
+  const name = page.getByRole("link", { name: /S06E03/ });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((link) => link.scrollWidth <= link.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+});
+
 test("storage page stays usable without the list of broken files", async ({ page }) => {
   await page.route("**/v1/storage/broken-files", (route) =>
     route.fulfill({

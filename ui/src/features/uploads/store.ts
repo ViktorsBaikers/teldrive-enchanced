@@ -470,6 +470,7 @@ function refreshUploadedFiles() {
     queryClient.invalidateQueries({ queryKey: ["get", "/v1/files"] }),
     queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/{fileId}"] }),
     queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/statistics/drive"] }),
+    queryClient.invalidateQueries({ queryKey: ["get", "/v1/storage/broken-files"] }),
   ]).catch(() => undefined);
 }
 
