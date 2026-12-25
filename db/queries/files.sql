@@ -250,6 +250,19 @@ WHERE user_id = sqlc.arg(user_id)
   AND name = sqlc.arg(name)
   AND status = 'active';
 
+-- name: ResolveActiveChildren :many
+-- One arm for each of the two unique name indexes, as in ResolveActiveChild.
+SELECT f.id, f.parent_id, f.name, f.kind
+FROM jsonb_to_recordset(sqlc.arg(children)::jsonb) AS wanted(parent_id uuid, name text)
+JOIN /* TEMPLATE: schema */files f ON f.parent_id = wanted.parent_id AND f.name = wanted.name
+WHERE f.user_id = sqlc.arg(user_id)::bigint AND f.status = 'active'
+UNION ALL
+SELECT f.id, f.parent_id, f.name, f.kind
+FROM jsonb_to_recordset(sqlc.arg(children)::jsonb) AS wanted(parent_id uuid, name text)
+JOIN /* TEMPLATE: schema */files f ON f.name = wanted.name
+WHERE wanted.parent_id IS NULL AND f.parent_id IS NULL
+  AND f.user_id = sqlc.arg(user_id)::bigint AND f.status = 'active';
+
 -- name: GetActiveChildByParent :one
 -- Plain equality (not IS NOT DISTINCT FROM) keeps files_unique_active_child_name_idx usable, also in generic plans.
 SELECT *

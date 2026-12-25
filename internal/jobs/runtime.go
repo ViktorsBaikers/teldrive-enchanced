@@ -607,12 +607,20 @@ func (r *Runtime) InsertUploadBatch(ctx context.Context, args UploadBatchArgs) (
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, err
 	}
-	inserted, err := insertUploadBatchTx(ctx, tx, r.client.Client, r.uploads, args, 0)
+	input, err := importPinInput(args)
+	if err != nil {
+		return Job{}, err
+	}
+	pins, err := r.uploads.PinImportDestinationsTx(ctx, tx, input)
+	if err != nil {
+		return Job{}, err
+	}
+	inserted, err := insertUploadBatchesTx(ctx, tx, r.client.Client, r.uploads, []UploadBatchArgs{args}, [][]uploads.ImportDestinationPin{pins}, 0)
 	if err != nil {
 		return Job{}, err
 	}
 	if err = r.commit(ctx, tx); err == nil {
-		return jobFromRiver(inserted), nil
+		return jobFromRiver(inserted[0]), nil
 	}
 	if errors.Is(err, pgx.ErrTxCommitRollback) {
 		return Job{}, fmt.Errorf("commit import admission: %w", err)
@@ -626,41 +634,91 @@ func (r *Runtime) InsertUploadBatch(ctx context.Context, args UploadBatchArgs) (
 	return r.batchAdmissionJob(readCtx, admission, args)
 }
 
-// insertUploadBatchTx admits an import with canonical arguments. parentID is the job that needed it, or 0.
-func insertUploadBatchTx(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], service *uploads.Service, args UploadBatchArgs, parentID int64) (*rivertype.JobRow, error) {
-	batchID := uuid.MustParse(args.BatchID)
-	fingerprint, err := uploadBatchFingerprint(args)
-	if err != nil {
-		return nil, err
-	}
+func importPinInput(args UploadBatchArgs) (uploads.PinImportDestinationsInput, error) {
 	base, err := parseOptionalUUID(args.ParentID)
-	if err != nil {
-		return nil, err
-	}
-	pins, err := service.PinImportDestinationsTx(ctx, tx, uploads.PinImportDestinationsInput{
-		UserID: args.UserID, BatchID: batchID, BaseParentID: base,
+	return uploads.PinImportDestinationsInput{
+		UserID: args.UserID, BatchID: uuid.MustParse(args.BatchID), BaseParentID: base,
 		Destination: args.Destination, SourceDestinations: uploadBatchSourceDestinations(args),
-	})
+	}, err
+}
+
+// insertSourceImportsTx admits an import of its own for each source of args and returns their jobs, 0
+// where the target path leads through a file. The number of statements does not grow with the sources:
+// the transaction may have created a folder, and then it has five seconds.
+func insertSourceImportsTx(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], service *uploads.Service, args UploadBatchArgs, parentID int64) ([]int64, error) {
+	if len(args.Sources) == 0 {
+		return nil, nil
+	}
+	input, err := importPinInput(args)
 	if err != nil {
 		return nil, err
 	}
-	name := ""
-	if len(args.Sources) == 1 {
-		name = importSourceName(args.Sources[0])
-	}
-	result, err := client.InsertTx(ctx, tx, args, &river.InsertOpts{Metadata: importJobMetadata(args.UserID, name, parentID)})
+	pins, taken, err := service.PinImportSourcesTx(ctx, tx, input)
 	if err != nil {
-		return nil, fmt.Errorf("insert admitted upload batch: %w", err)
-	}
-	if result == nil || result.Job == nil || result.Job.ID <= 0 {
-		return nil, errors.New("upload batch insert returned no positive job ID")
-	}
-	if err = service.InsertImportBatchAdmissionTx(ctx, tx, uploads.InsertImportBatchAdmissionInput{
-		UserID: args.UserID, BatchID: batchID, OriginJobID: result.Job.ID, RequestFingerprint: fingerprint, Pins: pins,
-	}); err != nil {
 		return nil, err
 	}
-	return result.Job, nil
+	var batches []UploadBatchArgs
+	var batchPins [][]uploads.ImportDestinationPin
+	for i := range args.Sources {
+		if taken[i] {
+			continue
+		}
+		single, pin := args, pins[i+1]
+		single.BatchID, single.Sources = uuid.NewString(), args.Sources[i:i+1]
+		pin.DestinationOrdinal = 0
+		batches = append(batches, single)
+		batchPins = append(batchPins, []uploads.ImportDestinationPin{pins[0], pin})
+	}
+	ids := make([]int64, len(args.Sources))
+	if len(batches) == 0 {
+		return ids, nil
+	}
+	rows, err := insertUploadBatchesTx(ctx, tx, client, service, batches, batchPins, parentID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range ids {
+		if !taken[i] {
+			ids[i], rows = rows[0].ID, rows[1:]
+		}
+	}
+	return ids, nil
+}
+
+// insertUploadBatchesTx admits imports with canonical arguments. parentID is the job that needed them, or 0.
+func insertUploadBatchesTx(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], service *uploads.Service, batches []UploadBatchArgs, pins [][]uploads.ImportDestinationPin, parentID int64) ([]*rivertype.JobRow, error) {
+	params := make([]river.InsertManyParams, len(batches))
+	admissions := make([]uploads.InsertImportBatchAdmissionInput, len(batches))
+	for i, args := range batches {
+		fingerprint, err := uploadBatchFingerprint(args)
+		if err != nil {
+			return nil, err
+		}
+		name := ""
+		if len(args.Sources) == 1 {
+			name = importSourceName(args.Sources[0])
+		}
+		params[i] = river.InsertManyParams{Args: args, InsertOpts: &river.InsertOpts{Metadata: importJobMetadata(args.UserID, name, parentID)}}
+		admissions[i] = uploads.InsertImportBatchAdmissionInput{UserID: args.UserID, BatchID: uuid.MustParse(args.BatchID), RequestFingerprint: fingerprint, Pins: pins[i]}
+	}
+	results, err := client.InsertManyTx(ctx, tx, params)
+	if err != nil {
+		return nil, fmt.Errorf("insert admitted upload batches: %w", err)
+	}
+	if len(results) != len(batches) {
+		return nil, errors.New("upload batch insert returned wrong job count")
+	}
+	rows := make([]*rivertype.JobRow, len(results))
+	for i, result := range results {
+		if result == nil || result.Job == nil || result.Job.ID <= 0 {
+			return nil, errors.New("upload batch insert returned no positive job ID")
+		}
+		rows[i], admissions[i].OriginJobID = result.Job, result.Job.ID
+	}
+	if err = service.InsertImportBatchAdmissionTx(ctx, tx, admissions...); err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 // EnqueueReceiptCleanupTx leaves the supplied transaction and ledger IDs to its caller.

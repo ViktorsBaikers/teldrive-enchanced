@@ -2438,7 +2438,7 @@ func (s *Service) GetImportAttempt(ctx context.Context, userID int64, batchID uu
 
 func importSegments(value string, absolute bool) ([]string, error) {
 	value = strings.TrimSpace(strings.ReplaceAll(value, "\\", "/"))
-	if strings.HasPrefix(value, "/") && !absolute {
+	if (strings.HasPrefix(value, "/") && !absolute) || strings.ContainsRune(value, 0) {
 		return nil, ErrInvalidInput
 	}
 	if value == "" || (absolute && value == "/") {
@@ -2472,23 +2472,100 @@ func importParent(ctx context.Context, q *sqlcgen.Queries, userID int64, parent 
 	}
 	return nil
 }
-func pinImportPath(ctx context.Context, q *sqlcgen.Queries, userID int64, parent *uuid.UUID, parts []string, ordinal int32, spec [32]byte) (ImportDestinationPin, error) {
-	if err := importParent(ctx, q, userID, parent); err != nil {
-		return ImportDestinationPin{}, err
+
+// importParents asks once for each folder: the owner lock keeps the answer valid.
+type importParents struct {
+	q      *sqlcgen.Queries
+	userID int64
+	active map[uuid.UUID]bool
+}
+
+func newImportParents(q *sqlcgen.Queries, userID int64) importParents {
+	return importParents{q: q, userID: userID, active: make(map[uuid.UUID]bool)}
+}
+
+func (p importParents) check(ctx context.Context, parent *uuid.UUID) error {
+	if parent == nil || p.active[*parent] {
+		return nil
 	}
+	if err := importParent(ctx, p.q, p.userID, parent); err != nil {
+		return err
+	}
+	p.active[*parent] = true
+	return nil
+}
+
+type importEntry struct {
+	id   uuid.UUID // zero: there is no such entry
+	kind sqlcgen.FileKind
+}
+
+// lookUpImportPaths looks up all paths below parent together: one query for each level.
+func lookUpImportPaths(ctx context.Context, q *sqlcgen.Queries, userID int64, parent *uuid.UUID, paths [][]string) (map[importFolder]importEntry, error) {
+	type wantedChild struct {
+		ParentID *uuid.UUID `json:"parent_id"`
+		Name     string     `json:"name"`
+	}
+	known := make(map[importFolder]importEntry)
+	at := make([]uuid.UUID, len(paths))
+	open := make([]int, len(paths))
+	for i := range paths {
+		open[i] = i
+		if parent != nil {
+			at[i] = *parent
+		}
+	}
+	for level := 0; len(open) > 0; level++ {
+		var wanted []wantedChild
+		open = slices.DeleteFunc(open, func(i int) bool { return level >= len(paths[i]) })
+		for _, i := range open {
+			key := importFolder{at[i], paths[i][level]}
+			if _, ok := known[key]; ok {
+				continue
+			}
+			known[key] = importEntry{}
+			child := wantedChild{Name: key.name}
+			if key.parent != uuid.Nil {
+				child.ParentID = &key.parent
+			}
+			wanted = append(wanted, child)
+		}
+		if len(wanted) > 0 {
+			encoded, err := json.Marshal(wanted)
+			if err != nil {
+				return nil, err
+			}
+			rows, err := q.ResolveActiveChildren(ctx, sqlcgen.ResolveActiveChildrenParams{UserID: userID, Children: encoded})
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				known[importFolder{uuid.UUID(row.ParentID.Bytes), row.Name}] = importEntry{uuid.UUID(row.ID.Bytes), row.Kind}
+			}
+		}
+		open = slices.DeleteFunc(open, func(i int) bool {
+			entry := known[importFolder{at[i], paths[i][level]}]
+			at[i] = entry.id
+			return entry.kind != sqlcgen.FileKindFolder
+		})
+	}
+	return known, nil
+}
+
+func pinImportPath(known map[importFolder]importEntry, parent *uuid.UUID, parts []string, ordinal int32, spec [32]byte) (ImportDestinationPin, error) {
 	for i, name := range parts {
-		child, err := q.ResolveActiveChild(ctx, sqlcgen.ResolveActiveChildParams{UserID: userID, ParentID: dbtypes.OptionalUUID(parent), Name: name})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && ordinal >= 0 && i == len(parts)-1 && child.Kind == sqlcgen.FileKindFile) {
+		key := importFolder{name: name}
+		if parent != nil {
+			key.parent = *parent
+		}
+		child := known[key]
+		if child.id == uuid.Nil || (ordinal >= 0 && i == len(parts)-1 && child.kind == sqlcgen.FileKindFile) {
 			return ImportDestinationPin{AnchorID: parent, AnchorIsRoot: parent == nil, DestinationOrdinal: ordinal, SpecFingerprint: spec, RemainderFingerprint: importRemainder(parts[i:]), RemainderSegments: int32(len(parts) - i)}, nil
 		}
-		if err != nil {
-			return ImportDestinationPin{}, err
-		}
-		if child.Kind != sqlcgen.FileKindFolder {
+		if child.kind != sqlcgen.FileKindFolder {
 			return ImportDestinationPin{}, ErrNameConflict
 		}
-		id := uuid.UUID(child.ID.Bytes)
-		parent = &id
+		parent = &child.id
 	}
 	return ImportDestinationPin{AnchorID: parent, AnchorIsRoot: parent == nil, DestinationOrdinal: ordinal, SpecFingerprint: spec, RemainderFingerprint: importRemainder(nil)}, nil
 }
@@ -2515,37 +2592,69 @@ func importBatchPath(base *uuid.UUID, destination string) (*uuid.UUID, []string,
 
 // PinImportDestinationsTx is Q: metadata only, with no folder creation or source access.
 func (s *Service) PinImportDestinationsTx(ctx context.Context, tx pgx.Tx, in PinImportDestinationsInput) ([]ImportDestinationPin, error) {
+	pins, taken, err := s.PinImportSourcesTx(ctx, tx, in)
+	if err == nil && slices.Contains(taken, true) {
+		err = ErrNameConflict
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pins, nil
+}
+
+// PinImportSourcesTx is PinImportDestinationsTx, but only marks the sources whose path leads through a file.
+func (s *Service) PinImportSourcesTx(ctx context.Context, tx pgx.Tx, in PinImportDestinationsInput) (pins []ImportDestinationPin, taken []bool, err error) {
 	if in.UserID <= 0 || in.BatchID == uuid.Nil || tx == nil {
-		return nil, ErrInvalidInput
+		return nil, nil, ErrInvalidInput
 	}
 	if err := lifecycle.LockOwnerTx(ctx, tx, in.UserID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	base, parts, err := importBatchPath(in.BaseParentID, in.Destination)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	q := s.queries.WithTx(tx)
-	batch, err := pinImportPath(ctx, q, in.UserID, base, parts, -1, importSpec(in.BaseParentID, in.Destination, ""))
-	if err != nil {
-		return nil, err
+	if err = importParent(ctx, q, in.UserID, base); err != nil {
+		return nil, nil, err
 	}
-	pins := make([]ImportDestinationPin, 1, len(in.SourceDestinations)+1)
-	pins[0] = batch
+	known, err := lookUpImportPaths(ctx, q, in.UserID, base, [][]string{parts})
+	if err != nil {
+		return nil, nil, err
+	}
+	batch, err := pinImportPath(known, base, parts, -1, importSpec(in.BaseParentID, in.Destination, ""))
+	if err != nil {
+		return nil, nil, err
+	}
 	remainder := parts[len(parts)-int(batch.RemainderSegments):]
+	routes := make([][]string, len(in.SourceDestinations))
 	for i, spec := range in.SourceDestinations {
 		relative, err := importSegments(spec, false)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		route := append(slices.Clone(remainder), relative...)
-		pin, err := pinImportPath(ctx, q, in.UserID, batch.AnchorID, route, int32(i), importSpec(in.BaseParentID, in.Destination, spec))
-		if err != nil {
-			return nil, err
+		routes[i] = append(slices.Clone(remainder), relative...)
+	}
+	if len(routes) > 0 {
+		if err = importParent(ctx, q, in.UserID, batch.AnchorID); err != nil {
+			return nil, nil, err
 		}
+		if known, err = lookUpImportPaths(ctx, q, in.UserID, batch.AnchorID, routes); err != nil {
+			return nil, nil, err
+		}
+	}
+	pins = make([]ImportDestinationPin, 1, len(routes)+1)
+	pins[0] = batch
+	taken = make([]bool, len(routes))
+	for i, spec := range in.SourceDestinations {
+		pin, err := pinImportPath(known, batch.AnchorID, routes[i], int32(i), importSpec(in.BaseParentID, in.Destination, spec))
+		if err != nil && !errors.Is(err, ErrNameConflict) {
+			return nil, nil, err
+		}
+		taken[i] = err != nil
 		pins = append(pins, pin)
 	}
-	return pins, nil
+	return pins, taken, nil
 }
 func sameImportPins(saved []*sqlcgen.ImportDestinationPin, pins []ImportDestinationPin) bool {
 	if len(saved) != len(pins) {
@@ -2559,50 +2668,95 @@ func sameImportPins(saved []*sqlcgen.ImportDestinationPin, pins []ImportDestinat
 	}
 	return true
 }
-func (s *Service) InsertImportBatchAdmissionTx(ctx context.Context, tx pgx.Tx, in InsertImportBatchAdmissionInput) error {
-	if in.UserID <= 0 || in.BatchID == uuid.Nil || in.OriginJobID <= 0 || len(in.Pins) == 0 {
+
+// InsertImportBatchAdmissionTx admits all batches of one owner with the same few statements.
+func (s *Service) InsertImportBatchAdmissionTx(ctx context.Context, tx pgx.Tx, batches ...InsertImportBatchAdmissionInput) error {
+	type newBatch struct {
+		BatchID            uuid.UUID `json:"batch_id"`
+		OriginJobID        int64     `json:"origin_job_id"`
+		RequestFingerprint string    `json:"request_fingerprint"`
+	}
+	type newPin struct {
+		BatchID              uuid.UUID  `json:"batch_id"`
+		DestinationOrdinal   int32      `json:"destination_ordinal"`
+		AnchorID             *uuid.UUID `json:"anchor_id"`
+		SpecFingerprint      string     `json:"spec_fingerprint"`
+		RemainderFingerprint string     `json:"remainder_fingerprint"`
+		RemainderSegments    int32      `json:"remainder_segments"`
+	}
+	bytea := func(value [32]byte) string { return `\x` + hex.EncodeToString(value[:]) }
+	if len(batches) == 0 {
 		return ErrInvalidInput
 	}
-	if err := lifecycle.LockOwnerTx(ctx, tx, in.UserID); err != nil {
-		return err
-	}
-	for i, p := range in.Pins {
-		if p.DestinationOrdinal != int32(i)-1 || p.AnchorIsRoot != (p.AnchorID == nil) || p.RemainderSegments < 0 {
+	userID := batches[0].UserID
+	for _, in := range batches {
+		if in.UserID <= 0 || in.UserID != userID || in.BatchID == uuid.Nil || in.OriginJobID <= 0 || len(in.Pins) == 0 {
 			return ErrInvalidInput
 		}
-		if err := importParent(ctx, s.queries.WithTx(tx), in.UserID, p.AnchorID); err != nil {
-			return err
-		}
+	}
+	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
+		return err
 	}
 	q := s.queries.WithTx(tx)
-	_, err := q.InsertImportBatchAdmission(ctx, sqlcgen.InsertImportBatchAdmissionParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID), OriginJobID: in.OriginJobID, RequestFingerprint: in.RequestFingerprint[:]})
-	if errors.Is(err, pgx.ErrNoRows) {
-		b, e := q.GetImportBatch(ctx, sqlcgen.GetImportBatchParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID), OriginJobID: in.OriginJobID})
-		if e != nil {
-			return errors.Join(lifecycle.ErrRequestMismatch, e)
+	parents := newImportParents(q, userID)
+	rows := make([]newBatch, len(batches))
+	for b, in := range batches {
+		for i, p := range in.Pins {
+			if p.DestinationOrdinal != int32(i)-1 || p.AnchorIsRoot != (p.AnchorID == nil) || p.RemainderSegments < 0 {
+				return ErrInvalidInput
+			}
+			if err := parents.check(ctx, p.AnchorID); err != nil {
+				return err
+			}
 		}
-		if !slices.Equal(b.RequestFingerprint, in.RequestFingerprint[:]) {
-			return lifecycle.ErrRequestMismatch
-		}
-		saved, e := q.ListImportDestinationPins(ctx, sqlcgen.ListImportDestinationPinsParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID)})
-		if e != nil {
-			return e
-		}
-		if !sameImportPins(saved, in.Pins) {
-			return lifecycle.ErrRequestMismatch
-		}
-		if b.TerminalFailureCode.Valid {
-			return ErrParentUnavailable
-		}
-		return nil
+		rows[b] = newBatch{in.BatchID, in.OriginJobID, bytea(in.RequestFingerprint)}
 	}
+	encoded, err := json.Marshal(rows)
 	if err != nil {
 		return err
 	}
-	for _, p := range in.Pins {
-		if err = q.InsertImportDestinationPin(ctx, sqlcgen.InsertImportDestinationPinParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID), DestinationOrdinal: p.DestinationOrdinal, AnchorID: dbtypes.OptionalUUID(p.AnchorID), AnchorIsRoot: p.AnchorIsRoot, SpecFingerprint: p.SpecFingerprint[:], RemainderFingerprint: p.RemainderFingerprint[:], RemainderSegments: p.RemainderSegments}); err != nil {
-			return err
+	inserted, err := q.InsertImportBatches(ctx, sqlcgen.InsertImportBatchesParams{UserID: userID, Batches: encoded})
+	if err != nil {
+		return err
+	}
+	var pins []newPin
+	for _, in := range batches {
+		if !slices.Contains(inserted, dbtypes.UUID(in.BatchID)) {
+			if err = sameImportAdmission(ctx, q, in); err != nil {
+				return err
+			}
+			continue
 		}
+		for _, p := range in.Pins {
+			pins = append(pins, newPin{in.BatchID, p.DestinationOrdinal, p.AnchorID, bytea(p.SpecFingerprint), bytea(p.RemainderFingerprint), p.RemainderSegments})
+		}
+	}
+	if len(pins) == 0 {
+		return nil
+	}
+	if encoded, err = json.Marshal(pins); err != nil {
+		return err
+	}
+	return q.InsertImportDestinationPins(ctx, sqlcgen.InsertImportDestinationPinsParams{UserID: userID, Pins: encoded})
+}
+
+func sameImportAdmission(ctx context.Context, q *sqlcgen.Queries, in InsertImportBatchAdmissionInput) error {
+	b, err := q.GetImportBatch(ctx, sqlcgen.GetImportBatchParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID), OriginJobID: in.OriginJobID})
+	if err != nil {
+		return errors.Join(lifecycle.ErrRequestMismatch, err)
+	}
+	if !slices.Equal(b.RequestFingerprint, in.RequestFingerprint[:]) {
+		return lifecycle.ErrRequestMismatch
+	}
+	saved, err := q.ListImportDestinationPins(ctx, sqlcgen.ListImportDestinationPinsParams{UserID: in.UserID, BatchID: dbtypes.UUID(in.BatchID)})
+	if err != nil {
+		return err
+	}
+	if !sameImportPins(saved, in.Pins) {
+		return lifecycle.ErrRequestMismatch
+	}
+	if b.TerminalFailureCode.Valid {
+		return ErrParentUnavailable
 	}
 	return nil
 }
@@ -2622,7 +2776,7 @@ func lockImportBatch(ctx context.Context, q *sqlcgen.Queries, userID int64, batc
 	}
 	return b, nil
 }
-func verifyImportPin(ctx context.Context, q *sqlcgen.Queries, userID int64, p *sqlcgen.ImportDestinationPin, spec [32]byte, route []string) (*uuid.UUID, []string, error) {
+func verifyImportPin(ctx context.Context, parents importParents, p *sqlcgen.ImportDestinationPin, spec [32]byte, route []string) (*uuid.UUID, []string, error) {
 	if !slices.Equal(p.SpecFingerprint, spec[:]) || p.RemainderSegments < 0 || int(p.RemainderSegments) > len(route) {
 		return nil, nil, lifecycle.ErrRequestMismatch
 	}
@@ -2639,7 +2793,7 @@ func verifyImportPin(ctx context.Context, q *sqlcgen.Queries, userID int64, p *s
 	if p.AnchorIsRoot != (parent == nil) {
 		return nil, nil, ErrParentUnavailable
 	}
-	if err := importParent(ctx, q, userID, parent); err != nil {
+	if err := parents.check(ctx, parent); err != nil {
 		return nil, nil, err
 	}
 	return parent, remainder, nil
@@ -2736,7 +2890,8 @@ func (s *Service) ReserveImportBatchTx(ctx context.Context, tx pgx.Tx, in Reserv
 	if err != nil {
 		return nil, err
 	}
-	parent, remainder, err := verifyImportPin(ctx, q, in.UserID, pins[0], importSpec(in.BaseParentID, in.Destination, ""), route)
+	parents := newImportParents(q, in.UserID)
+	parent, remainder, err := verifyImportPin(ctx, parents, pins[0], importSpec(in.BaseParentID, in.Destination, ""), route)
 	if err != nil {
 		return nil, err
 	}
@@ -2750,7 +2905,7 @@ func (s *Service) ReserveImportBatchTx(ctx context.Context, tx pgx.Tx, in Reserv
 		if pins[i+1].DestinationOrdinal != int32(i) {
 			return nil, lifecycle.ErrRequestMismatch
 		}
-		if anchors[i], _, e = verifyImportPin(ctx, q, in.UserID, pins[i+1], importSpec(in.BaseParentID, in.Destination, spec), append(slices.Clone(remainder), segments...)); e != nil {
+		if anchors[i], _, e = verifyImportPin(ctx, parents, pins[i+1], importSpec(in.BaseParentID, in.Destination, spec), append(slices.Clone(remainder), segments...)); e != nil {
 			return nil, e
 		}
 	}
@@ -2809,7 +2964,8 @@ func (s *Service) RecordImportChildrenTx(ctx context.Context, tx pgx.Tx, in Reco
 	if b.Dispatched {
 		return ErrInvalidState
 	}
-	if err = importParent(ctx, q, in.UserID, in.Destinations.ParentID); err != nil {
+	parents := newImportParents(q, in.UserID)
+	if err = parents.check(ctx, in.Destinations.ParentID); err != nil {
 		return err
 	}
 	type importChild struct {
@@ -2820,7 +2976,6 @@ func (s *Service) RecordImportChildrenTx(ctx context.Context, tx pgx.Tx, in Reco
 	}
 	seen := make(map[int32]bool, len(in.Children))
 	jobs := make(map[int64]bool, len(in.Children))
-	parents := make(map[uuid.UUID]bool)
 	children := make([]importChild, len(in.Children))
 	for i, child := range in.Children {
 		d := in.Destinations.Sources[i]
@@ -2829,11 +2984,8 @@ func (s *Service) RecordImportChildrenTx(ctx context.Context, tx pgx.Tx, in Reco
 		}
 		seen[child.SourceIndex] = true
 		jobs[child.JobID] = true
-		if d.ParentID != nil && !parents[*d.ParentID] {
-			if err = importParent(ctx, q, in.UserID, d.ParentID); err != nil {
-				return err
-			}
-			parents[*d.ParentID] = true
+		if err = parents.check(ctx, d.ParentID); err != nil {
+			return err
 		}
 		children[i] = importChild{AttemptID: child.AttemptID, SourceIndex: child.SourceIndex, JobID: child.JobID, ParentID: d.ParentID}
 	}

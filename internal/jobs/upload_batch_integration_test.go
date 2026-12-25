@@ -140,6 +140,50 @@ func TestUploadBatchImportsTheOtherSources(t *testing.T) {
 	f.preserved(t)
 }
 
+func TestUploadBatchAdmitsManyMissedSources(t *testing.T) {
+	f := newImporterFixture(t)
+	ctx := context.Background()
+	args := UploadBatchArgs{BatchID: uuid.NewString(), UserID: 1001, Destination: "/imported"}
+	for i := range 300 {
+		source := UploadSource{Type: "local", Path: f.location, DestinationPath: fmt.Sprintf("%d.txt", i)}
+		if i%2 == 1 {
+			source = UploadSource{Type: "local", Path: filepath.Join(f.root, fmt.Sprintf("missing-%d.txt", i))}
+		}
+		args.Sources = append(args.Sources, source)
+	}
+	job := f.admitArgs(t, args)
+	for range 2 { // the second run finds the import dispatched
+		if err := f.batch(t, job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item, err := f.runtime.Get(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output UploadBatchOutput
+	if err := json.Unmarshal(item.Output, &output); err != nil || output.Read != 150 || len(output.Failed) != 150 {
+		t.Fatalf("read %d, failed %d: %v", output.Read, len(output.Failed), err)
+	}
+	for _, failed := range output.Failed {
+		var name, parent string
+		var pins int
+		if err := f.db.Pool.QueryRow(ctx, `SELECT j.metadata->>'description', j.metadata->>'parent_id',
+ (SELECT count(*) FROM import_destination_pins p JOIN import_batches b USING(user_id,batch_id) WHERE b.origin_job_id=j.id)
+ FROM river_job j WHERE j.id=$1`, failed.JobID).Scan(&name, &parent, &pins); err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf("missing-%d.txt", failed.Source-1); failed.Name != want || name != want || parent != strconv.FormatInt(job.ID, 10) || pins != 2 {
+			t.Fatalf("source %+v: job of %q, parent %s, %d pins", failed, name, parent, pins)
+		}
+	}
+	var imports int
+	if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind=$1", UploadBatchKind).Scan(&imports); err != nil || imports != 151 {
+		t.Fatalf("%d imports, want the list and each missed source once: %v", imports, err)
+	}
+	f.preserved(t)
+}
+
 func TestB2ImporterBatchReplay(t *testing.T) {
 	for _, name := range []string{"dispatched_changed_source", "removed_children", "terminal_child", "concurrent_dispatch", "empty_dispatch", "child_insert_rollback", "association_rollback", "committed_lost_ack", "rollback_before_commit", "readback_unavailable", "process_loss_after_a", "missing_admission", "changed_request", "wrong_owner"} {
 		t.Run(name, func(t *testing.T) {

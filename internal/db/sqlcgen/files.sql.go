@@ -2361,6 +2361,57 @@ func (q *Queries) ResolveActiveChildFolder(ctx context.Context, arg ResolveActiv
 	return id, err
 }
 
+const resolveActiveChildren = `-- name: ResolveActiveChildren :many
+SELECT f.id, f.parent_id, f.name, f.kind
+FROM jsonb_to_recordset($1::jsonb) AS wanted(parent_id uuid, name text)
+JOIN /* TEMPLATE: schema */files f ON f.parent_id = wanted.parent_id AND f.name = wanted.name
+WHERE f.user_id = $2::bigint AND f.status = 'active'
+UNION ALL
+SELECT f.id, f.parent_id, f.name, f.kind
+FROM jsonb_to_recordset($1::jsonb) AS wanted(parent_id uuid, name text)
+JOIN /* TEMPLATE: schema */files f ON f.name = wanted.name
+WHERE wanted.parent_id IS NULL AND f.parent_id IS NULL
+  AND f.user_id = $2::bigint AND f.status = 'active'
+`
+
+type ResolveActiveChildrenParams struct {
+	Children []byte `json:"children"`
+	UserID   int64  `json:"user_id"`
+}
+
+type ResolveActiveChildrenRow struct {
+	ID       pgtype.UUID `json:"id"`
+	ParentID pgtype.UUID `json:"parent_id"`
+	Name     string      `json:"name"`
+	Kind     FileKind    `json:"kind"`
+}
+
+// One arm for each of the two unique name indexes, as in ResolveActiveChild.
+func (q *Queries) ResolveActiveChildren(ctx context.Context, arg ResolveActiveChildrenParams) ([]*ResolveActiveChildrenRow, error) {
+	rows, err := q.db.Query(ctx, resolveActiveChildren, arg.Children, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ResolveActiveChildrenRow{}
+	for rows.Next() {
+		var i ResolveActiveChildrenRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentID,
+			&i.Name,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const restoreFileSubtree = `-- name: RestoreFileSubtree :many
 WITH RECURSIVE target AS (
   SELECT root.id, root.kind, 1::bigint AS copy

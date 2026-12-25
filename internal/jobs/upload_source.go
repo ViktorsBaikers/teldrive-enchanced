@@ -285,23 +285,25 @@ func (w *UploadBatchWorker) Work(ctx context.Context, job *river.Job[UploadBatch
 		return err
 	}
 	output := UploadBatchOutput{Sources: len(args.Sources), Read: len(args.Sources), Files: len(sources)}
+	missed := args
+	missed.Sources = nil
 	for ordinal, failure := range failures {
 		if failure == nil {
 			continue
 		}
-		// An import of its own tries the source again, so that a retry reads no other source.
-		single := args
-		single.BatchID, single.Sources = uuid.NewString(), args.Sources[ordinal:ordinal+1]
-		inserted, insertErr := insertUploadBatchTx(ctx, tx, client, w.uploads, single, job.ID)
-		if insertErr != nil && !errors.Is(insertErr, uploads.ErrNameConflict) {
-			return fmt.Errorf("insert import of source %d: %w", ordinal+1, insertErr)
-		}
-		missed := UploadBatchFailure{Source: ordinal + 1, Name: importSourceName(args.Sources[ordinal]), Reason: failure.reason, Error: failure.err.Error()}
-		if inserted != nil {
-			missed.JobID = strconv.FormatInt(inserted.ID, 10)
-		}
+		missed.Sources = append(missed.Sources, args.Sources[ordinal])
 		output.Read--
-		output.Failed = append(output.Failed, missed)
+		output.Failed = append(output.Failed, UploadBatchFailure{Source: ordinal + 1, Name: importSourceName(args.Sources[ordinal]), Reason: failure.reason, Error: failure.err.Error()})
+	}
+	// An import of its own tries each missed source again, so that a retry reads no other source.
+	inserted, err := insertSourceImportsTx(ctx, tx, client, w.uploads, missed, job.ID)
+	if err != nil {
+		return fmt.Errorf("insert imports of the sources that failed: %w", err)
+	}
+	for i, id := range inserted {
+		if id > 0 {
+			output.Failed[i].JobID = strconv.FormatInt(id, 10)
+		}
 	}
 	if _, err = client.JobUpdateTx(ctx, tx, job.ID, &river.JobUpdateParams{Output: output}); err != nil {
 		return fmt.Errorf("record import output: %w", err)
