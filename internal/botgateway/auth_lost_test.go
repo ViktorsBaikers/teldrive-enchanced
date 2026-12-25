@@ -485,6 +485,71 @@ func TestUserWithLostLogin(t *testing.T) {
 	run(true)
 }
 
+type userLeaser struct{ telegramstore.ClientRunner }
+
+func (l userLeaser) LeaseAccount(context.Context, int64, telegramstore.Operation, int, ...int64) (telegramstore.AccountLease, error) {
+	return userLease{l.ClientRunner}, nil
+}
+
+type userLease struct{ telegramstore.ClientRunner }
+
+func (userLease) AccountID() int64 { return 1001 }
+func (userLease) Release()         {}
+func (l userLease) RunPooled(ctx context.Context, connections int, fn func(context.Context, *tg.Client) error) error {
+	return l.ClientRunner.RunPooled(ctx, 1001, telegramstore.OperationDownload, connections, fn)
+}
+
+// The warm client of the old login must not outlive it, or each read after a new sign-in fails.
+func TestReadsGoOnAfterTheUserSignsInAgain(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	server, bots, bot := startLoginServer(t)
+	signIn := func() []byte {
+		row := bot()
+		row.Session = nil
+		if err := bots.runBot(ctx, 1001, row, 1, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return bot().Session
+	}
+	session := signIn()
+	runner := telegramstore.ClientRunner{Factory: bots.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
+		return bots.factory.NewForAccount(&botSessionStorage{queries: bots.queries, cipher: bots.cipher, userID: 1001, botID: lostBotID, stored: session}, 1001, nil, nil)
+	})}
+	pool, err := telegramstore.NewDownloadClientPool(userLeaser{runner}, telegramstore.DownloadClientPoolConfig{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close(context.Background())
+	read := func(want func(error) bool) {
+		t.Helper()
+		warm, err := pool.OpenDownloadSession(ctx, 1001)
+		if err == nil {
+			defer warm.Close()
+			_, err = warm.Metadata(ctx, telegramstore.MetadataRequest{UserID: 1001, ChannelID: 9001, MessageID: 5})
+		}
+		if !want(err) {
+			t.Errorf("read: %v", err)
+		}
+	}
+	served := func(err error) bool { return tgerr.Is(err, "METHOD_INVALID") } // the server knows no channels
+	read(served)
+
+	server.loseKeys(tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 0, tg.UsersGetUsersRequestTypeID)
+	logins := server.count()
+	for range 2 {
+		read(func(err error) bool { return errors.Is(err, telegramstore.ErrSignedOut) })
+	}
+	if server.count() != logins {
+		t.Error("the user account signed in by itself")
+	}
+	session = signIn()
+	for range 5 {
+		read(served)
+	}
+}
+
 // Without a pause a bot whose every new login is dropped would log in at each start.
 func TestBotWaitsWhenItsNewLoginIsLostToo(t *testing.T) {
 	var out bytes.Buffer

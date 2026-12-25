@@ -101,6 +101,7 @@ type downloadClientEntry struct {
 	ready    chan struct{}
 	done     chan struct{}
 	api      *tg.Client
+	running  context.Context // of the client; nil until it is ready
 	err      error
 	refs     int
 	lastUsed time.Time
@@ -234,7 +235,7 @@ func (p *DownloadClientPool) lease(key downloadClientKey) (*downloadClientEntry,
 	if p.closed {
 		return nil, false, ErrDownloadClientPoolClosed
 	}
-	if entry := p.entries[key]; entry != nil && entry.err == nil && entry.ctx.Err() == nil {
+	if entry := p.entries[key]; entry != nil && entry.err == nil && entry.ctx.Err() == nil && (entry.running == nil || entry.running.Err() == nil) {
 		entry.refs++
 		return entry, false, nil
 	}
@@ -256,7 +257,7 @@ func (p *DownloadClientPool) start(entry *downloadClientEntry, lease AccountLeas
 			p.mu.Lock()
 			p.unreachable = 0
 			connected = true
-			entry.api = api
+			entry.api, entry.running = api, runCtx
 			entry.clientID, _ = ClientID(runCtx)
 			p.mu.Unlock()
 			ready.Do(func() { close(entry.ready) })
