@@ -38,7 +38,10 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
-const lostBotID = 101
+const (
+	lostBotID = 101
+	filmSize  = 64 << 10
+)
 
 // storedSession keeps the session of the bot like its row in the database.
 type storedSession struct {
@@ -80,10 +83,35 @@ type loginServer struct {
 	lostOnMedia uint32
 	// lost is the answer to a request of a logged-in key, if any.
 	lost func(method uint32, key [8]byte) *tgerr.Error
+	// films makes DC 2 serve channels, messages and files, the files at its media-only address.
+	films bool
+	// held are the methods that get no answer until their channel is closed.
+	held map[uint32]chan struct{}
+	// slow is how much later the answers to a method go out.
+	slow map[uint32]time.Duration
+	// silent are connections that stay open, but do not answer any more.
+	silent  map[transport.Conn]bool
+	newest  transport.Conn // to a regular address
+	traffic map[loginTraffic]int
+	open    map[transport.Conn]loginTraffic
+}
+
+// loginTraffic is a method that arrived at an address of a DC. Method 0 are the connections: gotd
+// dials several addresses at a time, and uses the first.
+type loginTraffic struct {
+	dc     int
+	media  bool
+	method uint32
 }
 
 func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int, media bool) error {
 	defer conn.Close()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.open, conn)
+	}()
+	var sending sync.Mutex
 	for created := false; ; {
 		var b bin.Buffer
 		if err := conn.Recv(ctx, &b); err != nil {
@@ -104,8 +132,11 @@ func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int, me
 			continue
 		}
 		s.mu.Lock()
-		key := s.keys[id]
+		key, silent := s.keys[id], s.silent[conn]
 		s.mu.Unlock()
+		if silent {
+			continue
+		}
 		var encrypted crypto.EncryptedMessage
 		if err := encrypted.DecodeWithoutCopy(&b); err != nil {
 			return err
@@ -126,12 +157,39 @@ func (s *loginServer) serve(ctx context.Context, conn transport.Conn, dc int, me
 			}, &out); err != nil {
 				return err
 			}
+			sending.Lock()
+			defer sending.Unlock()
 			return conn.Send(ctx, &out)
 		}
 		if !created {
 			created = true
+			s.mu.Lock()
+			s.traffic[loginTraffic{dc: dc, media: media}]++
+			s.open[conn] = loginTraffic{dc: dc, media: media}
+			if !media {
+				s.newest = conn
+			}
+			s.mu.Unlock()
 			if err := reply(&mt.NewSessionCreated{FirstMsgID: message.MessageID}); err != nil {
 				return err
+			}
+		}
+		if asked := method(message.Data()); asked != 0 {
+			s.mu.Lock()
+			s.traffic[loginTraffic{dc, media, asked}]++
+			held, slow := s.held[asked], s.slow[asked]
+			s.mu.Unlock()
+			if held != nil || slow > 0 { // further requests on the connection get their answers
+				if err := reply(&mt.MsgsAck{MsgIDs: []int64{message.MessageID}}); err != nil { // else gotd sends it again
+					return err
+				}
+				go func() {
+					if time.Sleep(slow); held != nil {
+						<-held
+					}
+					_ = s.message(reply, key.ID, media, message.MessageID, message.Data())
+				}()
+				continue
 			}
 		}
 		if err := s.message(reply, key.ID, media, message.MessageID, message.Data()); err != nil {
@@ -187,6 +245,12 @@ func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, media 
 		return reply(&mt.Pong{MsgID: messageID, PingID: ping.PingID})
 	case mt.MsgsAckTypeID:
 		return nil
+	case mt.RPCDropAnswerRequestTypeID:
+		var result bin.Buffer
+		if err := (&mt.RPCAnswerDroppedRunning{}).Encode(&result); err != nil {
+			return err
+		}
+		return reply(&proto.Result{RequestMessageID: messageID, Result: result.Raw()})
 	}
 	var result bin.Buffer
 	if err := s.answer(key, media, method(body)).Encode(&result); err != nil {
@@ -198,7 +262,8 @@ func (s *loginServer) message(reply func(bin.Encoder) error, key [8]byte, media 
 // method finds the request inside of its wrappers.
 func method(body []byte) uint32 {
 	for _, id := range []uint32{tg.AuthImportAuthorizationRequestTypeID, tg.HelpGetConfigRequestTypeID, tg.AuthImportBotAuthorizationRequestTypeID,
-		tg.UsersGetUsersRequestTypeID, tg.UploadGetFileRequestTypeID, tg.AuthExportAuthorizationRequestTypeID} {
+		tg.UsersGetUsersRequestTypeID, tg.UploadGetFileRequestTypeID, tg.AuthExportAuthorizationRequestTypeID,
+		tg.ChannelsGetChannelsRequestTypeID, tg.ChannelsGetMessagesRequestTypeID, tg.UploadSaveFilePartRequestTypeID} {
 		if bytes.Contains(body, binary.LittleEndian.AppendUint32(nil, id)) {
 			return id
 		}
@@ -224,7 +289,7 @@ func (s *loginServer) answer(key [8]byte, media bool, method uint32) bin.Encoder
 	switch method {
 	case tg.HelpGetConfigRequestTypeID:
 		config := &tg.Config{ThisDC: s.dcs[key], DCOptions: []tg.DCOption{{ID: 2, IPAddress: "192.0.2.1", Port: 443}, {ID: 4, IPAddress: "192.0.2.4", Port: 443}}}
-		if s.lostOnMedia != 0 {
+		if s.lostOnMedia != 0 || s.films {
 			config.DCOptions = append(config.DCOptions, tg.DCOption{ID: 2, IPAddress: "192.0.2.2", Port: 443, MediaOnly: true})
 		}
 		return config
@@ -236,7 +301,26 @@ func (s *loginServer) answer(key [8]byte, media bool, method uint32) bin.Encoder
 		return &tg.AuthExportedAuthorization{ID: 1, Bytes: []byte{1}}
 	case tg.AuthImportAuthorizationRequestTypeID:
 		return &tg.AuthAuthorization{User: bot}
+	case tg.ChannelsGetChannelsRequestTypeID:
+		channel := &tg.Channel{ID: 9001, Title: "films", Photo: &tg.ChatPhotoEmpty{}}
+		channel.SetAccessHash(77)
+		return &tg.MessagesChats{Chats: []tg.ChatClass{channel}}
+	case tg.ChannelsGetMessagesRequestTypeID:
+		var messages []tg.MessageClass
+		for id := range 10 {
+			media := &tg.MessageMediaDocument{}
+			media.SetDocument(&tg.Document{ID: int64(id), AccessHash: 5, FileReference: []byte{1}, Size: filmSize, DCID: 2})
+			message := &tg.Message{ID: id, PeerID: &tg.PeerChannel{ChannelID: 9001}}
+			message.SetMedia(media)
+			messages = append(messages, message)
+		}
+		return &tg.MessagesChannelMessages{Messages: messages}
+	case tg.UploadSaveFilePartRequestTypeID:
+		return &tg.BoolTrue{}
 	case tg.UploadGetFileRequestTypeID: // DC 4 has it, but has dropped the key there
+		if s.films {
+			return &tg.UploadFile{Type: &tg.StorageFileUnknown{}, Bytes: make([]byte, filmSize)}
+		}
 		if s.loggedIn[key] {
 			return &mt.RPCError{ErrorCode: 303, ErrorMessage: "FILE_MIGRATE_4"}
 		}
@@ -263,6 +347,70 @@ func (s *loginServer) loseKeys(answer *tgerr.Error, methods ...uint32) {
 	}
 }
 
+// arrived returns how often the method arrived at an address, method 0 for its connections.
+func (s *loginServer) arrived(dc int, media bool, method uint32) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.traffic[loginTraffic{dc, media, method}]
+}
+
+// hold lets the method wait for its answer until the returned function is called.
+func (s *loginServer) hold(method uint32) (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := make(chan struct{})
+	s.held[method] = held
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.held, method)
+		close(held)
+	})
+}
+
+// holdOnly ends hold for the requests that arrive from now on.
+func (s *loginServer) holdOnly(method uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.held, method)
+}
+
+// silence lets the open connections to the regular addresses of DC 2, or only the newest,
+// stay open without an answer.
+func (s *loginServer) silence(newest bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for conn, traffic := range s.open {
+		if traffic == (loginTraffic{dc: 2}) && (!newest || conn == s.newest) {
+			s.silent[conn] = true
+		}
+	}
+}
+
+// loseOnce lets the server refuse the next request of the method as if its key was lost.
+func (s *loginServer) loseOnce(answer *tgerr.Error, lostMethod uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lost = func(method uint32, _ [8]byte) *tgerr.Error {
+		if method != lostMethod {
+			return nil
+		}
+		s.lost = nil
+		return answer
+	}
+}
+
+// cut closes the connections to the regular addresses of DC 2.
+func (s *loginServer) cut() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for conn, traffic := range s.open {
+		if traffic == (loginTraffic{dc: 2}) {
+			_ = conn.Close()
+		}
+	}
+}
+
 func (s *loginServer) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -280,6 +428,7 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 	server := &loginServer{
 		private: exchange.PrivateKey{RSA: private}, cipher: crypto.NewServerCipher(rand.Reader),
 		ids: proto.NewMessageIDGen(time.Now), keys: make(map[[8]byte]crypto.AuthKey), dcs: make(map[[8]byte]int), loggedIn: make(map[[8]byte]bool),
+		held: make(map[uint32]chan struct{}), slow: make(map[uint32]time.Duration), silent: make(map[transport.Conn]bool), traffic: make(map[loginTraffic]int), open: make(map[transport.Conn]loginTraffic),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var served sync.WaitGroup
@@ -338,6 +487,7 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 
 	factory, err := telegramstore.NewFactory(telegramstore.FactoryConfig{
 		AppID: 1, AppHash: "test", Proxy: proxy.URL, PublicKeys: []telegram.PublicKey{server.private.Public()}, DownloadMediaOnly: true,
+		MaxRetries: 10, // the default of the server
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +528,7 @@ func TestBotWithLostLoginKeyLogsInAgain(t *testing.T) {
 			defer cancel()
 			server, runner, bot := startLoginServer(t)
 			for range 2 {
-				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, getSelf); err != nil {
+				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, test.failFast, getSelf); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -388,7 +538,7 @@ func TestBotWithLostLoginKeyLogsInAgain(t *testing.T) {
 
 			server.loseKeys(duplicated, test.methods...)
 			for run := range 2 {
-				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, getSelf); err != nil {
+				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, test.failFast, getSelf); err != nil {
 					t.Fatalf("run %d with the lost key: %v", run, err)
 				}
 			}
@@ -406,7 +556,7 @@ func TestBotClientEndsWhenItsLoginKeyIsLost(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	server, runner, bot := startLoginServer(t)
-	err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+	err := runner.runBot(ctx, 1001, bot(), 2, true, true, func(ctx context.Context, api *tg.Client) error {
 		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.UsersGetUsersRequestTypeID)
 		if _, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}}); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
 			t.Errorf("request: %v", err)
@@ -430,7 +580,7 @@ func TestBotWorkRunsOnceWhenItsLoginKeyIsLost(t *testing.T) {
 	defer cancel()
 	server, runner, bot := startLoginServer(t)
 	runs := 0
-	err := runner.runBot(ctx, 1001, bot(), 2, false, func(ctx context.Context, api *tg.Client) error {
+	err := runner.runBot(ctx, 1001, bot(), 2, false, false, func(ctx context.Context, api *tg.Client) error {
 		runs++
 		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.UsersGetUsersRequestTypeID)
 		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
@@ -448,13 +598,13 @@ func TestBotWhoseNewLoginKeyIsLostToo(t *testing.T) {
 	defer cancel()
 	server, runner, bot := startLoginServer(t)
 	nothing := func(context.Context, *tg.Client) error { return nil }
-	if err := runner.runBot(ctx, 1001, bot(), 2, true, nothing); err != nil {
+	if err := runner.runBot(ctx, 1001, bot(), 2, true, true, nothing); err != nil {
 		t.Fatal(err)
 	}
 	server.mu.Lock()
 	server.lost = func(uint32, [8]byte) *tgerr.Error { return tgerr.New(406, "AUTH_KEY_DUPLICATED") }
 	server.mu.Unlock()
-	err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+	err := runner.runBot(ctx, 1001, bot(), 2, true, true, func(ctx context.Context, api *tg.Client) error {
 		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
 		return err
 	})
@@ -484,7 +634,7 @@ func TestUserWithLostLogin(t *testing.T) {
 		}
 	}
 	run(true) // never logged in
-	if err := bots.runBot(ctx, 1001, bot(), 1, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+	if err := bots.runBot(ctx, 1001, bot(), 1, false, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	run(false)
@@ -515,7 +665,7 @@ func TestReadsGoOnAfterTheUserSignsInAgain(t *testing.T) {
 	signIn := func() []byte {
 		row := bot()
 		row.Session = nil
-		if err := bots.runBot(ctx, 1001, row, 1, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+		if err := bots.runBot(ctx, 1001, row, 1, false, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 		return bot().Session
@@ -540,10 +690,10 @@ func TestReadsGoOnAfterTheUserSignsInAgain(t *testing.T) {
 			t.Errorf("read: %v", err)
 		}
 	}
-	served := func(err error) bool { return tgerr.Is(err, "METHOD_INVALID") } // the server knows no channels
+	served := func(err error) bool { return err == nil }
 	read(served)
 
-	server.loseKeys(tgerr.New(401, "AUTH_KEY_UNREGISTERED"), 0, tg.UsersGetUsersRequestTypeID)
+	server.loseKeys(tgerr.New(401, "AUTH_KEY_UNREGISTERED"), tg.ChannelsGetChannelsRequestTypeID, tg.ChannelsGetMessagesRequestTypeID, tg.UsersGetUsersRequestTypeID)
 	logins := server.count()
 	for range 2 {
 		read(func(err error) bool { return errors.Is(err, telegramstore.ErrSignedOut) })
@@ -571,7 +721,7 @@ func TestBotWaitsWhenItsNewLoginIsLostToo(t *testing.T) {
 		id := userBot{1001, lostBotID}
 		start := func(want int) error {
 			t.Helper()
-			err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+			err := runner.runBot(ctx, 1001, bot(), 2, true, true, func(ctx context.Context, api *tg.Client) error {
 				_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
 				return err
 			})
@@ -672,12 +822,12 @@ func TestBotWorkRunsOnceAfterAnotherLogin(t *testing.T) {
 	defer cancel()
 	server, runner, bot := startLoginServer(t)
 	runs := 0
-	err := runner.runBot(ctx, 1001, bot(), 2, false, func(ctx context.Context, api *tg.Client) error {
+	err := runner.runBot(ctx, 1001, bot(), 2, false, false, func(ctx context.Context, api *tg.Client) error {
 		if runs++; runs > 1 {
 			return nil
 		}
 		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID)
-		if err := runner.runBot(ctx, 1001, bot(), 2, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+		if err := runner.runBot(ctx, 1001, bot(), 2, false, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
 			t.Errorf("the other client: %v", err)
 		}
 		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
@@ -704,7 +854,7 @@ func TestBotClientsLogInOnce(t *testing.T) {
 		go func() { working.Wait(); close(together) }()
 		for range 8 {
 			clients.Go(func() {
-				if err := runner.runBot(ctx, 1001, row, 2, false, func(ctx context.Context, api *tg.Client) error {
+				if err := runner.runBot(ctx, 1001, row, 2, false, false, func(ctx context.Context, api *tg.Client) error {
 					if _, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}}); err != nil {
 						return err
 					}
@@ -746,7 +896,7 @@ func TestKeyLostAtAnotherDCIsNoLostLogin(t *testing.T) {
 		return err
 	}
 	for range 3 {
-		if err := runner.runBot(ctx, 1001, bot(), 2, true, read); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+		if err := runner.runBot(ctx, 1001, bot(), 2, true, true, read); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
 			t.Fatalf("err = %v, want the answer of DC 4", err)
 		}
 	}
@@ -776,7 +926,7 @@ func TestAnotherDCThatKeepsRefusingDoesNotBreakTheOtherViewerEachTime(t *testing
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	server, bots, bot := startLoginServer(t)
-	if err := bots.runBot(ctx, 1001, bot(), 1, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+	if err := bots.runBot(ctx, 1001, bot(), 1, false, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	user := telegramstore.ClientRunner{Factory: bots.factory, Provider: telegramstore.ClientProviderFunc(func(context.Context, int64, telegramstore.Operation) (*telegram.Client, error) {
@@ -815,7 +965,7 @@ func TestKeyLostOnFurtherHomeConnection(t *testing.T) {
 			defer cancel()
 			server, runner, bot := startLoginServer(t)
 			server.lostOnMedia = method
-			err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+			err := runner.runBot(ctx, 1001, bot(), 2, true, true, func(ctx context.Context, api *tg.Client) error {
 				_, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}, Limit: 4096})
 				select {
 				case <-ctx.Done():

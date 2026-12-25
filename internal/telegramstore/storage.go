@@ -22,7 +22,9 @@ var (
 	ErrMessageNotFound  = errors.New("Telegram message not found")
 	ErrDocumentNotFound = errors.New("Telegram document not found")
 	// ErrSignedOut means that the account of the user has no Telegram session that is still valid.
-	ErrSignedOut    = error(logging.Reason("the Telegram sign-in is no longer valid; sign in to Teldrive again"))
+	ErrSignedOut = error(logging.Reason("the Telegram sign-in is no longer valid; sign in to Teldrive again"))
+	// ErrUploadSource means that the content of an upload could not be read. No account is at fault.
+	ErrUploadSource = errors.New("read the content to upload")
 	ErrSizeMismatch = error(logging.Reason("Telegram stored size mismatch"))
 )
 

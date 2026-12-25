@@ -43,6 +43,13 @@ type migratingPool struct {
 	saves     *mediaRoutes // nil: the parts of uploads do; they go to the home DC
 }
 
+// OpenMediaConnections opens the media-only connections to the home DC of a client of PooledAPI.
+func OpenMediaConnections(api *tg.Client, connections int) {
+	if p, ok := api.Invoker().(*migratingPool); ok && p.media != nil && p.homeDC > 0 {
+		p.media.openAhead(connections)
+	}
+}
+
 func newMigratingPool(home telegram.CloseInvoker, open func(context.Context, int) (telegram.CloseInvoker, error), wrap func(tg.Invoker) tg.Invoker) *migratingPool {
 	return &migratingPool{home: home, api: wrap(home), open: open, wrap: wrap, pools: make(map[int]*dcPoolEntry)}
 }

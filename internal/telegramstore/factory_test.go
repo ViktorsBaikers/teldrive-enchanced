@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"github.com/gotd/td/clock"
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5"
@@ -499,6 +503,36 @@ func TestRetryLogNamesTheRequest(t *testing.T) {
 	}
 	if got := out.String(); strings.Count(got, "\n") != 4 || strings.Count(got, "request_id=request-7") != 2 || strings.Count(got, "request_id") != 2 {
 		t.Fatalf("log:\n%s", got)
+	}
+}
+
+func TestLogTellsASilentDialFromARefusedOne(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	silent := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		<-ctx.Done()
+		return nil, &net.OpError{Op: "dial", Err: ctx.Err()}
+	}
+	refused := func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	}
+	list := dcs.List{Options: []tg.DCOption{{ID: 2, IPAddress: "192.0.2.1", Port: 443}, {ID: 2, IPAddress: "192.0.2.2", Port: 443}}}
+	for _, test := range []struct {
+		dial dcs.DialFunc
+		want string
+	}{{silent, "result=no_answer"}, {refused, "result=refused"}} {
+		out.Reset()
+		pacer := newRedialPacer(dcs.Plain(dcs.PlainOptions{Dial: test.dial}))
+		pacer.account = 42
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		_, err := pacer.Primary(ctx, 2, list)
+		cancel()
+		got := out.String()
+		if err == nil || strings.Count(got, "\n") != 1 || !strings.Contains(got, "client_id=42 dc=2 media_only=false "+test.want) || strings.Contains(got, "192.0.2") {
+			t.Errorf("Primary() = %v, want one line with %s and no address, log:\n%s", err, test.want, got)
+		}
 	}
 }
 

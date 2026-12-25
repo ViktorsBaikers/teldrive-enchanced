@@ -33,7 +33,7 @@ func NewSessionVerifier(factory *telegramstore.Factory, runner *UploadAwareRunne
 
 func (v *SessionVerifier) VerifyHealth(ctx context.Context, bot *sqlcgen.Bot) (bots.Identity, error) {
 	var identity bots.Identity
-	err := v.runner.runBot(ctx, bot.UserID, bot, 1, true, func(ctx context.Context, api *tg.Client) error {
+	err := v.runner.runBot(ctx, bot.UserID, bot, 1, true, true, func(ctx context.Context, api *tg.Client) error {
 		users, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
 		if err != nil {
 			return err

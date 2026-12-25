@@ -76,7 +76,7 @@ func (r *UploadAwareRunner) runWarm(ctx context.Context, client *warmClient, use
 					client.panicked = fmt.Sprintf("%v\n\n%s", cause, debug.Stack())
 				}
 			}()
-			client.err = r.runBot(clientCtx, userID, bot, connections, failFast, func(ctx context.Context, api *tg.Client) error {
+			client.err = r.runBot(clientCtx, userID, bot, connections, failFast, false, func(ctx context.Context, api *tg.Client) error {
 				return client.serve(ctx, api, &r.load, bot.BotID)
 			})
 		}()

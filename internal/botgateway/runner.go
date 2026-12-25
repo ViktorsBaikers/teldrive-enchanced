@@ -175,8 +175,8 @@ func canceledByCaller(ctx context.Context, err error) bool {
 // recordBotFailure disables a bot whose token Telegram revoked and returns err
 // wrapped with telegramstore.ErrAccountRevoked. Other failures that point at
 // the bot back it off briefly, since they may succeed on a later attempt:
-// every upload failure except a cancellation by the caller, and download failures where the bot could not connect
-// or authenticate. Downloads that fail once fn runs usually fail on any bot
+// every upload failure except a cancellation by the caller or a content that could not be read, and download
+// failures where the bot could not connect or authenticate. Downloads that fail once fn runs usually fail on any bot
 // (expired file reference, deleted message), and a done ctx means the caller
 // gave up, so neither says anything about the bot unless a connection attempt
 // had already failed.
@@ -193,7 +193,7 @@ func (r *UploadAwareRunner) recordBotFailure(ctx context.Context, userID int64, 
 		}
 		return fmt.Errorf("%w: %w", telegramstore.ErrAccountRevoked, err)
 	}
-	if operation == telegramstore.OperationUpload && !canceled ||
+	if operation == telegramstore.OperationUpload && !canceled && !errors.Is(err, telegramstore.ErrUploadSource) ||
 		operation == telegramstore.OperationDownload && !started && (ctx.Err() == nil || errors.Is(err, errBotUnreachable)) {
 		_, _ = r.queries.MarkBotFailure(context.WithoutCancel(ctx), sqlcgen.MarkBotFailureParams{
 			UserID: userID, BotID: botID, LastError: err.Error(),
@@ -297,20 +297,22 @@ func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operatio
 	if r.runBotFunc != nil {
 		return r.runBotFunc(ctx, userID, bot, connections, fn)
 	}
-	return r.runBot(ctx, userID, bot, connections, operation == telegramstore.OperationDownload, fn)
+	reads := operation == telegramstore.OperationDownload
+	return r.runBot(ctx, userID, bot, connections, reads || failFast, reads, fn)
 }
 
 // runBot runs fn on a client logged in as bot. With failFast, the first failed
 // connection attempt before the client is ready ends the call with
 // errBotUnreachable. Otherwise gotd keeps reconnecting until ctx is done or the
 // reconnect timeout (five minutes by default) passes, so callers that give up
-// sooner would never learn that the bot is unreachable.
+// sooner would never learn that the bot is unreachable. With reads, lookups do
+// not open a second connection.
 //
 // Telegram drops the login key of a bot after AUTH_KEY_DUPLICATED: every client
 // with the stored session would fail from then on, so the bot logs in once more
 // by its token, with a new key, unless it has to wait before (see botLogins) or
 // another client has done it.
-func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
+func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, failFast, reads bool, fn func(context.Context, *tg.Client) error) error {
 	storage := &botSessionStorage{
 		queries: r.queries, cipher: r.cipher, userID: userID, botID: bot.BotID,
 		stored: append([]byte(nil), bot.Session...),
@@ -318,7 +320,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 	login := &loginUse{bot: userBot{userID, bot.BotID}, since: time.Now()}
 	started := false
 	run := func() error {
-		return r.runBotClient(ctx, bot, storage, login, connections, failFast, func(runCtx context.Context, api *tg.Client) error {
+		return r.runBotClient(ctx, bot, storage, login, connections, failFast, reads, func(runCtx context.Context, api *tg.Client) error {
 			started = true
 			return fn(runCtx, api)
 		})
@@ -350,7 +352,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 // runBotClient runs one client of runBot. The client ends when Telegram answers on
 // any of its connections that the login is lost: a warm client would otherwise go
 // on, and fail every request.
-func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, storage *botSessionStorage, login *loginUse, connections int, failFast bool, fn func(context.Context, *tg.Client) error) error {
+func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, storage *botSessionStorage, login *loginUse, connections int, failFast, reads bool, fn func(context.Context, *tg.Client) error) error {
 	clientCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	endIfLost := func(err error) {
@@ -359,9 +361,11 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 		}
 	}
 	var connected atomic.Bool
+	main := newMainConnection(clientCtx, endIfLost)
 	began := time.Now()
 	suspect := r.refusals.suspect(bot.BotID)
 	onConnectionState := func(state telegram.ConnectionState) {
+		main.state(state)
 		if state != telegram.ConnectionStateDisconnected || connected.Load() {
 			return
 		}
@@ -380,15 +384,6 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 	err = telegramstore.RunClientOperation(clientCtx, client.Run, func(runCtx context.Context) error {
 		connected.Store(true)
 		r.refusals.connected(bot.BotID, began)
-		status, err := client.Auth().Status(runCtx)
-		if err != nil {
-			return fmt.Errorf("check authorization: %w", err)
-		}
-		if !status.Authorized {
-			if err := r.logIn(runCtx, client, bot, storage, login); err != nil {
-				return err
-			}
-		}
 		api := client.API()
 		if connections > 1 {
 			pooled, closePool, err := r.factory.PooledAPI(client, bot.BotID, connections)
@@ -397,9 +392,30 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			}
 			defer closePool()
 			api = pooled
+			if reads && storage.HasSession() {
+				telegramstore.OpenMediaConnections(api, connections) // while the login is checked
+			}
+		}
+		status, err := client.Auth().Status(main.learn(runCtx))
+		if err != nil {
+			return fmt.Errorf("check authorization: %w", err)
+		}
+		if !status.Authorized {
+			if err := r.logIn(runCtx, client, bot, storage, login); err != nil {
+				return err
+			}
 		}
 		return fn(telegramstore.WithClientID(runCtx, bot.BotID), tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
-			err := api.Invoker().Invoke(ctx, input, output)
+			invoke := api.Invoker().Invoke
+			switch input.(type) {
+			case *tg.ChannelsGetChannelsRequest, *tg.ChannelsGetMessagesRequest:
+				if reads {
+					invoke = func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+						return main.lookup(ctx, client, api.Invoker(), input, output)
+					}
+				}
+			}
+			err := invoke(ctx, input, output)
 			endIfLost(err)
 			return err
 		})))

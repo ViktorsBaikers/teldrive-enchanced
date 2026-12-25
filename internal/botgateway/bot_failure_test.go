@@ -3,6 +3,8 @@ package botgateway
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -38,6 +40,9 @@ func TestUploadCancelledByTheCallerIsNoBotFailure(t *testing.T) {
 		{"cancelled before the bot was connected", leaseLost, nil, 0},
 		{"failed", nil, func(context.Context) error { return broken }, 1},
 		{"failed and then cancelled", context.Canceled, func(ctx context.Context) error { <-ctx.Done(); return broken }, 1},
+		{"the client of the caller has gone", nil, func(context.Context) error {
+			return fmt.Errorf("%w: %w", telegramstore.ErrUploadSource, io.ErrUnexpectedEOF)
+		}, 0},
 		{"own connection cancelled", nil, func(context.Context) error { return context.Canceled }, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {

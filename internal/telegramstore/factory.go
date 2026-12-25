@@ -447,10 +447,10 @@ func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 	}, f.middleware...)
 	middleware = append(middleware, telegram.MiddlewareFunc(gate.again))
 	if !f.config.RateLimit {
-		return append(middleware, observeAttempts, limitSaves)
+		return append(middleware, observeAttempts, limitSaves, tellSends)
 	}
 	if accountID <= 0 {
-		return append(middleware, f.newLimiter(), observeAttempts, limitSaves)
+		return append(middleware, f.newLimiter(), observeAttempts, limitSaves, tellSends)
 	}
 	f.limitersMu.Lock()
 	limiter, ok := f.limiters[accountID]
@@ -459,7 +459,7 @@ func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 		f.limiters[accountID] = limiter
 	}
 	f.limitersMu.Unlock()
-	return append(middleware, limiter, observeAttempts, limitSaves)
+	return append(middleware, limiter, observeAttempts, limitSaves, tellSends)
 }
 
 // observeRPCs records one metrics sample per request. It must be the outermost
@@ -479,6 +479,31 @@ var observeAttempts = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.Inv
 	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 		err := next.Invoke(ctx, input, output)
 		metrics.ObserveTelegramRPCAttempt(rpcType(input), rpcOutcome(err))
+		return err
+	}
+})
+
+type sendObserverKey struct{}
+
+// WithSendObserver returns a context whose requests call sent each time they go to
+// Telegram, and what it returns with the result: waits for a flood, for the limiter
+// and before a retry are outside of both. Sent may cancel the request.
+func WithSendObserver(ctx context.Context, sent func() (done func(error))) context.Context {
+	return context.WithValue(ctx, sendObserverKey{}, sent)
+}
+
+var tellSends = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFunc {
+	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		sent, ok := ctx.Value(sendObserverKey{}).(func() func(error))
+		if !ok {
+			return next.Invoke(ctx, input, output)
+		}
+		done := sent()
+		err := ctx.Err()
+		if err == nil {
+			err = next.Invoke(ctx, input, output)
+		}
+		done(err)
 		return err
 	}
 })
@@ -606,6 +631,7 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 		return nil, ErrTelegramConfiguration
 	}
 	pacer := newRedialPacer(f.resolver)
+	pacer.account = accountID
 	pacer.start()
 	var client *telegram.Client
 	connDead := func(event telegram.ConnDeadEvent) {
