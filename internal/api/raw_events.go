@@ -264,6 +264,7 @@ func (h *RawHandler) streamOrderedEvents(ctx context.Context, params gen.StreamE
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("X-TelDrive-Events", "ordered")
 	w.Header().Set("X-TelDrive-Heartbeat-Ms", strconv.Itoa(advertisedHeartbeatMS(h.handler.Events.Heartbeat())))
+	NoteFirstByte(ctx)
 	if err := stream.write(func() error {
 		w.WriteHeader(http.StatusOK)
 		_, err := fmt.Fprint(w, "retry: 3000\n\n")
@@ -328,9 +329,11 @@ func (h *RawHandler) streamOrderedEvents(ctx context.Context, params gen.StreamE
 			if !ready {
 				return nil
 			}
-			_ = stream.write(func() error {
+			if stream.write(func() error {
 				return writeStreamControl(w, "sync.renew", struct{}{})
-			})
+			}) == nil {
+				NoteRoutine(ctx) // every 28 seconds for each mount
+			}
 			return nil
 		case _, ok := <-wake:
 			if !ok {

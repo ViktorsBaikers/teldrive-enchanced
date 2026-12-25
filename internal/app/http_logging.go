@@ -66,7 +66,7 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 				if !notes.FirstByte.IsZero() {
 					wait = notes.FirstByte.Sub(started)
 				}
-				if notes.Logged || routine && status < http.StatusBadRequest && wait < slowRequest {
+				if notes.Logged || (routine || notes.Routine) && status < http.StatusBadRequest && wait < slowRequest {
 					level = slog.LevelDebug
 				}
 

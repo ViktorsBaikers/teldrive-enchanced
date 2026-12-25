@@ -145,6 +145,42 @@ func TestHTTPRequestLoggerKeepsRoutineReadsForDebug(t *testing.T) {
 	}
 }
 
+// The server ends an ordered event stream every 28 seconds, and the client opens the next one.
+func TestHTTPRequestLoggerKeepsRenewedEventStreamsForDebug(t *testing.T) {
+	routes := newTestRouteResolver(t)
+	for _, test := range []struct {
+		name    string
+		status  int
+		wait    time.Duration
+		renewed bool
+		level   slog.Level
+	}{
+		{"until its renewal", http.StatusOK, time.Second, true, slog.LevelDebug},
+		{"begins late", http.StatusOK, slowRequest, true, slog.LevelInfo},
+		{"breaks", http.StatusOK, 0, false, slog.LevelInfo},
+		{"refused", http.StatusUnauthorized, 0, false, slog.LevelWarn},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				handler := &recordHandler{}
+				wrapped := httpRequestLogger(slog.New(handler), nil, routes)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					time.Sleep(test.wait)
+					api.NoteFirstByte(r.Context())
+					w.WriteHeader(test.status)
+					time.Sleep(28 * time.Second)
+					if test.renewed {
+						api.NoteRoutine(r.Context())
+					}
+				}))
+				wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/events?mode=ordered", nil))
+				if len(handler.records) != 1 || handler.records[0].Level != test.level {
+					t.Fatalf("records = %v, want one at %s", handler.records, test.level)
+				}
+			})
+		})
+	}
+}
+
 func TestHTTPRequestLoggerSkipsUIRequests(t *testing.T) {
 	t.Parallel()
 
