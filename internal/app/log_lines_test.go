@@ -194,7 +194,7 @@ func TestLogLinesOfOneEvent(t *testing.T) {
 			for i := range 60 {
 				send(http.MethodGet, "/api/v1/files/"+lost.String()+"/content", fmt.Sprintf("bytes=%d-", i*4096), nil, http.StatusGone)
 			}
-		}, 1, []string{`"level":"WARN"`, "api.content_unavailable", lost.String(), "Test film.mkv", "gone from Telegram", "upload the file again"}},
+		}, 1, []string{`"level":"WARN"`, "api.content_unavailable", lost.String(), "Test film.mkv", "did not find a part of the content", "open it again there"}},
 		{"10 reads of a film whose second part is gone", func() {
 			for range 10 {
 				send(http.MethodGet, "/api/v1/files/"+half.String()+"/content", "bytes=0-", nil, http.StatusPartialContent)
