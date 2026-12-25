@@ -4,31 +4,54 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/gotd/td/tg"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
-// markedBots notes when a failure was recorded.
+// markedBots notes when a failure was recorded, and lists the bots without one.
 type markedBots struct {
 	eligibleBots
-	mu    sync.Mutex
-	marks []time.Time
+	token  []byte
+	mu     sync.Mutex
+	listed int
+	marks  []time.Time
+	paused map[int64]bool
 }
 
-func (d *markedBots) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+func (d *markedBots) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.marks = append(d.marks, time.Now())
-	return pgconn.CommandTag{}, nil
+	d.listed++
+	return &botRows{ids: slices.DeleteFunc(slices.Clone(d.ids), func(id int64) bool { return d.paused[id] }), token: d.token}, nil
+}
+
+func (d *markedBots) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if strings.Contains(sql, "MarkBotFailure") {
+		d.marks = append(d.marks, time.Now())
+		d.pause(args[2].(int64))
+	}
+	return pgconn.NewCommandTag("UPDATE 1"), nil // else no session is stored
+}
+
+func (d *markedBots) pause(botID int64) {
+	if d.paused == nil {
+		d.paused = make(map[int64]bool)
+	}
+	d.paused[botID] = true
 }
 
 func nextBotRunner(t *testing.T, config telegramstore.FactoryConfig, ids ...int64) (*UploadAwareRunner, *markedBots) {
@@ -90,7 +113,8 @@ func TestRunGoesOnToTheNextBot(t *testing.T) {
 	}
 }
 
-// gotd goes on connecting for minutes. An upload waits for that only on its last bot.
+// gotd goes on connecting for minutes. An upload waits for that only on its last bot, and
+// backs no other one off: that none can connect says nothing about a bot.
 func TestUploadLeavesAnUnreachableBot(t *testing.T) {
 	const patience = 1500 * time.Millisecond
 	for _, bots := range [][]int64{{101}, {101, 102}} {
@@ -103,12 +127,109 @@ func TestUploadLeavesAnUnreachableBot(t *testing.T) {
 			if err := runner.Run(ctx, 1001, telegramstore.OperationUpload, func(context.Context, *tg.Client) error { return nil }); err == nil {
 				t.Fatal("upload without a connection")
 			}
-			if len(db.marks) != len(bots) || db.marks[len(bots)-1].Sub(started) < patience {
-				t.Fatalf("%d bots: failures recorded %v after %s", len(bots), db.marks, started)
-			}
-			if len(bots) > 1 && db.marks[0].Sub(started) > patience/2 {
-				t.Fatalf("the first bot failed after %s", db.marks[0].Sub(started))
+			if db.listed != len(bots) || len(db.marks) != 1 || db.marks[0].Sub(started) < patience {
+				t.Fatalf("%d bots: chosen %d times, failures recorded %v after %s, want only that of the last bot at the end", len(bots), db.listed, db.marks, started)
 			}
 		})
 	}
+}
+
+// The other bots are gone when an upload that could not connect asks for the next one.
+func TestUploadWithoutAnotherBotWaitsForTheNetwork(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		paused, flooded bool // the second bot
+		want            []int64
+	}{
+		{"backed off", true, false, []int64{101, 101}},
+		{"has to wait before the next part", false, true, []int64{101, 102}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runner, db := nextBotRunner(t, telegramstore.FactoryConfig{}, 101, 102)
+			runner.selector = firstBot{}
+			var attempts []int64
+			runner.uploadFlooded = func(botID int64) bool { return test.flooded && len(attempts) > 0 && botID == 102 }
+			runner.runBotFunc = func(ctx context.Context, _ int64, bot *sqlcgen.Bot, _ int, fn func(context.Context, *tg.Client) error) error {
+				if attempts = append(attempts, bot.BotID); len(attempts) > 1 {
+					return fn(ctx, nil)
+				}
+				if test.paused {
+					db.pause(102)
+				}
+				return errMaybeNetwork
+			}
+			err := runner.Run(t.Context(), 1001, telegramstore.OperationUpload, func(context.Context, *tg.Client) error { return nil })
+			if err != nil || !slices.Equal(attempts, test.want) || len(db.marks) > 0 {
+				t.Fatalf("Run() = %v on bots %v with %d failures recorded, want bots %v", err, attempts, len(db.marks), test.want)
+			}
+		})
+	}
+}
+
+type firstBot struct{}
+
+func (firstBot) Next(context.Context, int64, telegramstore.Operation) (uint64, error) { return 0, nil }
+
+// Uploads run against a server that refuses connections for a while.
+func TestUploadsWhileConnectionsAreRefused(t *testing.T) {
+	start := func(t *testing.T) (*loginServer, *markedBots, func(int) error) {
+		server, runner, bot := startLoginServer(t)
+		db := &markedBots{eligibleBots: eligibleBots{ids: []int64{101, 102}}, token: bot().TokenCiphertext}
+		runner.queries, runner.selector, runner.fallback = sqlcgen.New(db), firstBot{}, telegramstore.ClientRunner{}
+		runner.flooded, runner.uploadFlooded = runner.factory.DownloadFlooded, runner.factory.UploadFlooded
+		t.Cleanup(func() { // the open clients would stay for warmIdle
+			runner.load.mu.Lock()
+			defer runner.load.mu.Unlock()
+			for _, client := range runner.load.idle {
+				client.cancel(nil)
+			}
+		})
+		return server, db, func(uploads int) error {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			var group errgroup.Group
+			for range uploads {
+				group.Go(func() error {
+					return runner.Run(ctx, 1001, telegramstore.OperationUpload, func(ctx context.Context, api *tg.Client) error {
+						_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
+						return err
+					})
+				})
+			}
+			return group.Wait()
+		}
+	}
+	refuse := func(server *loginServer, refuses func() bool) { server.refuses.Store(&refuses) }
+	t.Run("all for two seconds", func(t *testing.T) {
+		server, db, upload := start(t)
+		back := time.Now().Add(2 * time.Second)
+		refuse(server, func() bool { return time.Now().Before(back) })
+		if err := upload(2); err != nil || len(db.marks) > 0 {
+			t.Fatalf("uploads: %v with %d failures recorded, want none", err, len(db.marks))
+		}
+	})
+	t.Run("only those of one bot", func(t *testing.T) {
+		server, db, upload := start(t)
+		refuse(server, func() bool { // from the choice of bot 101 until that of the next bot
+			db.mu.Lock()
+			defer db.mu.Unlock()
+			return db.listed%2 == 1
+		})
+		if err := upload(1); err != nil || len(db.marks) > 0 {
+			t.Fatalf("first upload: %v with %d failures recorded: the network may have come back between the two bots", err, len(db.marks))
+		}
+		if err := upload(1); err != nil || db.listed != 4 || len(db.marks) != 1 || !db.paused[101] {
+			t.Fatalf("second upload: %v, %d bots chosen, failures of %v recorded, want that of bot 101", err, db.listed, db.paused)
+		}
+	})
+	t.Run("all while the other bot has a client", func(t *testing.T) {
+		server, db, upload := start(t)
+		if err := upload(1); err != nil {
+			t.Fatal(err)
+		}
+		refuse(server, func() bool { return true })
+		if err := upload(1); err != nil || len(db.marks) > 0 {
+			t.Fatalf("upload: %v with %d failures recorded, want none", err, len(db.marks))
+		}
+	})
 }
