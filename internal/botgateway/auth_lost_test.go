@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -537,6 +538,10 @@ func TestBotWaitsWhenItsNewLoginIsLostToo(t *testing.T) {
 			}
 			if lines := strings.Count(out.String(), "telegram.bot_login_dropped_again") - before; lines != 1 {
 				t.Fatalf("%s: %d lines, want one:\n%s", lost.Type, lines, out.String())
+			}
+			// The Problems page takes only bot_id for a bot.
+			if named := strings.Count(out.String(), fmt.Sprintf(" bot_id=%d ", lostBotID)); named != strings.Count(out.String(), "telegram.bot_login_") {
+				t.Fatalf("%s: %d lines name the bot:\n%s", lost.Type, named, out.String())
 			}
 			runner.logins.bots[id].until = time.Now()
 			if err := start(logins + 1); err != nil {

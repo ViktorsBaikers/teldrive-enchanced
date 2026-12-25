@@ -72,7 +72,7 @@ At `info` one event makes one line, and successful routine requests make none:
 | Line | Meaning |
 | --- | --- |
 | `http.request` | A finished request. A failed one is `WARN` or `ERROR` and names its `code`, `error_kind` and, for an upload part, the `reason`. Successful content reads and health checks appear only if the first byte took 5 seconds or more. |
-| `api.content_unavailable` | The content of this file is gone from Telegram. Written once per file and 10 minutes; `repeated` counts the failed reads since the last line. See [Troubleshooting](/operations/troubleshooting#a-film-does-not-play-and-the-log-says-content_unavailable). |
+| `api.content_unavailable` | Telegram did not find a part of the content of this file. Written once per file and 10 minutes; `repeated` counts the failed reads since the last line. See [Troubleshooting](/operations/troubleshooting#a-film-does-not-play-and-the-log-says-content_unavailable). |
 | `api.stream_failed` | A download ended early. `backend_error` and `idle_timeout` are failed reads from Telegram, `server_shutdown` is a restart of Teldrive. A player that skips or closes the file (`client_cancel`) has this line only at `debug`. |
 | `telegram.flood_wait` | Telegram told an account to wait. Written once per wait, with the first `wait_seconds`. |
 | `job.failed` | One attempt of a background job failed. `job_kind`, `job_id` and `queue` find it in **Tasks**. `WARN` means that it is tried again, `ERROR` that `attempt` reached `max_attempts`. A crash in a job is `job.panicked`. |

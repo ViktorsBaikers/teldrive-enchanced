@@ -835,9 +835,11 @@ func (t *uploadProgressTracker) Write(p []byte) (int, error) {
 }
 
 func (t *uploadProgressTracker) partCompleted(ctx context.Context, size int64) {
+	t.mu.Lock() // a report between the two would miss the part
 	t.transferred.Add(-size)
 	t.stored.Add(size)
 	t.completed.Add(1)
+	t.mu.Unlock()
 	_ = t.update(ctx, "uploading", false)
 }
 

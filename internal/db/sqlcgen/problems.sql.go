@@ -31,6 +31,55 @@ func (q *Queries) GetLoginEnd(ctx context.Context, userID int64) (*GetLoginEndRo
 	return &i, err
 }
 
+const listProblemNames = `-- name: ListProblemNames :many
+SELECT 'upload'::text AS kind, u.id::text AS id, u.name FROM /* TEMPLATE: schema */upload_sessions u
+WHERE u.user_id = $1 AND u.id = ANY($2::uuid[])
+UNION ALL
+SELECT 'file', f.id::text, f.name FROM /* TEMPLATE: schema */files f
+WHERE f.user_id = $1 AND f.id = ANY($3::uuid[])
+UNION ALL
+SELECT 'bot', b.bot_id::text, COALESCE(b.username, 'bot-' || b.bot_id) FROM /* TEMPLATE: schema */bots b
+WHERE b.user_id = $1 AND b.bot_id = ANY($4::bigint[])
+`
+
+type ListProblemNamesParams struct {
+	UserID  int64         `json:"user_id"`
+	Uploads []pgtype.UUID `json:"uploads"`
+	Files   []pgtype.UUID `json:"files"`
+	Bots    []int64       `json:"bots"`
+}
+
+type ListProblemNamesRow struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (q *Queries) ListProblemNames(ctx context.Context, arg ListProblemNamesParams) ([]*ListProblemNamesRow, error) {
+	rows, err := q.db.Query(ctx, listProblemNames,
+		arg.UserID,
+		arg.Uploads,
+		arg.Files,
+		arg.Bots,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListProblemNamesRow{}
+	for rows.Next() {
+		var i ListProblemNamesRow
+		if err := rows.Scan(&i.Kind, &i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnreadableChannels = `-- name: ListUnreadableChannels :many
 SELECT channel_id, name, COALESCE(last_checked_at, updated_at)::timestamptz AS checked_at
 FROM /* TEMPLATE: schema */channels
@@ -79,7 +128,8 @@ SELECT count(DISTINCT f.id)::bigint AS files,
     COALESCE((array_agg(f.name ORDER BY p.lost_at DESC, f.id))[1], '')::text AS last_name
 FROM /* TEMPLATE: schema */file_parts p
 JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
-WHERE p.lost_at IS NOT NULL
+WHERE p.lost_at IS NOT NULL -- for the index
+  AND p.lost_confirmed
   AND f.user_id = $1
   AND f.status = 'active'
 `

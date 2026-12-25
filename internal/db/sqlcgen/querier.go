@@ -209,7 +209,10 @@ type Querier interface {
 	ListImportDestinationPins(ctx context.Context, arg ListImportDestinationPinsParams) ([]*ImportDestinationPin, error)
 	ListLifecycleRecoveryCandidates(ctx context.Context, arg ListLifecycleRecoveryCandidatesParams) ([]*RemoteWriteReceipt, error)
 	ListLifecycleSubtreeIDs(ctx context.Context, arg ListLifecycleSubtreeIDsParams) ([]pgtype.UUID, error)
+	// A channel that cannot be read says nothing about its messages.
+	ListLostParts(ctx context.Context) ([]*ListLostPartsRow, error)
 	ListOrderedUserEvents(ctx context.Context, arg ListOrderedUserEventsParams) ([]*ListOrderedUserEventsRow, error)
+	ListProblemNames(ctx context.Context, arg ListProblemNamesParams) ([]*ListProblemNamesRow, error)
 	ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidatesParams) ([]*ListPurgeCandidatesRow, error)
 	ListPurgeChannelIDs(ctx context.Context, fileIds []pgtype.UUID) ([]int64, error)
 	ListPurgeEntries(ctx context.Context, arg ListPurgeEntriesParams) ([]*ListPurgeEntriesRow, error)
@@ -345,6 +348,8 @@ type Querier interface {
 	SelectImportUpload(ctx context.Context, arg SelectImportUploadParams) (*ImportJobAttempt, error)
 	// Tells the event trigger which entry the transaction restores, and since when it is in the trash.
 	SetEventRestoredRoot(ctx context.Context, arg SetEventRestoredRootParams) error
+	// The first loss of a part sets lost_at, one at least an hour later confirms it. A message that is
+	// there again takes both back.
 	SetPartsLost(ctx context.Context, arg SetPartsLostParams) error
 	SetUploadGuardConflict(ctx context.Context, arg SetUploadGuardConflictParams) (int64, error)
 	SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) (*User, error)

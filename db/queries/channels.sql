@@ -278,12 +278,29 @@ WHERE fp.channel_id = sqlc.arg(target_channel_id)
   AND f.status = 'active'
 ORDER BY f.name, fp.message_id;
 
+-- The first loss of a part sets lost_at, one at least an hour later confirms it. A message that is
+-- there again takes both back.
 -- name: SetPartsLost :exec
 UPDATE /* TEMPLATE: schema */file_parts
-SET lost_at = CASE WHEN sqlc.arg(lost)::boolean THEN now() END
+SET lost_at = CASE WHEN sqlc.arg(lost)::boolean THEN COALESCE(lost_at, now()) END,
+    lost_confirmed = sqlc.arg(lost)::boolean AND lost_at IS NOT NULL
 WHERE channel_id = sqlc.arg(channel_id)
   AND message_id = ANY(sqlc.arg(message_ids)::bigint[])
-  AND (lost_at IS NULL) = sqlc.arg(lost)::boolean;
+  AND CASE WHEN sqlc.arg(lost)::boolean
+      THEN lost_at IS NULL OR (NOT lost_confirmed AND lost_at <= now() - interval '1 hour')
+      ELSE lost_at IS NOT NULL END;
+
+-- A channel that cannot be read says nothing about its messages.
+-- name: ListLostParts :many
+SELECT f.user_id, p.channel_id, array_agg(DISTINCT p.message_id)::bigint[] AS message_ids
+FROM /* TEMPLATE: schema */file_parts p
+JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
+JOIN /* TEMPLATE: schema */channels c ON c.user_id = f.user_id AND c.channel_id = p.channel_id
+WHERE p.lost_at IS NOT NULL
+  AND f.status = 'active'
+  AND c.health <> 'degraded'
+GROUP BY f.user_id, p.channel_id
+ORDER BY f.user_id, p.channel_id;
 
 -- name: UpsertDiscoveredChannels :many
 INSERT INTO /* TEMPLATE: schema */channels AS channel (

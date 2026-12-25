@@ -41,7 +41,7 @@ type PartSizeBatchBackfiller interface {
 }
 
 type LostPartRecorder interface {
-	MarkPartLost(ctx context.Context, channelID, messageID int64) error
+	MarkPartLost(ctx context.Context, channelID, messageID int64, lost bool) error
 }
 
 type Downloader struct {
@@ -215,6 +215,7 @@ var errPartUnanswered = errors.New("Telegram did not say whether the message exi
 
 // RecordLostPart marks a part that a read did not find, after the owner's account has asked
 // Telegram for it once more: a single answer to one bot is no proof, and neither is no answer.
+// It takes an older mark back if the message is there.
 func (d *Downloader) RecordLostPart(ctx context.Context, part *StoredPartError) error {
 	recorder, ok := d.catalog.(LostPartRecorder)
 	lister, listerOK := d.storage.(telegramstore.DocumentMessageLister)
@@ -229,10 +230,7 @@ func (d *Downloader) RecordLostPart(ctx context.Context, part *StoredPartError) 
 	if !answered {
 		return errPartUnanswered
 	}
-	if exists {
-		return nil
-	}
-	return recorder.MarkPartLost(ctx, part.ChannelID, part.MessageID)
+	return recorder.MarkPartLost(ctx, part.ChannelID, part.MessageID, !exists)
 }
 
 // partReader names the part in the error of a read: the Telegram reader looks its message up only then.

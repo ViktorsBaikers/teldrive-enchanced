@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -84,6 +85,29 @@ func TestSendSourcePartsConcurrency(t *testing.T) {
 			})
 		})
 	}
+}
+
+// All bytes are sent. While their parts end one after the other, each report still has all of them.
+func TestUploadProgressKeepsAPartThatEnds(t *testing.T) {
+	const parts, size = 20_000, 10
+	tracker := newUploadProgressTracker(nil, 0, uuid.New(), UploadFileSource{Size: parts * size}, size, 4, parts, nil)
+	_, _ = tracker.Write(make([]byte, parts*size))
+	var senders sync.WaitGroup
+	for range 4 {
+		senders.Go(func() {
+			for range parts / 4 {
+				tracker.partCompleted(t.Context(), size)
+				tracker.mu.Lock()
+				uploaded := tracker.output.UploadedBytes
+				tracker.mu.Unlock()
+				if uploaded != parts*size {
+					t.Errorf("reported %d bytes, want %d", uploaded, parts*size)
+					return
+				}
+			}
+		})
+	}
+	senders.Wait()
 }
 
 func TestSendSourcePartsRejectsAShortSource(t *testing.T) {

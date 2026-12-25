@@ -2951,7 +2951,7 @@ export interface components {
             size: number;
             /**
              * Format: int64
-             * @description Parts known to be missing. A failed read finds one, the orphan cleanup finds all.
+             * @description Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan cleanup finds all.
              */
             missingParts: number;
         };
@@ -2981,7 +2981,7 @@ export interface components {
             firstAt: string;
             /** Format: date-time */
             lastAt: string;
-            /** @description Name of the file, upload, bot or channel. */
+            /** @description Name of the file, upload, bot or channel, for the server log only if it belongs to the user. */
             subject?: string;
             /** @description Stable name of the cause. */
             reason?: string;
@@ -2998,7 +2998,7 @@ export interface components {
             sqlState?: string;
             /** @description API operation that failed. */
             operation?: string;
-            /** @description Kind of the task or of the Telegram request. */
+            /** @description Kind of the task or of the Telegram request, or the step at which a part of an upload failed. */
             kind?: string;
             advice?: components["schemas"]["BotAdvice"];
             /**

@@ -114,7 +114,8 @@ SELECT f.id, f.parent_id, f.name, f.size,
     (count(*) OVER ())::bigint AS total
 FROM /* TEMPLATE: schema */file_parts p
 JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
-WHERE p.lost_at IS NOT NULL
+WHERE p.lost_at IS NOT NULL -- for the index
+  AND p.lost_confirmed
   AND f.user_id = sqlc.arg(user_id)
   AND f.status = 'active'
 GROUP BY f.id

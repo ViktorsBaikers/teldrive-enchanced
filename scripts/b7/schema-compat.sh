@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
-CANDIDATE_SCHEMA_VERSION=900030
+CANDIDATE_SCHEMA_VERSION=900032
 PREVIOUS_IMAGE="sha256:2da643bae3c9a3f3d3d66834a02c9ea65dcc33f6550ef65cbe93187084b25889"
 POSTGRES_IMAGE="postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
 BOOTSTRAP_USER="b7bootstrap"

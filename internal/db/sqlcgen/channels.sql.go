@@ -816,6 +816,45 @@ func (q *Queries) ListEnabledBots(ctx context.Context, userID int64) ([]*Bot, er
 	return items, nil
 }
 
+const listLostParts = `-- name: ListLostParts :many
+SELECT f.user_id, p.channel_id, array_agg(DISTINCT p.message_id)::bigint[] AS message_ids
+FROM /* TEMPLATE: schema */file_parts p
+JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
+JOIN /* TEMPLATE: schema */channels c ON c.user_id = f.user_id AND c.channel_id = p.channel_id
+WHERE p.lost_at IS NOT NULL
+  AND f.status = 'active'
+  AND c.health <> 'degraded'
+GROUP BY f.user_id, p.channel_id
+ORDER BY f.user_id, p.channel_id
+`
+
+type ListLostPartsRow struct {
+	UserID     int64   `json:"user_id"`
+	ChannelID  int64   `json:"channel_id"`
+	MessageIds []int64 `json:"message_ids"`
+}
+
+// A channel that cannot be read says nothing about its messages.
+func (q *Queries) ListLostParts(ctx context.Context) ([]*ListLostPartsRow, error) {
+	rows, err := q.db.Query(ctx, listLostParts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListLostPartsRow{}
+	for rows.Next() {
+		var i ListLostPartsRow
+		if err := rows.Scan(&i.UserID, &i.ChannelID, &i.MessageIds); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUploadEligibleBots = `-- name: ListUploadEligibleBots :many
 SELECT bot_id, user_id, token_ciphertext, session
 FROM /* TEMPLATE: schema */bots
@@ -1050,10 +1089,13 @@ func (q *Queries) SelectChannel(ctx context.Context, arg SelectChannelParams) (*
 
 const setPartsLost = `-- name: SetPartsLost :exec
 UPDATE /* TEMPLATE: schema */file_parts
-SET lost_at = CASE WHEN $1::boolean THEN now() END
+SET lost_at = CASE WHEN $1::boolean THEN COALESCE(lost_at, now()) END,
+    lost_confirmed = $1::boolean AND lost_at IS NOT NULL
 WHERE channel_id = $2
   AND message_id = ANY($3::bigint[])
-  AND (lost_at IS NULL) = $1::boolean
+  AND CASE WHEN $1::boolean
+      THEN lost_at IS NULL OR (NOT lost_confirmed AND lost_at <= now() - interval '1 hour')
+      ELSE lost_at IS NOT NULL END
 `
 
 type SetPartsLostParams struct {
@@ -1062,6 +1104,8 @@ type SetPartsLostParams struct {
 	MessageIds []int64 `json:"message_ids"`
 }
 
+// The first loss of a part sets lost_at, one at least an hour later confirms it. A message that is
+// there again takes both back.
 func (q *Queries) SetPartsLost(ctx context.Context, arg SetPartsLostParams) error {
 	_, err := q.db.Exec(ctx, setPartsLost, arg.Lost, arg.ChannelID, arg.MessageIds)
 	return err

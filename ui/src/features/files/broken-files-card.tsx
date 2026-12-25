@@ -39,12 +39,10 @@ export function BrokenFilesCard({ items: files, total }: components["schemas"]["
             <Link
               to="/files"
               search={{ path: file.parentPath, parentId: file.parentId, query: "", view: "list" }}
-              className="min-w-0 flex-1 truncate text-sm font-medium hover:underline"
+              className="min-w-0 basis-full break-words text-sm font-medium hover:underline sm:flex-1"
             >
               {file.name}
-              <span className="block truncate text-xs font-normal text-muted">
-                {file.parentPath}
-              </span>
+              <span className="block text-xs font-normal text-muted">{file.parentPath}</span>
             </Link>
             <span className="text-xs text-muted">{formatBytes(file.size)}</span>
             <span className="text-xs text-muted">
