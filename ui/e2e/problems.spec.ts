@@ -293,6 +293,10 @@ const logLines: Record<string, { says: string; helps: string }> = {
     says: "could not be cleared away at once",
     helps: "continues by itself",
   },
+  "lost_parts.recheck_failed": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "continues by itself",
+  },
   "orphan_cleanup.listing_interrupted": {
     says: "Telegram did not answer a request as expected.",
     helps: "continues by itself",
@@ -348,6 +352,7 @@ const neverShown: Record<string, string> = {
   "job.panicked": "the task has a line of its own",
   "telegram.bot_disabled": "the bot has a line of its own",
   "orphan_cleanup.channel_not_readable": "the channel has a line of its own",
+  "api.lost_content_not_recorded": "api.content_unavailable came before it",
   "channel.created": "nothing is wrong",
   "api.auth_failed": "an answer below 500 is about the request of the client",
   "http.connections_closed": "the server ends",
