@@ -29,6 +29,9 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (*sqlcgen.File, er
 	if in.FileID == uuid.Nil || (in.Name == nil && in.ModTime == nil) {
 		return nil, ErrInvalidName
 	}
+	if err := dbtypes.CheckDate(in.ModTime); err != nil {
+		return nil, err
+	}
 	var name pgtype.Text
 	if in.Name != nil {
 		name = dbtypes.Text(*in.Name)

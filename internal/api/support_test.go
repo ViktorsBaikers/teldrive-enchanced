@@ -25,6 +25,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
+	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/events"
 	"github.com/tgdrive/teldrive/v2/internal/fileops"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
@@ -99,6 +100,13 @@ func TestMapServiceErrorCopyTooLargeIsFinal(t *testing.T) {
 	err := mapServiceError(errors.Join(fileops.ErrCopyTooLarge, errors.New("abandon copy")))
 	if !errors.As(err, &problem) || problem.Status != http.StatusUnprocessableEntity || problem.Code != "copy_too_large" {
 		t.Fatalf("mapServiceError() = %#v, want HTTP 422 copy_too_large", err)
+	}
+}
+
+func TestMapServiceErrorRefusedDate(t *testing.T) {
+	var problem *Problem
+	if err := mapServiceError(fmt.Errorf("create: %w", dbtypes.ErrDate)); !errors.As(err, &problem) || problem.Status != http.StatusUnprocessableEntity || !strings.Contains(problem.Message, "year") {
+		t.Fatalf("mapServiceError() = %#v, want HTTP 422 that names the years", err)
 	}
 }
 

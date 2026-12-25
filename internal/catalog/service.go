@@ -110,6 +110,9 @@ func (s *Service) CreateFolder(ctx context.Context, in CreateFolderInput) (*sqlc
 	if in.UserID <= 0 {
 		return nil, ErrInvalidOwner
 	}
+	if err := dbtypes.CheckDate(&in.ModTime); err != nil {
+		return nil, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err

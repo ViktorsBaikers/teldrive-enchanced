@@ -104,6 +104,8 @@ func Open(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 		poolConfig.PingTimeout = cfg.PingTimeout
 	}
 
+	poolConfig.AfterConnect = registerDates
+
 	timeout := cfg.ConnectTimeout
 	if timeout <= 0 {
 		timeout = defaultConnectTimeout

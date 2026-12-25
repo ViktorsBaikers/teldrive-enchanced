@@ -259,6 +259,21 @@ func TestOrdinaryUploadsTakeTheLargeSizesOfOldClients(t *testing.T) {
 	}
 }
 
+func TestUploadsTakeOnlyDatesThatAListingCanCarry(t *testing.T) {
+	for value, want := range map[string]error{
+		"9999-12-31T23:59:59-05:00": dbtypes.ErrDate, "0000-12-31T23:59:59Z": dbtypes.ErrDate, "0001-01-01T00:00:00+05:00": dbtypes.ErrDate,
+		"9999-12-31T23:59:59Z": nil, "1901-02-03T04:05:06+01:39": nil, "0001-01-01T00:00:00Z": nil,
+	} {
+		date, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := normalizeCreateInput(&CreateInput{UserID: 1001, Name: "a", ExpectedSize: 1, PartSize: 16 << 20, ModTime: date}); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", value, err, want)
+		}
+	}
+}
+
 // An import of a normal folder: 1,000 files in 10 folders.
 func TestImportBatchLooksEachFolderUpOnce(t *testing.T) {
 	const files, folders = 1000, 10

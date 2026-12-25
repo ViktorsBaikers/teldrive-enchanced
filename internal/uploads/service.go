@@ -2299,6 +2299,9 @@ func projectCompletedPart(proof sqlcgen.ListCompletedUploadPartProofsRow) *sqlcg
 }
 
 func normalizeCreateInput(in *CreateInput) error {
+	if err := dbtypes.CheckDate(&in.ModTime); err != nil {
+		return err
+	}
 	if in.ExpectedSize < -1 || (in.ExpectedHashAlgorithm == nil) != (in.ExpectedHashValue == nil) || in.Encryption != (in.EncryptionKeyVersion != nil) {
 		return ErrInvalidInput
 	}

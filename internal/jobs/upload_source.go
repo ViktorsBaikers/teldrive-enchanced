@@ -628,7 +628,7 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 		info, statErr := current.Stat()
 		_ = current.Close()
 		opened, openedErr := localFile.Stat()
-		if statErr != nil || openedErr != nil || !os.SameFile(opened, info) || info.Size() != job.Args.Source.Size || !info.ModTime().Equal(job.Args.Source.ModTime) {
+		if statErr != nil || openedErr != nil || !os.SameFile(opened, info) || info.Size() != job.Args.Source.Size || !dbtypes.Date(info.ModTime()).Equal(job.Args.Source.ModTime) {
 			_ = tracker.finish(ctx, "failed", nil)
 			return fmt.Errorf("%w: local source changed during upload", errInvalidUploadSource)
 		}
@@ -935,7 +935,7 @@ func (w *UploadSourceWorker) openSource(ctx context.Context, source *UploadFileS
 			_ = file.Close()
 			return nil, errSourceSizeChanged
 		}
-		source.ModTime, source.HasModTime = info.ModTime(), true
+		source.ModTime, source.HasModTime = dbtypes.Date(info.ModTime()), true
 		return file, nil
 	}
 	if source.Type != "http" {
@@ -1225,7 +1225,7 @@ func expandLocalSource(source UploadSource, batchFilter uploadFilter) ([]UploadF
 		if uploadSkipReason(batchFilter, filter, info.Name(), info.Size()) != "" {
 			return nil, nil
 		}
-		return []UploadFileSource{{Type: "local", Location: location, DestinationPath: destination, Size: info.Size(), ModTime: info.ModTime().UTC(), HasModTime: true, MIMEType: mime.TypeByExtension(filepath.Ext(info.Name()))}}, nil
+		return []UploadFileSource{{Type: "local", Location: location, DestinationPath: destination, Size: info.Size(), ModTime: dbtypes.Date(info.ModTime()), HasModTime: true, MIMEType: mime.TypeByExtension(filepath.Ext(info.Name()))}}, nil
 	}
 	baseDestination, err := validateDestinationPath(source.DestinationPath)
 	if err != nil {
@@ -1260,7 +1260,7 @@ func expandLocalSource(source UploadSource, batchFilter uploadFilter) ([]UploadF
 		if !info.Mode().IsRegular() || uploadSkipReason(batchFilter, filter, relative, info.Size()) != "" {
 			return nil
 		}
-		files = append(files, UploadFileSource{Type: "local", Location: filePath, DestinationPath: cleanDestinationPath(path.Join(baseDestination, relative)), Size: info.Size(), ModTime: info.ModTime().UTC(), HasModTime: true, MIMEType: mime.TypeByExtension(filepath.Ext(info.Name()))})
+		files = append(files, UploadFileSource{Type: "local", Location: filePath, DestinationPath: cleanDestinationPath(path.Join(baseDestination, relative)), Size: info.Size(), ModTime: dbtypes.Date(info.ModTime()), HasModTime: true, MIMEType: mime.TypeByExtension(filepath.Ext(info.Name()))})
 		return nil
 	})
 	if err != nil {

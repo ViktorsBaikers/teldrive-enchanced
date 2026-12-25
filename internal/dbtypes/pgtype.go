@@ -1,6 +1,7 @@
 package dbtypes
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -17,6 +18,33 @@ func OptionalUUID(v *uuid.UUID) pgtype.UUID {
 		return pgtype.UUID{}
 	}
 	return UUID(*v)
+}
+
+// JSON and HTTP carry the years 0 to 9999, PostgreSQL carries more. Year 0 is 1 BC and no date of a file.
+var (
+	firstDate = time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC)
+	lastDate  = time.Date(9999, time.December, 31, 23, 59, 59, 999_999_000, time.UTC)
+	ErrDate   = errors.New("a date is before the year 1 or after the year 9999")
+)
+
+// Date returns v in UTC, or the nearest date that a client can read.
+func Date(v time.Time) time.Time {
+	v = v.UTC()
+	if v.Before(firstDate) {
+		return firstDate
+	}
+	if v.After(lastDate) {
+		return lastDate
+	}
+	return v
+}
+
+// CheckDate refuses a date that Date would change. An offset can move the year 9999 to 10000.
+func CheckDate(v *time.Time) error {
+	if v != nil && !Date(*v).Equal(*v) {
+		return ErrDate
+	}
+	return nil
 }
 
 func Time(v time.Time) pgtype.Timestamptz {
