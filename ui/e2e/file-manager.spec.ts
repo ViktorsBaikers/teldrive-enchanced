@@ -232,7 +232,14 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
       });
     }
     if (path === "/v1/files" && method === "GET") {
-      const parentId = url.searchParams.get("parentId") ?? undefined;
+      let parentId = url.searchParams.get("parentId") ?? undefined;
+      for (const part of url.searchParams.get("path")?.split("/").filter(Boolean) ?? []) {
+        const inFolder = parentId;
+        parentId = [...files.values()].find(
+          (entry) => entry.parentId === inFolder && entry.name === part,
+        )?.id;
+      }
+      const name = url.searchParams.get("name");
       const search = url.searchParams.get("search");
       const searchType = url.searchParams.get("searchType");
       const bookmarked = url.searchParams.get("bookmarked") === "true";
@@ -240,6 +247,7 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
         (entry) =>
           entry.status === "active" &&
           entry.parentId === parentId &&
+          (!name || entry.name === name) &&
           (!bookmarked || bookmarks.has(entry.id)) &&
           (!search ||
             (searchType === "regex"
@@ -751,6 +759,26 @@ test("plain multi-file uploads render as flat rows without a batch hierarchy", a
   await expect(queue.getByRole("row", { name: /first\.txt/ })).toBeVisible();
   await expect(queue.getByRole("row", { name: /second\.txt/ })).toBeVisible();
   await expect(queue.getByText("2 files", { exact: true })).toHaveCount(0);
+});
+
+test("the shelf of a large upload draws only the rows in view", async ({ page }) => {
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  const picked = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Upload files" }).click();
+  await (await picked).setFiles(
+    Array.from({ length: 200 }, (_, index) => ({
+      name: `part ${index}.txt`,
+      mimeType: "text/plain",
+      buffer: Buffer.from("x"),
+    })),
+  );
+  const shelf = page.getByTestId("upload-shelf");
+  const queue = shelf.getByRole("treegrid", { name: "Upload queue" });
+  await expect(queue.getByRole("row", { name: "part 0.txt" })).toBeVisible();
+  expect(await queue.getByRole("row").count()).toBeLessThan(40);
+  await queue.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await expect(queue.getByRole("row", { name: "part 199.txt" })).toBeVisible();
 });
 
 test("upload settings use an encryption switch and normalize chunk size", async ({ page }) => {
@@ -1597,6 +1625,102 @@ for (const policy of ["replace", "skip"] as const) {
     );
   });
 }
+
+test("an action after going up stays in the open folder", async ({ page, isMobile }) => {
+  await installFileApi(page);
+  await page.goto("/files");
+  const openFolder = async (name: string) => {
+    const row = page.getByRole("row", { name });
+    if (isMobile) await row.tap();
+    else await row.dblclick();
+    await expect(page.getByRole("navigation", { name: "Current folder" })).toContainText(name);
+  };
+  const createFolder = async (name: string) => {
+    await page.getByRole("button", { name: "New folder" }).click();
+    const request = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/v1/folders"),
+    );
+    await page.getByRole("textbox", { name: "Folder name" }).fill(name);
+    await page.keyboard.press("Enter");
+    const body = (await request).postDataJSON();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    return body;
+  };
+
+  await openFolder("Destination");
+  expect(await createFolder("Inner")).toMatchObject({ parentId: rootId });
+  await openFolder("Inner");
+  await page.getByRole("button", { name: "Up one folder" }).click();
+  await expect(page.getByRole("row", { name: "Inner" })).toBeVisible();
+  expect(await createFolder("After up")).toMatchObject({ parentId: rootId });
+  await expect(page.getByRole("row", { name: "After up" })).toBeVisible();
+
+  const upload = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().endsWith("/v1/uploads"),
+  );
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "up.txt", mimeType: "text/plain", buffer: Buffer.from("up") });
+  expect((await upload).postDataJSON()).toMatchObject({ parentId: rootId });
+
+  await page.goto("/files?path=%2FGone");
+  await page.getByRole("button", { name: "New folder" }).click();
+  await page.getByRole("textbox", { name: "Folder name" }).fill("Nowhere");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Folder could not be created")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("leaving the page asks while an upload runs, and a failed upload is not active", async ({
+  page,
+}) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/v1/uploads/*/parts/*", async (route) => {
+    await held;
+    await route.fulfill({
+      status: 400,
+      json: { error: { code: "invalid_request", message: "refused" } },
+    });
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "New folder" }).click();
+  await page.keyboard.press("Escape");
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "up.txt", mimeType: "text/plain", buffer: Buffer.from("up") });
+  const shelf = page.getByTestId("upload-shelf");
+  await expect(shelf).toContainText("1 active");
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  answer();
+  await expect(shelf).toContainText("1 failed");
+  await expect(shelf).not.toContainText("active");
+});
+
+test("shortcuts work in a folder that was just opened", async ({ page, isMobile }) => {
+  test.skip(isMobile, "keyboard");
+  await page.goto("/files");
+  await page.getByRole("row", { name: "alpha.txt" }).click();
+  await page.keyboard.press("Control+x");
+  await page.getByRole("row", { name: "Destination" }).dblclick();
+  await expect(page.getByRole("row", { name: "alpha.txt" })).toHaveCount(0);
+  await page.keyboard.press("Control+v");
+  await expect(page.getByRole("row", { name: "alpha.txt" })).toBeVisible();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(page.getByRole("row", { name: "beta.txt" })).toBeVisible();
+  await page.keyboard.press("Control+Shift+n");
+  await page.getByRole("textbox", { name: "Folder name" }).fill("Destination");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Item already exists")).toBeVisible();
+});
 
 test("split view keeps pane navigation independent and uses browser history", async ({
   page,

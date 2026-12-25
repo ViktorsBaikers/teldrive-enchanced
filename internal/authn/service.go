@@ -841,7 +841,7 @@ func (s *Service) RevokeAPIKey(ctx context.Context, userID int64, keyID uuid.UUI
 
 func (s *Service) ListUsers(ctx context.Context, search string) ([]*sqlcgen.User, error) {
 	rows, err := s.queries.ListUsers(ctx, sqlcgen.ListUsersParams{
-		Search: dbtypes.OptionalText(nonEmpty(strings.TrimSpace(search))), PageSize: 500,
+		Search: dbtypes.OptionalText(nonEmpty(dbtypes.LikeLiteral(strings.TrimSpace(search)))), PageSize: 500,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
@@ -855,7 +855,7 @@ func (s *Service) SearchUsers(ctx context.Context, actorID int64, search string)
 		return nil, ErrInvalidInput
 	}
 	rows, err := s.queries.SearchUsersForShare(ctx, sqlcgen.SearchUsersForShareParams{
-		ExcludeUserID: actorID, Search: search, PageSize: 20,
+		ExcludeUserID: actorID, Search: dbtypes.LikeLiteral(search), PageSize: 20,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search users: %w", err)

@@ -1728,6 +1728,7 @@ WITH RECURSIVE tree AS (
     FROM /* TEMPLATE: schema */files child
     JOIN tree ON child.parent_id = tree.id
     WHERE child.user_id = $2
+      AND child.status = 'active'
 )
 SELECT id, user_id, parent_id, name, kind, mime_type, size,
        hash_algorithm, hash_value, encryption, encryption_key_version, status,
@@ -1762,6 +1763,7 @@ type LoadFileSubtreeRow struct {
 	Depth                int32              `json:"depth"`
 }
 
+// The root in any state with its active content; trashed entries stay behind.
 func (q *Queries) LoadFileSubtree(ctx context.Context, arg LoadFileSubtreeParams) ([]*LoadFileSubtreeRow, error) {
 	rows, err := q.db.Query(ctx, loadFileSubtree, arg.RootID, arg.UserID)
 	if err != nil {

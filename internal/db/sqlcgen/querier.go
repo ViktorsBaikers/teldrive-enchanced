@@ -250,6 +250,7 @@ type Querier interface {
 	// and come first. An unknown after_id leaves out nothing.
 	ListUserEventsAfter(ctx context.Context, arg ListUserEventsAfterParams) ([]*ListUserEventsAfterRow, error)
 	ListUsers(ctx context.Context, arg ListUsersParams) ([]*User, error)
+	// The root in any state with its active content; trashed entries stay behind.
 	LoadFileSubtree(ctx context.Context, arg LoadFileSubtreeParams) ([]*LoadFileSubtreeRow, error)
 	// Depths of the given deletion_pending rows; rows outside the set are not followed.
 	LoadFileSubtrees(ctx context.Context, arg LoadFileSubtreesParams) ([]*LoadFileSubtreesRow, error)
