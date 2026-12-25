@@ -203,6 +203,7 @@ func TestHostilePicturesCannotTakeTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	s.patience = time.Minute // on a slow machine too, the memory ends the decoder
 	for _, tc := range []struct {
 		name  string
 		file  []byte
