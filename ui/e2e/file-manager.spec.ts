@@ -1638,6 +1638,19 @@ test("an action after going up stays in the open folder", async ({ page, isMobil
   await expect(page.getByRole("dialog")).toBeVisible();
 });
 
+test("shortcuts work in a folder that was just opened", async ({ page, isMobile }) => {
+  test.skip(isMobile, "keyboard");
+  await page.goto("/files");
+  await page.getByRole("row", { name: "alpha.txt" }).click();
+  await page.keyboard.press("Control+x");
+  await page.getByRole("row", { name: "Destination" }).dblclick();
+  await expect(page.getByRole("row", { name: "alpha.txt" })).toHaveCount(0);
+  await page.keyboard.press("Control+v");
+  await expect(page.getByRole("row", { name: "alpha.txt" })).toBeVisible();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(page.getByRole("row", { name: "beta.txt" })).toBeVisible();
+});
+
 test("split view keeps pane navigation independent and uses browser history", async ({
   page,
   isMobile,

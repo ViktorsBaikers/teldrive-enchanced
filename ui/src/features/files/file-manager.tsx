@@ -534,6 +534,13 @@ export function FileManagerPage({
     navigatePane(pane, { path: parentPath, query: "", view: location.view });
   };
 
+  // The opened row is gone with its focus, and no key reaches the shortcuts from the page itself.
+  const shortcutsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      shortcutsRef.current?.focus({ preventScroll: true });
+  }, [primaryLocation.path, secondaryLocation.path, primaryFiles.length, secondaryFiles.length]);
+
   const { keyboardProps } = useKeyboard({
     onKeyDown: (event) => {
       if (
@@ -1051,7 +1058,12 @@ export function FileManagerPage({
   return (
     <Page className="h-full min-h-0 gap-0 overflow-x-hidden">
       <PageContent className="flex min-h-0 flex-1 overflow-x-hidden">
-        <div {...keyboardProps} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
+        <div
+          {...keyboardProps}
+          ref={shortcutsRef}
+          tabIndex={-1}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden outline-none"
+        >
           <div
             className={
               search.split
