@@ -11,7 +11,7 @@ import PlayIcon from "~icons/gravity-ui/circle-play";
 import PlusIcon from "~icons/gravity-ui/plus";
 import XIcon from "~icons/gravity-ui/xmark";
 import RefreshIcon from "~icons/gravity-ui/arrows-rotate-right";
-import { TaskStatusChip, taskStatusLabel } from "../components/task-status-chip";
+import { missedSourcesText, TaskStatusChip, taskStatusLabel } from "../components/task-status-chip";
 import type { components } from "@/api/schema";
 import { $api as api, fetchClient } from "@/api/client";
 import { queryClient } from "@/api/query-client";
@@ -193,7 +193,7 @@ function TaskDetailPage() {
                 {t("taskDetail.currentStatus")}
               </div>
               <div className="mt-2 text-base font-semibold">
-                {task.message || statusSummary(t, task.status)}
+                {missedSourcesText(t, task) || task.message || statusSummary(t, task.status)}
               </div>
               <ImportResult output={task.output} />
             </div>

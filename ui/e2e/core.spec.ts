@@ -1019,36 +1019,46 @@ test("task detail is the exact detail surface", async ({ page }) => {
 });
 
 test("an import tells how many sources were read and which ones were not", async ({ page }) => {
-  await page.route("**/api/v1/jobs/43", (route) =>
-    route.fulfill({
-      json: {
-        id: "43",
-        type: "teldrive_upload_batch",
-        status: "completed",
-        queue: "uploads",
-        attempt: 1,
-        maxAttempts: 3,
-        priority: 1,
-        tags: [],
-        args: {},
-        errors: [],
-        attemptedBy: [],
-        createdAt: "2026-07-22T12:00:00Z",
-        scheduledAt: "2026-07-22T12:00:00Z",
-        output: {
-          sources: 10,
-          read: 9,
-          files: 9,
-          failed: [{ source: 3, name: "gone.mkv", reason: "not_found", jobId: "44" }],
-        },
-      },
-    }),
-  );
+  const job = {
+    id: "43",
+    type: "teldrive_upload_batch",
+    status: "completed",
+    queue: "uploads",
+    attempt: 1,
+    maxAttempts: 3,
+    priority: 1,
+    tags: [],
+    args: {},
+    errors: [],
+    attemptedBy: [],
+    createdAt: "2026-07-22T12:00:00Z",
+    scheduledAt: "2026-07-22T12:00:00Z",
+    output: {
+      sources: 10,
+      read: 9,
+      files: 9,
+      failed: [{ source: 3, name: "gone.mkv", reason: "not_found", jobId: "44" }],
+    },
+  };
+  await page.route("**/api/v1/jobs/43", (route) => route.fulfill({ json: job }));
   await page.goto("/tasks/43");
+  await expect(page.getByText("Completed, but 1 of 10 sources could not be read")).toBeVisible();
+  await expect(page.getByText("Task completed successfully")).toHaveCount(0);
   await expect(page.getByText("Sources read: 9 of 10. Files queued: 9.")).toBeVisible();
   const failed = page.getByRole("listitem").filter({ hasText: "3. gone.mkv" });
   await expect(failed).toContainText("The file does not exist there.");
   await expect(failed.getByRole("link")).toHaveAttribute("href", "/tasks/44");
+
+  await page.route(/\/api\/v1\/jobs(\?|$)/, (route) =>
+    route.fulfill({ json: { tasks: [job], meta: {} } }),
+  );
+  await page.goto("/tasks");
+  await expect(page.getByText("Completed, but 1 of 10 sources could not be read")).toBeVisible();
+
+  job.status = "available";
+  await page.goto("/tasks/43");
+  await expect(page.getByText("Sources read: 9 of 10. Files queued: 9.")).toBeVisible();
+  await expect(page.getByText(/^Completed, but/)).toHaveCount(0);
 });
 
 test("periodic jobs appears in settings with the editor", async ({ page }) => {

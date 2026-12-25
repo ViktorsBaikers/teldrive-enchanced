@@ -22,6 +22,18 @@ export function taskStatusLabel(
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+/** Says that a completed import could not read all its sources, which its status alone hides. */
+export function missedSourcesText(
+  t: (key: string, vars?: Record<string, string | number>) => string,
+  { status, output }: { status: string; output?: Record<string, unknown> },
+) {
+  if (status !== "completed" || !Array.isArray(output?.failed) || output.failed.length === 0) return undefined;
+  return t("taskDetail.sum.partial", {
+    failed: output.failed.length,
+    sources: Number(output.sources),
+  });
+}
+
 export function TaskStatusChip({ status, animate = true }: { status: string; animate?: boolean }) {
   const active = ACTIVE_STATUSES.has(status);
   const { t } = useAppLocale();

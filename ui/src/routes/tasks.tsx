@@ -8,7 +8,7 @@ import FilterIcon from "~icons/gravity-ui/funnel";
 import TrashIcon from "~icons/gravity-ui/trash-bin";
 import { ConfirmDialog } from "../components/dialogs/confirm-dialog";
 import { EmptyState, Page, PageHeader, PageToolbar } from "../components/page";
-import { TaskStatusChip } from "../components/task-status-chip";
+import { missedSourcesText, TaskStatusChip } from "../components/task-status-chip";
 import type { components } from "@/api/schema";
 import { $api as api, fetchClient } from "@/api/client";
 import { queryClient } from "@/api/query-client";
@@ -395,6 +395,7 @@ function TaskRow({
   const { t } = useAppLocale();
   const formatDateTime = useDateTimeFormatter();
   const formatDateOnly = useDateOnlyFormatter();
+  const missed = missedSourcesText(t, task);
 
   return (
     <ListBox.Item
@@ -423,6 +424,7 @@ function TaskRow({
           {task.description ? (
             <div className="truncate text-xs text-muted">{task.description}</div>
           ) : null}
+          {missed ? <div className="text-xs text-warning">{missed}</div> : null}
 
           <div className="mt-1.5 flex min-w-0 items-center gap-2 overflow-hidden text-[11px] text-muted sm:flex-wrap sm:gap-x-3 sm:gap-y-1">
             <span className="shrink-0">

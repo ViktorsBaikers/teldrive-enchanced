@@ -120,7 +120,13 @@ function explain(problem: Problem): Advice {
     case "import_retrying":
       return {
         event,
-        step: event === "import_retrying" ? "task_retrying" : event,
+        // Trying a changed file again cannot help, and the reason says to start a new import.
+        step:
+          problem.reason === "changed"
+            ? undefined
+            : event === "import_retrying"
+              ? "task_retrying"
+              : event,
         target:
           problem.count === 1 && problem.jobId
             ? {

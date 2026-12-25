@@ -203,6 +203,21 @@ test("problems say what happened, how often, what it concerns and what helps", a
   );
 });
 
+test("a source that changed asks for a new import and nothing else", async ({ page }) => {
+  const changed: Problem = { ...problems[problems.length - 1], id: "c1", reason: "changed" };
+  await install(page, [
+    changed,
+    { ...changed, id: "c2", event: "import_retrying", severity: "warning", until: at(30) },
+  ]);
+  await page.goto("/problems");
+  const rows = page.getByRole("listitem").filter({ hasText: "gone.mkv" });
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all()) {
+    await expect(row).toContainText("Start a new import.");
+    await expect(row).not.toContainText(/start its task again|You need to do nothing/);
+  }
+});
+
 test("a failed part of an upload names the file, the answer of Telegram and the next step", async ({
   page,
 }) => {
