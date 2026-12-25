@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -50,6 +51,7 @@ const (
 
 var (
 	errInvalidUploadSource = errors.New("invalid upload source")
+	errSourceTimeout       = errors.New("the server did not answer in time")
 	errSourceSizeChanged   = fmt.Errorf("%w: source size changed since the import was queued; start a new import", errInvalidUploadSource)
 )
 
@@ -342,6 +344,7 @@ type UploadBatchFailure struct {
 }
 
 const (
+	sourceReaders        = 4 // a host that does not answer takes up to 30 seconds
 	sourceFailedText     = "import source failed: "
 	sourceNotFound       = "not_found"
 	sourceRefused        = "refused"
@@ -362,6 +365,36 @@ type sourceFailure struct {
 
 func (e *sourceFailure) Error() string { return sourceFailedText + e.reason + ": " + e.err.Error() }
 func (e *sourceFailure) Unwrap() error { return e.err }
+
+// silentHosts finds the hosts that keep the connection and say nothing: each link would be waited for.
+type silentHosts struct {
+	mu       sync.Mutex
+	timeouts map[string]int // one after another
+}
+
+func (h *silentHosts) skip(host string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.timeouts[host] >= sourceReaders
+}
+
+func (h *silentHosts) answered(host string, yes bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if yes {
+		delete(h.timeouts, host)
+	} else {
+		h.timeouts[host]++
+	}
+}
+
+func sourceHost(source UploadSource) string {
+	parsed, err := url.Parse(strings.TrimSpace(source.URL))
+	if err != nil {
+		return ""
+	}
+	return parsed.Host
+}
 
 func asSourceFailure(err error) *sourceFailure {
 	if failure, ok := errors.AsType[*sourceFailure](err); ok {
@@ -391,32 +424,46 @@ func sourceStatusError(prefix string, response *http.Response) error {
 // importSourceName names a source where its arguments are not encrypted: a URL can hold a token.
 func importSourceName(source UploadSource) string {
 	if source.DestinationPath != "" {
-		return source.DestinationPath
+		return withoutNUL(source.DestinationPath)
 	}
 	if source.Type == "local" {
-		return filepath.Base(source.Path)
+		return withoutNUL(filepath.Base(source.Path))
 	}
 	parsed, err := url.Parse(strings.TrimSpace(source.URL))
 	if err != nil {
 		return ""
 	}
 	if name := path.Base(parsed.Path); path.Ext(name) != "" {
-		return name
+		return withoutNUL(name)
 	}
-	return parsed.Hostname()
+	return withoutNUL(parsed.Hostname())
 }
+
+// withoutNUL keeps a name writable: PostgreSQL refuses NUL in JSON, and the whole import with it.
+func withoutNUL(name string) string { return strings.ReplaceAll(name, "\x00", "") }
 
 // expandAll reads all sources. One that fails does not stop the others, unless it is the only one.
 func (w *UploadBatchWorker) expandAll(ctx context.Context, args UploadBatchArgs, filter uploadFilter) ([][]UploadFileSource, []*sourceFailure, error) {
 	expanded := make([][]UploadFileSource, len(args.Sources))
 	failures := make([]*sourceFailure, len(args.Sources))
 	var group errgroup.Group
-	group.SetLimit(4) // a host that does not answer takes up to 30 seconds
+	group.SetLimit(sourceReaders)
+	// What is not read by then gets an import of its own. The job itself may run for one hour.
+	reading, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	silent := silentHosts{timeouts: make(map[string]int)}
 	for ordinal, source := range args.Sources {
 		group.Go(func() error {
-			files, err := w.expand(ctx, source, args.Headers, filter)
+			host := sourceHost(source)
+			if silent.skip(host) {
+				failures[ordinal] = &sourceFailure{sourceUnreachable, errors.New("not read: the server did not answer for the links before this one")}
+				return nil
+			}
+			files, err := w.expand(reading, source, args.Headers, filter)
+			silent.answered(host, !errors.Is(err, errSourceTimeout))
 			for _, file := range files {
-				if _, name := path.Split(file.DestinationPath); name == "" || name == "." {
+				// PostgreSQL refuses NUL in a name and other bytes than UTF-8 in the name of a folder.
+				if folder, name := path.Split(file.DestinationPath); name == "" || name == "." || strings.ContainsRune(file.DestinationPath, 0) || !utf8.ValidString(folder) {
 					err = errInvalidUploadSource
 				}
 			}
@@ -1564,6 +1611,9 @@ func uploadSkipReason(batch, source uploadFilter, name string, size int64) strin
 
 // sourceRequestError names the kind of a failed request, without the URL, which can hold a token.
 func sourceRequestError(action string, err error) error {
+	if failure, ok := errors.AsType[*sourceFailure](err); ok {
+		return failure
+	}
 	if urlErr, ok := errors.AsType[*url.Error](err); ok && errors.Is(err, errInvalidUploadSource) {
 		return &sourceFailure{sourcePrivateAddress, urlErr.Err}
 	}
@@ -1573,7 +1623,7 @@ func sourceRequestError(action string, err error) error {
 	reason, text := sourceUnreachable, action+" HTTP upload source request failed"
 	switch {
 	case isNet && netErr.Timeout():
-		text += ": the server did not answer in time"
+		return &sourceFailure{reason, fmt.Errorf("%s: %w", text, errSourceTimeout)}
 	case unknownHost:
 		text += ": the host name was not found"
 	case badCertificate:
@@ -1614,10 +1664,10 @@ func NewUploadHTTPClient() *http.Client {
 	client := &http.Client{Transport: transport}
 	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
-			return fmt.Errorf("%w: unsupported redirect scheme", errInvalidUploadSource)
+			return &sourceFailure{sourceBadAnswer, fmt.Errorf("%w: unsupported redirect scheme", errInvalidUploadSource)}
 		}
 		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
+			return &sourceFailure{sourceBadAnswer, errors.New("stopped after 10 redirects")}
 		}
 		if len(via) > 0 && uploadRedirectChainLeftOrigin(request, via) {
 			request.Header.Del("Referer")

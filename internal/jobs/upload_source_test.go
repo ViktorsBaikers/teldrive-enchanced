@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tgdrive/teldrive/v2/internal/treehash"
@@ -149,6 +150,13 @@ func TestExpandAllReadsTheOtherSources(t *testing.T) {
 	if err := os.WriteFile(film, []byte("body"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	latin1 := filepath.Join(root, "latin1", "caf\xe9")
+	if err := os.MkdirAll(latin1, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(latin1, "a.mkv"), []byte("body"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/dead.mkv" {
 			http.NotFound(w, r)
@@ -161,12 +169,13 @@ func TestExpandAllReadsTheOtherSources(t *testing.T) {
 	dead := UploadSource{Type: "http", URL: server.URL + "/dead.mkv?token=secret"}
 	args := UploadBatchArgs{Sources: []UploadSource{
 		{Type: "local", Path: film}, dead, {Type: "local", Path: filepath.Join(root, "gone.mkv")}, {Type: "http", URL: server.URL + "/live.mkv"},
+		{Type: "local", Path: filepath.Dir(latin1)},
 	}}
 	files, failures, err := worker.expandAll(t.Context(), args, uploadFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []string{"film.mkv", "", "", "live.mkv"} {
+	for i, want := range []string{"film.mkv", "", "", "live.mkv", ""} {
 		if (want != "") != (len(files[i]) == 1 && files[i][0].DestinationPath == want && failures[i] == nil) {
 			t.Errorf("source %d: files %v, failure %v", i+1, files[i], failures[i])
 		}
@@ -175,6 +184,9 @@ func TestExpandAllReadsTheOtherSources(t *testing.T) {
 		if failures[i] == nil || failures[i].reason != sourceNotFound || strings.Contains(failures[i].Error(), "secret") {
 			t.Errorf("source %d: failure %v", i+1, failures[i])
 		}
+	}
+	if failures[4] == nil || failures[4].reason != sourceInvalid {
+		t.Errorf("a folder name that PostgreSQL refuses: %v", failures[4])
 	}
 	// The only source has nothing to wait for: its own job fails and can be tried again.
 	args.Sources = []UploadSource{dead}
@@ -189,10 +201,77 @@ func TestExpandAllReadsTheOtherSources(t *testing.T) {
 	}
 }
 
+// 1,000 links, each second one to a server that takes the connection and says nothing.
+func TestExpandAllWaitsOnceForASilentServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: uploadRoundTripper(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "silent.invalid" {
+				time.Sleep(30 * time.Second)
+				return nil, context.DeadlineExceeded
+			}
+			return &http.Response{StatusCode: http.StatusOK, ContentLength: 4, Header: http.Header{}, Body: http.NoBody}, r.Context().Err()
+		})}
+		worker := NewUploadBatchWorker(nil, client, nil, nil, nil)
+		var args UploadBatchArgs
+		for i := range 1000 {
+			args.Sources = append(args.Sources, UploadSource{Type: "http", URL: []string{"http://live.invalid/a.mkv", "http://silent.invalid/a.mkv"}[i%2]})
+		}
+		args.Sources[0].URL = "http://live.invalid/a%00.mkv" // PostgreSQL would refuse the name, and the whole import with it
+		begin := time.Now()
+		files, failures, err := worker.expandAll(t.Context(), args, uploadFilter{})
+		if err != nil || time.Since(begin) > 3*time.Minute {
+			t.Fatalf("after %v: %v", time.Since(begin), err)
+		}
+		for i := range args.Sources {
+			want := []string{"", sourceUnreachable}[i%2]
+			if i == 0 {
+				want = sourceInvalid
+			}
+			if got := failures[i]; (want == "") != (got == nil && len(files[i]) == 1) || (got != nil && got.reason != want) {
+				t.Fatalf("source %d: files %v, failure %v, want %q", i+1, files[i], got, want)
+			}
+		}
+	})
+}
+
+// A server that is only slow for some links is asked for all the others.
+func TestSilentHostNeedsTimeoutsInARow(t *testing.T) {
+	silent := silentHosts{timeouts: make(map[string]int)}
+	for range 3 {
+		for range sourceReaders - 1 {
+			silent.answered("slow.example", false)
+		}
+		silent.answered("slow.example", true)
+	}
+	if silent.skip("slow.example") {
+		t.Fatal("a server that answers in between is skipped")
+	}
+	for range sourceReaders {
+		silent.answered("silent.example", false)
+	}
+	if !silent.skip("silent.example") || silent.skip("slow.example") {
+		t.Fatal("only the silent server must be skipped")
+	}
+}
+
+func TestRedirectFailureIsABadAnswer(t *testing.T) {
+	client := NewUploadHTTPClient()
+	for _, target := range []string{"ftp://other.example/a.mkv", "https://live.invalid/a.mkv"} {
+		client.Transport = uploadRoundTripper(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {target}}, Body: http.NoBody, Request: r}, nil
+		})
+		_, err := inspectHTTPSource(t.Context(), client, UploadSource{Type: "http", URL: "https://live.invalid/a.mkv"}, nil)
+		if failure := asSourceFailure(err); err == nil || failure.reason != sourceBadAnswer {
+			t.Errorf("redirect to %s: %v", target, err)
+		}
+	}
+}
+
 func TestImportSourceNameHoldsNoToken(t *testing.T) {
 	for want, source := range map[string]UploadSource{
 		"films/a.mkv":    {Type: "http", URL: "https://user:s3cret@host.example/t0ken?key=s3cret", DestinationPath: "films/a.mkv"},
 		"film one.mkv":   {Type: "http", URL: "https://user:s3cret@host.example/get/film%20one.mkv?key=s3cret"},
+		"ab.mkv":         {Type: "http", URL: "https://host.example/a%00b.mkv"},
 		"host.example":   {Type: "http", URL: "https://user:s3cret@host.example:8443/get/t0ken?key=s3cret"},
 		"summer holiday": {Type: "local", Path: "/import/summer holiday"},
 	} {
