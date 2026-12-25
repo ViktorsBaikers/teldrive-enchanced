@@ -130,7 +130,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.files_lost":
       "Open the Storage page: it names the files and says what to do.",
     "problems.next.contentMissing":
-      "Open the file again at the same place. If it plays, leave it. The server asks Telegram again by itself, and a file that is really lost is on the Storage page within a day.",
+      "Open the file again at the same place. If it plays, leave it. The server asks Telegram again by itself, and a file that is really lost is on the Storage page, normally within a day.",
     "problems.next.upload_failed": "Upload the file again.",
     "problems.next.upload_expired":
       "Upload the file again. The server deletes the parts that had arrived.",
@@ -1418,7 +1418,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.files_lost":
       "Abre la página Almacenamiento: nombra los archivos y dice qué hacer.",
     "problems.next.contentMissing":
-      "Abre el archivo de nuevo en el mismo punto. Si se reproduce, déjalo. El servidor vuelve a preguntar a Telegram por sí mismo, y un archivo realmente perdido aparece en la página Almacenamiento en el plazo de un día.",
+      "Abre el archivo de nuevo en el mismo punto. Si se reproduce, déjalo. El servidor vuelve a preguntar a Telegram por sí mismo, y un archivo realmente perdido aparece en la página Almacenamiento, normalmente en el plazo de un día.",
     "problems.next.upload_failed": "Vuelve a subir el archivo.",
     "problems.next.upload_expired":
       "Vuelve a subir el archivo. El servidor elimina las partes que habían llegado.",
@@ -2712,7 +2712,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.files_lost":
       "Abra a página Armazenamento: ela mostra os nomes dos arquivos e diz o que fazer.",
     "problems.next.contentMissing":
-      "Abra o arquivo de novo no mesmo ponto. Se ele reproduzir, deixe-o. O servidor pergunta de novo ao Telegram sozinho, e um arquivo realmente perdido aparece na página Armazenamento em até um dia.",
+      "Abra o arquivo de novo no mesmo ponto. Se ele reproduzir, deixe-o. O servidor pergunta de novo ao Telegram sozinho, e um arquivo realmente perdido aparece na página Armazenamento, normalmente em até um dia.",
     "problems.next.upload_failed": "Envie o arquivo de novo.",
     "problems.next.upload_expired":
       "Envie o arquivo de novo. O servidor exclui as partes que tinham chegado.",
@@ -3995,7 +3995,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.files_lost":
       "Откройте страницу «Хранилище»: там названы файлы и сказано, что делать.",
     "problems.next.contentMissing":
-      "Откройте файл ещё раз на том же месте. Если он воспроизводится, оставьте его. Сервер сам ещё раз спросит Telegram, и действительно потерянный файл появится на странице «Хранилище» в течение суток.",
+      "Откройте файл ещё раз на том же месте. Если он воспроизводится, оставьте его. Сервер сам ещё раз спросит Telegram, и действительно потерянный файл появится на странице «Хранилище», обычно в течение суток.",
     "problems.next.upload_failed": "Загрузите файл заново.",
     "problems.next.upload_expired":
       "Загрузите файл заново. Сервер удалит части, которые успели прийти.",
@@ -5285,7 +5285,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.files_lost":
       "Ouvrez la page Stockage : elle donne les noms des fichiers et dit quoi faire.",
     "problems.next.contentMissing":
-      "Ouvrez de nouveau le fichier au même endroit. S’il se lit, laissez-le. Le serveur interroge de nouveau Telegram de lui-même, et un fichier vraiment perdu figure sur la page Stockage dans la journée qui suit.",
+      "Ouvrez de nouveau le fichier au même endroit. S’il se lit, laissez-le. Le serveur interroge de nouveau Telegram de lui-même, et un fichier vraiment perdu figure sur la page Stockage, normalement dans la journée qui suit.",
     "problems.next.upload_failed": "Envoyez de nouveau le fichier.",
     "problems.next.upload_expired":
       "Envoyez de nouveau le fichier. Le serveur supprime les parties déjà arrivées.",
@@ -6589,7 +6589,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.files_lost":
       "Öffne die Seite „Speicher“: Sie nennt die Dateien und sagt, was zu tun ist.",
     "problems.next.contentMissing":
-      "Öffne die Datei noch einmal an derselben Stelle. Wenn sie läuft, lass sie. Der Server fragt Telegram von selbst noch einmal, und eine wirklich verlorene Datei steht innerhalb eines Tages auf der Seite „Speicher“.",
+      "Öffne die Datei noch einmal an derselben Stelle. Wenn sie läuft, lass sie. Der Server fragt Telegram von selbst noch einmal, und eine wirklich verlorene Datei steht normalerweise innerhalb eines Tages auf der Seite „Speicher“.",
     "problems.next.upload_failed": "Lade die Datei erneut hoch.",
     "problems.next.upload_expired":
       "Lade die Datei erneut hoch. Der Server löscht die schon angekommenen Teile.",
@@ -7877,7 +7877,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.files_lost":
       "请打开“存储”页面：那里列出了这些文件并说明该怎么做。",
     "problems.next.contentMissing":
-      "请从同一位置再次打开该文件。如果可以播放，就保留它。服务器会自行再次询问 Telegram，真正丢失的文件会在一天内显示在“存储”页面。",
+      "请从同一位置再次打开该文件。如果可以播放，就保留它。服务器会自行再次询问 Telegram，真正丢失的文件通常会在一天内显示在“存储”页面。",
     "problems.next.upload_failed": "请重新上传文件。",
     "problems.next.upload_expired": "请重新上传文件。服务器会删除已收到的部分。",
     "problems.next.upload_idle": "使用开始上传的程序继续上传，或重新上传文件。",

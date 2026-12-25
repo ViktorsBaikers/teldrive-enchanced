@@ -232,7 +232,7 @@ The line returns in the log at most every 10 minutes for the same file. `repeate
 A file gets on the list only after Telegram has missed the same message twice, at least an hour apart, because a single answer can be wrong. It leaves the list by itself when the message is there again.
 
 - **A failed read** asks Telegram for the message once more. It asks about two files at a time, so when many are lost, some are noted only at a later read or with the cleanup. The owner of the file sees it on the **Problems** page at once.
-- **The bot health check**, by default every 12 hours, asks again for all messages that were missing before. It confirms the loss or takes the file off the list. A film that stops today is therefore on the list tomorrow at the latest.
+- **The bot health check**, by default every 12 hours, asks again for all messages that were missing before. It confirms the loss or takes the file off the list. A film that stops today is therefore normally on the list tomorrow, but not while this job is paused, the channel is **Not readable**, or its owner is signed out of Telegram.
 - **The orphaned Telegram-part cleanup**, by default every 14 days, looks through all channels and notes all others. An administrator can start it earlier on the **Tasks** page.
 - **`teldrive diagnose-content`** prints a list right now, of all users. It only reads, in the database and in Telegram.
 
