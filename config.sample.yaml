@@ -51,7 +51,7 @@ telegram:
     secret: ""
   upload-threads: 8
   download-bots: 0
-  # Keep this disabled to preserve request-scoped Telegram clients.
+  # false connects a new Telegram client for each read.
   download-client-pool: true
   download-read-buffers: 32
   download-read-parallel: 4

@@ -22,6 +22,10 @@ import (
 
 const BotProvisionKind = "teldrive_provision_bots"
 
+// goneAttempts is how often a channel must be missing before it counts as gone. Until then the bot
+// stays off: its uploads to a channel that is back would fail. The attempts take about 100 seconds.
+const goneAttempts = 4
+
 var ErrBotProvisionNotConfigured = errors.New("bot provisioning worker is not configured")
 
 type BotProvisionArgs struct {
@@ -92,6 +96,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		var wg sync.WaitGroup
 		var inviteErr, missingErr error
 		answers := make(map[int64]error, len(channels))
+		accepted := false
 		freshAdminRestriction := false
 		var inviteMu sync.Mutex
 		sem := make(chan struct{}, 3)
@@ -110,23 +115,26 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 				err := w.inviter.InviteBot(ctx, job.Args.UserID, channel.ChannelID, username)
 				inviteMu.Lock()
 				defer inviteMu.Unlock()
+				if errors.Is(err, telegramstore.ErrNotBroadcast) {
+					answers[channel.ChannelID] = nil
+					return
+				}
 				answers[channel.ChannelID] = err
 				switch {
+				case err == nil:
+					accepted = true
 				case errors.Is(err, telegramstore.ErrInvalidChannel):
 					missingErr = errors.Join(missingErr, err)
-				case err != nil:
+				default:
 					freshAdminRestriction = freshAdminRestriction || tgerr.Is(err, "FRESH_CHANGE_ADMINS_FORBIDDEN")
 					inviteErr = errors.Join(inviteErr, err)
 				}
 			})
 		}
 		wg.Wait()
-		accepted := len(answers) < len(channels) // the known ones
-		for _, err := range answers {
-			accepted = accepted || err == nil
-		}
+		accepted = accepted || len(answers) < len(channels) // the known ones
 		// No bot can enter a channel that is gone, so it keeps none off that another channel accepted.
-		if !accepted || inviteErr != nil {
+		if !accepted || inviteErr != nil || job.Attempt < goneAttempts {
 			inviteErr = errors.Join(inviteErr, missingErr)
 		}
 		w.record(ctx, job, botID, nil, answers)

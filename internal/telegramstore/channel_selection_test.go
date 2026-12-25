@@ -87,8 +87,8 @@ func TestInviteBotSkipsPreviouslyRegisteredGroups(t *testing.T) {
 		t.Run(fmt.Sprintf("broadcast=%v,mega=%v,giga=%v", channel.Broadcast, channel.Megagroup, channel.Gigagroup), func(t *testing.T) {
 			invoker := &channelSelectionInvoker{chats: []tg.ChatClass{channel}}
 			storage := &GotdStorage{runner: channelSelectionRunner{api: tg.NewClient(invoker)}}
-			if err := storage.InviteBot(context.Background(), 1001, 1, "storage_bot"); err != nil {
-				t.Fatal(err)
+			if err := storage.InviteBot(context.Background(), 1001, 1, "storage_bot"); errors.Is(err, ErrNotBroadcast) == channel.Broadcast || channel.Broadcast && err != nil {
+				t.Fatalf("InviteBot() = %v", err)
 			}
 			want := 0
 			if channel.Broadcast {

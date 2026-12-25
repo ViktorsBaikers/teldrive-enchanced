@@ -89,22 +89,26 @@ func TestLateBotProvisionLeavesADeletedBotAlone(t *testing.T) {
 
 // A bot that only a new channel refused was in use for all others, even for one that is gone by now.
 func TestBotIsOnWhenItIsInAllChannelsThatExist(t *testing.T) {
-	queued, wait, gone := time.Now(), errors.New("no connection"), fmt.Errorf("%w: CHANNEL_INVALID", telegramstore.ErrInvalidChannel)
+	queued, wait, gone, group := time.Now(), errors.New("no connection"), fmt.Errorf("%w: CHANNEL_INVALID", telegramstore.ErrInvalidChannel), telegramstore.ErrNotBroadcast
 	for _, tc := range []struct {
 		name    string
 		known   []int64
 		created time.Time
 		answers map[int64]error
+		attempt int
 		invited []int64
 		fails   bool
 	}{
-		{"left out", []int64{9001}, queued.Add(-time.Hour), map[int64]error{9001: wait}, []int64{9002}, false},
-		{"added by the owner", nil, queued.Add(-time.Hour), map[int64]error{9001: wait}, []int64{9001, 9002}, true},
-		{"deleted and added again", []int64{9001}, queued.Add(time.Hour), map[int64]error{9001: wait}, []int64{9001, 9002}, true},
-		{"one gone", nil, queued.Add(-time.Hour), map[int64]error{9001: gone}, []int64{9001, 9002}, false},
-		{"all gone", nil, queued.Add(-time.Hour), map[int64]error{9001: gone, 9002: gone}, []int64{9001, 9002}, true},
-		{"one gone, one for the moment", nil, queued.Add(-time.Hour), map[int64]error{9001: gone, 9002: wait}, []int64{9001, 9002}, true},
-		{"new one gone, known one there", []int64{9001}, queued.Add(-time.Hour), map[int64]error{9002: gone}, []int64{9002}, false},
+		{"left out", []int64{9001}, queued.Add(-time.Hour), map[int64]error{9001: wait}, goneAttempts, []int64{9002}, false},
+		{"added by the owner", nil, queued.Add(-time.Hour), map[int64]error{9001: wait}, goneAttempts, []int64{9001, 9002}, true},
+		{"deleted and added again", []int64{9001}, queued.Add(time.Hour), map[int64]error{9001: wait}, goneAttempts, []int64{9001, 9002}, true},
+		{"one gone", nil, queued.Add(-time.Hour), map[int64]error{9001: gone}, goneAttempts, []int64{9001, 9002}, false},
+		{"one missing so far", nil, queued.Add(-time.Hour), map[int64]error{9001: gone}, goneAttempts - 1, []int64{9001, 9002}, true},
+		{"one gone, the other is a group", nil, queued.Add(-time.Hour), map[int64]error{9001: gone, 9002: group}, goneAttempts, []int64{9001, 9002}, true},
+		{"only a group", nil, queued.Add(-time.Hour), map[int64]error{9001: group, 9002: group}, 1, []int64{9001, 9002}, false},
+		{"all gone", nil, queued.Add(-time.Hour), map[int64]error{9001: gone, 9002: gone}, goneAttempts, []int64{9001, 9002}, true},
+		{"one gone, one for the moment", nil, queued.Add(-time.Hour), map[int64]error{9001: gone, 9002: wait}, goneAttempts, []int64{9001, 9002}, true},
+		{"new one gone, known one there", []int64{9001}, queued.Add(-time.Hour), map[int64]error{9002: gone}, goneAttempts, []int64{9002}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inviter := &invitedChannels{fails: tc.answers}
@@ -113,7 +117,7 @@ func TestBotIsOnWhenItIsInAllChannelsThatExist(t *testing.T) {
 				"ListChannels": []any{&sqlcgen.Channel{UserID: 1001, ChannelID: 9002}, &sqlcgen.Channel{UserID: 1001, ChannelID: 9001}},
 				"GetBot":       bot, "ActivateBot": bot,
 			})
-			job := &river.Job[BotProvisionArgs]{JobRow: &rivertype.JobRow{CreatedAt: queued}, Args: BotProvisionArgs{UserID: 1001, BotIDs: []int64{777}, Known: tc.known}}
+			job := &river.Job[BotProvisionArgs]{JobRow: &rivertype.JobRow{CreatedAt: queued, Attempt: tc.attempt}, Args: BotProvisionArgs{UserID: 1001, BotIDs: []int64{777}, Known: tc.known}}
 			err := worker.Work(t.Context(), job)
 			slices.Sort(inviter.ids)
 			if (err != nil) != tc.fails || !slices.Equal(inviter.ids, tc.invited) {

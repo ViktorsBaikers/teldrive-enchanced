@@ -1295,7 +1295,7 @@ func (s *GotdStorage) InviteBot(ctx context.Context, userID, channelID int64, us
 		}
 		if !isBroadcastChannel(channel) {
 			slog.InfoContext(runCtx, "Skipping bot provisioning for non-broadcast chat", "user_id", userID, "channel_id", channelID)
-			return nil
+			return ErrNotBroadcast
 		}
 		resolved, err := api.ContactsResolveUsername(runCtx, &tg.ContactsResolveUsernameRequest{Username: username})
 		if err != nil {
