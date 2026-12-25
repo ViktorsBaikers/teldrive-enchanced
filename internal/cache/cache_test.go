@@ -74,6 +74,15 @@ func TestMemoryCacheKeepsWhatWasUsedLast(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Written before all that comes now, but in use.
+	for i := range 2 * size / len(value) {
+		if err := c.Set(ctx, Key("later scan", i), value, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(ctx, Key("film", i%100), &got); err != nil {
+			t.Fatalf("entry %d of the film after %d later entries: %v", i%100, i+1, err)
+		}
+	}
 	for i := range 100 {
 		if err := c.Get(ctx, Key("film", i), &got); err != nil {
 			t.Fatalf("entry %d of the film that plays now: %v", i, err)
