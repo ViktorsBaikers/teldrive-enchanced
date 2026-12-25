@@ -42,13 +42,19 @@ SELECT indexdef FROM pg_indexes WHERE indexname = 'files_recent_updated_idx'`).
 		}
 	}
 
-	if _, err := db.Pool.Exec(ctx, `
-INSERT INTO users(user_id) VALUES (1001);
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users(user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	for first := 1; first < 20000; first += 500 { // a transaction may write 512 events in five seconds
+		if _, err := db.Pool.Exec(ctx, `
 INSERT INTO files (user_id, name, kind, mime_type, size, status, mod_time, updated_at)
 SELECT 1001, 'recent-' || g, 'file', 'text/plain', 1, 'active', now(),
        now() - make_interval(mins => g)
-FROM generate_series(1, 20000) AS g;
-ANALYZE files`); err != nil {
+FROM generate_series($1::int, $1::int + 499) AS g`, first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Pool.Exec(ctx, "ANALYZE files"); err != nil {
 		t.Fatal(err)
 	}
 
