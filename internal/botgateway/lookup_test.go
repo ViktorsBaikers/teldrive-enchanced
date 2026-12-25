@@ -136,6 +136,30 @@ func TestLargePoolOpensFewMediaConnectionsAhead(t *testing.T) {
 	}
 }
 
+// The connections opened ahead are refused as long as the bot is signed out. It logs in all the same,
+// although a late refusal can still end that first client.
+func TestSignedOutBotLogsInBesideItsMediaConnections(t *testing.T) {
+	t.Parallel()
+	server, _, read := startFilms(t)
+	server.mu.Lock()
+	logins, configs := server.logins, 0
+	server.slow[tg.UsersGetUsersRequestTypeID] = 300 * time.Millisecond
+	server.lost = func(method uint32, _ [8]byte) *tgerr.Error {
+		if method == tg.HelpGetConfigRequestTypeID {
+			configs++
+		}
+		if server.logins > logins || method == tg.AuthImportBotAuthorizationRequestTypeID || method == tg.HelpGetConfigRequestTypeID && configs == 1 {
+			return nil
+		}
+		return tgerr.New(401, "AUTH_KEY_UNREGISTERED")
+	}
+	server.mu.Unlock()
+	_ = read(t.Context(), 1)
+	if err := read(t.Context(), 2); err != nil || server.count() != logins+1 {
+		t.Fatalf("%d logins, %v, want 1", server.count()-logins, err)
+	}
+}
+
 func TestLookupOverTheMainConnection(t *testing.T) {
 	const lookup = tg.ChannelsGetMessagesRequestTypeID
 	arrives := func(t *testing.T, server *loginServer, media bool, method uint32, want int) {

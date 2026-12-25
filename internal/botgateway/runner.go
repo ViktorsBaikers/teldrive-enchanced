@@ -377,7 +377,13 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 			cancel(cause)
 		}
 	}
-	client, err := r.factory.NewForAccount(storage, bot.BotID, onConnectionState, func(event telegram.ConnDeadEvent) { endIfLost(event.Err) })
+	var signedIn atomic.Bool
+	client, err := r.factory.NewForAccount(storage, bot.BotID, onConnectionState, func(event telegram.ConnDeadEvent) {
+		// A connection opened ahead can be refused before a signed-out bot has logged in. The login check tells.
+		if event.Kind == telegram.ConnKindPrimary || signedIn.Load() {
+			endIfLost(event.Err)
+		}
+	})
 	if err != nil {
 		return fmt.Errorf("create client: %w", err)
 	}
@@ -405,6 +411,7 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 				return err
 			}
 		}
+		signedIn.Store(true)
 		return fn(telegramstore.WithClientID(runCtx, bot.BotID), tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 			invoke := api.Invoker().Invoke
 			switch input.(type) {
