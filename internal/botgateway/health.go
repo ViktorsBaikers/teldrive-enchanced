@@ -10,8 +10,8 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
-// SessionVerifier retains fresh-token verification for adding/provisioning bots,
-// while routine health checks use the same session handling as file transfers.
+// SessionVerifier retains fresh-token verification for adding bots, while provisioning
+// and routine health checks use the same session handling as file transfers.
 type SessionVerifier struct {
 	*GotdVerifier
 	runner *UploadAwareRunner

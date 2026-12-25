@@ -21,6 +21,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
 
@@ -38,17 +39,21 @@ type provisionInviter struct {
 	during func()
 }
 
-func (i *provisionInviter) InviteBot(_ context.Context, _, _ int64, username string) error {
-	i.mu.Lock()
-	i.calls[username]++
-	i.mu.Unlock()
-	if i.during != nil {
-		i.during()
+func (i *provisionInviter) InviteBot(_ context.Context, _ int64, bot telegramstore.ChannelBot, channelIDs []int64) (map[int64]error, error) {
+	answers := make(map[int64]error, len(channelIDs))
+	for _, channelID := range channelIDs {
+		i.mu.Lock()
+		i.calls[bot.Username]++
+		i.mu.Unlock()
+		if i.during != nil {
+			i.during()
+		}
+		answers[channelID] = nil
+		if bot.Username == "bot777" {
+			answers[channelID] = i.err
+		}
 	}
-	if username == "bot777" {
-		return i.err
-	}
-	return nil
+	return answers, nil
 }
 
 func TestBotProvisionFailuresAndRetries(t *testing.T) {
@@ -103,8 +108,11 @@ func TestBotProvisionFailuresAndRetries(t *testing.T) {
 					t.Fatalf("expired restriction: %v", err)
 				}
 			}
+			if _, err := db.Pool.Exec(ctx, "UPDATE bots SET session='of the old token'"); err != nil {
+				t.Fatal(err)
+			}
 			rows, err := svc.InsertPending(ctx, 1001, []string{"777:replacement", "778:secret"})
-			if err != nil || len(rows) != 1 || rows[0].BotID != 777 {
+			if err != nil || len(rows) != 1 || rows[0].BotID != 777 || rows[0].Session != nil {
 				t.Fatalf("requeue rows=%v, err=%v", rows, err)
 			}
 			inviter.err = nil
@@ -171,6 +179,7 @@ func TestFailedReprovisionStopsAWorkingBotOnlyForItsToken(t *testing.T) {
 		{"token revoked", &tgerr.Error{Code: 400, Type: "ACCESS_TOKEN_EXPIRED"}, nil, false},
 	} {
 		verifier.err, inviter.err = test.verify, test.invite
+		job.CreatedAt = time.Now() // a run of its own
 		if err := worker.Work(ctx, job); err == nil || strings.Contains(err.Error(), "777") {
 			t.Errorf("%s: Work() = %v, want an error without the bot", test.name, err)
 		}
@@ -397,8 +406,8 @@ func TestBotStaysOffWhenAChannelAppearsWhileItIsAdded(t *testing.T) {
 	if row, err := svc.Get(ctx, 1001, 778); err != nil || row.Enabled {
 		t.Fatalf("bot = %+v, %v; it is enabled without being in the new channel", row, err)
 	}
-	if err := worker.Work(ctx, job); err != nil || inviter.calls["bot778"] != 3 {
-		t.Fatalf("second Work() = %v after %d invitations, want 3", err, inviter.calls["bot778"])
+	if err := worker.Work(ctx, job); err != nil || inviter.calls["bot778"] != 2 {
+		t.Fatalf("second Work() = %v after %d invitations, want 2: the new channel only", err, inviter.calls["bot778"])
 	}
 	if row, err := svc.Get(ctx, 1001, 778); err != nil || !row.Enabled {
 		t.Fatalf("bot = %+v, %v; want it enabled", row, err)

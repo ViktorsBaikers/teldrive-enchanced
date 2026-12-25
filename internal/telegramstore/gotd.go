@@ -1199,7 +1199,7 @@ func (s *GotdStorage) FinishChannel(ctx context.Context, userID, channelID int64
 		found.Name, creator = channel.Title, channel.Creator
 		var admins []int64
 		if s.botProvider != nil {
-			if admins, err = channelAdmins(runCtx, api, channel); err != nil {
+			if admins, err = s.channelAdmins(runCtx, userID, api, channel.AsInput()); err != nil {
 				return err
 			}
 		}
@@ -1241,7 +1241,7 @@ func (s *GotdStorage) addChannelBots(ctx context.Context, userID int64, api *tg.
 			members = append(members, bot.ID)
 			continue
 		}
-		err := addChannelBot(ctx, api, channel, bot)
+		err := s.addChannelBot(ctx, userID, api, channel.AsInput(), bot)
 		if err == nil {
 			members = append(members, bot.ID)
 			continue
@@ -1262,28 +1262,68 @@ func (s *GotdStorage) addChannelBots(ctx context.Context, userID int64, api *tg.
 	return nil
 }
 
-func addChannelBot(ctx context.Context, api *tg.Client, channel *tg.Channel, bot ChannelBot) error {
+// aboutBot is an answer about the bot itself: it is the same for every channel.
+type aboutBot struct{ error }
+
+func (e *aboutBot) Unwrap() error { return e.error }
+
+// addChannelBot makes the bot an administrator. Telegram limits the lookups of names strictly, so
+// the bot is looked up only if the account has not met it.
+func (s *GotdStorage) addChannelBot(ctx context.Context, userID int64, api *tg.Client, channel tg.InputChannelClass, bot ChannelBot) error {
+	if user := s.knownBot(ctx, userID, bot.ID); user != nil {
+		if err := setBotAdmin(ctx, api, channel, user); !tgerr.Is(err, "USER_ID_INVALID", "PEER_ID_INVALID") {
+			return err
+		}
+	}
 	username := strings.TrimPrefix(strings.TrimSpace(bot.Username), "@")
 	if username == "" {
-		return errBotWithoutUsername
+		return &aboutBot{errBotWithoutUsername}
 	}
 	resolved, err := api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
 	if err != nil {
-		return err
+		return &aboutBot{err}
 	}
+	s.rememberBots(ctx, userID, resolved.Users)
 	for _, item := range resolved.Users {
 		if user, ok := item.(*tg.User); ok && user.ID == bot.ID && user.Bot {
-			return setBotAdmin(ctx, api, channel.AsInput(), user.AsInput())
+			err := setBotAdmin(ctx, api, channel, user.AsInput())
+			if tgerr.Is(err, "USER_ID_INVALID", "PEER_ID_INVALID") {
+				err = &aboutBot{err}
+			}
+			return err
 		}
 	}
-	return errBotUsernameTaken
+	return &aboutBot{errBotUsernameTaken}
+}
+
+func knownBotKey(userID, botID int64) string { return cache.Key("telegram", "bot", userID, botID) }
+
+// knownBot returns the bot as the account of the user may name it in a request, or nil.
+func (s *GotdStorage) knownBot(ctx context.Context, userID, botID int64) tg.InputUserClass {
+	var accessHash int64
+	if s.globalCache == nil || s.globalCache.Get(ctx, knownBotKey(userID, botID), &accessHash) != nil {
+		return nil
+	}
+	return &tg.InputUser{UserID: botID, AccessHash: accessHash}
+}
+
+func (s *GotdStorage) rememberBots(ctx context.Context, userID int64, users []tg.UserClass) {
+	for _, item := range users {
+		user, ok := item.(*tg.User)
+		if !ok || !user.Bot || user.Min || s.globalCache == nil {
+			continue
+		}
+		if accessHash, ok := user.GetAccessHash(); ok {
+			_ = s.globalCache.Set(ctx, knownBotKey(userID, user.ID), accessHash, 0)
+		}
+	}
 }
 
 // channelAdmins lists who may post in the channel. A channel has far fewer administrators than
 // the limit of the request.
-func channelAdmins(ctx context.Context, api *tg.Client, channel *tg.Channel) ([]int64, error) {
+func (s *GotdStorage) channelAdmins(ctx context.Context, userID int64, api *tg.Client, channel tg.InputChannelClass) ([]int64, error) {
 	response, err := api.ChannelsGetParticipants(ctx, &tg.ChannelsGetParticipantsRequest{
-		Channel: channel.AsInput(), Filter: &tg.ChannelParticipantsAdmins{}, Limit: 200,
+		Channel: channel, Filter: &tg.ChannelParticipantsAdmins{}, Limit: 200,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list Telegram channel administrators: %w", err)
@@ -1292,6 +1332,7 @@ func channelAdmins(ctx context.Context, api *tg.Client, channel *tg.Channel) ([]
 	if !ok {
 		return nil, fmt.Errorf("unexpected Telegram administrator list %T", response)
 	}
+	s.rememberBots(ctx, userID, list.Users)
 	var admins []int64
 	for _, participant := range list.Participants {
 		if admin, ok := participant.(*tg.ChannelParticipantAdmin); ok && admin.AdminRights.PostMessages {
@@ -1320,60 +1361,109 @@ func (s *GotdStorage) DeleteChannel(ctx context.Context, userID, channelID int64
 	})
 }
 
-func (s *GotdStorage) InviteBot(ctx context.Context, userID, channelID int64, username string) error {
-	username = strings.TrimPrefix(strings.TrimSpace(username), "@")
-	if s.runner == nil || userID <= 0 || channelID == 0 || username == "" {
-		return ErrInvalidRequest
+func (s *GotdStorage) InviteBot(ctx context.Context, userID int64, bot ChannelBot, channelIDs []int64) (map[int64]error, error) {
+	if s.runner == nil || userID <= 0 || bot.ID <= 0 || slices.Contains(channelIDs, 0) {
+		return nil, ErrInvalidRequest
 	}
+	answers := make(map[int64]error, len(channelIDs))
 	err := s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
-		slog.InfoContext(runCtx, "Resolving Telegram channel for bot provisioning",
-			"user_id", userID,
-			"channel_id", channelID,
-			"bot_username", username,
-		)
-		channel, err := fullChannel(runCtx, api, channelID)
-		if err != nil {
-			return err
-		}
-		if !isBroadcastChannel(channel) {
-			slog.InfoContext(runCtx, "Skipping bot provisioning for non-broadcast chat", "user_id", userID, "channel_id", channelID)
-			return ErrNotBroadcast
-		}
-		resolved, err := api.ContactsResolveUsername(runCtx, &tg.ContactsResolveUsernameRequest{Username: username})
-		if err != nil {
-			return fmt.Errorf("resolve Telegram bot %s: %w", username, err)
-		}
-		var bot tg.InputUserClass
-		var botID int64
-		for _, item := range resolved.Users {
-			user, ok := item.(*tg.User)
-			if ok && user.Bot && strings.EqualFold(user.Username, username) {
-				bot = user.AsInput()
-				botID = user.ID
-				break
+		for i, channelID := range channelIDs {
+			err := s.inviteBot(runCtx, userID, api, channelID, bot)
+			if err != nil && runCtx.Err() != nil {
+				return err
+			}
+			if err != nil && !errors.Is(err, ErrNotBroadcast) {
+				err = fmt.Errorf("add Telegram bot %s as admin in channel %d: %w", bot.Username, channelID, err)
+			}
+			answers[channelID] = err
+			_, flood := tgerr.AsFloodWait(err)
+			if _, same := errors.AsType[*aboutBot](err); same || flood {
+				for _, other := range channelIDs[i+1:] {
+					answers[other] = err
+				}
+				return nil
 			}
 		}
-		if bot == nil {
-			return fmt.Errorf("resolve Telegram bot %s: %w", username, ErrInvalidRequest)
-		}
-		slog.InfoContext(runCtx, "Promoting Telegram bot to channel admin",
-			"user_id", userID,
-			"channel_id", channelID,
-			"bot_id", botID,
-			"bot_username", username,
-		)
-		if err := setBotAdmin(runCtx, api, channel.AsInput(), bot); err != nil {
-			return fmt.Errorf("add Telegram bot %s as admin in channel %d: %w", username, channelID, err)
-		}
-		slog.InfoContext(runCtx, "Telegram bot promoted to channel admin",
-			"user_id", userID,
-			"channel_id", channelID,
-			"bot_id", botID,
-			"bot_username", username,
-		)
 		return nil
 	})
-	if tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE") {
+	return answers, err
+}
+
+func (s *GotdStorage) inviteBot(ctx context.Context, userID int64, api *tg.Client, channelID int64, bot ChannelBot) error {
+	channel, err := s.inviteChannel(ctx, userID, api, channelID)
+	if err != nil {
+		return err
+	}
+	if s.globalCache != nil && s.knownBot(ctx, userID, bot.ID) == nil {
+		// One request names all bots that are in the channel already.
+		if _, err = cache.Fetch(ctx, s.globalCache, cache.Key("telegram", "admins-listed", userID, channelID), inviteChannelKept, func() (bool, error) {
+			_, err := s.channelAdmins(ctx, userID, api, channel)
+			return err == nil, err
+		}); err != nil {
+			return missingChannel(err)
+		}
+	}
+	if err := s.addChannelBot(ctx, userID, api, channel, bot); err != nil {
+		return missingChannel(err)
+	}
+	slog.InfoContext(ctx, "Telegram bot promoted to channel admin",
+		"user_id", userID,
+		"channel_id", channelID,
+		"bot_id", bot.ID,
+		"bot_username", bot.Username,
+	)
+	return nil
+}
+
+// inviteChannelKept lets the bots of a run share what is known about a channel. It is shorter than
+// the pauses in which a run looks whether a missing channel has come back.
+const inviteChannelKept = 15 * time.Second
+
+type cachedInviteChannel struct {
+	AccessHash int64  `msgpack:"access_hash"`
+	Broadcast  bool   `msgpack:"broadcast"`
+	Missing    bool   `msgpack:"missing"`
+	Code       int    `msgpack:"code"` // of the answer that says so, if any
+	Message    string `msgpack:"message"`
+}
+
+func (s *GotdStorage) inviteChannel(ctx context.Context, userID int64, api *tg.Client, channelID int64) (tg.InputChannelClass, error) {
+	lookup := func() (cachedInviteChannel, error) {
+		channel, err := fullChannel(ctx, api, channelID)
+		if channelMissing(err) {
+			missing := cachedInviteChannel{Missing: true}
+			if answer, ok := tgerr.As(err); ok {
+				missing.Code, missing.Message = answer.Code, answer.Message
+			}
+			return missing, nil
+		}
+		if err != nil {
+			return cachedInviteChannel{}, err
+		}
+		return cachedInviteChannel{AccessHash: channel.AccessHash, Broadcast: isBroadcastChannel(channel)}, nil
+	}
+	var channel cachedInviteChannel
+	var err error
+	if s.globalCache == nil {
+		channel, err = lookup()
+	} else {
+		channel, err = cache.Fetch(ctx, s.globalCache, cache.Key("telegram", "invite-channel", userID, channelID), inviteChannelKept, lookup)
+	}
+	switch {
+	case err != nil:
+		return nil, err
+	case channel.Missing && channel.Code != 0:
+		return nil, missingChannel(tgerr.New(channel.Code, channel.Message))
+	case channel.Missing:
+		return nil, ErrInvalidChannel
+	case !channel.Broadcast:
+		return nil, ErrNotBroadcast
+	}
+	return &tg.InputChannel{ChannelID: channelID, AccessHash: channel.AccessHash}, nil
+}
+
+func missingChannel(err error) error {
+	if channelMissing(err) && !errors.Is(err, ErrInvalidChannel) {
 		return fmt.Errorf("%w: %w", ErrInvalidChannel, err)
 	}
 	return err

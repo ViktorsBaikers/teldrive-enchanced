@@ -138,6 +138,7 @@ FROM jsonb_to_recordset(sqlc.arg(bots)::jsonb) AS input(
 )
 ON CONFLICT (user_id, bot_id) DO UPDATE
 SET token_ciphertext = EXCLUDED.token_ciphertext,
+    session = NULL, -- a session of the old token would hide that the new one does not work
     last_error = NULL,
     retry_after = NULL,
     updated_at = now()

@@ -199,11 +199,16 @@ func (s *Service) verifyPending(ctx context.Context, userID, botID int64, activa
 	if !activate && !force && row.Enabled {
 		return row, nil
 	}
-	token, err := s.cipher.Open("bot-token", row.TokenCiphertext)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt bot token: %w", err)
+	var identity Identity
+	if verifier, ok := s.verifier.(HealthVerifier); ok && !activate {
+		identity, err = verifier.VerifyHealth(ctx, row) // by the saved session: Telegram limits logins by token
+	} else {
+		var token []byte
+		if token, err = s.cipher.Open("bot-token", row.TokenCiphertext); err != nil {
+			return nil, fmt.Errorf("decrypt bot token: %w", err)
+		}
+		identity, err = s.verifier.Verify(ctx, string(token))
 	}
-	identity, err := s.verifier.Verify(ctx, string(token))
 	if err != nil {
 		return nil, err
 	}

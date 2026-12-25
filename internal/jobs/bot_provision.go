@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gotd/td/tgerr"
@@ -73,7 +72,18 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 	}
 	var failures []error
 	var gone error
-	waiting := false
+	var snooze time.Duration
+	// fail keeps the reason for the page. A flood wait of Telegram costs no attempt.
+	fail := func(botID int64, cause error, tokenRejected bool) {
+		if wait, flood := tgerr.AsFloodWait(cause); flood {
+			snooze = max(snooze, wait, time.Second)
+			if err := w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, cause, false); err != nil {
+				failures = append(failures, err)
+			}
+			return
+		}
+		failures = append(failures, fmt.Errorf("provision bot %d: %w", botID, cause), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, cause, tokenRejected))
+	}
 	for _, botID := range botIDs {
 		verify := w.bots.VerifyForProvision
 		if job.Args.Force {
@@ -84,55 +94,73 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 			gone = verifyErr // the owner deleted it since then
 			continue
 		}
+		if verifyErr != nil && ctx.Err() != nil {
+			return provisionFailure{ctx.Err()}
+		}
 		if verifyErr != nil {
 			w.record(ctx, job, botID, verifyErr, nil)
-			failures = append(failures, fmt.Errorf("verify pending bot %d: %w", botID, verifyErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, verifyErr, bots.TokenRejected(verifyErr)))
+			fail(botID, verifyErr, bots.TokenRejected(verifyErr))
 			continue
 		}
 		if row.Enabled && !job.Args.Force {
 			continue
 		}
 		username := strings.TrimSpace(row.Username.String)
-		var wg sync.WaitGroup
-		var inviteErr, missingErr error
-		answers := make(map[int64]error, len(channels))
-		accepted := false
-		freshAdminRestriction := false
-		var inviteMu sync.Mutex
-		sem := make(chan struct{}, 3)
 		known := job.Args.Known
 		if row.CreatedAt.Time.After(job.CreatedAt) {
 			known = nil // the owner deleted it and added it again
 		}
+		report := bots.Report(row, channels)
+		var ask, missing []int64
+		var inviteErr, missingErr error
+		accepted, freshAdminRestriction := false, false
 		for _, channel := range channels {
-			if slices.Contains(known, channel.ChannelID) {
-				continue
+			last := report.Channels[channel.ChannelID]
+			ofThisJob := !last.At.Before(job.CreatedAt)
+			switch {
+			case slices.Contains(known, channel.ChannelID):
+				accepted = true
+			case ofThisJob && last.State == bots.ChannelAdministrator:
+				accepted = accepted || !last.Group
+			case ofThisJob && last.Reason == bots.FailureChannelUnavailable && job.Attempt > goneAttempts:
+				missing = append(missing, channel.ChannelID)
+			default:
+				ask = append(ask, channel.ChannelID)
 			}
-			wg.Go(func() {
-				sem <- struct{}{}
-				defer func() { <-sem }()
-
-				err := w.inviter.InviteBot(ctx, job.Args.UserID, channel.ChannelID, username)
-				inviteMu.Lock()
-				defer inviteMu.Unlock()
-				if errors.Is(err, telegramstore.ErrNotBroadcast) {
-					answers[channel.ChannelID] = nil
-					return
+		}
+		if len(ask) == 0 && !accepted {
+			ask = missing // the bot has no other channel, so it waits for one of these
+		} else if len(missing) > 0 {
+			missingErr = telegramstore.ErrInvalidChannel
+		}
+		var answers map[int64]error
+		if len(ask) > 0 {
+			var runErr error
+			answers, runErr = w.inviter.InviteBot(ctx, job.Args.UserID, telegramstore.ChannelBot{ID: botID, Username: username}, ask)
+			if ctx.Err() != nil {
+				w.record(ctx, job, botID, nil, answers) // the next attempt goes on from here
+				return provisionFailure{ctx.Err()}
+			}
+			if answers == nil {
+				answers = make(map[int64]error, len(ask))
+			}
+			for _, channelID := range ask {
+				err, answered := answers[channelID]
+				if !answered && runErr != nil {
+					answers[channelID], err = runErr, runErr
 				}
-				answers[channel.ChannelID] = err
 				switch {
 				case err == nil:
 					accepted = true
+				case errors.Is(err, telegramstore.ErrNotBroadcast):
 				case errors.Is(err, telegramstore.ErrInvalidChannel):
 					missingErr = errors.Join(missingErr, err)
 				default:
 					freshAdminRestriction = freshAdminRestriction || tgerr.Is(err, "FRESH_CHANGE_ADMINS_FORBIDDEN")
 					inviteErr = errors.Join(inviteErr, err)
 				}
-			})
+			}
 		}
-		wg.Wait()
-		accepted = accepted || len(answers) < len(channels) // the known ones
 		// No bot can enter a channel that is gone, so it keeps none off that another channel accepted.
 		if !accepted || inviteErr != nil || job.Attempt < goneAttempts {
 			inviteErr = errors.Join(inviteErr, missingErr)
@@ -141,23 +169,23 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		if inviteErr != nil {
 			inviteErr = fmt.Errorf("%w: %w", bots.ErrInvite, inviteErr)
 			if freshAdminRestriction && time.Since(job.CreatedAt) < 48*time.Hour {
-				waiting = true
+				snooze = max(snooze, min(time.Hour, max(time.Until(job.CreatedAt.Add(48*time.Hour)), time.Second)))
 				continue
 			}
 			if freshAdminRestriction {
 				inviteErr = fmt.Errorf("Telegram admin restriction persisted for 48 hours; add the bot as a channel admin manually: %w", inviteErr)
 			}
-			failures = append(failures, fmt.Errorf("provision bot %d: %w", botID, inviteErr), w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, inviteErr, false))
+			fail(botID, inviteErr, false)
 			continue
 		}
 		if err := w.bots.ActivateMember(ctx, job.Args.UserID, botID, username, channels); err != nil {
-			failures = append(failures, err, w.bots.MarkProvisionFailure(ctx, job.Args.UserID, botID, err, false))
+			fail(botID, err, false)
 			continue
 		}
 		slog.InfoContext(ctx, "Telegram bot provisioned", "job_id", job.ID, "user_id", job.Args.UserID, "bot_id", botID, "bot_username", username, "channel_count", len(channels))
 	}
-	if waiting {
-		return river.JobSnooze(min(time.Hour, max(time.Until(job.CreatedAt.Add(48*time.Hour)), time.Second)))
+	if snooze > 0 {
+		return river.JobSnooze(snooze)
 	}
 	if err := errors.Join(failures...); err != nil {
 		return provisionFailure{err}
@@ -171,6 +199,8 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 // record keeps the answers of Telegram for the page of the bots. They cost requests, so a failure
 // here does not end the run.
 func (w *BotProvisionWorker) record(ctx context.Context, job *river.Job[BotProvisionArgs], botID int64, signIn error, answers map[int64]error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	userID, report := job.Args.UserID, bots.NewProvisionReport(time.Now(), signIn, answers)
 	report.JobID = job.ID
 	if err := bots.RecordProvision(ctx, w.queries, userID, map[int64]bots.ProvisionReport{botID: report}); err != nil {

@@ -34,11 +34,15 @@ type invitedChannels struct {
 	fails map[int64]error
 }
 
-func (i *invitedChannels) InviteBot(_ context.Context, _, channelID int64, _ string) error {
+func (i *invitedChannels) InviteBot(_ context.Context, _ int64, _ telegramstore.ChannelBot, channelIDs []int64) (map[int64]error, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.ids = append(i.ids, channelID)
-	return i.fails[channelID]
+	answers := make(map[int64]error, len(channelIDs))
+	for _, channelID := range channelIDs {
+		i.ids = append(i.ids, channelID)
+		answers[channelID] = i.fails[channelID]
+	}
+	return answers, nil
 }
 
 func provisionWorker(t *testing.T, inviter *invitedChannels, answers map[string]any) *BotProvisionWorker {

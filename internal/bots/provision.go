@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 // ChannelState tells what the last try to add a bot to a channel found out.
@@ -33,6 +35,7 @@ type ChannelResult struct {
 	Error   string        `json:"error,omitempty"`
 	At      time.Time     `json:"at"`
 	RetryAt time.Time     `json:"retryAt,omitzero"`
+	Group   bool          `json:"group,omitempty"` // TelDrive adds no bot to a group, so no bot is missing there
 }
 
 // ProvisionReport is the column provision_report of a bot.
@@ -44,7 +47,7 @@ type ProvisionReport struct {
 }
 
 // NewProvisionReport takes the error of the sign-in of the bot, or else the answer for each
-// channel: nil for a bot that became an administrator.
+// channel: nil for a bot that became an administrator, ErrNotBroadcast for a group.
 func NewProvisionReport(at time.Time, signIn error, answers map[int64]error) ProvisionReport {
 	report := ProvisionReport{At: at.UTC(), Channels: make(map[int64]ChannelResult, len(answers))}
 	if signIn != nil {
@@ -52,6 +55,10 @@ func NewProvisionReport(at time.Time, signIn error, answers map[int64]error) Pro
 		report.SignIn = &result
 	}
 	for channelID, err := range answers {
+		if errors.Is(err, telegramstore.ErrNotBroadcast) {
+			report.Channels[channelID] = ChannelResult{State: ChannelAdministrator, At: report.At, Group: true}
+			continue
+		}
 		if err != nil {
 			err = fmt.Errorf("%w: %w", ErrInvite, err)
 		}

@@ -17,14 +17,17 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
 
 type manualProvisionStorage struct{ jobHandlerStorage }
 
-func (manualProvisionStorage) InviteBot(context.Context, int64, int64, string) error {
-	return nil
+func (manualProvisionStorage) InviteBot(context.Context, int64, telegramstore.ChannelBot, []int64) (map[int64]error, error) {
+	return map[int64]error{}, nil
 }
+
+var _ telegramstore.BotInviter = manualProvisionStorage{}
 
 type manualProvisionVerifier struct{}
 

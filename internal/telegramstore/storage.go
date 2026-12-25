@@ -241,5 +241,7 @@ type ChannelFinisher interface {
 // BotInviter is an optional Telegram administration capability. Production
 // GotdStorage implements it; deterministic content-storage fakes do not need to.
 type BotInviter interface {
-	InviteBot(ctx context.Context, userID, channelID int64, username string) error
+	// InviteBot returns the answer for each channel: nil for a bot that is an administrator now,
+	// ErrNotBroadcast for a group. Its error stands for the channels without an answer.
+	InviteBot(ctx context.Context, userID int64, bot ChannelBot, channelIDs []int64) (map[int64]error, error)
 }

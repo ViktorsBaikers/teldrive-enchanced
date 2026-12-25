@@ -78,6 +78,11 @@ func TestDiscoveryExcludesGroupsAndSupergroups(t *testing.T) {
 	}
 }
 
+func inviteStorageBot(storage *GotdStorage) error {
+	answers, err := storage.InviteBot(context.Background(), 1001, ChannelBot{ID: 777, Username: "storage_bot"}, []int64{1})
+	return errors.Join(answers[1], err)
+}
+
 func TestInviteBotSkipsPreviouslyRegisteredGroups(t *testing.T) {
 	for _, channel := range []*tg.Channel{
 		{ID: 1, Broadcast: true},
@@ -87,7 +92,7 @@ func TestInviteBotSkipsPreviouslyRegisteredGroups(t *testing.T) {
 		t.Run(fmt.Sprintf("broadcast=%v,mega=%v,giga=%v", channel.Broadcast, channel.Megagroup, channel.Gigagroup), func(t *testing.T) {
 			invoker := &channelSelectionInvoker{chats: []tg.ChatClass{channel}}
 			storage := &GotdStorage{runner: channelSelectionRunner{api: tg.NewClient(invoker)}}
-			if err := storage.InviteBot(context.Background(), 1001, 1, "storage_bot"); errors.Is(err, ErrNotBroadcast) == channel.Broadcast || channel.Broadcast && err != nil {
+			if err := inviteStorageBot(storage); errors.Is(err, ErrNotBroadcast) == channel.Broadcast || channel.Broadcast && err != nil {
 				t.Fatalf("InviteBot() = %v", err)
 			}
 			want := 0
@@ -104,7 +109,7 @@ func TestInviteBotSkipsPreviouslyRegisteredGroups(t *testing.T) {
 func TestInviteBotDoesNotModifyBasicGroup(t *testing.T) {
 	invoker := &channelSelectionInvoker{chats: []tg.ChatClass{&tg.Chat{ID: 1, Creator: true}}}
 	storage := &GotdStorage{runner: channelSelectionRunner{api: tg.NewClient(invoker)}}
-	if err := storage.InviteBot(context.Background(), 1001, 1, "storage_bot"); err == nil {
+	if err := inviteStorageBot(storage); err == nil {
 		t.Fatal("basic group accepted as a channel")
 	}
 	if invoker.adminCalls != 0 {
@@ -116,7 +121,7 @@ func TestInviteBotNamesAMissingChannel(t *testing.T) {
 	refused := tgerr.New(400, "CHANNEL_PRIVATE")
 	invoker := &channelSelectionInvoker{chats: []tg.ChatClass{&tg.Channel{ID: 1, Broadcast: true}}, adminErr: refused}
 	storage := &GotdStorage{runner: channelSelectionRunner{api: tg.NewClient(invoker)}}
-	if err := storage.InviteBot(context.Background(), 1001, 1, "storage_bot"); !errors.Is(err, ErrInvalidChannel) || !errors.Is(err, refused) {
+	if err := inviteStorageBot(storage); !errors.Is(err, ErrInvalidChannel) || !errors.Is(err, refused) {
 		t.Fatalf("InviteBot() = %v, want a missing channel and the answer of Telegram", err)
 	}
 }

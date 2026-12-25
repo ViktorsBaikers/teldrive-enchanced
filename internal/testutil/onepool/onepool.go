@@ -19,7 +19,8 @@ import (
 )
 
 // New answers a query by its sqlc name: with an error for an error, with one row for a
-// pointer to a sqlcgen struct, and with no row for a query without an answer.
+// pointer to a sqlcgen struct, and with no row for a query without an answer. A
+// func(string) any gets the text of the query and returns one of these.
 func New(t testing.TB, answers map[string]any) *pgxpool.Pool {
 	t.Helper()
 	config, err := pgxpool.ParseConfig("postgres://test@fake/test?sslmode=disable")
@@ -73,7 +74,11 @@ func serve(conn net.Conn, answers map[string]any) {
 		}
 		_, name, _ := strings.Cut(query.String, "-- name: ")
 		name, _, _ = strings.Cut(name, " ")
-		switch answer := answers[name].(type) {
+		answer := answers[name]
+		if ask, ok := answer.(func(string) any); ok {
+			answer = ask(query.String)
+		}
+		switch answer := answer.(type) {
 		case nil:
 			backend.Send(&pgproto3.CommandComplete{CommandTag: []byte(tag)})
 		case error:
