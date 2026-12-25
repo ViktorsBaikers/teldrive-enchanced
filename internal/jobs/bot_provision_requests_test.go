@@ -458,3 +458,32 @@ func TestProvisionWaitsForAFloodWithoutSpendingAttempts(t *testing.T) {
 		})
 	}
 }
+
+// Telegram's wait counts also when another channel refused the bot before it.
+func TestProvisionWaitsForAFloodAfterARefusal(t *testing.T) {
+	for _, refusal := range []*tgerr.Error{tgerr.New(400, "ADMINS_TOO_MUCH"), tgerr.New(406, "FRESH_CHANGE_ADMINS_FORBIDDEN")} {
+		t.Run(refusal.Type, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				telegram := &provisionTelegram{refuse: func(method string, channelID, _ int64) error {
+					switch flooded := time.Since(start) < 7*time.Hour; {
+					case method == "admin" && channelID == 9001 && flooded:
+						return refusal
+					case method == "admin" && channelID == 9002 && flooded:
+						return tgerr.New(420, "FLOOD_WAIT_25200")
+					}
+					return nil
+				}}
+				r := newProvisionRuns(t, telegram, 1)
+				run := r.runs[0]
+				err := r.attempt(t.Context(), run)
+				if run.snoozes != 1 || run.job.Attempt != 1 || time.Until(run.next) != 7*time.Hour {
+					t.Fatalf("Work() = %v; next try in %s, attempt %d", err, time.Until(run.next), run.job.Attempt)
+				}
+				if r.finish(); !run.row.Enabled {
+					t.Fatalf("off after %d runs", run.attempts)
+				}
+			})
+		})
+	}
+}

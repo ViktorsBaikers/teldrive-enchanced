@@ -157,7 +157,11 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 					missingErr = errors.Join(missingErr, err)
 				default:
 					freshAdminRestriction = freshAdminRestriction || tgerr.Is(err, "FRESH_CHANGE_ADMINS_FORBIDDEN")
-					inviteErr = errors.Join(inviteErr, err)
+					if _, flood := tgerr.AsFloodWait(err); flood {
+						inviteErr = errors.Join(err, inviteErr) // AsFloodWait looks only at the first answer
+					} else {
+						inviteErr = errors.Join(inviteErr, err)
+					}
 				}
 			}
 		}
@@ -169,7 +173,8 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		if inviteErr != nil {
 			inviteErr = fmt.Errorf("%w: %w", bots.ErrInvite, inviteErr)
 			if freshAdminRestriction && time.Since(job.CreatedAt) < 48*time.Hour {
-				snooze = max(snooze, min(time.Hour, max(time.Until(job.CreatedAt.Add(48*time.Hour)), time.Second)))
+				wait, _ := tgerr.AsFloodWait(inviteErr)
+				snooze = max(snooze, wait, min(time.Hour, max(time.Until(job.CreatedAt.Add(48*time.Hour)), time.Second)))
 				continue
 			}
 			if freshAdminRestriction {
