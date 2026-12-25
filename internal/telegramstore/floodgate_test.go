@@ -398,3 +398,15 @@ func TestRetryAsksTheFloodGateAgain(t *testing.T) {
 		})
 	}
 }
+
+// Whoever waits as long as the refusal says must not wait for the part that has passed.
+func TestFloodGateRefusesWithTheWaitThatIsLeft(t *testing.T) {
+	clock := newFakeFloodClock()
+	gate := newFloodGate(1, clock.clock(), 5*time.Minute)
+	key := uint32(tg.ContactsResolveUsernameRequestTypeID)
+	gate.Note(key, 7*time.Hour)
+	_ = clock.sleep(t.Context(), 6*time.Hour)
+	if wait, ok := tgerr.AsFloodWait(gate.Wait(t.Context(), key)); !ok || wait != time.Hour {
+		t.Fatalf("refused with a wait of %s (%t), want 1h", wait, ok)
+	}
+}

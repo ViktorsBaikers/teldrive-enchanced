@@ -91,8 +91,8 @@ func (g *floodGate) remaining(key uint32) (time.Duration, error) {
 }
 
 // Wait blocks until the method's flood wait has passed, plus a small jitter so
-// waiters do not wake together. A wait above maxWait fails at once with the
-// noted FLOOD_WAIT; one that would outlast ctx fails at once with
+// waiters do not wake together. A wait above maxWait fails at once with a
+// FLOOD_WAIT of the time that is left; one that would outlast ctx fails at once with
 // context.DeadlineExceeded.
 func (g *floodGate) Wait(ctx context.Context, key uint32) error {
 	for {
@@ -104,6 +104,9 @@ func (g *floodGate) Wait(ctx context.Context, key uint32) error {
 			return nil
 		}
 		if g.maxWait > 0 && d > g.maxWait {
+			if answer, ok := tgerr.As(cause); ok { // callers sleep as long as the answer says
+				cause = tgerr.New(answer.Code, fmt.Sprintf("%s_%d", answer.Type, int64((d+time.Second-1)/time.Second)))
+			}
 			return fmt.Errorf("telegram account flood wait %s left: %w", d.Round(time.Second), &notedFlood{cause})
 		}
 		if deadline, ok := ctx.Deadline(); ok && deadline.Before(g.clock.now().Add(d)) {
