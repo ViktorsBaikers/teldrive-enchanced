@@ -913,6 +913,29 @@ func TestStreamBotsMoveOnAfterOneTimeout(t *testing.T) {
 	})
 }
 
+// A bot that never answers a lookup must leave the film to another one before the client gives up.
+func TestStreamLeavesABotThatNeverLocatesTheDocument(t *testing.T) {
+	inSim(t, 15*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		pool.documents.cache = &mapCache{values: map[string]any{}}
+		sim.bots[0].hang = "locate"
+		ctx, giveUp := context.WithTimeout(t.Context(), time.Minute)
+		defer giveUp()
+		session, err := pool.OpenDownloadSession(ctx, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		reader, err := session.OpenRange(ctx, RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: simMessage, Length: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		if got, err := io.ReadAll(reader); err != nil || !bytes.Equal(got, sim.source) {
+			t.Fatalf("%d bytes after %s: %v", len(got), time.Since(sim.started), err)
+		}
+	})
+}
+
 // The chunk starts on the only account; the further one joins during its first attempt.
 func TestStreamBotsMoveOnToAnAccountThatJoinedMeanwhile(t *testing.T) {
 	inSim(t, 40*telegramReadChunk, 2, DownloadClientPoolConfig{StreamBots: 2}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {

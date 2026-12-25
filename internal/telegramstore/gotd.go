@@ -404,6 +404,8 @@ func (l *documentLookup) locate(ctx context.Context, api *tg.Client, channelID, 
 		return cachedDocumentLocation{}, answer.Err
 	}
 	// The shared request had no answer in time or none for this message, or its client has lost the login.
+	ctx, cancel := context.WithTimeout(ctx, defaultTelegramReadTimeout)
+	defer cancel()
 	documents, err := l.ask(ctx, api, clientID, channelID, []int64{messageID})
 	if err != nil {
 		return cachedDocumentLocation{}, err
