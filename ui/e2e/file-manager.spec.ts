@@ -1649,6 +1649,10 @@ test("shortcuts work in a folder that was just opened", async ({ page, isMobile 
   await expect(page.getByRole("row", { name: "alpha.txt" })).toBeVisible();
   await page.keyboard.press("Alt+ArrowUp");
   await expect(page.getByRole("row", { name: "beta.txt" })).toBeVisible();
+  await page.keyboard.press("Control+Shift+n");
+  await page.getByRole("textbox", { name: "Folder name" }).fill("Destination");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Item already exists")).toBeVisible();
 });
 
 test("split view keeps pane navigation independent and uses browser history", async ({

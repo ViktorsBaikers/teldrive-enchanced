@@ -90,23 +90,38 @@ export function useFileActions() {
     await invalidateFiles((query) => !isTrashList(query));
   }
 
-  async function createFolder(name: string, parentId?: string) {
-    const result = await createFolderMutation.mutateAsync({
-      params: { header: { "Idempotency-Key": newIdempotencyKey() } },
-      body: { parentId, name, conflictPolicy: "fail" },
+  function nameTaken(cause: unknown): never {
+    const error = normalizeApiError(cause);
+    if (error.status !== 409) throw error;
+    throw new ApiError({
+      status: error.status,
+      code: error.code,
+      message: t("manager.conflictTitle"),
+      requestId: error.requestId,
     });
+  }
+
+  async function createFolder(name: string, parentId?: string) {
+    const result = await createFolderMutation
+      .mutateAsync({
+        params: { header: { "Idempotency-Key": newIdempotencyKey() } },
+        body: { parentId, name, conflictPolicy: "fail" },
+      })
+      .catch(nameTaken);
     await invalidateFiles();
     return result;
   }
 
   async function rename(file: FileEntry, name: string) {
-    const result = await renameMutation.mutateAsync({
-      params: {
-        path: { fileId: file.id },
-        header: { "If-Match": `"${file.generation}"` },
-      },
-      body: { name },
-    });
+    const result = await renameMutation
+      .mutateAsync({
+        params: {
+          path: { fileId: file.id },
+          header: { "If-Match": `"${file.generation}"` },
+        },
+        body: { name },
+      })
+      .catch(nameTaken);
     await invalidateFiles();
     return result;
   }
