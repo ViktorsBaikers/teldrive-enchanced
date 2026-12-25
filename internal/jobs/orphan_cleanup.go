@@ -189,6 +189,9 @@ func changedParts(seen map[int64]struct{}, before map[referencedPart]bool, rows 
 	return lost, found
 }
 
+// lostPartsWait is for one channel, which otherwise waits minutes for a connection to Telegram.
+const lostPartsWait = time.Minute
+
 // recheckLostParts asks once more for the messages that were missing, one request per channel and 100
 // messages: a second loss confirms the first, and a message that is there again takes the mark back.
 func recheckLostParts(ctx context.Context, queries *sqlcgen.Queries, lister telegramstore.DocumentMessageLister) error {
@@ -198,7 +201,9 @@ func recheckLostParts(ctx context.Context, queries *sqlcgen.Queries, lister tele
 	}
 	var failures []error
 	for _, channel := range channels {
-		exist, err := lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, channel.MessageIds)
+		askCtx, cancel := context.WithTimeout(ctx, lostPartsWait)
+		exist, err := lister.DocumentsExist(askCtx, channel.UserID, channel.ChannelID, channel.MessageIds)
+		cancel()
 		if err != nil {
 			failures = append(failures, fmt.Errorf("ask for lost messages: %w", err))
 			continue

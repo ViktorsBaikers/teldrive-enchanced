@@ -45,11 +45,6 @@ func (w *BotHealthWorker) Work(ctx context.Context, _ *river.Job[BotHealthArgs])
 	if w == nil || w.queries == nil || w.bots == nil {
 		return ErrRuntimeNotConfigured
 	}
-	if w.lister != nil {
-		if err := recheckLostParts(ctx, w.queries, w.lister); err != nil {
-			slog.LogAttrs(ctx, slog.LevelWarn, "lost_parts.recheck_failed", logging.ErrorAttrs(err)...)
-		}
-	}
 	var userID, botID int64
 	failures := 0
 	for {
@@ -73,6 +68,11 @@ func (w *BotHealthWorker) Work(ctx context.Context, _ *river.Job[BotHealthArgs])
 				failures++
 			}
 			userID, botID = row.UserID, row.BotID
+		}
+	}
+	if w.lister != nil {
+		if err := recheckLostParts(ctx, w.queries, w.lister); err != nil {
+			slog.LogAttrs(ctx, slog.LevelWarn, "lost_parts.recheck_failed", logging.ErrorAttrs(err)...)
 		}
 	}
 	if failures > 0 {
