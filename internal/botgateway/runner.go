@@ -284,21 +284,22 @@ func (r *UploadAwareRunner) runOnBot(ctx context.Context, userID int64, operatio
 	if r.runBotFunc != nil {
 		return r.runBotFunc(ctx, userID, bot, connections, fn)
 	}
-	return r.runBot(ctx, userID, bot, connections, operation == telegramstore.OperationDownload, fn)
+	reads := operation == telegramstore.OperationDownload
+	return r.runBot(ctx, userID, bot, connections, reads || failFast, reads, fn)
 }
 
-// runBot runs fn on a client logged in as bot. With reads, the first failed
+// runBot runs fn on a client logged in as bot. With failFast, the first failed
 // connection attempt before the client is ready ends the call with
 // errBotUnreachable. Otherwise gotd keeps reconnecting until ctx is done or the
 // reconnect timeout (five minutes by default) passes, so callers that give up
-// sooner would never learn that the bot is unreachable. The other thing for
-// reads is that lookups do not open a second connection.
+// sooner would never learn that the bot is unreachable. With reads, lookups do
+// not open a second connection.
 //
 // Telegram drops the login key of a bot after AUTH_KEY_DUPLICATED: every client
 // with the stored session would fail from then on, so the bot logs in once more
 // by its token, with a new key, unless it has to wait before (see botLogins) or
 // another client has done it.
-func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, reads bool, fn func(context.Context, *tg.Client) error) error {
+func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcgen.Bot, connections int, failFast, reads bool, fn func(context.Context, *tg.Client) error) error {
 	storage := &botSessionStorage{
 		queries: r.queries, cipher: r.cipher, userID: userID, botID: bot.BotID,
 		stored: append([]byte(nil), bot.Session...),
@@ -306,7 +307,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 	login := &loginUse{bot: userBot{userID, bot.BotID}, since: time.Now()}
 	started := false
 	run := func() error {
-		return r.runBotClient(ctx, bot, storage, login, connections, reads, func(runCtx context.Context, api *tg.Client) error {
+		return r.runBotClient(ctx, bot, storage, login, connections, failFast, reads, func(runCtx context.Context, api *tg.Client) error {
 			started = true
 			return fn(runCtx, api)
 		})
@@ -338,7 +339,7 @@ func (r *UploadAwareRunner) runBot(ctx context.Context, userID int64, bot *sqlcg
 // runBotClient runs one client of runBot. The client ends when Telegram answers on
 // any of its connections that the login is lost: a warm client would otherwise go
 // on, and fail every request.
-func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, storage *botSessionStorage, login *loginUse, connections int, reads bool, fn func(context.Context, *tg.Client) error) error {
+func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, storage *botSessionStorage, login *loginUse, connections int, failFast, reads bool, fn func(context.Context, *tg.Client) error) error {
 	clientCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	endIfLost := func(err error) {
@@ -349,10 +350,10 @@ func (r *UploadAwareRunner) runBotClient(ctx context.Context, bot *sqlcgen.Bot, 
 	var connected atomic.Bool
 	main := newMainConnection(clientCtx, endIfLost)
 	var onConnectionState func(telegram.ConnectionState)
-	if reads {
+	if failFast || reads {
 		onConnectionState = func(state telegram.ConnectionState) {
 			main.state(state)
-			if state == telegram.ConnectionStateDisconnected && !connected.Load() {
+			if failFast && state == telegram.ConnectionStateDisconnected && !connected.Load() {
 				cancel(errBotUnreachable)
 			}
 		}

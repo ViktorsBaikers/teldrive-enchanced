@@ -29,7 +29,7 @@ func (l oneBot) LeaseAccount(context.Context, int64, telegramstore.Operation, in
 func (oneBot) AccountID() int64 { return lostBotID }
 func (oneBot) Release()         {}
 func (l oneBot) RunPooled(ctx context.Context, connections int, fn func(context.Context, *tg.Client) error) error {
-	return l.runner.runOnBot(ctx, 1001, telegramstore.OperationDownload, l.bot(), connections, fn)
+	return l.runner.runOnBot(ctx, 1001, telegramstore.OperationDownload, l.bot(), connections, false, fn)
 }
 
 // startFilms returns a server with films and a function that reads the film of a message.
@@ -37,7 +37,7 @@ func startFilms(t *testing.T) (*loginServer, *telegramstore.DownloadClientPool, 
 	t.Helper()
 	server, runner, bot := startLoginServer(t)
 	server.films = true
-	if err := runner.runBot(t.Context(), 1001, bot(), 1, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+	if err := runner.runBot(t.Context(), 1001, bot(), 1, false, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	server.mu.Lock()
@@ -318,7 +318,7 @@ func TestUploadKeepsItsOwnConnection(t *testing.T) {
 	t.Parallel()
 	server, runner, bot := startLoginServer(t)
 	server.films = true
-	if err := runner.runBot(t.Context(), 1001, bot(), 2, false, func(ctx context.Context, api *tg.Client) error {
+	if err := runner.runOnBot(t.Context(), 1001, telegramstore.OperationUpload, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
 		if _, err := api.ChannelsGetChannels(ctx, []tg.InputChannelClass{&tg.InputChannel{ChannelID: 9001}}); err != nil {
 			return err
 		}

@@ -520,7 +520,7 @@ func TestBotWithLostLoginKeyLogsInAgain(t *testing.T) {
 			defer cancel()
 			server, runner, bot := startLoginServer(t)
 			for range 2 {
-				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, getSelf); err != nil {
+				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, test.failFast, getSelf); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -530,7 +530,7 @@ func TestBotWithLostLoginKeyLogsInAgain(t *testing.T) {
 
 			server.loseKeys(duplicated, test.methods...)
 			for run := range 2 {
-				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, getSelf); err != nil {
+				if err := runner.runBot(ctx, 1001, bot(), 2, test.failFast, test.failFast, getSelf); err != nil {
 					t.Fatalf("run %d with the lost key: %v", run, err)
 				}
 			}
@@ -548,7 +548,7 @@ func TestBotClientEndsWhenItsLoginKeyIsLost(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	server, runner, bot := startLoginServer(t)
-	err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+	err := runner.runBot(ctx, 1001, bot(), 2, true, true, func(ctx context.Context, api *tg.Client) error {
 		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.UsersGetUsersRequestTypeID)
 		if _, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}}); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
 			t.Errorf("request: %v", err)
@@ -572,7 +572,7 @@ func TestBotWorkRunsOnceWhenItsLoginKeyIsLost(t *testing.T) {
 	defer cancel()
 	server, runner, bot := startLoginServer(t)
 	runs := 0
-	err := runner.runBot(ctx, 1001, bot(), 2, false, func(ctx context.Context, api *tg.Client) error {
+	err := runner.runBot(ctx, 1001, bot(), 2, false, false, func(ctx context.Context, api *tg.Client) error {
 		runs++
 		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.UsersGetUsersRequestTypeID)
 		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
@@ -590,13 +590,13 @@ func TestBotWhoseNewLoginKeyIsLostToo(t *testing.T) {
 	defer cancel()
 	server, runner, bot := startLoginServer(t)
 	nothing := func(context.Context, *tg.Client) error { return nil }
-	if err := runner.runBot(ctx, 1001, bot(), 2, true, nothing); err != nil {
+	if err := runner.runBot(ctx, 1001, bot(), 2, true, true, nothing); err != nil {
 		t.Fatal(err)
 	}
 	server.mu.Lock()
 	server.lost = func(uint32, [8]byte) *tgerr.Error { return tgerr.New(406, "AUTH_KEY_DUPLICATED") }
 	server.mu.Unlock()
-	err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+	err := runner.runBot(ctx, 1001, bot(), 2, true, true, func(ctx context.Context, api *tg.Client) error {
 		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
 		return err
 	})
@@ -626,7 +626,7 @@ func TestUserWithLostLogin(t *testing.T) {
 		}
 	}
 	run(true) // never logged in
-	if err := bots.runBot(ctx, 1001, bot(), 1, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+	if err := bots.runBot(ctx, 1001, bot(), 1, false, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	run(false)
@@ -648,7 +648,7 @@ func TestBotWaitsWhenItsNewLoginIsLostToo(t *testing.T) {
 		id := userBot{1001, lostBotID}
 		start := func(want int) error {
 			t.Helper()
-			err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+			err := runner.runBot(ctx, 1001, bot(), 2, true, true, func(ctx context.Context, api *tg.Client) error {
 				_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
 				return err
 			})
@@ -745,12 +745,12 @@ func TestBotWorkRunsOnceAfterAnotherLogin(t *testing.T) {
 	defer cancel()
 	server, runner, bot := startLoginServer(t)
 	runs := 0
-	err := runner.runBot(ctx, 1001, bot(), 2, false, func(ctx context.Context, api *tg.Client) error {
+	err := runner.runBot(ctx, 1001, bot(), 2, false, false, func(ctx context.Context, api *tg.Client) error {
 		if runs++; runs > 1 {
 			return nil
 		}
 		server.loseKeys(tgerr.New(406, "AUTH_KEY_DUPLICATED"), tg.HelpGetConfigRequestTypeID, tg.UsersGetUsersRequestTypeID)
-		if err := runner.runBot(ctx, 1001, bot(), 2, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
+		if err := runner.runBot(ctx, 1001, bot(), 2, false, false, func(context.Context, *tg.Client) error { return nil }); err != nil {
 			t.Errorf("the other client: %v", err)
 		}
 		_, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
@@ -777,7 +777,7 @@ func TestBotClientsLogInOnce(t *testing.T) {
 		go func() { working.Wait(); close(together) }()
 		for range 8 {
 			clients.Go(func() {
-				if err := runner.runBot(ctx, 1001, row, 2, false, func(ctx context.Context, api *tg.Client) error {
+				if err := runner.runBot(ctx, 1001, row, 2, false, false, func(ctx context.Context, api *tg.Client) error {
 					if _, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}}); err != nil {
 						return err
 					}
@@ -819,7 +819,7 @@ func TestKeyLostAtAnotherDCIsNoLostLogin(t *testing.T) {
 		return err
 	}
 	for range 3 {
-		if err := runner.runBot(ctx, 1001, bot(), 2, true, read); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
+		if err := runner.runBot(ctx, 1001, bot(), 2, true, true, read); !tgerr.Is(err, "AUTH_KEY_DUPLICATED") {
 			t.Fatalf("err = %v, want the answer of DC 4", err)
 		}
 	}
@@ -845,7 +845,7 @@ func TestKeyLostOnFurtherHomeConnection(t *testing.T) {
 			defer cancel()
 			server, runner, bot := startLoginServer(t)
 			server.lostOnMedia = method
-			err := runner.runBot(ctx, 1001, bot(), 2, true, func(ctx context.Context, api *tg.Client) error {
+			err := runner.runBot(ctx, 1001, bot(), 2, true, true, func(ctx context.Context, api *tg.Client) error {
 				_, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}, Limit: 4096})
 				select {
 				case <-ctx.Done():
