@@ -260,7 +260,8 @@ test.describe("embedded tracks setting", () => {
     // Every script the page loads, to prove the optional code stays out of it.
     const scripts: string[] = [];
     page.on("request", (request) => {
-      if (request.resourceType() === "script") scripts.push(request.url());
+      // Without the query: its random hash can hold "ac3".
+      if (request.resourceType() === "script") scripts.push(new URL(request.url()).pathname);
     });
 
     await openVideo(page, items.multi.name);
@@ -276,7 +277,7 @@ test.describe("embedded tracks setting", () => {
     await expect(page.getByText("English", { exact: true })).toHaveCount(0);
 
     // Nothing from the track reader was fetched.
-    expect(scripts.filter((url) => /embedded-tracks|mediabunny|ac3/i.test(url))).toEqual([]);
+    expect(scripts.filter((path) => /embedded-tracks|mediabunny|ac3/i.test(path))).toEqual([]);
     expect(requests.get(items.multi.name)?.length).toBeGreaterThan(0);
   });
 
