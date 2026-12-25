@@ -4186,6 +4186,11 @@ paths:
         Closing/deleted storage channels return ordinary 409/conflict, not
         parent loss.
 
+        A channel that Telegram refuses to the account of its owner too returns
+        409/channel_unavailable:
+
+        no repetition helps until another channel is selected.
+
         Terminal destination loss returns 409/upload_parent_unavailable without
         relocation.
       parameters:

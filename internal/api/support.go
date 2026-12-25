@@ -155,6 +155,8 @@ func mapServiceError(err error) error {
 		return problem(http.StatusConflict, "channel_not_selected", "no storage channel is selected and automatic channel creation is off; select a channel in the settings", err)
 	case errors.Is(err, channels.ErrAutoCreateOff):
 		return problem(http.StatusConflict, "channel_full", "the selected storage channel is full or unavailable and automatic channel creation is off; select another channel in the settings", err)
+	case errors.As(err, new(*telegramstore.ChannelUnavailableError)):
+		return problem(http.StatusConflict, channelUnavailable, "Telegram no longer has the storage channel, or it is closed to your account; create or select another channel in the settings", err)
 	case errors.As(err, new(*telegramstore.BotsRefusedError)):
 		message := "Telegram refused too many bots in the new storage channel; the server log names the reason"
 		if refused, _ := errors.AsType[*telegramstore.BotsRefusedError](err); refused.AdminLimit() {
@@ -187,6 +189,9 @@ func mapServiceError(err error) error {
 		return problem(http.StatusInternalServerError, "internal_error", "request failed", err)
 	}
 }
+
+// channelUnavailable is the code of telegramstore.ChannelUnavailableError.
+const channelUnavailable = "channel_unavailable"
 
 // floodWait is how long Telegram asked to wait, or 0.
 func floodWait(err error) time.Duration {
@@ -303,6 +308,9 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 			notes.Attrs = append(notes.Attrs, slog.Any("upload_id", part.UploadID), slog.Any("part", part.PartNo), slog.String("reason", part.Reason),
 				slog.String("consequence", "this part is not stored; the client has to send it again"))
 		}
+	}
+	if gone, ok := errors.AsType[*telegramstore.ChannelUnavailableError](err); ok && notes != nil && code == channelUnavailable {
+		notes.Attrs = append(append(notes.Attrs, slog.Int64("channel_id", gone.ChannelID)), failureAttrs(err)...)
 	}
 	if status >= http.StatusInternalServerError && (failed || !canceled) {
 		attrs := failureAttrs(err)

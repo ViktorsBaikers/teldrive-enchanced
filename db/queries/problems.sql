@@ -58,4 +58,7 @@ SELECT 'file', f.id::text, f.name FROM /* TEMPLATE: schema */files f
 WHERE f.user_id = sqlc.arg(user_id) AND f.id = ANY(sqlc.arg(files)::uuid[])
 UNION ALL
 SELECT 'bot', b.bot_id::text, COALESCE(b.username, 'bot-' || b.bot_id) FROM /* TEMPLATE: schema */bots b
-WHERE b.user_id = sqlc.arg(user_id) AND b.bot_id = ANY(sqlc.arg(bots)::bigint[]);
+WHERE b.user_id = sqlc.arg(user_id) AND b.bot_id = ANY(sqlc.arg(bots)::bigint[])
+UNION ALL
+SELECT 'channel', c.channel_id::text, c.name FROM /* TEMPLATE: schema */channels c
+WHERE c.user_id = sqlc.arg(user_id) AND c.channel_id = ANY(sqlc.arg(channels)::bigint[]);

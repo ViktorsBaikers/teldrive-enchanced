@@ -161,11 +161,16 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 
 	var stored StoredPart
 	outside := false // the bot is not in the channel; nothing was read or sent
+	removed := false // the bot was in the channel at an earlier upload; the body is read
 	upload := func(runCtx context.Context, api *tg.Client) error {
+		clientID, known := ClientID(runCtx)
+		bot := known && clientID != request.UserID
 		channel, err := inputChannelCached(runCtx, api, request.ChannelID, s.globalCache)
 		if err != nil {
-			clientID, known := ClientID(runCtx)
-			outside = known && clientID != request.UserID && channelMissing(err)
+			outside = bot && channelMissing(err)
+			if !bot && channelMissing(err) {
+				return &ChannelUnavailableError{ChannelID: request.ChannelID, Err: err}
+			}
 			return err
 		}
 		uploaded, err := uploader.NewUploader(uploadParts{api}).
@@ -184,7 +189,16 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 			To(&tg.InputPeerChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash}).
 			Media(runCtx, document)
 		if err != nil {
-			return fmt.Errorf("publish Telegram document message: %w", err)
+			err = fmt.Errorf("publish Telegram document message: %w", err)
+			missing := channelMissing(err)
+			if missing && known && s.globalCache != nil {
+				_ = s.globalCache.Delete(runCtx, channelKey(clientID, request.ChannelID))
+			}
+			removed = bot && missing
+			if !bot && (missing || tgerr.Is(err, "CHAT_WRITE_FORBIDDEN", "CHAT_ADMIN_REQUIRED")) {
+				return &ChannelUnavailableError{ChannelID: request.ChannelID, Err: err}
+			}
+			return err
 		}
 		messageID, documentSize, err := uploadedDestinationMessage(response, request.ChannelID)
 		if err != nil {
@@ -206,6 +220,9 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 		}
 		err = runWithConnections(ctx, s.runner, request.UserID, operation, threads, upload)
 	}
+	if removed && s.missingForAccount(ctx, request.UserID, request.ChannelID) {
+		err = &ChannelUnavailableError{ChannelID: request.ChannelID, Err: err}
+	}
 	if err != nil {
 		return stored, err
 	}
@@ -216,6 +233,14 @@ func (s *GotdStorage) Upload(ctx context.Context, request UploadRequest) (Stored
 		return StoredPart{}, fmt.Errorf("Telegram upload ended without a stored document: %w", ErrClientUnavailable)
 	}
 	return stored, nil
+}
+
+// missingForAccount tells a channel that is gone from one that only a bot was removed from.
+func (s *GotdStorage) missingForAccount(ctx context.Context, userID, channelID int64) bool {
+	return channelMissing(s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
+		_, err := fullChannel(runCtx, api, channelID)
+		return err
+	}))
 }
 
 func (s *GotdStorage) runUpload(ctx context.Context, userID int64, threads int, fn func(context.Context, *tg.Client) error) error {
@@ -1378,6 +1403,10 @@ func channelMissing(err error) bool {
 	return errors.Is(err, ErrInvalidChannel) || tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE")
 }
 
+func channelKey(clientID, channelID int64) string {
+	return cache.Key("telegram", "channel", clientID, channelID)
+}
+
 func inputChannelCached(ctx context.Context, api *tg.Client, channelID int64, c cache.Cacher) (*tg.InputChannel, error) {
 	if c == nil {
 		return inputChannel(ctx, api, channelID)
@@ -1386,7 +1415,7 @@ func inputChannelCached(ctx context.Context, api *tg.Client, channelID int64, c 
 	if !ok {
 		return inputChannel(ctx, api, channelID)
 	}
-	result, err := cache.Fetch(ctx, c, cache.Key("telegram", "channel", clientID, channelID), 4*time.Hour, func() (cachedInputChannel, error) {
+	result, err := cache.Fetch(ctx, c, channelKey(clientID, channelID), 4*time.Hour, func() (cachedInputChannel, error) {
 		channel, err := fullChannel(ctx, api, channelID)
 		if err != nil {
 			return cachedInputChannel{}, err

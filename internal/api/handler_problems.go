@@ -305,7 +305,7 @@ func (h *Handler) serverProblems(ctx context.Context, userID int64, _ time.Time)
 // also for an administrator.
 func (h *Handler) nameProblems(ctx context.Context, userID int64, items []gen.Problem) error {
 	var uploads, files []pgtype.UUID
-	var botIDs []int64
+	var botIDs, channelIDs []int64
 	for _, item := range items {
 		if item.Source != gen.ProblemSourceServer {
 			continue
@@ -319,11 +319,14 @@ func (h *Handler) nameProblems(ctx context.Context, userID int64, items []gen.Pr
 		if item.BotId.Set {
 			botIDs = append(botIDs, item.BotId.Value)
 		}
+		if item.Code.Value == channelUnavailable {
+			channelIDs = append(channelIDs, item.ChannelId.Value)
+		}
 	}
-	if len(uploads)+len(files)+len(botIDs) == 0 {
+	if len(uploads)+len(files)+len(botIDs)+len(channelIDs) == 0 {
 		return nil
 	}
-	rows, err := h.Catalog.ProblemNames(ctx, userID, uploads, files, botIDs)
+	rows, err := h.Catalog.ProblemNames(ctx, userID, uploads, files, botIDs, channelIDs)
 	if err != nil {
 		return err
 	}
@@ -334,6 +337,10 @@ func (h *Handler) nameProblems(ctx context.Context, userID int64, items []gen.Pr
 	for i := range items {
 		item := &items[i]
 		if item.Source == gen.ProblemSourceServer {
+			if item.Code.Value == channelUnavailable { // the page says so of the channel, not of the upload
+				item.Subject = optionalName(names["channel"+strconv.FormatInt(item.ChannelId.Value, 10)])
+				continue
+			}
 			item.Subject = optionalName(cmp.Or(
 				names["upload"+uuid.UUID(item.UploadId.Value).String()],
 				names["file"+uuid.UUID(item.FileId.Value).String()],

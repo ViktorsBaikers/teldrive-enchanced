@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	api "github.com/tgdrive/teldrive/v2/internal/api"
@@ -217,6 +218,10 @@ func TestLogLinesOfOneEvent(t *testing.T) {
 		{"a part that Telegram did not take", func() {
 			send(http.MethodPut, "/api/v1/uploads/"+uuid.UUID(session.ID.Bytes).String()+"/parts/1", "", bytes.NewReader(make([]byte, 100)), http.StatusInternalServerError)
 		}, 1, []string{`"level":"ERROR"`, "http.request", "telegram_upload_failed", uuid.UUID(session.ID.Bytes).String(), "send it again"}},
+		{"a part for a channel that is gone", func() {
+			storage.fail = &telegramstore.ChannelUnavailableError{ChannelID: channel.ID, Err: tgerr.New(400, "CHANNEL_PRIVATE")}
+			send(http.MethodPut, "/api/v1/uploads/"+uuid.UUID(session.ID.Bytes).String()+"/parts/1", "", bytes.NewReader(make([]byte, 100)), http.StatusConflict)
+		}, 1, []string{`"level":"WARN"`, "http.request", `"code":"channel_unavailable"`, `"telegram_error":"CHANNEL_PRIVATE"`, fmt.Sprintf(`"channel_id":%d`, channel.ID)}},
 	} {
 		out.Reset()
 		scenario.send()

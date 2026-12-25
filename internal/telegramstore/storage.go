@@ -167,6 +167,18 @@ func (e *ChannelBotError) Unwrap() error { return e.Err }
 // that is left out goes off for every channel, so that is right for single bots only.
 func TooManyRefused(refused, total int) bool { return refused > max(1, total/4) }
 
+// ChannelUnavailableError ends an upload to a channel that Telegram refuses to the account of the user
+// too: it is deleted, or closed to that account. No repetition helps. A refused bot alone never gives it.
+type ChannelUnavailableError struct {
+	ChannelID int64
+	Err       error
+}
+
+func (e *ChannelUnavailableError) Error() string {
+	return fmt.Sprintf("storage channel is not available to the account: %v", e.Err)
+}
+func (e *ChannelUnavailableError) Unwrap() error { return e.Err }
+
 // BotsRefusedError ends the creation of a channel without leaving a bot out.
 type BotsRefusedError struct {
 	Refused, Total int

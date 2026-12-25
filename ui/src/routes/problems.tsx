@@ -79,6 +79,8 @@ function logLine(problem: Problem): Advice {
     case "channel_full":
     case "channel_not_selected":
       return { event: problem.code, step: problem.code, target: CHANNELS };
+    case "channel_unavailable":
+      return { event: problem.code, step: "channel_full", target: CHANNELS };
     case "channel_bots_refused":
       return { event: "request", step: "bot", target: BOTS };
     case "telegram_login_lost":
@@ -172,7 +174,8 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
   const { event, step, target } = explain(problem);
   const until = problem.until ? date(problem.until) : "";
   // Not every line of the server log has a name, so its texts end before one.
-  const last = problem.botId ? "bot" : "file";
+  const last =
+    event === "channel_unavailable" ? "channel" : problem.botId ? "bot" : "file";
   const answer = problem.telegramError ? "given" : ANSWERS[problem.reason ?? ""];
   const ofBot = problem.source === "bot" || problem.source === "task";
   const names = [

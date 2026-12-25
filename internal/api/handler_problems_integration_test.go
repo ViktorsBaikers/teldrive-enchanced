@@ -191,11 +191,12 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 		for _, line := range [][]any{
 			{"code", "part", "upload_id", upload, "reason", "telegram_upload_failed", "telegram_error", "FILE_PARTS_INVALID"},
 			{"code", "file", "file_id", file}, {"code", "bot", "bot_id", user + 6},
+			{"code", "channel_unavailable", "upload_id", upload, "channel_id", user + 7},
 		} {
 			logger.Error("http.request", append(line, "status", 500, "user_id", user)...)
 		}
 	}
-	names := map[string]string{"part": "1001 moving", "file": "1001 film 3", "bot": "1001_works"}
+	names := map[string]string{"part": "1001 moving", "file": "1001 film 3", "bot": "1001_works", "channel_unavailable": "1001 films"}
 	logFaults(1001)
 	mine := index(list(principal.Identity{UserID: 1001}, 100))
 	for code, want := range names {
