@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -71,6 +72,8 @@ type loginServer struct {
 	logins   int
 	// loginTime is how long a login takes.
 	loginTime time.Duration
+	// refuses, if set, tells whether the next connection is refused.
+	refuses atomic.Pointer[func() bool]
 	// lostOnMedia is the method whose requests the media-only address of DC 2 refuses,
 	// as the key is lost. Without it there is no such address.
 	lostOnMedia uint32
@@ -299,6 +302,10 @@ func startLoginServer(t *testing.T) (*loginServer, *UploadAwareRunner, func() *s
 		})
 	}
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuses := server.refuses.Load(); refuses != nil && (*refuses)() {
+			http.Error(w, "no network", http.StatusBadGateway)
+			return
+		}
 		listener := listeners[r.Host]
 		if listener == nil {
 			listener = listeners["192.0.2.1:443"] // the first addresses of gotd

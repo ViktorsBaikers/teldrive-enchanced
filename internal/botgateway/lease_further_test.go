@@ -25,8 +25,9 @@ func (d eligibleBots) Query(context.Context, string, ...any) (pgx.Rows, error) {
 
 type botRows struct {
 	pgx.Rows
-	ids []int64
-	row int
+	ids   []int64
+	token []byte
+	row   int
 }
 
 func (r *botRows) Next() bool { r.row++; return r.row <= len(r.ids) }
@@ -34,6 +35,9 @@ func (r *botRows) Err() error { return nil }
 func (r *botRows) Close()     {}
 func (r *botRows) Scan(dest ...any) error {
 	*dest[0].(*int64) = r.ids[r.row-1]
+	if r.token != nil {
+		*dest[2].(*[]byte) = r.token
+	}
 	return nil
 }
 
