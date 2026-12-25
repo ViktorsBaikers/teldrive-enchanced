@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 func answer(code int, message string) error {
@@ -41,6 +42,8 @@ func TestAdviceNeedsAProof(t *testing.T) {
 		"deleted bot":                    {invite: answer(400, "INPUT_USER_DEACTIVATED"), state: ChannelRefused, reason: FailureAccountDeleted, code: "INPUT_USER_DEACTIVATED", advice: AdviceRemove},
 		"setting at BotFather":           {invite: answer(400, "BOT_GROUPS_BLOCKED"), state: ChannelRefused, reason: FailureGroupsBlocked, code: "BOT_GROUPS_BLOCKED", advice: AdviceAllowGroups},
 		"full channel":                   {invite: answer(400, "ADMINS_TOO_MUCH"), state: ChannelRefused, reason: FailureTooManyAdmins, code: "ADMINS_TOO_MUCH"},
+		"channel gone":                   {invite: fmt.Errorf("%w: %w", telegramstore.ErrInvalidChannel, answer(400, "CHANNEL_INVALID")), enabled: true, state: ChannelRefused, reason: FailureChannelUnavailable, code: "CHANNEL_INVALID"},
+		"channel gone, no answer":        {invite: telegramstore.ErrInvalidChannel, enabled: true, state: ChannelFailed, reason: FailureChannelUnavailable},
 		"kicked":                         {invite: answer(400, "USER_KICKED"), state: ChannelNotMember, reason: FailureRemovedFromChannel, code: "USER_KICKED"},
 		"no connection":                  {invite: errors.New("could not connect to Telegram"), state: ChannelFailed, reason: FailureConnection},
 		"account of the owner":           {invite: answer(401, "USER_DEACTIVATED"), state: ChannelFailed, reason: FailureOwnerAccount, code: "USER_DEACTIVATED"},

@@ -1271,7 +1271,7 @@ func (s *GotdStorage) InviteBot(ctx context.Context, userID, channelID int64, us
 	if s.runner == nil || userID <= 0 || channelID == 0 || username == "" {
 		return ErrInvalidRequest
 	}
-	return s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
+	err := s.runner.Run(ctx, userID, OperationManage, func(runCtx context.Context, api *tg.Client) error {
 		slog.InfoContext(runCtx, "Resolving Telegram channel for bot provisioning",
 			"user_id", userID,
 			"channel_id", channelID,
@@ -1319,6 +1319,10 @@ func (s *GotdStorage) InviteBot(ctx context.Context, userID, channelID int64, us
 		)
 		return nil
 	})
+	if tgerr.Is(err, "CHANNEL_INVALID", "CHANNEL_PRIVATE") {
+		return fmt.Errorf("%w: %w", ErrInvalidChannel, err)
+	}
+	return err
 }
 
 func setBotAdmin(ctx context.Context, api *tg.Client, channel tg.InputChannelClass, bot tg.InputUserClass) error {

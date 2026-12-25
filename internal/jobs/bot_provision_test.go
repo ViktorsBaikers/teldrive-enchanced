@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	"github.com/tgdrive/teldrive/v2/internal/testutil/onepool"
 )
 
@@ -27,19 +29,16 @@ func (knownBot) Verify(context.Context, string) (bots.Identity, error) {
 }
 
 type invitedChannels struct {
-	mu   sync.Mutex
-	ids  []int64
-	gone int64
+	mu    sync.Mutex
+	ids   []int64
+	fails map[int64]error
 }
 
 func (i *invitedChannels) InviteBot(_ context.Context, _, channelID int64, _ string) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.ids = append(i.ids, channelID)
-	if channelID == i.gone {
-		return errors.New("CHANNEL_INVALID")
-	}
-	return nil
+	return i.fails[channelID]
 }
 
 func provisionWorker(t *testing.T, inviter *invitedChannels, answers map[string]any) *BotProvisionWorker {
@@ -89,21 +88,26 @@ func TestLateBotProvisionLeavesADeletedBotAlone(t *testing.T) {
 }
 
 // A bot that only a new channel refused was in use for all others, even for one that is gone by now.
-func TestBotThatWasOnNeedsOnlyTheChannelsItMissed(t *testing.T) {
-	queued := time.Now()
+func TestBotIsOnWhenItIsInAllChannelsThatExist(t *testing.T) {
+	queued, wait, gone := time.Now(), errors.New("no connection"), fmt.Errorf("%w: CHANNEL_INVALID", telegramstore.ErrInvalidChannel)
 	for _, tc := range []struct {
 		name    string
 		known   []int64
 		created time.Time
+		answers map[int64]error
 		invited []int64
 		fails   bool
 	}{
-		{"left out", []int64{9001}, queued.Add(-time.Hour), []int64{9002}, false},
-		{"added by the owner", nil, queued.Add(-time.Hour), []int64{9001, 9002}, true},
-		{"deleted and added again", []int64{9001}, queued.Add(time.Hour), []int64{9001, 9002}, true},
+		{"left out", []int64{9001}, queued.Add(-time.Hour), map[int64]error{9001: wait}, []int64{9002}, false},
+		{"added by the owner", nil, queued.Add(-time.Hour), map[int64]error{9001: wait}, []int64{9001, 9002}, true},
+		{"deleted and added again", []int64{9001}, queued.Add(time.Hour), map[int64]error{9001: wait}, []int64{9001, 9002}, true},
+		{"one gone", nil, queued.Add(-time.Hour), map[int64]error{9001: gone}, []int64{9001, 9002}, false},
+		{"all gone", nil, queued.Add(-time.Hour), map[int64]error{9001: gone, 9002: gone}, []int64{9001, 9002}, true},
+		{"one gone, one for the moment", nil, queued.Add(-time.Hour), map[int64]error{9001: gone, 9002: wait}, []int64{9001, 9002}, true},
+		{"new one gone, known one there", []int64{9001}, queued.Add(-time.Hour), map[int64]error{9002: gone}, []int64{9002}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inviter := &invitedChannels{gone: 9001}
+			inviter := &invitedChannels{fails: tc.answers}
 			bot := &sqlcgen.Bot{UserID: 1001, BotID: 777, CreatedAt: pgtype.Timestamptz{Time: tc.created, Valid: true}}
 			worker := provisionWorker(t, inviter, map[string]any{
 				"ListChannels": []any{&sqlcgen.Channel{UserID: 1001, ChannelID: 9002}, &sqlcgen.Channel{UserID: 1001, ChannelID: 9001}},

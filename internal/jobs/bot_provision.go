@@ -90,7 +90,7 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 		}
 		username := strings.TrimSpace(row.Username.String)
 		var wg sync.WaitGroup
-		var inviteErr error
+		var inviteErr, missingErr error
 		answers := make(map[int64]error, len(channels))
 		freshAdminRestriction := false
 		var inviteMu sync.Mutex
@@ -111,13 +111,24 @@ func (w *BotProvisionWorker) Work(ctx context.Context, job *river.Job[BotProvisi
 				inviteMu.Lock()
 				defer inviteMu.Unlock()
 				answers[channel.ChannelID] = err
-				if err != nil {
+				switch {
+				case errors.Is(err, telegramstore.ErrInvalidChannel):
+					missingErr = errors.Join(missingErr, err)
+				case err != nil:
 					freshAdminRestriction = freshAdminRestriction || tgerr.Is(err, "FRESH_CHANGE_ADMINS_FORBIDDEN")
 					inviteErr = errors.Join(inviteErr, err)
 				}
 			})
 		}
 		wg.Wait()
+		accepted := len(answers) < len(channels) // the known ones
+		for _, err := range answers {
+			accepted = accepted || err == nil
+		}
+		// No bot can enter a channel that is gone, so it keeps none off that another channel accepted.
+		if !accepted || inviteErr != nil {
+			inviteErr = errors.Join(inviteErr, missingErr)
+		}
 		w.record(ctx, job, botID, nil, answers)
 		if inviteErr != nil {
 			inviteErr = fmt.Errorf("%w: %w", bots.ErrInvite, inviteErr)
