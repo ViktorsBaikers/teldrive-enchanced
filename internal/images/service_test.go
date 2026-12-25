@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,7 +24,9 @@ import (
 	"testing"
 	"time"
 
+	gimg "github.com/divyam234/gimg"
 	"github.com/divyam234/gimg/process"
+	"github.com/gen2brain/jpegn"
 	"github.com/gen2brain/vpx/webp"
 )
 
@@ -428,5 +431,163 @@ func TestRejectsOversizedDecodedImageBeforeAllocation(t *testing.T) {
 		if err := s.Transform(context.Background(), io.Discard, source, 20, 20, 85); err == nil || strings.Contains(err.Error(), "pixel limit") != refused {
 			t.Errorf("%v: %v; refused for its size: %t", size, err, refused)
 		}
+	}
+}
+
+// scene has soft colours, fine texture and hard edges, and no two corners alike.
+func scene(w, h int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			u, v := float64(x)/float64(w), float64(y)/float64(h)
+			texture := 12*math.Sin(float64(x)/3) + 12*math.Sin(float64(x+2*y)/7)
+			c := color.RGBA{uint8(40 + 170*u + texture), uint8(40 + 170*v + texture), uint8(200 - 80*u - 80*v + texture), 255}
+			switch {
+			case math.Hypot(float64(x)-0.3*float64(w), float64(y)-0.3*float64(h)) < 0.2*float64(min(w, h)):
+				c = color.RGBA{225, 40, 30, 255}
+			case u > 0.6 && v > 0.6 && (x/40+y/40)%2 == 0:
+				c = color.RGBA{250, 250, 250, 255}
+			}
+			img.SetRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
+func encodeJPEG(t *testing.T, img image.Image, options jpegn.EncodeOptions) []byte {
+	t.Helper()
+	options.Quality = 90
+	var b bytes.Buffer
+	if err := jpegn.Encode(&b, img, &options); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// cmykJPEG puts four grey pictures into one file, a scan for each ink, inverted as Adobe programs write it.
+func cmykJPEG(t *testing.T, img *image.RGBA) []byte {
+	b := img.Bounds()
+	var tables, frame, scans []byte
+	for ink := range 4 {
+		plane := image.NewGray(b)
+		for i := range plane.Pix {
+			p := img.Pix[4*i : 4*i+3]
+			if k := max(p[0], p[1], p[2], 1); ink == 3 {
+				plane.Pix[i] = k
+			} else {
+				plane.Pix[i] = uint8(int(p[ink]) * 255 / int(k))
+			}
+		}
+		data := encodeJPEG(t, plane, jpegn.EncodeOptions{Subsampling: jpegn.SubsampleGray})
+		tables = nil
+		for i := 2; ; {
+			end := i + 2 + int(binary.BigEndian.Uint16(data[i+2:]))
+			switch data[i+1] {
+			case 0xc0:
+				frame = data[i:end]
+			case 0xdb, 0xc4:
+				tables = append(tables, data[i:end]...)
+			case 0xda:
+				scans = append(scans, 0xff, 0xda, 0, 8, 1, byte(ink+1), 0, 0, 63, 0)
+				scans = append(scans, data[end:len(data)-2]...)
+			}
+			if data[i+1] == 0xda {
+				break
+			}
+			i = end
+		}
+	}
+	out := []byte("\xff\xd8\xff\xee\x00\x0eAdobe\x00\x64\x00\x00\x00\x00\x00")
+	out = append(out, tables...)
+	out = append(out, 0xff, 0xc0, 0, 20)
+	out = append(out, frame[4:9]...)
+	out = append(out, 4, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0)
+	return append(append(out, scans...), 0xff, 0xd9)
+}
+
+// A JPEG is decoded at a half, a quarter or an eighth of its size where that is enough for the
+// preview. That must not turn, shift or recolour it, compared with decoding every pixel.
+func TestJPEGPreviewsLikeFromEveryPixel(t *testing.T) {
+	s, err := New("", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	every, err := process.New(process.Config{MaxInputBytes: MaxInputBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	photo, small := scene(1703, 1277), scene(300, 200)
+	type sample struct {
+		name               string
+		data               []byte
+		box, width, height int
+		least              float64
+	}
+	tests := []sample{
+		{"4:4:4", encodeJPEG(t, photo, jpegn.EncodeOptions{Subsampling: jpegn.Subsample444}), 128, 128, 96, 34},
+		{"4:2:2", encodeJPEG(t, photo, jpegn.EncodeOptions{Subsampling: jpegn.Subsample422}), 128, 128, 96, 34},
+		{"4:4:0", encodeJPEG(t, photo, jpegn.EncodeOptions{Subsampling: jpegn.Subsample440}), 128, 128, 96, 34},
+		{"4:2:0", encodeJPEG(t, photo, jpegn.EncodeOptions{Subsampling: jpegn.Subsample420}), 128, 128, 96, 34},
+		{"progressive", encodeJPEG(t, photo, jpegn.EncodeOptions{Progressive: true}), 128, 128, 96, 34},
+		{"grey", encodeJPEG(t, photo, jpegn.EncodeOptions{Subsampling: jpegn.SubsampleGray}), 128, 128, 96, 34},
+		{"restart markers", encodeJPEG(t, photo, jpegn.EncodeOptions{RestartInterval: 5}), 128, 128, 96, 34},
+		{"CMYK", cmykJPEG(t, photo), 128, 128, 96, 34},
+		{"an eighth", encodeJPEG(t, photo, jpegn.EncodeOptions{}), 72, 72, 54, 34},
+		{"exactly a quarter", encodeJPEG(t, scene(1664, 1248), jpegn.EncodeOptions{}), 128, 128, 96, 34},
+		{"an eighth is hardly more than the preview", encodeJPEG(t, scene(2080, 1560), jpegn.EncodeOptions{}), 256, 256, 192, 37},
+		{"very wide", encodeJPEG(t, scene(6000, 90), jpegn.EncodeOptions{}), 128, 128, 2, 34},
+		{"very high", encodeJPEG(t, scene(90, 6000), jpegn.EncodeOptions{}), 128, 2, 128, 34},
+		{"smaller than the preview", encodeJPEG(t, small, jpegn.EncodeOptions{}), 416, 300, 200, 34},
+	}
+	for orientation := 1; orientation <= 8; orientation++ {
+		exif := []byte{
+			'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0,
+			1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, byte(orientation), 0, 0, 0, 0, 0, 0, 0,
+		}
+		width, height := 128, 96
+		if orientation > 4 {
+			width, height = 96, 128
+		}
+		tests = append(tests, sample{fmt.Sprintf("orientation %d", orientation), encodeJPEG(t, photo, jpegn.EncodeOptions{Exif: exif}), 128, width, height, 34})
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got, want bytes.Buffer
+			source := process.Source{Key: "file", Version: "1", Open: func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(tc.data)), nil
+			}}
+			if err := s.Transform(t.Context(), &got, source, tc.box, tc.box, 85); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := every.Transform(t.Context(), &want, bytes.NewReader(tc.data), process.Options{
+				Width: tc.box, Height: tc.box, Mode: process.Fit, Filter: gimg.Lanczos3,
+				Encode: process.EncodeOptions{Format: process.WebP, Quality: 85, WebPMethod: 4},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			a, errA := webp.Decode(&got)
+			b, errB := webp.Decode(&want)
+			if err := errors.Join(errA, errB); err != nil {
+				t.Fatal(err)
+			}
+			if size := a.Bounds().Size(); size != image.Pt(tc.width, tc.height) || size != b.Bounds().Size() {
+				t.Fatalf("size %v, from every pixel %v, want %dx%d", size, b.Bounds().Size(), tc.width, tc.height)
+			}
+			var squares float64
+			for y := range tc.height {
+				for x := range tc.width {
+					r, g, b1, _ := a.At(x, y).RGBA()
+					r2, g2, b2, _ := b.At(x, y).RGBA()
+					for _, d := range []int{int(r>>8) - int(r2>>8), int(g>>8) - int(g2>>8), int(b1>>8) - int(b2>>8)} {
+						squares += float64(d * d)
+					}
+				}
+			}
+			psnr := 10 * math.Log10(255*255*float64(3*tc.width*tc.height)/squares)
+			if psnr < tc.least {
+				t.Errorf("the preview differs too much: %.1f dB", psnr)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package images
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -19,6 +20,7 @@ import (
 
 	gimg "github.com/divyam234/gimg"
 	"github.com/divyam234/gimg/process"
+	"github.com/gen2brain/jpegn"
 	"github.com/gen2brain/vpx/webp"
 )
 
@@ -50,21 +52,86 @@ func runDecoder(args []string) {
 	for i := range values {
 		values[i], _ = strconv.Atoi(args[i])
 	}
+	input := bufio.NewReader(os.Stdin)
+	if start, _ := input.Peek(2); string(start) == "\xff\xd8" {
+		endDecoder(previewJPEG(os.Stdout, input, values[0], values[1], values[2]))
+	}
 	p, err := process.New(process.Config{
 		Concurrency: 1, Workers: 2, MaxInputBytes: MaxInputBytes,
 		MaxSourcePixels: maxSourcePixels, MaxOutputPixels: MaxDimension * MaxDimension,
 	})
 	if err == nil {
-		_, err = p.Transform(context.Background(), os.Stdout, os.Stdin, process.Options{
+		_, err = p.Transform(context.Background(), os.Stdout, input, process.Options{
 			Width: values[0], Height: values[1], Mode: process.Fit, Filter: gimg.Lanczos3,
 			Encode: process.EncodeOptions{Format: process.WebP, Quality: values[2], WebPMethod: 4},
 		})
 	}
+	endDecoder(err)
+}
+
+func endDecoder(err error) {
 	if err != nil {
 		fmt.Fprint(os.Stderr, err)
 		os.Exit(decoderRefused)
 	}
 	os.Exit(0)
+}
+
+// previewJPEG decodes at a half, a quarter or an eighth of the size, which saves a third of the time.
+// It keeps at least twice the pixels of the preview: JPEGShrink of gimg goes down to the preview itself,
+// and photos lose a tenth of their sharpness.
+func previewJPEG(w io.Writer, r io.Reader, width, height, quality int) error {
+	data, err := io.ReadAll(io.LimitReader(r, MaxInputBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > MaxInputBytes {
+		return errors.New("the picture has too many bytes")
+	}
+	source, err := jpegn.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	if source.Width < 1 || source.Height < 1 || int64(source.Width)*int64(source.Height) > maxSourcePixels {
+		return errors.New("the picture has too many pixels")
+	}
+	size := fit(source.Width, source.Height, width, height)
+	// Only the decoder knows whether the camera was held upright, so there must be enough for both.
+	turned := fit(source.Height, source.Width, width, height)
+	part := 8
+	for part > 1 && (source.Width/part < 2*max(size.X, turned.Y) || source.Height/part < 2*max(size.Y, turned.X)) {
+		part /= 2
+	}
+	decoded, err := jpegn.Decode(bytes.NewReader(data), &jpegn.Options{ToRGBA: true, AutoRotate: true, ScaleDenom: part})
+	if err != nil {
+		return err
+	}
+	preview, ok := decoded.(*image.RGBA)
+	if !ok {
+		return fmt.Errorf("unexpected picture %T", decoded)
+	}
+	if (preview.Rect.Dx() > preview.Rect.Dy()) != (source.Width > source.Height) {
+		size = turned
+	}
+	if preview.Rect.Size() != size {
+		preview = image.NewRGBA(image.Rectangle{Max: size})
+		if err := gimg.New(2).Resize(preview, decoded.(*image.RGBA), gimg.Lanczos3); err != nil {
+			return err
+		}
+	}
+	return webp.Encode(w, preview, webp.EncodeOptions{Quality: quality, Method: 4, Threads: 2})
+}
+
+// fit gives the size of a preview within width and height, never larger than the picture.
+func fit(w, h, width, height int) image.Point {
+	n, d := width, w
+	if height*w < width*h {
+		n, d = height, h
+	}
+	if n >= d {
+		return image.Pt(w, h)
+	}
+	return image.Pt(max(1, (2*w*n+d)/(2*d)), max(1, (2*h*n+d)/(2*d)))
 }
 
 // decode returns after the end of the process, which ctx ends at once. The key of source ends with the ID of the file.
