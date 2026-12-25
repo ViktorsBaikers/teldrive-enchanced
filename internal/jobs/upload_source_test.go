@@ -143,6 +143,65 @@ func TestInspectHTTPSourceNamesTheFailure(t *testing.T) {
 	}
 }
 
+func TestExpandAllReadsTheOtherSources(t *testing.T) {
+	root := t.TempDir()
+	film := filepath.Join(root, "film.mkv")
+	if err := os.WriteFile(film, []byte("body"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/dead.mkv" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("body"))
+	}))
+	defer server.Close()
+	worker := NewUploadBatchWorker(nil, http.DefaultClient, nil, nil, []string{root})
+	dead := UploadSource{Type: "http", URL: server.URL + "/dead.mkv?token=secret"}
+	args := UploadBatchArgs{Sources: []UploadSource{
+		{Type: "local", Path: film}, dead, {Type: "local", Path: filepath.Join(root, "gone.mkv")}, {Type: "http", URL: server.URL + "/live.mkv"},
+	}}
+	files, failures, err := worker.expandAll(t.Context(), args, uploadFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"film.mkv", "", "", "live.mkv"} {
+		if (want != "") != (len(files[i]) == 1 && files[i][0].DestinationPath == want && failures[i] == nil) {
+			t.Errorf("source %d: files %v, failure %v", i+1, files[i], failures[i])
+		}
+	}
+	for _, i := range []int{1, 2} {
+		if failures[i] == nil || failures[i].reason != sourceNotFound || strings.Contains(failures[i].Error(), "secret") {
+			t.Errorf("source %d: failure %v", i+1, failures[i])
+		}
+	}
+	// The only source has nothing to wait for: its own job fails and can be tried again.
+	args.Sources = []UploadSource{dead}
+	if _, _, err := worker.expandAll(t.Context(), args, uploadFilter{}); err == nil || err.Error() != "import source failed: not_found: inspect HTTP upload source: 404 Not Found" {
+		t.Errorf("single source: %v", err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	args.Sources = []UploadSource{dead, dead}
+	if _, _, err := worker.expandAll(cancelled, args, uploadFilter{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("a stopped server blamed the sources: %v", err)
+	}
+}
+
+func TestImportSourceNameHoldsNoToken(t *testing.T) {
+	for want, source := range map[string]UploadSource{
+		"films/a.mkv":    {Type: "http", URL: "https://user:s3cret@host.example/t0ken?key=s3cret", DestinationPath: "films/a.mkv"},
+		"film one.mkv":   {Type: "http", URL: "https://user:s3cret@host.example/get/film%20one.mkv?key=s3cret"},
+		"host.example":   {Type: "http", URL: "https://user:s3cret@host.example:8443/get/t0ken?key=s3cret"},
+		"summer holiday": {Type: "local", Path: "/import/summer holiday"},
+	} {
+		if got := importSourceName(source); got != want {
+			t.Errorf("importSourceName(%s) = %q, want %q", source.URL+source.Path, got, want)
+		}
+	}
+}
+
 func TestInspectHTTPSourceStripsConditionalHeaders(t *testing.T) {
 	var got http.Header
 	client := &http.Client{Transport: uploadRoundTripper(func(r *http.Request) (*http.Response, error) {

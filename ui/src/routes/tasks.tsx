@@ -420,6 +420,9 @@ function TaskRow({
           >
             {title}
           </Link>
+          {task.description ? (
+            <div className="truncate text-xs text-muted">{task.description}</div>
+          ) : null}
 
           <div className="mt-1.5 flex min-w-0 items-center gap-2 overflow-hidden text-[11px] text-muted sm:flex-wrap sm:gap-x-3 sm:gap-y-1">
             <span className="shrink-0">

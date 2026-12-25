@@ -888,7 +888,9 @@ test("a broken file says what to do and shows its whole name, also on a phone", 
   );
   await page.goto("/storage");
   await expect(
-    page.getByText(/Open a file first, .* if it plays, leave it, .* If it does not, get the file again/),
+    page.getByText(
+      /Open a file first, .* if it plays, leave it, .* If it does not, get the file again/,
+    ),
   ).toBeVisible();
   const name = page.getByRole("link", { name: /S06E03/ });
   await expect(name).toBeVisible();
@@ -1014,6 +1016,39 @@ test("task detail is the exact detail surface", async ({ page }) => {
   await expect(page.getByText("Arguments", { exact: true })).toBeVisible();
   await expect(page.getByText("Output", { exact: true })).toBeVisible();
   await expect(page.getByText("Attempts", { exact: true })).toBeVisible();
+});
+
+test("an import tells how many sources were read and which ones were not", async ({ page }) => {
+  await page.route("**/api/v1/jobs/43", (route) =>
+    route.fulfill({
+      json: {
+        id: "43",
+        type: "teldrive_upload_batch",
+        status: "completed",
+        queue: "uploads",
+        attempt: 1,
+        maxAttempts: 3,
+        priority: 1,
+        tags: [],
+        args: {},
+        errors: [],
+        attemptedBy: [],
+        createdAt: "2026-07-22T12:00:00Z",
+        scheduledAt: "2026-07-22T12:00:00Z",
+        output: {
+          sources: 10,
+          read: 9,
+          files: 9,
+          failed: [{ source: 3, name: "gone.mkv", reason: "not_found", jobId: "44" }],
+        },
+      },
+    }),
+  );
+  await page.goto("/tasks/43");
+  await expect(page.getByText("Sources read: 9 of 10. Files queued: 9.")).toBeVisible();
+  const failed = page.getByRole("listitem").filter({ hasText: "3. gone.mkv" });
+  await expect(failed).toContainText("The file does not exist there.");
+  await expect(failed.getByRole("link")).toHaveAttribute("href", "/tasks/44");
 });
 
 test("periodic jobs appears in settings with the editor", async ({ page }) => {

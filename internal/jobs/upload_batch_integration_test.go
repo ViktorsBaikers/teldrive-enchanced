@@ -4,21 +4,25 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/divyam234/riverpro/riverencrypt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertest"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
@@ -68,6 +72,72 @@ func TestUploadBatchWorkerCreatesMoreFoldersThanTheEventCap(t *testing.T) {
  (SELECT count(*) FROM import_job_attempts WHERE batch_id=$1)`, job.Args.BatchID).Scan(&created, &dispatched); err != nil || created != folders || dispatched != folders {
 		t.Fatalf("folders=%d dispatched=%d, want %d: %v", created, dispatched, folders, err)
 	}
+}
+
+func TestUploadBatchImportsTheOtherSources(t *testing.T) {
+	f := newImporterFixture(t)
+	ctx := context.Background()
+	missing := filepath.Join(f.root, "missing.txt")
+	job := f.admitArgs(t, UploadBatchArgs{BatchID: uuid.NewString(), UserID: 1001, Destination: "/imported", Sources: []UploadSource{
+		{Type: "local", Path: f.location}, {Type: "local", Path: missing}, {Type: "local", Path: f.location, DestinationPath: "second.txt"},
+	}})
+	if err := f.batch(t, job); err != nil {
+		t.Fatalf("one source stopped the whole import: %v", err)
+	}
+	attempts := func(batchID string) (count int) {
+		t.Helper()
+		if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM import_job_attempts WHERE batch_id=$1", batchID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if count := attempts(job.Args.BatchID); count != 2 {
+		t.Fatalf("%d sources are imported, want 2", count)
+	}
+	item, err := f.runtime.Get(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output UploadBatchOutput
+	if err := json.Unmarshal(item.Output, &output); err != nil || output.Sources != 3 || output.Read != 2 || output.Files != 2 || len(output.Failed) != 1 {
+		t.Fatalf("output %s: %v", item.Output, err)
+	}
+	failed := output.Failed[0]
+	if failed.Source != 2 || failed.Name != "missing.txt" || failed.Reason != sourceNotFound {
+		t.Fatalf("failed source: %+v", failed)
+	}
+	id, err := strconv.ParseInt(failed.JobID, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.runtime.client.JobGet(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := riverencrypt.DecryptArgs(f.cipher, row.EncodedArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	single := &river.Job[UploadBatchArgs]{JobRow: row}
+	if err := json.Unmarshal(encoded, &single.Args); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.batch(t, single); err == nil || !strings.HasPrefix(err.Error(), sourceFailedText+sourceNotFound) {
+		t.Fatalf("missing source: %v", err)
+	}
+	if err := os.WriteFile(missing, f.payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, again := range []*river.Job[UploadBatchArgs]{single, single, job} {
+		if err := f.batch(t, again); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var jobs int
+	if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind=$1", UploadSourceKind).Scan(&jobs); err != nil || jobs != 3 || attempts(single.Args.BatchID) != 1 || attempts(job.Args.BatchID) != 2 {
+		t.Fatalf("%d files are queued, want each of 3 once: %v", jobs, err)
+	}
+	f.preserved(t)
 }
 
 func TestB2ImporterBatchReplay(t *testing.T) {

@@ -22,10 +22,16 @@ type Failure struct {
 	NextTry     time.Time // of the last task, unless Final
 	LastID      int64
 	LastError   string // private: it can name hosts, files and accounts
+	Sources     string // the last sources of imports that failed for SourceReason
+	// SourceReason is the stable name why a source of an import could not be read.
+	SourceReason string
 }
 
 // Cause returns the stable name of the reason and Telegram's name for it, each if it is known.
 func (f Failure) Cause() (reason, telegramError string) {
+	if f.SourceReason != "" {
+		return f.SourceReason, ""
+	}
 	if f.Kind != BotProvisionKind {
 		return "", bots.StoredTelegramError(f.LastError)
 	}
@@ -52,10 +58,12 @@ func (r *Runtime) Failures(ctx context.Context, userID, viewer int64) ([]Failure
 	botTable := pgx.Identifier{r.schema, "bots"}.Sanitize()
 	rows, err := r.pool.Query(ctx, `SELECT kind, state = 'discarded', count(*), min(failed_at), max(failed_at),
  (array_agg(scheduled_at ORDER BY failed_at DESC, id))[1], (array_agg(id ORDER BY failed_at DESC, id))[1],
- (array_agg(failure ORDER BY failed_at DESC, id))[1]
+ (array_agg(failure ORDER BY failed_at DESC, id))[1],
+ COALESCE(array_to_string((array_agg(name ORDER BY failed_at DESC, id))[1:3], ', '), ''), COALESCE(source_reason, '')
 FROM (
  SELECT id, kind, state::text AS state, scheduled_at, COALESCE(finalized_at, attempted_at, created_at) AS failed_at,
-  COALESCE(errors[array_upper(errors, 1)]->>'error', '') AS failure
+  COALESCE(errors[array_upper(errors, 1)]->>'error', '') AS failure, metadata->>'description' AS name,
+  substring(errors[array_upper(errors, 1)]->>'error' FROM '^`+sourceFailedText+`([a-z_]+): ') AS source_reason
  FROM `+jobTable+`
  WHERE state IN ('discarded', 'retryable') AND kind <> $2
   AND ($1::bigint IS NULL OR COALESCE(args->>'user_id', metadata->>'user_id') = $1::text)
@@ -64,18 +72,18 @@ FROM (
    WHERE bot.user_id = $4 AND bot.bot_id = (metadata->>'bot_id')::bigint
     AND COALESCE((bot.provision_report->>'at')::timestamptz < attempted_at, true)))
  UNION ALL
- SELECT job_id, $2, 'discarded', max(updated_at), max(updated_at), ''
+ SELECT job_id, $2, 'discarded', max(updated_at), max(updated_at), '', NULL, NULL
  FROM `+receiptTable+`
  WHERE job_id IS NOT NULL AND ($1::bigint IS NULL OR user_id = $1::bigint)
   AND state IN ('unresolved', 'exhausted')
  GROUP BY user_id, job_id
-) AS task GROUP BY kind, state`, user, ReceiptCleanupKind, BotProvisionKind, viewer)
+) AS task GROUP BY kind, state, source_reason`, user, ReceiptCleanupKind, BotProvisionKind, viewer)
 	if err != nil {
 		return nil, fmt.Errorf("list failed tasks: %w", err)
 	}
 	failures, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Failure, error) {
 		var f Failure
-		err := row.Scan(&f.Kind, &f.Final, &f.Tasks, &f.First, &f.Last, &f.NextTry, &f.LastID, &f.LastError)
+		err := row.Scan(&f.Kind, &f.Final, &f.Tasks, &f.First, &f.Last, &f.NextTry, &f.LastID, &f.LastError, &f.Sources, &f.SourceReason)
 		return f, err
 	})
 	if err != nil {

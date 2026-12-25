@@ -88,6 +88,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.open.sessions": "Open sessions",
     "problems.event.task_failed": "A task failed for good.",
     "problems.event.task_retrying": "A task failed and will be tried again.",
+    "problems.event.import_failed": "Sources of an import could not be read. Last ones:",
+    "problems.event.import_retrying":
+      "Sources of an import could not be read and will be tried again. Last ones:",
     "problems.event.files_lost": "The content of files is gone from Telegram. Last file:",
     "problems.event.upload_failed": "An upload failed for good. Last file:",
     "problems.event.upload_expired": "An upload was not finished in time. Last file:",
@@ -129,8 +132,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "The server reported a problem.",
     "problems.next.task_failed": "Look at the error of the task, then start it again.",
     "problems.next.task_retrying": "You need to do nothing. Next try: {date}",
-    "problems.next.files_lost":
-      "Open the Storage page: it names the files and says what to do.",
+    "problems.next.import_failed":
+      "The other sources of the import are not affected. Repair the source, then start its task again: only this source is read.",
+    "problems.next.files_lost": "Open the Storage page: it names the files and says what to do.",
     "problems.next.contentMissing":
       "Open the file again at the same place. If it plays, leave it. The server asks Telegram again by itself, and a file that is really lost is on the Storage page, normally within a day.",
     "problems.next.upload_failed": "Upload the file again.",
@@ -936,6 +940,19 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.completed": "Task completed successfully",
     "taskDetail.sum.discarded": "Task exhausted its retry attempts",
     "taskDetail.sum.cancelled": "Task was cancelled",
+    "imports.reason.not_found": "The file does not exist there.",
+    "imports.reason.refused": "The server may not read it.",
+    "imports.reason.unreachable": "The other server did not answer.",
+    "imports.reason.certificate": "The certificate of the other server is not valid.",
+    "imports.reason.private_address":
+      "The address belongs to a private network. Such addresses are not read.",
+    "imports.reason.no_length": "The other server does not tell the size of the file.",
+    "imports.reason.changed":
+      "The file has changed since the import was started. Start a new import.",
+    "imports.reason.bad_answer": "The other server gave an answer that is not a complete file.",
+    "imports.reason.invalid": "The address, path or target name cannot be used.",
+    "taskDetail.import.read": "Sources read: {read} of {sources}. Files queued: {files}.",
+    "taskDetail.import.failed": "Not read. Each has a task of its own that tries it again:",
     "taskDetail.delete": "Delete",
     "storage.title": "Storage",
     "storage.desc":
@@ -1381,6 +1398,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.open.sessions": "Abrir sesiones",
     "problems.event.task_failed": "Una tarea falló definitivamente.",
     "problems.event.task_retrying": "Una tarea falló y se intentará de nuevo.",
+    "problems.event.import_failed": "No se pudieron leer orígenes de una importación. Los últimos:",
+    "problems.event.import_retrying":
+      "No se pudieron leer orígenes de una importación y se intentará de nuevo. Los últimos:",
     "problems.event.files_lost": "El contenido de archivos ya no está en Telegram. Último archivo:",
     "problems.event.upload_failed": "Una subida falló definitivamente. Último archivo:",
     "problems.event.upload_expired": "Una subida no terminó a tiempo. Último archivo:",
@@ -1422,6 +1442,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "El servidor informó de un problema.",
     "problems.next.task_failed": "Mira el error de la tarea y vuelve a iniciarla.",
     "problems.next.task_retrying": "No tienes que hacer nada. Próximo intento: {date}",
+    "problems.next.import_failed":
+      "Los demás orígenes de la importación no se ven afectados. Corrige el origen y vuelve a iniciar su tarea: solo se lee ese origen.",
     "problems.next.files_lost":
       "Abre la página Almacenamiento: nombra los archivos y dice qué hacer.",
     "problems.next.contentMissing":
@@ -2235,6 +2257,21 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.completed": "Tarea completada correctamente",
     "taskDetail.sum.discarded": "La tarea agotó sus intentos",
     "taskDetail.sum.cancelled": "La tarea fue cancelada",
+    "imports.reason.not_found": "El archivo no existe allí.",
+    "imports.reason.refused": "El servidor no tiene permiso para leerlo.",
+    "imports.reason.unreachable": "El otro servidor no respondió.",
+    "imports.reason.certificate": "El certificado del otro servidor no es válido.",
+    "imports.reason.private_address":
+      "La dirección pertenece a una red privada. Esas direcciones no se leen.",
+    "imports.reason.no_length": "El otro servidor no indica el tamaño del archivo.",
+    "imports.reason.changed":
+      "El archivo cambió desde que se inició la importación. Inicia una nueva.",
+    "imports.reason.bad_answer":
+      "El otro servidor dio una respuesta que no es un archivo completo.",
+    "imports.reason.invalid": "No se puede usar la dirección, la ruta o el nombre de destino.",
+    "taskDetail.import.read": "Orígenes leídos: {read} de {sources}. Archivos en cola: {files}.",
+    "taskDetail.import.failed":
+      "No leídos. Cada uno tiene su propia tarea que lo intenta de nuevo:",
     "taskDetail.delete": "Eliminar",
     "storage.title": "Almacenamiento",
     "storage.desc":
@@ -2677,6 +2714,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.open.sessions": "Abrir sessões",
     "problems.event.task_failed": "Uma tarefa falhou definitivamente.",
     "problems.event.task_retrying": "Uma tarefa falhou e será tentada de novo.",
+    "problems.event.import_failed": "Não foi possível ler origens de uma importação. As últimas:",
+    "problems.event.import_retrying":
+      "Não foi possível ler origens de uma importação, e haverá nova tentativa. As últimas:",
     "problems.event.files_lost":
       "O conteúdo de arquivos não está mais no Telegram. Último arquivo:",
     "problems.event.upload_failed": "Um envio falhou definitivamente. Último arquivo:",
@@ -2721,6 +2761,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "O servidor informou um problema.",
     "problems.next.task_failed": "Veja o erro da tarefa e inicie-a de novo.",
     "problems.next.task_retrying": "Você não precisa fazer nada. Próxima tentativa: {date}",
+    "problems.next.import_failed":
+      "As outras origens da importação não são afetadas. Corrija a origem e inicie a tarefa dela de novo: só essa origem é lida.",
     "problems.next.files_lost":
       "Abra a página Armazenamento: ela mostra os nomes dos arquivos e diz o que fazer.",
     "problems.next.contentMissing":
@@ -3530,6 +3572,18 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.completed": "Tarefa concluída com sucesso",
     "taskDetail.sum.discarded": "A tarefa esgotou as tentativas",
     "taskDetail.sum.cancelled": "A tarefa foi cancelada",
+    "imports.reason.not_found": "O arquivo não existe lá.",
+    "imports.reason.refused": "O servidor não tem permissão para ler.",
+    "imports.reason.unreachable": "O outro servidor não respondeu.",
+    "imports.reason.certificate": "O certificado do outro servidor não é válido.",
+    "imports.reason.private_address":
+      "O endereço pertence a uma rede privada. Esses endereços não são lidos.",
+    "imports.reason.no_length": "O outro servidor não informa o tamanho do arquivo.",
+    "imports.reason.changed": "O arquivo mudou desde o início da importação. Inicie uma nova.",
+    "imports.reason.bad_answer": "O outro servidor deu uma resposta que não é um arquivo completo.",
+    "imports.reason.invalid": "Não é possível usar o endereço, o caminho ou o nome de destino.",
+    "taskDetail.import.read": "Origens lidas: {read} de {sources}. Arquivos na fila: {files}.",
+    "taskDetail.import.failed": "Não lidas. Cada uma tem uma tarefa própria que tenta de novo:",
     "taskDetail.delete": "Excluir",
     "storage.title": "Armazenamento",
     "storage.desc":
@@ -3971,6 +4025,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.open.sessions": "Открыть сеансы",
     "problems.event.task_failed": "Задача окончательно не выполнена.",
     "problems.event.task_retrying": "Задача не выполнена и будет повторена.",
+    "problems.event.import_failed": "Не удалось прочитать источники импорта. Последние:",
+    "problems.event.import_retrying":
+      "Не удалось прочитать источники импорта, попытка будет повторена. Последние:",
     "problems.event.files_lost": "Содержимого файлов больше нет в Telegram. Последний файл:",
     "problems.event.upload_failed": "Загрузка окончательно не удалась. Последний файл:",
     "problems.event.upload_expired": "Загрузка не завершилась вовремя. Последний файл:",
@@ -4009,6 +4066,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "Сервер сообщил о проблеме.",
     "problems.next.task_failed": "Посмотрите ошибку задачи и запустите её снова.",
     "problems.next.task_retrying": "Ничего делать не нужно. Следующая попытка: {date}",
+    "problems.next.import_failed":
+      "Другие источники импорта это не затрагивает. Исправьте источник и снова запустите его задачу: будет прочитан только он.",
     "problems.next.files_lost":
       "Откройте страницу «Хранилище»: там названы файлы и сказано, что делать.",
     "problems.next.contentMissing":
@@ -4820,6 +4879,18 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.completed": "Задача успешно завершена",
     "taskDetail.sum.discarded": "Задача исчерпала попытки",
     "taskDetail.sum.cancelled": "Задача была отменена",
+    "imports.reason.not_found": "Файла там нет.",
+    "imports.reason.refused": "У сервера нет права его читать.",
+    "imports.reason.unreachable": "Другой сервер не ответил.",
+    "imports.reason.certificate": "Сертификат другого сервера недействителен.",
+    "imports.reason.private_address": "Адрес принадлежит частной сети. Такие адреса не читаются.",
+    "imports.reason.no_length": "Другой сервер не сообщает размер файла.",
+    "imports.reason.changed": "Файл изменился после запуска импорта. Запустите новый импорт.",
+    "imports.reason.bad_answer": "Ответ другого сервера не является целым файлом.",
+    "imports.reason.invalid": "Адрес, путь или имя назначения использовать нельзя.",
+    "taskDetail.import.read":
+      "Прочитано источников: {read} из {sources}. Файлов в очереди: {files}.",
+    "taskDetail.import.failed": "Не прочитаны. У каждого своя задача, которая повторяет попытку:",
     "taskDetail.delete": "Удалить",
     "storage.title": "Хранилище",
     "storage.desc":
@@ -5260,6 +5331,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.open.sessions": "Ouvrir les sessions",
     "problems.event.task_failed": "Une tâche a définitivement échoué.",
     "problems.event.task_retrying": "Une tâche a échoué et sera relancée.",
+    "problems.event.import_failed":
+      "Des sources d’une importation n’ont pas pu être lues. Les dernières :",
+    "problems.event.import_retrying":
+      "Des sources d’une importation n’ont pas pu être lues et seront réessayées. Les dernières :",
     "problems.event.files_lost":
       "Le contenu de fichiers n’est plus dans Telegram. Dernier fichier :",
     "problems.event.upload_failed": "Un envoi a définitivement échoué. Dernier fichier :",
@@ -5304,6 +5379,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "Le serveur a signalé un problème.",
     "problems.next.task_failed": "Consultez l’erreur de la tâche, puis relancez-la.",
     "problems.next.task_retrying": "Vous n’avez rien à faire. Prochain essai : {date}",
+    "problems.next.import_failed":
+      "Les autres sources de l’importation ne sont pas concernées. Corrigez la source, puis relancez sa tâche : seule cette source est lue.",
     "problems.next.files_lost":
       "Ouvrez la page Stockage : elle donne les noms des fichiers et dit quoi faire.",
     "problems.next.contentMissing":
@@ -6120,6 +6197,20 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.completed": "Tâche terminée avec succès",
     "taskDetail.sum.discarded": "La tâche a épuisé ses essais",
     "taskDetail.sum.cancelled": "La tâche a été annulée",
+    "imports.reason.not_found": "Le fichier n’existe pas à cet endroit.",
+    "imports.reason.refused": "Le serveur n’a pas le droit de la lire.",
+    "imports.reason.unreachable": "L’autre serveur n’a pas répondu.",
+    "imports.reason.certificate": "Le certificat de l’autre serveur n’est pas valide.",
+    "imports.reason.private_address":
+      "L’adresse appartient à un réseau privé. Ces adresses ne sont pas lues.",
+    "imports.reason.no_length": "L’autre serveur n’indique pas la taille du fichier.",
+    "imports.reason.changed":
+      "Le fichier a changé depuis le début de l’importation. Lancez-en une nouvelle.",
+    "imports.reason.bad_answer":
+      "L’autre serveur a donné une réponse qui n’est pas un fichier complet.",
+    "imports.reason.invalid": "L’adresse, le chemin ou le nom de destination est inutilisable.",
+    "taskDetail.import.read": "Sources lues : {read} sur {sources}. Fichiers en attente : {files}.",
+    "taskDetail.import.failed": "Non lues. Chacune a sa propre tâche qui réessaie :",
     "taskDetail.delete": "Supprimer",
     "storage.title": "Stockage",
     "storage.desc":
@@ -6567,6 +6658,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.open.sessions": "Sitzungen öffnen",
     "problems.event.task_failed": "Eine Aufgabe ist endgültig fehlgeschlagen.",
     "problems.event.task_retrying": "Eine Aufgabe ist fehlgeschlagen und wird wiederholt.",
+    "problems.event.import_failed":
+      "Quellen eines Imports konnten nicht gelesen werden. Die letzten:",
+    "problems.event.import_retrying":
+      "Quellen eines Imports konnten nicht gelesen werden und werden wieder versucht. Die letzten:",
     "problems.event.files_lost": "Der Inhalt von Dateien ist nicht mehr in Telegram. Letzte Datei:",
     "problems.event.upload_failed": "Ein Upload ist endgültig fehlgeschlagen. Letzte Datei:",
     "problems.event.upload_expired": "Ein Upload wurde nicht rechtzeitig fertig. Letzte Datei:",
@@ -6613,6 +6708,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "Der Server hat ein Problem gemeldet.",
     "problems.next.task_failed": "Sieh dir den Fehler der Aufgabe an und starte sie dann neu.",
     "problems.next.task_retrying": "Du musst nichts tun. Nächster Versuch: {date}",
+    "problems.next.import_failed":
+      "Die anderen Quellen des Imports sind nicht betroffen. Behebe den Fehler der Quelle und starte ihre Aufgabe neu: Nur diese Quelle wird gelesen.",
     "problems.next.files_lost":
       "Öffne die Seite „Speicher“: Sie nennt die Dateien und sagt, was zu tun ist.",
     "problems.next.contentMissing":
@@ -7428,6 +7525,21 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.completed": "Aufgabe erfolgreich abgeschlossen",
     "taskDetail.sum.discarded": "Aufgabe hat alle Versuche aufgebraucht",
     "taskDetail.sum.cancelled": "Aufgabe wurde abgebrochen",
+    "imports.reason.not_found": "Die Datei gibt es dort nicht.",
+    "imports.reason.refused": "Der Server darf sie nicht lesen.",
+    "imports.reason.unreachable": "Der andere Server hat nicht geantwortet.",
+    "imports.reason.certificate": "Das Zertifikat des anderen Servers ist ungültig.",
+    "imports.reason.private_address":
+      "Die Adresse gehört zu einem privaten Netz. Solche Adressen werden nicht gelesen.",
+    "imports.reason.no_length": "Der andere Server nennt die Größe der Datei nicht.",
+    "imports.reason.changed":
+      "Die Datei hat sich seit dem Start des Imports geändert. Starte einen neuen Import.",
+    "imports.reason.bad_answer": "Die Antwort des anderen Servers ist keine vollständige Datei.",
+    "imports.reason.invalid": "Adresse, Pfad oder Zielname ist nicht verwendbar.",
+    "taskDetail.import.read":
+      "Gelesene Quellen: {read} von {sources}. Dateien in der Warteschlange: {files}.",
+    "taskDetail.import.failed":
+      "Nicht gelesen. Jede hat eine eigene Aufgabe, die es wieder versucht:",
     "taskDetail.delete": "Löschen",
     "storage.title": "Speicher",
     "storage.desc":
@@ -7872,6 +7984,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.open.sessions": "打开会话",
     "problems.event.task_failed": "任务最终失败。",
     "problems.event.task_retrying": "任务失败，将会重试。",
+    "problems.event.import_failed": "无法读取导入的来源。最近的来源：",
+    "problems.event.import_retrying": "无法读取导入的来源，将会重试。最近的来源：",
     "problems.event.files_lost": "文件内容已不在 Telegram 中。最近的文件：",
     "problems.event.upload_failed": "上传最终失败。最近的文件：",
     "problems.event.upload_expired": "上传未按时完成。最近的文件：",
@@ -7905,8 +8019,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.other": "服务器报告了一个问题。",
     "problems.next.task_failed": "查看任务的错误，然后重新启动任务。",
     "problems.next.task_retrying": "无需操作。下次尝试：{date}",
-    "problems.next.files_lost":
-      "请打开“存储”页面：那里列出了这些文件并说明该怎么做。",
+    "problems.next.import_failed":
+      "导入的其他来源不受影响。请修复该来源，然后重新启动它的任务：只会读取该来源。",
+    "problems.next.files_lost": "请打开“存储”页面：那里列出了这些文件并说明该怎么做。",
     "problems.next.contentMissing":
       "请从同一位置再次打开该文件。如果可以播放，就保留它。服务器会自行再次询问 Telegram，真正丢失的文件通常会在一天内显示在“存储”页面。",
     "problems.next.upload_failed": "请重新上传文件。",
@@ -8688,6 +8803,17 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.completed": "任务已成功完成",
     "taskDetail.sum.discarded": "任务已用尽重试次数",
     "taskDetail.sum.cancelled": "任务已被取消",
+    "imports.reason.not_found": "该位置没有此文件。",
+    "imports.reason.refused": "服务器无权读取。",
+    "imports.reason.unreachable": "对方服务器没有响应。",
+    "imports.reason.certificate": "对方服务器的证书无效。",
+    "imports.reason.private_address": "该地址属于专用网络，不会读取此类地址。",
+    "imports.reason.no_length": "对方服务器没有提供文件大小。",
+    "imports.reason.changed": "导入开始后文件已更改。请开始新的导入。",
+    "imports.reason.bad_answer": "对方服务器返回的不是完整文件。",
+    "imports.reason.invalid": "地址、路径或目标名称无法使用。",
+    "taskDetail.import.read": "已读取来源：{read} / {sources}。已排队文件：{files}。",
+    "taskDetail.import.failed": "未读取。每个来源都有自己的任务来重试：",
     "taskDetail.delete": "删除",
     "storage.title": "存储",
     "storage.desc": "基于 Telegram 的存储用量、增长、分布、清理和近期动态。",

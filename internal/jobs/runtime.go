@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -584,7 +585,6 @@ func (r *Runtime) InsertUploadBatch(ctx context.Context, args UploadBatchArgs) (
 	if err != nil {
 		return Job{}, err
 	}
-	batchID := uuid.MustParse(args.BatchID)
 	fingerprint, err := uploadBatchFingerprint(args)
 	if err != nil {
 		return Job{}, err
@@ -607,33 +607,12 @@ func (r *Runtime) InsertUploadBatch(ctx context.Context, args UploadBatchArgs) (
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, err
 	}
-	var base *uuid.UUID
-	if args.ParentID != "" {
-		id := uuid.MustParse(args.ParentID)
-		base = &id
-	}
-	specs := uploadBatchSourceDestinations(args)
-	pins, err := r.uploads.PinImportDestinationsTx(ctx, tx, uploads.PinImportDestinationsInput{
-		UserID: args.UserID, BatchID: batchID, BaseParentID: base,
-		Destination: args.Destination, SourceDestinations: specs,
-	})
+	inserted, err := insertUploadBatchTx(ctx, tx, r.client.Client, r.uploads, args, 0)
 	if err != nil {
-		return Job{}, err
-	}
-	result, err := r.client.InsertTx(ctx, tx, args, &river.InsertOpts{Metadata: ownerJobMetadata(args.UserID)})
-	if err != nil {
-		return Job{}, fmt.Errorf("insert admitted upload batch: %w", err)
-	}
-	if result == nil || result.Job == nil || result.Job.ID <= 0 {
-		return Job{}, errors.New("upload batch insert returned no positive job ID")
-	}
-	if err = r.uploads.InsertImportBatchAdmissionTx(ctx, tx, uploads.InsertImportBatchAdmissionInput{
-		UserID: args.UserID, BatchID: batchID, OriginJobID: result.Job.ID, RequestFingerprint: fingerprint, Pins: pins,
-	}); err != nil {
 		return Job{}, err
 	}
 	if err = r.commit(ctx, tx); err == nil {
-		return jobFromRiver(result.Job), nil
+		return jobFromRiver(inserted), nil
 	}
 	if errors.Is(err, pgx.ErrTxCommitRollback) {
 		return Job{}, fmt.Errorf("commit import admission: %w", err)
@@ -645,6 +624,43 @@ func (r *Runtime) InsertUploadBatch(ctx context.Context, args UploadBatchArgs) (
 		return Job{}, errors.Join(fmt.Errorf("commit import admission: %w", err), readErr)
 	}
 	return r.batchAdmissionJob(readCtx, admission, args)
+}
+
+// insertUploadBatchTx admits an import with canonical arguments. parentID is the job that needed it, or 0.
+func insertUploadBatchTx(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], service *uploads.Service, args UploadBatchArgs, parentID int64) (*rivertype.JobRow, error) {
+	batchID := uuid.MustParse(args.BatchID)
+	fingerprint, err := uploadBatchFingerprint(args)
+	if err != nil {
+		return nil, err
+	}
+	base, err := parseOptionalUUID(args.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	pins, err := service.PinImportDestinationsTx(ctx, tx, uploads.PinImportDestinationsInput{
+		UserID: args.UserID, BatchID: batchID, BaseParentID: base,
+		Destination: args.Destination, SourceDestinations: uploadBatchSourceDestinations(args),
+	})
+	if err != nil {
+		return nil, err
+	}
+	name := ""
+	if len(args.Sources) == 1 {
+		name = importSourceName(args.Sources[0])
+	}
+	result, err := client.InsertTx(ctx, tx, args, &river.InsertOpts{Metadata: importJobMetadata(args.UserID, name, parentID)})
+	if err != nil {
+		return nil, fmt.Errorf("insert admitted upload batch: %w", err)
+	}
+	if result == nil || result.Job == nil || result.Job.ID <= 0 {
+		return nil, errors.New("upload batch insert returned no positive job ID")
+	}
+	if err = service.InsertImportBatchAdmissionTx(ctx, tx, uploads.InsertImportBatchAdmissionInput{
+		UserID: args.UserID, BatchID: batchID, OriginJobID: result.Job.ID, RequestFingerprint: fingerprint, Pins: pins,
+	}); err != nil {
+		return nil, err
+	}
+	return result.Job, nil
 }
 
 // EnqueueReceiptCleanupTx leaves the supplied transaction and ledger IDs to its caller.
@@ -667,6 +683,19 @@ func (r *Runtime) EnqueueReceiptCleanupTx(ctx context.Context, tx pgx.Tx, in lif
 }
 
 func ownerJobMetadata(userID int64) []byte { return []byte(fmt.Sprintf(`{"user_id":%d}`, userID)) }
+
+// importJobMetadata names the source, because the arguments are encrypted.
+func importJobMetadata(userID int64, name string, parentID int64) []byte {
+	metadata := map[string]any{"user_id": userID}
+	if name != "" {
+		metadata["description"] = name
+	}
+	if parentID > 0 {
+		metadata["parent_id"] = strconv.FormatInt(parentID, 10)
+	}
+	encoded, _ := json.Marshal(metadata) // integers and strings only
+	return encoded
+}
 
 func rollbackJobTransaction(tx pgx.Tx, primary *error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
