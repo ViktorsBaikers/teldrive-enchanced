@@ -52,9 +52,13 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 				($1,$1||' expired',4,now(),4,'open',NULL,now()-interval '1 minute',now(),now()),
 				($1,$1||' idle',4,now(),4,'open',NULL,now()+interval '1 day',now(),now()-interval '30 hours'),
 				($1,$1||' moving',4,now(),4,'open',NULL,now()+interval '1 day',now(),now())`,
+			`INSERT INTO river_job (kind,state,args,metadata,max_attempts,attempt,attempted_at,finalized_at,errors)
+				SELECT 'teldrive_upload_batch','discarded','{}',jsonb_build_object('user_id',$1,'description',$1||' part '||n),3,3,now()-n*interval '1 minute',now()-n*interval '1 minute',
+					ARRAY[jsonb_build_object('error','import source failed: not_found: ` + secret + `')] FROM generate_series(1,4) n`,
 			`INSERT INTO river_job (kind,state,args,max_attempts,attempt,attempted_at,finalized_at,errors) VALUES
 				('teldrive_upload_source','discarded',jsonb_build_object('user_id',$1),1,1,now(),now(),ARRAY[jsonb_build_object('error','` + secret + `')]),
 				('teldrive_upload_source','discarded',jsonb_build_object('user_id',$1),1,1,now(),now(),ARRAY[jsonb_build_object('error','rpc error code 420: FLOOD_WAIT_9 (9)')]),
+				('teldrive_upload_batch','retryable',jsonb_build_object('user_id',$1),3,1,now(),NULL,ARRAY[jsonb_build_object('error','import source failed: not_found: ` + secret + `')]),
 				('teldrive_provision_bots','retryable',jsonb_build_object('user_id',$1),9,1,now(),NULL,ARRAY[jsonb_build_object('error','rpc error code 420: FLOOD_WAIT (9)')]),
 				('teldrive_upload_source','completed',jsonb_build_object('user_id',$1),1,1,now(),now(),NULL)`,
 			// The bot tells the end of these runs itself, or a later run has repaired it, or it is deleted.
@@ -138,6 +142,8 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 	}
 	for name, want := range map[string]gen.Problem{
 		"task_failed":                          {Count: 2},
+		"import_failed":                        {Count: 4, Subject: gen.NewOptString("1001 part 1, 1001 part 2, 1001 part 3"), Reason: gen.NewOptString("not_found")},
+		"import_retrying":                      {Count: 1, Reason: gen.NewOptString("not_found")},
 		"task_retrying":                        {Count: 1, Reason: gen.NewOptString("rate_limited"), TelegramError: gen.NewOptString("FLOOD_WAIT")},
 		"files_lost":                           {Count: 2, Subject: gen.NewOptString("1001 film 1")},
 		"upload_failed":                        {Count: 1, Subject: gen.NewOptString("1001 failed"), Reason: gen.NewOptString("upload_destination_unknown")},

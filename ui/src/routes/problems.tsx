@@ -120,9 +120,17 @@ function explain(problem: Problem): Advice {
   switch (event) {
     case "task_failed":
     case "task_retrying":
+    case "import_failed":
+    case "import_retrying":
       return {
         event,
-        step: event,
+        // Trying a changed file again cannot help, and the reason says to start a new import.
+        step:
+          problem.reason === "changed"
+            ? undefined
+            : event === "import_retrying"
+              ? "task_retrying"
+              : event,
         target:
           problem.count === 1 && problem.jobId
             ? {
@@ -134,7 +142,7 @@ function explain(problem: Problem): Advice {
                 link: linkOptions({
                   to: "/tasks",
                   search: {
-                    status: event === "task_failed" ? "discarded" : "retryable",
+                    status: event.endsWith("_failed") ? "discarded" : "retryable",
                     query: "",
                   },
                 }),
@@ -176,6 +184,7 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
   // Not every line of the server log has a name, so its texts end before one.
   const last = event === "channel_unavailable" ? "channel" : problem.botId ? "bot" : "file";
   const answer = problem.telegramError ? "given" : ANSWERS[problem.reason ?? ""];
+  const ofImport = problem.event.startsWith("import_");
   const ofBot = problem.source === "bot" || problem.source === "task";
   const names = [
     problem.source === "server" ? problem.event : undefined,
@@ -228,7 +237,9 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
         {event === "uploadPart" && answer ? (
           <p>{t(`problems.answer.${answer}`, { answer: problem.telegramError ?? "" })}</p>
         ) : null}
-        {ofBot && problem.reason ? <p>{t(`bots.reason.${problem.reason}`)}</p> : null}
+        {ofBot && problem.reason ? (
+          <p>{t(`${ofImport ? "imports" : "bots"}.reason.${problem.reason}`)}</p>
+        ) : null}
         {problem.advice || step ? (
           <p className="text-foreground">
             {problem.advice && problem.advice !== "new_token"

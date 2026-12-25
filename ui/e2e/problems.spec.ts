@@ -110,6 +110,19 @@ const problems: Problem[] = [
     firstAt: at(4),
     lastAt: at(4),
   },
+  {
+    id: "a9",
+    source: "task",
+    severity: "error",
+    event: "import_failed",
+    count: 1,
+    firstAt: at(3),
+    lastAt: at(3),
+    subject: "gone.mkv",
+    kind: "teldrive_upload_batch",
+    reason: "not_found",
+    jobId: "80",
+  },
 ];
 
 async function install(page: Page, items: Problem[]) {
@@ -138,13 +151,15 @@ test("problems say what happened, how often, what it concerns and what helps", a
   await page.goto("/problems");
   const rows = page.getByRole("list", { name: "Problems" }).locator(":scope > li");
   await expect(rows).toHaveCount(problems.length);
-  const [request, lost, task, bot, token, owner, flood, unknown] = problems.map((_, index) =>
-    rows.nth(index),
+  const [request, lost, task, bot, token, owner, flood, unknown, source] = problems.map(
+    (_, index) => rows.nth(index),
   );
 
   await expect(request).toContainText("The server could not carry out a request.");
   await expect(request).toContainText("Count: 4");
-  await expect(lost).toContainText("Open the Storage page: it names the files and says what to do.");
+  await expect(lost).toContainText(
+    "Open the Storage page: it names the files and says what to do.",
+  );
   await expect(request).toContainText("Request ID: 4f6c2f0e-request");
   await expect(request).toContainText(
     "http.request · uploadPart · service_unavailable · HTTP 500 · SQLSTATE 42P01",
@@ -176,9 +191,31 @@ test("problems say what happened, how often, what it concerns and what helps", a
   await expect(unknown).toContainText("something.new_in_the_server");
   await expect(unknown).toContainText("Look in the log of the server at the time of this line.");
   await expect(unknown).not.toContainText("continues by itself");
+  await expect(source).toContainText("could not be read. Last ones: gone.mkv");
+  await expect(source).toContainText("The file does not exist there.");
+  await expect(source).toContainText("only this source is read");
+  await expect(source.getByRole("link", { name: "Open task" })).toHaveAttribute(
+    "href",
+    "/tasks/80",
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+});
+
+test("a source that changed asks for a new import and nothing else", async ({ page }) => {
+  const changed: Problem = { ...problems[problems.length - 1], id: "c1", reason: "changed" };
+  await install(page, [
+    changed,
+    { ...changed, id: "c2", event: "import_retrying", severity: "warning", until: at(30) },
+  ]);
+  await page.goto("/problems");
+  const rows = page.getByRole("listitem").filter({ hasText: "gone.mkv" });
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all()) {
+    await expect(row).toContainText("Start a new import.");
+    await expect(row).not.toContainText(/start its task again|You need to do nothing/);
+  }
 });
 
 test("a failed part of an upload names the file, the answer of Telegram and the next step", async ({
@@ -453,12 +490,12 @@ test("the navigation counts new problems until the page was open", async ({ page
   await page.goto("/shared");
   if (isMobile)
     await expect(
-      page.getByRole("button", { name: "Open navigation. New problems: 8" }),
+      page.getByRole("button", { name: `Open navigation. New problems: ${problems.length}` }),
     ).toBeVisible();
   await openMenu(page, isMobile);
-  await expect(page.getByRole("img", { name: "New problems: 8" })).toBeVisible();
+  await expect(page.getByRole("img", { name: `New problems: ${problems.length}` })).toBeVisible();
   await page.getByRole("link", { name: /^Problems/ }).click();
-  await expect(page.getByText("New", { exact: true })).toHaveCount(8);
+  await expect(page.getByText("New", { exact: true })).toHaveCount(problems.length);
   await openMenu(page, isMobile);
   await expect(page.getByRole("img", { name: /New problems/ })).toHaveCount(0);
 

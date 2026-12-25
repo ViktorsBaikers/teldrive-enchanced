@@ -151,9 +151,9 @@ type Querier interface {
 	InsertFilePartsFromUpload(ctx context.Context, arg InsertFilePartsFromUploadParams) (int64, error)
 	InsertGuardedUploadBinding(ctx context.Context, arg InsertGuardedUploadBindingParams) (*GuardedUploadBinding, error)
 	InsertGuardedUploadResult(ctx context.Context, arg InsertGuardedUploadResultParams) (*GuardedUploadResult, error)
-	InsertImportBatchAdmission(ctx context.Context, arg InsertImportBatchAdmissionParams) (*ImportBatch, error)
+	InsertImportBatches(ctx context.Context, arg InsertImportBatchesParams) ([]pgtype.UUID, error)
 	InsertImportChildren(ctx context.Context, arg InsertImportChildrenParams) (int64, error)
-	InsertImportDestinationPin(ctx context.Context, arg InsertImportDestinationPinParams) error
+	InsertImportDestinationPins(ctx context.Context, arg InsertImportDestinationPinsParams) error
 	InsertPendingBots(ctx context.Context, arg InsertPendingBotsParams) ([]*Bot, error)
 	InsertRequestAdmission(ctx context.Context, arg InsertRequestAdmissionParams) (*RequestAdmission, error)
 	IsChannelRegistered(ctx context.Context, channelID int64) (bool, error)
@@ -319,6 +319,8 @@ type Querier interface {
 	ResolveActiveChild(ctx context.Context, arg ResolveActiveChildParams) (*File, error)
 	// The two arms use the two unique name indexes; IS NOT DISTINCT FROM uses neither.
 	ResolveActiveChildFolder(ctx context.Context, arg ResolveActiveChildFolderParams) (pgtype.UUID, error)
+	// One arm for each of the two unique name indexes, as in ResolveActiveChild.
+	ResolveActiveChildren(ctx context.Context, arg ResolveActiveChildrenParams) ([]*ResolveActiveChildrenRow, error)
 	ResolveFileAccessMany(ctx context.Context, arg ResolveFileAccessManyParams) ([]*ResolveFileAccessManyRow, error)
 	// A request ends with a recorded failure or with its time limit, so a second one starts
 	// only when no other is under way. The interval is longer than channelDeletionTimeout.

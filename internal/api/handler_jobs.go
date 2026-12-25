@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"strconv"
@@ -406,6 +407,11 @@ func jobResponse(item jobs.Job) gen.Job {
 		response.Message = gen.NewOptString(value)
 	} else if item.LastError != "" {
 		response.Message = gen.NewOptString(item.LastError)
+	}
+	// The status alone does not tell that sources of an import are missing.
+	var batch jobs.UploadBatchOutput
+	if item.Kind == jobs.UploadBatchKind && item.State == "completed" && json.Unmarshal(item.Output, &batch) == nil && len(batch.Failed) > 0 {
+		response.Message = gen.NewOptString(fmt.Sprintf("completed, %d of %d sources failed", len(batch.Failed), batch.Sources))
 	}
 	if len(item.Output) > 0 {
 		var values map[string]json.RawMessage

@@ -8,7 +8,7 @@ import FilterIcon from "~icons/gravity-ui/funnel";
 import TrashIcon from "~icons/gravity-ui/trash-bin";
 import { ConfirmDialog } from "../components/dialogs/confirm-dialog";
 import { EmptyState, Page, PageHeader, PageToolbar } from "../components/page";
-import { TaskStatusChip } from "../components/task-status-chip";
+import { missedSourcesText, TaskStatusChip } from "../components/task-status-chip";
 import type { components } from "@/api/schema";
 import { $api as api, fetchClient } from "@/api/client";
 import { queryClient } from "@/api/query-client";
@@ -395,6 +395,7 @@ function TaskRow({
   const { t } = useAppLocale();
   const formatDateTime = useDateTimeFormatter();
   const formatDateOnly = useDateOnlyFormatter();
+  const missed = missedSourcesText(t, task);
 
   return (
     <ListBox.Item
@@ -405,7 +406,7 @@ function TaskRow({
       <div className="relative grid min-w-0 gap-3 px-3 py-3 sm:px-4 sm:py-4 lg:grid-cols-[minmax(0,1fr)_6rem_auto] lg:items-center lg:gap-4">
         <div className="min-w-0 pr-11 lg:pr-0">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-            <TaskStatusChip status={task.status} />
+            <TaskStatusChip status={task.status} partial={!!missed} />
             {task.parentId ? (
               <Chip size="sm" variant="tertiary">
                 {t("tasks.child")}
@@ -420,6 +421,10 @@ function TaskRow({
           >
             {title}
           </Link>
+          {task.description ? (
+            <div className="truncate text-xs text-muted">{task.description}</div>
+          ) : null}
+          {missed ? <div className="text-xs text-warning">{missed}</div> : null}
 
           <div className="mt-1.5 flex min-w-0 items-center gap-2 overflow-hidden text-[11px] text-muted sm:flex-wrap sm:gap-x-3 sm:gap-y-1">
             <span className="shrink-0">

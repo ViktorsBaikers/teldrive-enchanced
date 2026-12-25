@@ -1067,6 +1067,45 @@ test("selected file downloads and copies its attachment URL on an insecure host"
     .toBe(`${new URL(page.url()).origin}/api/v1/files/${alphaId}/content/alpha.txt?download=1`);
 });
 
+test("Back closes the viewer and stays in the folder", async ({ page }) => {
+  await page.goto("/trash");
+  await page.goto("/files?view=grid");
+  await expect(page.getByRole("row", { name: /alpha\.txt/ })).toBeVisible();
+  const address = page.url();
+  const viewer = page.locator("[data-content-viewer]");
+  const open = async () => {
+    await page.getByRole("row", { name: /alpha\.txt/ }).dblclick();
+    await expect(viewer).toBeVisible();
+    await expect.poll(() => page.evaluate(() => history.state.overlay)).toBe(true);
+    expect(page.url()).toBe(address);
+  };
+  const closed = async () => {
+    await expect(viewer).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => history.state.overlay)).toBeFalsy();
+    await expect(page.getByRole("row", { name: /alpha\.txt/ })).toBeVisible();
+    expect(page.url()).toBe(address);
+  };
+
+  await open();
+  await page.goBack();
+  await closed();
+
+  await page.goForward();
+  await closed();
+
+  await open();
+  await page.keyboard.press("Escape");
+  await closed();
+
+  await open();
+  await page.reload();
+  await closed();
+
+  // Each viewer is gone from the way back, however it was closed.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/trash$/);
+});
+
 test("the preview's download control is a link whose address can be copied", async ({ page }) => {
   await page.goto("/files");
   await page.getByRole("row", { name: /alpha\.txt/ }).dblclick();

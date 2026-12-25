@@ -11,7 +11,7 @@ import PlayIcon from "~icons/gravity-ui/circle-play";
 import PlusIcon from "~icons/gravity-ui/plus";
 import XIcon from "~icons/gravity-ui/xmark";
 import RefreshIcon from "~icons/gravity-ui/arrows-rotate-right";
-import { TaskStatusChip, taskStatusLabel } from "../components/task-status-chip";
+import { missedSourcesText, TaskStatusChip, taskStatusLabel } from "../components/task-status-chip";
 import type { components } from "@/api/schema";
 import { $api as api, fetchClient } from "@/api/client";
 import { queryClient } from "@/api/query-client";
@@ -107,6 +107,7 @@ function TaskDetailPage() {
     void invalidateTaskQueries(qc, id);
   };
 
+  const missed = missedSourcesText(t, task);
   const errors = [...(task.errors ?? [])].sort((a, b) => (b.attempt ?? 0) - (a.attempt ?? 0));
 
   return (
@@ -170,7 +171,7 @@ function TaskDetailPage() {
           <div className="border-border p-5 lg:border-r sm:p-6">
             <div className="grid gap-x-8 gap-y-5 sm:grid-cols-3">
               <Fact label={t("taskDetail.state")} value={taskStatusLabel(t, task.status)}>
-                <TaskStatusChip status={task.status} />
+                <TaskStatusChip status={task.status} partial={!!missed} />
               </Fact>
               <Fact
                 label={t("taskDetail.attempt")}
@@ -193,8 +194,9 @@ function TaskDetailPage() {
                 {t("taskDetail.currentStatus")}
               </div>
               <div className="mt-2 text-base font-semibold">
-                {task.message || statusSummary(t, task.status)}
+                {missed || task.message || statusSummary(t, task.status)}
               </div>
+              <ImportResult output={task.output} />
             </div>
           </div>
 
@@ -237,6 +239,47 @@ function TaskDetailPage() {
           ))}
         </div>
       </Card>
+    </div>
+  );
+}
+
+type ImportOutput = {
+  sources: number;
+  read: number;
+  files: number;
+  failed?: { source: number; name: string; reason: string; jobId?: string }[];
+};
+
+function ImportResult({ output }: { output: TaskOut["output"] }) {
+  const { t } = useAppLocale();
+  if (typeof output?.sources !== "number") return null;
+  const { sources, read, files, failed = [] } = output as ImportOutput;
+  return (
+    <div className="mt-3 space-y-2 text-sm">
+      <p>{t("taskDetail.import.read", { read, sources, files })}</p>
+      {failed.length > 0 ? (
+        <>
+          <p>{t("taskDetail.import.failed")}</p>
+          <ul className="max-h-72 space-y-1 overflow-auto">
+            {failed.map((item) => (
+              <li key={item.source} className="break-words">
+                {item.jobId ? (
+                  <Link
+                    to="/tasks/$id"
+                    params={{ id: item.jobId }}
+                    className="text-accent underline"
+                  >
+                    {item.source}. {item.name}
+                  </Link>
+                ) : (
+                  `${item.source}. ${item.name}`
+                )}{" "}
+                <span className="text-muted">{t(`imports.reason.${item.reason}`)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
     </div>
   );
 }

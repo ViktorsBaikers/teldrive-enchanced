@@ -7,6 +7,7 @@ import { previewMedia, supportsCodePreview } from "@/features/files/preview-supp
 import { readerKind } from "@/features/files/reader-support";
 import { useFormatBytes } from "@/lib/format";
 import { useAppLocale } from "@/lib/locale";
+import { useBackCloses } from "@/lib/use-back-closes";
 import {
   PreviewExpandButton,
   PreviewPresentation,
@@ -50,7 +51,9 @@ export function FilePreviewDialog(props: {
   onNavigate?: (file: FileEntry) => void;
   onOpenChange: (open: boolean) => void;
 }) {
-  if (!props.file || !viewerKind(props.file)) return null;
+  const isOpen = Boolean(props.file && viewerKind(props.file));
+  useBackCloses(isOpen, () => props.onOpenChange(false));
+  if (!props.file || !isOpen) return null;
   const files = (props.files || []).filter(
     (file) => file.kind === "file" && file.status === "active" && isPreviewable(file),
   );

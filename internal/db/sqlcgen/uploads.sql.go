@@ -1484,40 +1484,36 @@ func (q *Queries) InsertGuardedUploadResult(ctx context.Context, arg InsertGuard
 	return &i, err
 }
 
-const insertImportBatchAdmission = `-- name: InsertImportBatchAdmission :one
+const insertImportBatches = `-- name: InsertImportBatches :many
 INSERT INTO /* TEMPLATE: schema */import_batches(user_id,batch_id,origin_job_id,request_fingerprint)
-VALUES($1,$2,$3,$4)
-ON CONFLICT DO NOTHING RETURNING user_id, batch_id, origin_job_id, request_fingerprint, parent_id, destination_is_root, source_count, dispatched, terminal_failure_code, created_at
+SELECT $1::bigint,batch.batch_id,batch.origin_job_id,batch.request_fingerprint
+FROM jsonb_to_recordset($2::jsonb) AS batch(batch_id uuid,origin_job_id bigint,request_fingerprint bytea)
+ON CONFLICT DO NOTHING RETURNING batch_id
 `
 
-type InsertImportBatchAdmissionParams struct {
-	UserID             int64       `json:"user_id"`
-	BatchID            pgtype.UUID `json:"batch_id"`
-	OriginJobID        int64       `json:"origin_job_id"`
-	RequestFingerprint []byte      `json:"request_fingerprint"`
+type InsertImportBatchesParams struct {
+	UserID  int64  `json:"user_id"`
+	Batches []byte `json:"batches"`
 }
 
-func (q *Queries) InsertImportBatchAdmission(ctx context.Context, arg InsertImportBatchAdmissionParams) (*ImportBatch, error) {
-	row := q.db.QueryRow(ctx, insertImportBatchAdmission,
-		arg.UserID,
-		arg.BatchID,
-		arg.OriginJobID,
-		arg.RequestFingerprint,
-	)
-	var i ImportBatch
-	err := row.Scan(
-		&i.UserID,
-		&i.BatchID,
-		&i.OriginJobID,
-		&i.RequestFingerprint,
-		&i.ParentID,
-		&i.DestinationIsRoot,
-		&i.SourceCount,
-		&i.Dispatched,
-		&i.TerminalFailureCode,
-		&i.CreatedAt,
-	)
-	return &i, err
+func (q *Queries) InsertImportBatches(ctx context.Context, arg InsertImportBatchesParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, insertImportBatches, arg.UserID, arg.Batches)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var batch_id pgtype.UUID
+		if err := rows.Scan(&batch_id); err != nil {
+			return nil, err
+		}
+		items = append(items, batch_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insertImportChildren = `-- name: InsertImportChildren :execrows
@@ -1544,35 +1540,22 @@ func (q *Queries) InsertImportChildren(ctx context.Context, arg InsertImportChil
 	return result.RowsAffected(), nil
 }
 
-const insertImportDestinationPin = `-- name: InsertImportDestinationPin :exec
+const insertImportDestinationPins = `-- name: InsertImportDestinationPins :exec
 INSERT INTO /* TEMPLATE: schema */import_destination_pins
  (user_id,batch_id,destination_ordinal,anchor_id,anchor_is_root,spec_fingerprint,remainder_fingerprint,remainder_segments)
-VALUES($1,$2,$3,$4,
- $5,$6,$7,$8)
+SELECT $1::bigint,pin.batch_id,pin.destination_ordinal,pin.anchor_id,pin.anchor_id IS NULL,
+ pin.spec_fingerprint,pin.remainder_fingerprint,pin.remainder_segments
+FROM jsonb_to_recordset($2::jsonb) AS pin(batch_id uuid,destination_ordinal integer,anchor_id uuid,
+ spec_fingerprint bytea,remainder_fingerprint bytea,remainder_segments integer)
 `
 
-type InsertImportDestinationPinParams struct {
-	UserID               int64       `json:"user_id"`
-	BatchID              pgtype.UUID `json:"batch_id"`
-	DestinationOrdinal   int32       `json:"destination_ordinal"`
-	AnchorID             pgtype.UUID `json:"anchor_id"`
-	AnchorIsRoot         bool        `json:"anchor_is_root"`
-	SpecFingerprint      []byte      `json:"spec_fingerprint"`
-	RemainderFingerprint []byte      `json:"remainder_fingerprint"`
-	RemainderSegments    int32       `json:"remainder_segments"`
+type InsertImportDestinationPinsParams struct {
+	UserID int64  `json:"user_id"`
+	Pins   []byte `json:"pins"`
 }
 
-func (q *Queries) InsertImportDestinationPin(ctx context.Context, arg InsertImportDestinationPinParams) error {
-	_, err := q.db.Exec(ctx, insertImportDestinationPin,
-		arg.UserID,
-		arg.BatchID,
-		arg.DestinationOrdinal,
-		arg.AnchorID,
-		arg.AnchorIsRoot,
-		arg.SpecFingerprint,
-		arg.RemainderFingerprint,
-		arg.RemainderSegments,
-	)
+func (q *Queries) InsertImportDestinationPins(ctx context.Context, arg InsertImportDestinationPinsParams) error {
+	_, err := q.db.Exec(ctx, insertImportDestinationPins, arg.UserID, arg.Pins)
 	return err
 }
 

@@ -738,16 +738,19 @@ SELECT * FROM /* TEMPLATE: schema */import_job_attempts
 WHERE user_id=sqlc.arg(user_id)::bigint AND batch_id=sqlc.arg(batch_id)::uuid
   AND source_index=sqlc.arg(source_index)::integer AND job_id=sqlc.arg(job_id)::bigint;
 
--- name: InsertImportBatchAdmission :one
+-- name: InsertImportBatches :many
 INSERT INTO /* TEMPLATE: schema */import_batches(user_id,batch_id,origin_job_id,request_fingerprint)
-VALUES(sqlc.arg(user_id),sqlc.arg(batch_id),sqlc.arg(origin_job_id),sqlc.arg(request_fingerprint))
-ON CONFLICT DO NOTHING RETURNING *;
+SELECT sqlc.arg(user_id)::bigint,batch.batch_id,batch.origin_job_id,batch.request_fingerprint
+FROM jsonb_to_recordset(sqlc.arg(batches)::jsonb) AS batch(batch_id uuid,origin_job_id bigint,request_fingerprint bytea)
+ON CONFLICT DO NOTHING RETURNING batch_id;
 
--- name: InsertImportDestinationPin :exec
+-- name: InsertImportDestinationPins :exec
 INSERT INTO /* TEMPLATE: schema */import_destination_pins
  (user_id,batch_id,destination_ordinal,anchor_id,anchor_is_root,spec_fingerprint,remainder_fingerprint,remainder_segments)
-VALUES(sqlc.arg(user_id),sqlc.arg(batch_id),sqlc.arg(destination_ordinal),sqlc.narg(anchor_id),
- sqlc.arg(anchor_is_root),sqlc.arg(spec_fingerprint),sqlc.arg(remainder_fingerprint),sqlc.arg(remainder_segments));
+SELECT sqlc.arg(user_id)::bigint,pin.batch_id,pin.destination_ordinal,pin.anchor_id,pin.anchor_id IS NULL,
+ pin.spec_fingerprint,pin.remainder_fingerprint,pin.remainder_segments
+FROM jsonb_to_recordset(sqlc.arg(pins)::jsonb) AS pin(batch_id uuid,destination_ordinal integer,anchor_id uuid,
+ spec_fingerprint bytea,remainder_fingerprint bytea,remainder_segments integer);
 
 -- name: ListImportDestinationPins :many
 SELECT * FROM /* TEMPLATE: schema */import_destination_pins

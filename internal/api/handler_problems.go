@@ -95,6 +95,9 @@ func (h *Handler) taskProblems(ctx context.Context, userID int64, _ time.Time) (
 			item.Severity, item.Event = gen.ProblemSeverityWarning, "task_retrying"
 			item.Until = gen.NewOptDateTime(failure.NextTry)
 		}
+		if failure.SourceReason != "" {
+			item.Event, item.Subject = strings.Replace(item.Event, "task_", "import_", 1), optionalName(failure.Sources)
+		}
 		reason, telegramError := failure.Cause()
 		item.Reason, item.TelegramError = optionalName(reason), optionalName(telegramError)
 		items = append(items, item)

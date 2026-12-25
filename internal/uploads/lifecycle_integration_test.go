@@ -7,18 +7,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	fixture "github.com/tgdrive/teldrive/v2/internal/testutil/lifecycle"
@@ -866,4 +869,82 @@ func TestSupersededAttemptIsCleanedAfterCompletion(t *testing.T) {
 		t.Fatal("message of the superseded attempt was not deleted")
 	}
 	b2DomainBytes(t, f, part, body)
+}
+
+// countedTx counts the statements: each one is a round trip to the database.
+type countedTx struct {
+	pgx.Tx
+	statements int
+}
+
+func (tx *countedTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	tx.statements++
+	return tx.Tx.Exec(ctx, sql, args...)
+}
+
+func (tx *countedTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	tx.statements++
+	return tx.Tx.Query(ctx, sql, args...)
+}
+
+func (tx *countedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	tx.statements++
+	return tx.Tx.QueryRow(ctx, sql, args...)
+}
+
+func TestImportAdmissionStatementsDoNotGrowWithSources(t *testing.T) {
+	f := newB2Domain(t)
+	ctx := context.Background()
+	hierarchy := catalog.NewService(f.pool, nil)
+	if err := hierarchy.BindLifecycle(f.ledger); err != nil {
+		t.Fatal(err)
+	}
+	folder, err := hierarchy.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "films"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	films := uuid.UUID(folder.ID.Bytes)
+	in := PinImportDestinationsInput{UserID: 1001, BatchID: uuid.New(), Destination: "/"}
+	for i := range 300 {
+		in.SourceDestinations = append(in.SourceDestinations, []string{"", fmt.Sprintf("films/%d.mkv", i), fmt.Sprintf("new/%d.mkv", i)}[i%3])
+	}
+	raw, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Rollback(ctx)
+	tx := &countedTx{Tx: raw}
+	pins, err := f.service.PinImportDestinationsTx(ctx, tx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batches := []InsertImportBatchAdmissionInput{{UserID: 1001, BatchID: in.BatchID, OriginJobID: 1, Pins: pins}}
+	for i, pin := range pins[1:] {
+		wantAnchor, wantSegments := (*uuid.UUID)(nil), int32(2*min(i%3, 1))
+		if i%3 == 1 {
+			wantAnchor, wantSegments = &films, 1
+		}
+		if dbtypes.OptionalUUID(pin.AnchorID) != dbtypes.OptionalUUID(wantAnchor) || pin.RemainderSegments != wantSegments {
+			t.Fatalf("source %d: pin %+v", i, pin)
+		}
+		pin.DestinationOrdinal = 0
+		batches = append(batches, InsertImportBatchAdmissionInput{UserID: 1001, BatchID: uuid.New(), OriginJobID: int64(i + 2), Pins: []ImportDestinationPin{pins[0], pin}})
+	}
+	for range 2 { // the second time finds all of them
+		if err = f.service.InsertImportBatchAdmissionTx(ctx, tx, batches[:2]...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = f.service.InsertImportBatchAdmissionTx(ctx, tx, batches[2:]...); err != nil {
+		t.Fatal(err)
+	}
+	if tx.statements > 30 {
+		t.Fatalf("%d statements for %d batches", tx.statements, len(batches))
+	}
+	for _, batch := range batches {
+		saved, err := sqlcgen.New(raw).ListImportDestinationPins(ctx, sqlcgen.ListImportDestinationPinsParams{UserID: 1001, BatchID: dbtypes.UUID(batch.BatchID)})
+		if err != nil || !sameImportPins(saved, batch.Pins) {
+			t.Fatalf("batch of job %d: saved %d of %d pins: %v", batch.OriginJobID, len(saved), len(batch.Pins), err)
+		}
+	}
 }

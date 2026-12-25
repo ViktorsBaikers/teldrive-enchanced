@@ -181,6 +181,8 @@ func mapServiceError(err error) error {
 		return problem(http.StatusUnprocessableEntity, "hash_mismatch", "content hash does not match", err)
 	case errors.Is(err, catalog.ErrInvalidName), errors.Is(err, catalog.ErrInvalidParent), errors.Is(err, catalog.ErrInvalidOwner), errors.Is(err, uploads.ErrInvalidInput), errors.Is(err, uploads.ErrInvalidParent), errors.Is(err, uploads.ErrInvalidChannel), errors.Is(err, uploads.ErrUnsupportedConflictPolicy), errors.Is(err, transfer.ErrInvalidUpload), errors.Is(err, transfer.ErrInvalidDownload), errors.Is(err, authn.ErrInvalidInput), errors.Is(err, authn.ErrCodeInvalid), errors.Is(err, bots.ErrInvalidInput), errors.Is(err, bots.ErrNotBot), errors.Is(err, shares.ErrInvalidInput), errors.Is(err, fileops.ErrInvalidInput):
 		return problem(http.StatusUnprocessableEntity, "invalid_request", "request is invalid", err)
+	case errors.Is(err, dbtypes.ErrDate):
+		return problem(http.StatusUnprocessableEntity, "invalid_request", dbtypes.ErrDate.Error(), err)
 	case refusedText(err):
 		return problem(http.StatusUnprocessableEntity, "invalid_request", "a name is blank or has a character that cannot be stored", err)
 	case dbUnavailable(err):

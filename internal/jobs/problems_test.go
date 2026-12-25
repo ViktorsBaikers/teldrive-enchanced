@@ -24,4 +24,7 @@ func TestFailureCauseReadsTheTextOfARun(t *testing.T) {
 	if reason, code := (Failure{Kind: UploadSourceKind, LastError: "rpc error code 420: FLOOD_WAIT (9)"}).Cause(); reason != "" || code != "FLOOD_WAIT" {
 		t.Errorf("another task: %s %s", reason, code)
 	}
+	if reason, code := (Failure{Kind: UploadBatchKind, SourceReason: sourceNotFound}).Cause(); reason != sourceNotFound || code != "" {
+		t.Errorf("a source of an import: %s %s", reason, code)
+	}
 }

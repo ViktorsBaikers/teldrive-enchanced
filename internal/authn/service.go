@@ -790,6 +790,9 @@ func (s *Service) CreateAPIKey(ctx context.Context, userID int64, name string, e
 	if userID <= 0 || name == "" || len(name) > 120 || (expiresAt != nil && !expiresAt.After(s.now())) {
 		return nil, ErrInvalidInput
 	}
+	if err := dbtypes.CheckDate(expiresAt); err != nil {
+		return nil, err
+	}
 	secret, hash, err := s.newOpaqueToken("tdk_")
 	if err != nil {
 		return nil, err

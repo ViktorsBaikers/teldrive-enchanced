@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 )
 
 func TestServiceRejectsInvalidInputsBeforeDatabaseAccess(t *testing.T) {
@@ -13,6 +16,7 @@ func TestServiceRejectsInvalidInputsBeforeDatabaseAccess(t *testing.T) {
 	svc := NewService(nil, nil)
 	ctx := context.Background()
 	id := uuid.New()
+	late := time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("west", -5*3600))
 
 	tests := []struct {
 		name string
@@ -20,6 +24,14 @@ func TestServiceRejectsInvalidInputsBeforeDatabaseAccess(t *testing.T) {
 		want error
 	}{
 		{name: "create owner", call: func() error { _, err := svc.CreateFolder(ctx, CreateFolderInput{Name: "x"}); return err }, want: ErrInvalidOwner},
+		{name: "create date", call: func() error {
+			_, err := svc.CreateFolder(ctx, CreateFolderInput{UserID: 1, Name: "x", ModTime: late})
+			return err
+		}, want: dbtypes.ErrDate},
+		{name: "update date", call: func() error {
+			_, err := svc.Update(ctx, UpdateInput{UserID: 1, FileID: id, ModTime: &late})
+			return err
+		}, want: dbtypes.ErrDate},
 		{name: "get owner", call: func() error { _, err := svc.Get(ctx, 0, id); return err }, want: ErrInvalidOwner},
 		{name: "list owner", call: func() error { _, err := svc.List(ctx, ListInput{}); return err }, want: ErrInvalidOwner},
 		{name: "list after an entry without a name", call: func() error { _, err := svc.List(ctx, ListInput{UserID: 1, AfterID: &id}); return err }, want: ErrInvalidParent},

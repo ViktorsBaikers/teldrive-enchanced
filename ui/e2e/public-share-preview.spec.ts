@@ -152,6 +152,20 @@ test.describe("public share previews", () => {
     expect(requests).toBe(0);
   });
 
+  test("Back closes the viewer and stays on the page of the share", async ({ page }) => {
+    await installShareApi(page);
+    await page.goto(`/share/${token}`);
+    const address = page.url();
+    await page.getByTitle(fixtures.webm.name).dblclick();
+    const viewer = page.locator("[data-content-viewer]");
+    await expect(viewer).toBeVisible();
+    await expect.poll(() => page.evaluate(() => history.state.overlay)).toBe(true);
+    await page.goBack();
+    await expect(viewer).toHaveCount(0);
+    await expect(page.getByTitle(fixtures.webm.name)).toBeVisible();
+    expect(page.url()).toBe(address);
+  });
+
   test("Video.js skin supports local subtitles, invalid-file recovery and preview cleanup", async ({
     page,
   }, testInfo) => {
