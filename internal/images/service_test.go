@@ -532,17 +532,21 @@ func TestJPEGPreviewsLikeFromEveryPixel(t *testing.T) {
 		{"very high", encodeJPEG(t, scene(90, 6000), jpegn.EncodeOptions{}), 128, 2, 128, 34},
 		{"smaller than the preview", encodeJPEG(t, small, jpegn.EncodeOptions{}), 416, 300, 200, 34},
 	}
-	for orientation := 1; orientation <= 8; orientation++ {
-		exif := []byte{
+	exif := func(orientation byte) []byte {
+		return []byte{
 			'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0,
-			1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, byte(orientation), 0, 0, 0, 0, 0, 0, 0,
+			1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, orientation, 0, 0, 0, 0, 0, 0, 0,
 		}
+	}
+	for orientation := byte(1); orientation <= 8; orientation++ {
 		width, height := 128, 96
 		if orientation > 4 {
 			width, height = 96, 128
 		}
-		tests = append(tests, sample{fmt.Sprintf("orientation %d", orientation), encodeJPEG(t, photo, jpegn.EncodeOptions{Exif: exif}), 128, width, height, 34})
+		tests = append(tests, sample{fmt.Sprintf("orientation %d", orientation), encodeJPEG(t, photo, jpegn.EncodeOptions{Exif: exif(orientation)}), 128, width, height, 34})
 	}
+	two := encodeJPEG(t, photo, jpegn.EncodeOptions{Exif: exif(0), Segments: []jpegn.Segment{{Marker: 0xe1, Data: exif(3)}, {Marker: 0xe1, Data: exif(6)}}})
+	tests = append(tests, sample{"several EXIF blocks", two, 128, 128, 96, 34})
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var got, want bytes.Buffer

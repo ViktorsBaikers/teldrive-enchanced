@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -88,6 +90,7 @@ func previewJPEG(w io.Writer, r io.Reader, width, height, quality int) error {
 	if len(data) > MaxInputBytes {
 		return errors.New("the picture has too many bytes")
 	}
+	data = reverseEXIF(data)
 	source, err := jpegn.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -120,6 +123,30 @@ func previewJPEG(w io.Writer, r io.Reader, width, height, quality int) error {
 		}
 	}
 	return webp.Encode(w, preview, webp.EncodeOptions{Quality: quality, Method: 4, Threads: 2})
+}
+
+// reverseEXIF puts the EXIF blocks of a JPEG in front, the last one first: of several directions
+// the first counts, but jpegn takes the last.
+func reverseEXIF(data []byte) []byte {
+	var blocks, rest [][]byte
+	at := 2
+	for at+4 <= len(data) && data[at] == 0xff && data[at+1] >= 0xc0 && data[at+1] < 0xff && data[at+1] != 0xda {
+		end := at + 2 + int(binary.BigEndian.Uint16(data[at+2:]))
+		if end < at+4 || end > len(data) {
+			break
+		}
+		if segment := data[at:end]; segment[1] == 0xe1 && bytes.HasPrefix(segment[4:], []byte("Exif\x00\x00")) {
+			blocks = append(blocks, segment)
+		} else {
+			rest = append(rest, segment)
+		}
+		at = end
+	}
+	if len(blocks) < 2 {
+		return data
+	}
+	slices.Reverse(blocks)
+	return slices.Concat(data[:2], slices.Concat(blocks...), slices.Concat(rest...), data[at:])
 }
 
 // fit gives the size of a preview within width and height, never larger than the picture.
