@@ -3,8 +3,12 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"io"
 	"net/http"
@@ -93,6 +97,60 @@ func TestResizeImageHeadersValidationAndOriginal(t *testing.T) {
 	var p *Problem
 	if !errors.As(err, &p) || p.Status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized: %v", err)
+	}
+}
+
+func TestResizeImageLeavesPicturesOfTheOldDecoder(t *testing.T) {
+	encode := func(c color.Color) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, 80, 40))
+		draw.Draw(img, img.Bounds(), image.NewUniform(c), image.Point{}, draw.Src)
+		var out bytes.Buffer
+		if err := png.Encode(&out, img); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	white, black := encode(color.White), encode(color.Black)
+	file, parts := streamTestFile(int64(len(white)))
+	service, err := images.New(t.TempDir(), 1<<20, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	downloader := transfer.NewDownloader(streamTestCatalog{file, parts}, &streamTestStorage{data: white}, nil)
+	handler := &RawHandler{handler: &Handler{Images: service, Downloader: downloader}}
+	id := uuid.UUID(file.ID.Bytes)
+	version, err := downloader.ContentVersion(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The decoder of version 1 made some photographs black. Both copies are named as it named them.
+	old := process.Source{Key: fmt.Sprintf("%d/%s", file.UserID, id), Version: version, Open: func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(black)), nil
+	}}
+	if err := service.Transform(t.Context(), io.Discard, old, 40, 40, 85); err != nil {
+		t.Fatal(err)
+	}
+	etag := fmt.Sprintf(`"%x"`, sha256.Sum256(fmt.Appendf(nil, "webp-v1/%d/%s/%s/%d/%d/%d", file.UserID, id, version, 40, 40, 85)))
+	response := httptest.NewRecorder()
+	if err := handler.resizeImage(t.Context(), response, id, file, gen.DownloadFileParams{
+		W: gen.NewOptInt32(40), H: gen.NewOptInt32(40), IfNoneMatch: gen.NewOptETag(gen.ETag(etag)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusOK || response.Header().Get("ETag") == etag {
+		t.Errorf("status %d with ETag %s; the browser keeps its old picture", response.Code, response.Header().Get("ETag"))
+	}
+	response = httptest.NewRecorder()
+	if err := handler.resizeImage(t.Context(), response, id, file, gen.DownloadFileParams{W: gen.NewOptInt32(40), H: gen.NewOptInt32(40)}); err != nil {
+		t.Fatal(err)
+	}
+	img, err := webp.Decode(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _, _ := img.At(5, 5).RGBA(); r>>8 < 128 {
+		t.Errorf("red is %d; the disk cache gave the old picture", r>>8)
 	}
 }
 
