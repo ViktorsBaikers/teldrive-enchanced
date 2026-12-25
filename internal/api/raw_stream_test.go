@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -238,6 +239,24 @@ func idleTestServer(t *testing.T, handler http.Handler) *httptest.Server {
 	return server
 }
 
+// idleTestClient is the client of a server like that of idleTestServer, but in memory, for a synctest bubble.
+func idleTestClient(t *testing.T, handler http.Handler) *http.Client {
+	t.Helper()
+	listener := pipeListener{make(chan net.Conn), make(chan struct{})}
+	server := &http.Server{Handler: handler, ReadTimeout: idleTestTimeout, WriteTimeout: idleTestTimeout}
+	go func() { _ = server.Serve(listener) }()
+	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		client, server := net.Pipe()
+		listener.conns <- server
+		return client, nil
+	}}
+	t.Cleanup(func() {
+		transport.CloseIdleConnections()
+		_ = server.Close()
+	})
+	return &http.Client{Transport: transport}
+}
+
 func idleStreamHandler(storage telegramstore.Storage, file *sqlcgen.File, parts []*sqlcgen.FilePart) http.Handler {
 	raw := &RawHandler{handler: &Handler{
 		Downloader:     transfer.NewDownloader(streamTestCatalog{file, parts}, storage, nil),
@@ -256,31 +275,33 @@ func idleStreamHandler(storage telegramstore.Storage, file *sqlcgen.File, parts 
 }
 
 func TestStreamFileOutlivesWriteTimeoutWhileProgressing(t *testing.T) {
-	const chunk, chunks = 32 << 10, 10
-	file, parts := streamTestFile(chunk * chunks)
-	payload := bytes.Repeat([]byte("x"), chunk*chunks)
-	storage := &slowStorage{streamTestStorage: streamTestStorage{data: payload}, chunk: chunk, delay: 30 * time.Millisecond}
-	server := idleTestServer(t, idleStreamHandler(storage, file, parts))
+	synctest.Test(t, func(t *testing.T) {
+		const chunk, chunks = 32 << 10, 20
+		file, parts := streamTestFile(chunk * chunks)
+		payload := bytes.Repeat([]byte("x"), chunk*chunks)
+		storage := &slowStorage{streamTestStorage: streamTestStorage{data: payload}, chunk: chunk, delay: 30 * time.Millisecond}
+		client := idleTestClient(t, idleStreamHandler(storage, file, parts))
 
-	response, err := server.Client().Get(server.URL)
-	if err != nil {
-		t.Fatalf("GET: %v", err)
-	}
-	body, err := io.ReadAll(response.Body)
-	_ = response.Body.Close()
-	if err != nil || !bytes.Equal(body, payload) {
-		t.Fatalf("read %d of %d bytes, err %v", len(body), len(payload), err)
-	}
-	// The connection must still serve the next request on keep-alive.
-	response, err = server.Client().Get(server.URL + "/ping")
-	if err != nil {
-		t.Fatalf("GET /ping: %v", err)
-	}
-	body, _ = io.ReadAll(response.Body)
-	_ = response.Body.Close()
-	if string(body) != "pong" {
-		t.Fatalf("ping = %q", body)
-	}
+		response, err := client.Get("http://test")
+		if err != nil {
+			t.Fatalf("GET: %v", err)
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil || !bytes.Equal(body, payload) {
+			t.Fatalf("read %d of %d bytes, err %v", len(body), len(payload), err)
+		}
+		// The connection must still serve the next request on keep-alive.
+		response, err = client.Get("http://test/ping")
+		if err != nil {
+			t.Fatalf("GET /ping: %v", err)
+		}
+		body, _ = io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if string(body) != "pong" {
+			t.Fatalf("ping = %q", body)
+		}
+	})
 }
 
 // silentStorage serves the first read, then nothing until the request ends.
@@ -452,38 +473,40 @@ func TestStreamFileStopsWhenIdle(t *testing.T) {
 }
 
 func TestUploadPartOutlivesReadTimeoutWhileProgressing(t *testing.T) {
-	const chunk, chunks = 32 << 10, 10
-	server := idleTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w = idleUpload(w, r, idleTestTimeout, idleTestTimeout)
-		n, err := io.Copy(io.Discard, r.Body)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		_, _ = fmt.Fprint(w, n)
-	}))
-
-	reader, writer := io.Pipe()
-	go func() {
-		for range chunks {
-			time.Sleep(30 * time.Millisecond)
-			if _, err := writer.Write(make([]byte, chunk)); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		const chunk, chunks = 32 << 10, 10
+		client := idleTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w = idleUpload(w, r, idleTestTimeout, idleTestTimeout)
+			n, err := io.Copy(io.Discard, r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			_, _ = fmt.Fprint(w, n)
+		}))
+
+		reader, writer := io.Pipe()
+		go func() {
+			for range chunks {
+				time.Sleep(30 * time.Millisecond)
+				if _, err := writer.Write(make([]byte, chunk)); err != nil {
+					return
+				}
+			}
+			_ = writer.Close()
+		}()
+		request, _ := http.NewRequest(http.MethodPut, "http://test", reader)
+		request.ContentLength = chunk * chunks
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatalf("PUT: %v", err)
 		}
-		_ = writer.Close()
-	}()
-	request, _ := http.NewRequest(http.MethodPut, server.URL, reader)
-	request.ContentLength = chunk * chunks
-	response, err := server.Client().Do(request)
-	if err != nil {
-		t.Fatalf("PUT: %v", err)
-	}
-	body, _ := io.ReadAll(response.Body)
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK || string(body) != strconv.Itoa(chunk*chunks) {
-		t.Fatalf("PUT = %d %q, want 200 %d", response.StatusCode, body, chunk*chunks)
-	}
+		body, _ := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK || string(body) != strconv.Itoa(chunk*chunks) {
+			t.Fatalf("PUT = %d %q, want 200 %d", response.StatusCode, body, chunk*chunks)
+		}
+	})
 }
 
 // slowStorage serves each range in chunks with a pause before every chunk.
