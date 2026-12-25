@@ -256,6 +256,17 @@ func TestSilentHostNeedsTimeoutsInARow(t *testing.T) {
 	}
 }
 
+func TestStorableImportPath(t *testing.T) {
+	for value, want := range map[string]bool{
+		"a.mkv": true, "a/b/c.mkv": true, "a/ /c.mkv": true, "a /b.mkv": true, "a/\u00a0/b/c.mkv": true, strings.Repeat("\u00e4", 255) + "/a.mkv": true,
+		"a/ /b/c.mkv": false, "": false, "a/\x00/b.mkv": false, "a\xe9/b.mkv": false, strings.Repeat("a", 256) + "/a.mkv": false,
+	} {
+		if got := storableImportPath(value); got != want {
+			t.Errorf("%q: %v, want %v", value, got, want)
+		}
+	}
+}
+
 func TestRedirectFailureIsABadAnswer(t *testing.T) {
 	client := NewUploadHTTPClient()
 	for _, target := range []string{"ftp://other.example/a.mkv", "https://live.invalid/a.mkv"} {

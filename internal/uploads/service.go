@@ -2448,8 +2448,11 @@ func importSegments(value string, absolute bool) ([]string, error) {
 	if value == "." || value == ".." || strings.HasPrefix(value, "../") {
 		return nil, ErrInvalidInput
 	}
-	value = strings.Trim(value, "/")
-	return strings.Split(value, "/"), nil
+	parts := strings.Split(strings.Trim(value, "/"), "/")
+	if slices.ContainsFunc(parts, func(part string) bool { return strings.Trim(part, " ") == "" }) {
+		return nil, ErrInvalidInput // the database refuses such a folder
+	}
+	return parts, nil
 }
 func importSpec(base *uuid.UUID, destination string, relative string) [32]byte {
 	root := "root"
