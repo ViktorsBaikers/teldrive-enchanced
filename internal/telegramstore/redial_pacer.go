@@ -3,8 +3,10 @@ package telegramstore
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/gotd/td/bin"
@@ -14,6 +16,8 @@ import (
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"github.com/gotd/td/transport"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 // redialInterval is the shortest time between the starts of repeated dials for
@@ -40,6 +44,7 @@ var errSendTimeout = errors.New("Telegram send timeout")
 // connections also end right after their dial, and look the same here.
 type redialPacer struct {
 	resolver dcs.Resolver
+	account  int64 // for the log
 	mu       sync.Mutex
 	failed   map[int][]failedDial // by DC, negative for its media-only addresses; each delays one later dial
 	media    map[int]*mediaWatch  // by DC
@@ -205,10 +210,28 @@ func (p *redialPacer) dial(ctx context.Context, dc int, list dcs.List, open func
 	failure := failedDial{failures: last.failures + 1, dialed: time.Now()}
 	conn, err := open(ctx, dc, list)
 	if err != nil {
+		p.logFailedDial(ctx, dc, time.Since(failure.dialed), err)
 		p.add(dc, failure)
 		return nil, err
 	}
 	return &pacedConn{Conn: conn, ended: sync.OnceFunc(func() { p.add(dc, failure) }), limit: sendLimit, writing: make(chan struct{}, 1)}, nil
+}
+
+// logFailedDial tells an address that refuses at once from one that never answers.
+func (p *redialPacer) logFailedDial(ctx context.Context, dc int, took time.Duration, err error) {
+	result := "failed"
+	switch {
+	case errors.Is(err, context.Canceled):
+		result = "canceled"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, syscall.ETIMEDOUT):
+		result = "no_answer"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		result = "refused"
+	}
+	slog.LogAttrs(ctx, slog.LevelDebug, "telegram.dial_failed", append([]slog.Attr{
+		slog.Int64("client_id", p.account), slog.Int("dc", max(dc, -dc)), slog.Bool("media_only", dc < 0),
+		slog.String("result", result), slog.Duration("took", took),
+	}, logging.ErrorAttrs(err)...)...)
 }
 
 // add records a failure, unless its pause has already passed.

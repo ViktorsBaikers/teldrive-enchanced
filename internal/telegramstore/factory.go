@@ -614,6 +614,7 @@ func (f *Factory) newClient(storage telegram.SessionStorage, accountID int64, ha
 		return nil, ErrTelegramConfiguration
 	}
 	pacer := newRedialPacer(f.resolver)
+	pacer.account = accountID
 	pacer.start()
 	var client *telegram.Client
 	connDead := func(event telegram.ConnDeadEvent) {
