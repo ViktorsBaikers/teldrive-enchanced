@@ -331,7 +331,7 @@ func fillRangeWithLocation(ctx context.Context, request RangeRequest, reader *te
 	if remaining < 0 || request.Offset+remaining > document.Size {
 		remaining = document.Size - request.Offset
 	}
-	reader.dc = document.DC
+	reader.dc, reader.message = document.DC, request.MessageID
 	return reader.fillFrom(ctx, fetch, request.Offset, remaining)
 }
 
@@ -643,6 +643,7 @@ type telegramRangeReader struct {
 	timeout    time.Duration
 	attempts   int
 	dc         int
+	message    int64
 	slowLogged atomic.Bool // one chunk of the range stands for the others
 }
 
@@ -823,7 +824,7 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 			ctx, tries := noteTries(fetchCtx, next)
 			payload, err := fetchChunk(ctx, plan)
 			if tries.waited() >= slowChunk && r.slowLogged.CompareAndSwap(false, true) {
-				tries.log(ctx, plan, err)
+				tries.log(ctx, r.message, plan, err)
 			}
 			result := readResult{seq: seq, payload: payload, err: err}
 			select {

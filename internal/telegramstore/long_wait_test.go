@@ -24,7 +24,7 @@ func TestStreamWaitsForAChunkThatNoBotGets(t *testing.T) {
 		fault, answer time.Duration
 		log           []string
 	}{
-		"for 12 s": {12 * time.Second, 0, []string{"INFO msg=telegram.download_chunk_slow offset=6291456 .*tries=1[23] answers=\"regular Timeout 100ms x1[12], regular ok 100ms x1\" bots=1"}},
+		"for 12 s": {12 * time.Second, 0, []string{"INFO msg=telegram.download_chunk_slow message_id=5 part_offset=6291456 .*tries=1[23] answers=\"regular Timeout 100ms x1[12], regular ok 100ms x1\" bots=1"}},
 		"for 29 s": {29 * time.Second, 0, []string{"telegram.download_chunk_slow .*bots=1"}},
 		"for 75 s": {75 * time.Second, 0, []string{
 			"telegram.download_stream_account_dropped bot_id=101 accounts_left=1 waited=40.*answers=\"regular Timeout 100ms x[13][0-9]\" bots=1",

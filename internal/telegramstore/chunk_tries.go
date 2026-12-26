@@ -125,8 +125,8 @@ func (t *chunkTries) attrs() []slog.Attr {
 }
 
 // log tells of a chunk that a reader waited long for. err is nil if it arrived.
-func (t *chunkTries) log(ctx context.Context, plan telegramReadPlan, err error) {
-	attrs := append([]slog.Attr{slog.Int64("offset", plan.offset)}, t.attrs()...)
+func (t *chunkTries) log(ctx context.Context, message int64, plan telegramReadPlan, err error) {
+	attrs := append([]slog.Attr{slog.Int64("message_id", message), slog.Int64("part_offset", plan.offset)}, t.attrs()...)
 	if id := middleware.GetReqID(ctx); id != "" {
 		attrs = append(attrs, slog.String("request_id", id))
 	}
