@@ -1293,12 +1293,14 @@ func TestReadLeavesAFirstBotThatDoesNotConnect(t *testing.T) {
 		{"others are free", 4, "connect", 0, startTimeout + 5*time.Second, true},
 		{"the only one needs longer", 1, "", 2 * startTimeout, 2*startTimeout + 5*time.Second, true},
 		{"the other one fails", 2, "", 2 * startTimeout, 2*startTimeout + 5*time.Second, true},
+		{"the other one fails and the first has to wait", 2, "", 2 * startTimeout, 2*startTimeout + 5*time.Second, true},
 		{"the only one never does", 1, "connect", 0, startTimeout + slowStartTimeout + time.Second, false},
 	} {
 		inSim(t, 4*telegramReadChunk, tt.bots, DownloadClientPoolConfig{StreamBots: 8}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 			sim.bots[0].hang, sim.bots[0].connectDelay = tt.hang, tt.delay
 			if tt.bots == 2 {
 				sim.bots[1].connectErr = ErrAccountUnreachable
+				sim.bots[0].coolingDown = strings.HasSuffix(tt.name, "has to wait")
 			}
 			start := time.Now()
 			if _, err := readSim(t, sim, pool, 0); (err == nil) != tt.works || time.Since(start) > tt.limit {

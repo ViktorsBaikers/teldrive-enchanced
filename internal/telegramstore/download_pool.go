@@ -205,7 +205,11 @@ func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, use
 			return nil, err
 		}
 		// On a slow network an account that was not ready in time may only need longer.
-		return p.openWithin(ctx, slowStartTimeout, userID, failed...)
+		session, err := p.openWithin(ctx, slowStartTimeout, userID, failed...)
+		if errors.Is(err, ErrNoFurtherAccount) { // one that must wait is only leased without exclusions
+			session, err = p.openWithin(ctx, slowStartTimeout, userID)
+		}
+		return session, err
 	}
 	for tried := 1; ; tried++ {
 		var session *gotdDownloadSession
