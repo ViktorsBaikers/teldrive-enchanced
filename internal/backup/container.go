@@ -25,10 +25,12 @@ import (
 
 const (
 	formatVersion = 1
-	// A tar entry needs its size first, and the size of a table is known only at its end.
-	chunkSize    = 4 << 20
-	maxJSONEntry = 16 << 20
+	maxJSONEntry  = 16 << 20
 )
+
+// chunkSize is the most of a table in one tar entry, which needs its size first, while the size of
+// a table is known only at its end. The tests make it smaller.
+var chunkSize = 4 << 20
 
 var (
 	ErrPassword = errors.New("the password does not open this copy")

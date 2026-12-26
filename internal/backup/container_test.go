@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,6 +16,11 @@ import (
 )
 
 const testPassword = "correct horse battery"
+
+func TestMain(m *testing.M) {
+	chunkSize = 64 << 10
+	os.Exit(m.Run())
+}
 
 func cheapRecipient(t testing.TB) age.Recipient {
 	t.Helper()
