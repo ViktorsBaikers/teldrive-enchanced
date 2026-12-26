@@ -9825,7 +9825,7 @@ type Now struct {
 	At time.Time `json:"at"`
 	// Oldest first.
 	Streams []NowStream `json:"streams"`
-	// Those that move first, at most 200.
+	// Those that move first, then those that got a part last. At most 200.
 	Uploads []NowUpload `json:"uploads"`
 	// All open uploads.
 	UploadsTotal int64         `json:"uploadsTotal"`
@@ -10166,6 +10166,8 @@ type NowUpload struct {
 	StartedAt time.Time `json:"startedAt"`
 	// Whether a part is on its way.
 	Active bool `json:"active"`
+	// When the last part arrived, or the start if none has. Missing while the upload is active.
+	IdleSince OptDateTime `json:"idleSince"`
 }
 
 // GetUploadId returns the value of UploadId.
@@ -10208,6 +10210,11 @@ func (s *NowUpload) GetActive() bool {
 	return s.Active
 }
 
+// GetIdleSince returns the value of IdleSince.
+func (s *NowUpload) GetIdleSince() OptDateTime {
+	return s.IdleSince
+}
+
 // SetUploadId sets the value of UploadId.
 func (s *NowUpload) SetUploadId(val UUID) {
 	s.UploadId = val
@@ -10246,6 +10253,11 @@ func (s *NowUpload) SetStartedAt(val time.Time) {
 // SetActive sets the value of Active.
 func (s *NowUpload) SetActive(val bool) {
 	s.Active = val
+}
+
+// SetIdleSince sets the value of IdleSince.
+func (s *NowUpload) SetIdleSince(val OptDateTime) {
+	s.IdleSince = val
 }
 
 // NewOptAppearancePreferencesUpdate returns new OptAppearancePreferencesUpdate with value set to v.

@@ -26621,9 +26621,15 @@ func (s *NowUpload) encodeFields(e *jx.Encoder) {
 		e.FieldStart("active")
 		e.Bool(s.Active)
 	}
+	{
+		if s.IdleSince.Set {
+			e.FieldStart("idleSince")
+			s.IdleSince.Encode(e, json.EncodeDateTime)
+		}
+	}
 }
 
-var jsonFieldsNameOfNowUpload = [8]string{
+var jsonFieldsNameOfNowUpload = [9]string{
 	0: "uploadId",
 	1: "name",
 	2: "parentId",
@@ -26632,6 +26638,7 @@ var jsonFieldsNameOfNowUpload = [8]string{
 	5: "size",
 	6: "startedAt",
 	7: "active",
+	8: "idleSince",
 }
 
 // Decode decodes NowUpload from json.
@@ -26639,7 +26646,7 @@ func (s *NowUpload) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode NowUpload to nil")
 	}
-	var requiredBitSet [1]uint8
+	var requiredBitSet [2]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -26731,6 +26738,16 @@ func (s *NowUpload) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"active\"")
 			}
+		case "idleSince":
+			if err := func() error {
+				s.IdleSince.Reset()
+				if err := s.IdleSince.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"idleSince\"")
+			}
 		default:
 			return d.Skip()
 		}
@@ -26740,8 +26757,9 @@ func (s *NowUpload) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [1]uint8{
+	for i, mask := range [2]uint8{
 		0b11010011,
+		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

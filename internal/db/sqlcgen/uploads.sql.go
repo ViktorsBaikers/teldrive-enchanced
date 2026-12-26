@@ -1772,22 +1772,30 @@ func (q *Queries) ListImportDestinationPins(ctx context.Context, arg ListImportD
 }
 
 const listOpenUploads = `-- name: ListOpenUploads :many
-SELECT s.id, s.name, s.parent_id, s.expected_size, s.created_at,
-    p.stored_bytes, (s.state = 'completing' OR p.sending)::boolean AS active,
-    (count(*) OVER ())::bigint AS total
-FROM /* TEMPLATE: schema */upload_sessions s
+WITH page AS (
+    SELECT s.id, s.name, s.parent_id, s.expected_size, s.created_at,
+        (s.state = 'completing' OR s.id IN (
+            SELECT part.upload_id FROM /* TEMPLATE: schema */upload_parts part
+            WHERE part.state = 'uploading' AND part.lease_expires_at > now()
+        ))::boolean AS active,
+        (count(*) OVER ())::bigint AS total
+    FROM /* TEMPLATE: schema */upload_sessions s
+    WHERE s.user_id = $1
+      AND s.state IN ('open', 'completing')
+      AND s.terminal_failure_code IS NULL
+      AND s.expires_at > now()
+    ORDER BY active DESC, s.created_at DESC, s.id
+    LIMIT $2
+)
+SELECT page.id, page.name, page.parent_id, page.expected_size, page.created_at, page.active, page.total, p.stored_bytes, COALESCE(p.last_part_at, page.created_at)::timestamptz AS idle_since
+FROM page
 CROSS JOIN LATERAL (
-    SELECT COALESCE(sum(part.plain_size) FILTER (WHERE part.state = 'stored'), 0)::bigint AS stored_bytes,
-        COALESCE(bool_or(part.state = 'uploading' AND part.lease_expires_at > now()), false)::boolean AS sending
+    SELECT COALESCE(sum(part.plain_size), 0)::bigint AS stored_bytes, max(part.updated_at) AS last_part_at
     FROM /* TEMPLATE: schema */upload_parts part
-    WHERE part.upload_id = s.id
+    WHERE part.upload_id = page.id AND part.state = 'stored'
 ) p
-WHERE s.user_id = $1
-  AND s.state IN ('open', 'completing')
-  AND s.terminal_failure_code IS NULL
-  AND s.expires_at > now()
-ORDER BY active DESC, s.created_at DESC, s.id
-LIMIT $2
+ORDER BY page.active DESC, CASE WHEN NOT page.active THEN COALESCE(p.last_part_at, page.created_at) END DESC,
+    page.created_at DESC, page.id
 `
 
 type ListOpenUploadsParams struct {
@@ -1801,12 +1809,14 @@ type ListOpenUploadsRow struct {
 	ParentID     pgtype.UUID        `json:"parent_id"`
 	ExpectedSize int64              `json:"expected_size"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	StoredBytes  int64              `json:"stored_bytes"`
 	Active       bool               `json:"active"`
 	Total        int64              `json:"total"`
+	StoredBytes  int64              `json:"stored_bytes"`
+	IdleSince    pgtype.Timestamptz `json:"idle_since"`
 }
 
-// Uploads that can still be completed, those with a part on its way first.
+// Uploads that can still be completed, those with a part on its way first. The parts are summed only
+// for the uploads of the page. idle_since is when the last part arrived, or the start.
 func (q *Queries) ListOpenUploads(ctx context.Context, arg ListOpenUploadsParams) ([]*ListOpenUploadsRow, error) {
 	rows, err := q.db.Query(ctx, listOpenUploads, arg.UserID, arg.PageSize)
 	if err != nil {
@@ -1822,9 +1832,10 @@ func (q *Queries) ListOpenUploads(ctx context.Context, arg ListOpenUploadsParams
 			&i.ParentID,
 			&i.ExpectedSize,
 			&i.CreatedAt,
-			&i.StoredBytes,
 			&i.Active,
 			&i.Total,
+			&i.StoredBytes,
+			&i.IdleSince,
 		); err != nil {
 			return nil, err
 		}

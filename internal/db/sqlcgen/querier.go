@@ -216,7 +216,8 @@ type Querier interface {
 	// Parts of files that were completed one hour, one day or seven days before a moment after since, up to
 	// until. A file is never older than its parts in updated_at, which has the index.
 	ListNewFileParts(ctx context.Context, arg ListNewFilePartsParams) ([]*ListNewFilePartsRow, error)
-	// Uploads that can still be completed, those with a part on its way first.
+	// Uploads that can still be completed, those with a part on its way first. The parts are summed only
+	// for the uploads of the page. idle_since is when the last part arrived, or the start.
 	ListOpenUploads(ctx context.Context, arg ListOpenUploadsParams) ([]*ListOpenUploadsRow, error)
 	ListOrderedUserEvents(ctx context.Context, arg ListOrderedUserEventsParams) ([]*ListOrderedUserEventsRow, error)
 	ListProblemNames(ctx context.Context, arg ListProblemNamesParams) ([]*ListProblemNamesRow, error)

@@ -74,6 +74,9 @@ func (h *Handler) GetNow(ctx context.Context) (gen.GetNowRes, error) {
 			UploadId: gen.UUID(upload.ID.Bytes), Name: upload.Name, ParentId: optionalAPIUUID(upload.ParentID), ParentPath: parentPath(upload.ParentID),
 			StoredBytes: upload.StoredBytes, StartedAt: upload.CreatedAt.Time, Active: upload.Active,
 		}
+		if !upload.Active {
+			item.IdleSince = gen.NewOptDateTime(upload.IdleSince.Time)
+		}
 		if upload.ExpectedSize >= 0 {
 			item.Size = gen.NewOptInt64(upload.ExpectedSize)
 		}

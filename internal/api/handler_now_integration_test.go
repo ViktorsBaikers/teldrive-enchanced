@@ -95,10 +95,10 @@ func TestGetNowShowsEachUserWhatGoesOn(t *testing.T) {
 	if first.UploadsTotal != 2 || len(first.Uploads) != 2 {
 		t.Fatalf("uploads = %+v", first.Uploads)
 	}
-	if sends := first.Uploads[0]; sends.Name != "1001 sends" || !sends.Active || sends.StoredBytes != 60 || sends.Size.Value != 100 || sends.ParentPath.Value != "/1001 top/in" {
+	if sends := first.Uploads[0]; sends.Name != "1001 sends" || !sends.Active || sends.StoredBytes != 60 || sends.Size.Value != 100 || sends.ParentPath.Value != "/1001 top/in" || sends.IdleSince.Set {
 		t.Errorf("first upload = %+v, want the one that moves", sends)
 	}
-	if waits := first.Uploads[1]; waits.Name != "1001 waits" || waits.Active || waits.Size.Set || waits.StoredBytes != 0 || waits.ParentPath.Value != "/" {
+	if waits := first.Uploads[1]; waits.Name != "1001 waits" || waits.Active || waits.Size.Set || waits.StoredBytes != 0 || waits.ParentPath.Value != "/" || !waits.IdleSince.Value.Equal(waits.StartedAt) {
 		t.Errorf("second upload = %+v", waits)
 	}
 	if first.Channel.Value.Name != "1001 films" {

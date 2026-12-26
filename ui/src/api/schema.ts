@@ -3133,7 +3133,10 @@ export interface components {
              */
             logSince: string;
         };
-        /** @description 16 random bytes in lower hex, new for each start of the program. */
+        /**
+         * @description 16 bytes in lower hex. It stays the same after a restart of the program, so that the next report
+         *     replaces the last one.
+         */
         ClientId: string;
         /** @description A file that a client holds in its cache until the upload. */
         WaitingFile: {
@@ -3224,6 +3227,11 @@ export interface components {
             startedAt: string;
             /** @description Whether a part is on its way. */
             active: boolean;
+            /**
+             * Format: date-time
+             * @description When the last part arrived, or the start if none has. Missing while the upload is active.
+             */
+            idleSince?: string;
         };
         NowClient: {
             id: components["schemas"]["ClientId"];
@@ -3275,7 +3283,7 @@ export interface components {
             at: string;
             /** @description Oldest first. */
             streams: components["schemas"]["NowStream"][];
-            /** @description Those that move first, at most 200. */
+            /** @description Those that move first, then those that got a part last. At most 200. */
             uploads: components["schemas"]["NowUpload"][];
             /**
              * Format: int64

@@ -3,7 +3,10 @@ using TypeSpec.OpenAPI;
 
 namespace TelDrive;
 
-/** 16 random bytes in lower hex, new for each start of the program. */
+/**
+ * 16 bytes in lower hex. It stays the same after a restart of the program, so that the next report
+ * replaces the last one.
+ */
 @pattern("^[0-9a-f]{32}$")
 scalar ClientId extends string;
 
@@ -104,6 +107,9 @@ model NowUpload {
 
   /** Whether a part is on its way. */
   active: boolean;
+
+  /** When the last part arrived, or the start if none has. Missing while the upload is active. */
+  idleSince?: utcDateTime;
 }
 
 model NowClient {
@@ -141,7 +147,7 @@ model Now {
   /** Oldest first. */
   streams: NowStream[];
 
-  /** Those that move first, at most 200. */
+  /** Those that move first, then those that got a part last. At most 200. */
   uploads: NowUpload[];
 
   /** All open uploads. */

@@ -52,6 +52,18 @@ func TestClientReportsKeepSixteenForAnHour(t *testing.T) {
 	}
 }
 
+func TestAClientThatStartsAgainTakesItsPlaceBack(t *testing.T) {
+	var reports clientReports
+	start := time.Now()
+	reports.put(1, reportID(1), gen.ClientStatus{Program: "rclone v1.0.3", WaitingFiles: 2, Files: []gen.WaitingFile{{Path: "a"}, {Path: "b"}}}, start)
+	again := start.Add(10 * time.Minute)
+	reports.put(1, reportID(1), gen.ClientStatus{Program: "rclone v1.0.4", WaitingFiles: 1, Files: []gen.WaitingFile{{Path: "b"}}}, again)
+	clients := reports.of(1, again)
+	if len(clients) != 1 || clients[0].silent(again) || clients[0].status.Program != "rclone v1.0.4" || len(clients[0].status.Files) != 1 {
+		t.Errorf("clients = %+v, want one with the last report", clients)
+	}
+}
+
 func TestClientProblemsTellANearlyFullCacheDiskOnce(t *testing.T) {
 	const gib = 1 << 30
 	disk := func(host string, total, free int64) gen.ClientStatus {
