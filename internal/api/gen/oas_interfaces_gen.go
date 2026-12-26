@@ -217,6 +217,10 @@ type GetJobStatisticsRes interface {
 	getJobStatisticsRes()
 }
 
+type GetNowRes interface {
+	getNowRes()
+}
+
 type GetPeriodicJobCatalogRes interface {
 	getPeriodicJobCatalogRes()
 }
@@ -385,6 +389,10 @@ type PurgeJobsRes interface {
 	purgeJobsRes()
 }
 
+type PutClientStatusRes interface {
+	putClientStatusRes()
+}
+
 type PutFileViewStateRes interface {
 	putFileViewStateRes()
 }
@@ -467,6 +475,10 @@ type SelectChannelRes interface {
 
 type StartDatabaseCopyRes interface {
 	startDatabaseCopyRes()
+}
+
+type StartLibraryCheckRes interface {
+	startLibraryCheckRes()
 }
 
 type StreamEventsRes interface {

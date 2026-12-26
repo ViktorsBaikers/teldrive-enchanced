@@ -29,6 +29,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/events"
 	"github.com/tgdrive/teldrive/v2/internal/fileops"
+	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
@@ -66,6 +67,7 @@ func TestMapServiceErrorUploadConflicts(t *testing.T) {
 		{channels.ErrChannelDeleting, "channel_deleting"},
 		{lifecycle.ErrWorkersHeld, "workers_held"},
 		{channels.ErrNoSelected, "channel_not_selected"},
+		{jobs.ErrLibraryCheckRunning, "library_check_running"},
 		{channels.ErrAutoCreateOff, "channel_full"},
 		{&telegramstore.ChannelUnavailableError{ChannelID: 7, Err: tgerr.New(400, "CHANNEL_PRIVATE")}, "channel_unavailable"},
 		{&telegramstore.BotsRefusedError{Refused: 13, Total: 48, Err: tgerr.New(400, "ADMINS_TOO_MUCH")}, "channel_bots_refused"},

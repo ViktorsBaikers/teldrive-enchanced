@@ -562,9 +562,17 @@ func (h *Handler) ListChannels(ctx context.Context, params gen.ListChannelsParam
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
-	items := make([]gen.ChannelSummary, 0, len(rows))
+	items := make([]gen.ChannelListItem, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, channelSummary(row))
+		fill, err := h.Channels.Fill(ctx, row.ChannelID)
+		if err != nil {
+			return nil, mapServiceError(err)
+		}
+		items = append(items, gen.ChannelListItem{
+			ID: row.ChannelID, Name: row.Name, Selected: row.Selected,
+			Health: gen.ChannelHealth(row.Health), CreatedAt: row.CreatedAt.Time,
+			UsedParts: fill.UsedParts, PartLimit: fill.PartLimit, AutoCreate: fill.AutoCreate,
+		})
 	}
 	response := gen.ListChannelsOK{Items: items}
 	if len(rows) == int(input.Limit) && len(rows) > 0 {

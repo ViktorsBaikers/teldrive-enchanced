@@ -43,9 +43,14 @@ type Handler struct {
 	UploadEncryptionRequired   bool
 	Journal                    *logging.Journal
 	Copies                     *backup.Service
+	// FloodWaits tells until when Telegram makes each account wait. It may be nil.
+	FloodWaits func() map[int64]time.Time
 	// StreamReadIdle and StreamWriteIdle bound one read or write on streaming routes.
 	StreamReadIdle  time.Duration
 	StreamWriteIdle time.Duration
+
+	streams contentStreams
+	clients clientReports
 }
 
 func NewHandler(catalogService *catalog.Service, uploadService *uploads.Service, uploadPipeline *transfer.Pipeline, downloader *transfer.Downloader, healthService *health.Service, activeEncryptionKeyVersion int32, eventService *events.Service) *Handler {

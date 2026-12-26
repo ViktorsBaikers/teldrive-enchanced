@@ -18,6 +18,23 @@ model ChannelSummary {
   createdAt: utcDateTime;
 }
 
+/** How much of a channel is in use. The count can be five minutes old. */
+model ChannelFill {
+  /** Parts that count toward the limit: those of all files, also in the trash, and of open uploads. */
+  usedParts: int64;
+
+  /** Parts after which uploads leave the channel; 0 is no limit. */
+  partLimit: int64;
+
+  /** Whether the server makes a new channel by itself when the selected one is full. */
+  autoCreate: boolean;
+}
+
+model ChannelListItem {
+  ...ChannelSummary;
+  ...ChannelFill;
+}
+
 model DiscoveredChannel {
   id: int64;
   name: string;
@@ -226,7 +243,7 @@ namespace Channels {
   @get
   @operationId("listChannels")
   op list(...CursorQuery):
-    | JsonResponse<200, CursorPage<ChannelSummary>>
+    | JsonResponse<200, CursorPage<ChannelListItem>>
     | ErrorResponse<401>;
 
   /** List manageable broadcast channels, excluding known closing/deleted physical channels. Discovery is only a hint. */

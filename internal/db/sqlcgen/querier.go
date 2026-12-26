@@ -93,6 +93,8 @@ type Querier interface {
 	GetBot(ctx context.Context, arg GetBotParams) (*Bot, error)
 	GetChannelDeletionIntent(ctx context.Context, channelID int64) (*ChannelDeletionIntent, error)
 	GetChannelForUser(ctx context.Context, arg GetChannelForUserParams) (*Channel, error)
+	// Message numbers rise with time, so this is when the channel got its part after so many earlier ones.
+	GetChannelPartTime(ctx context.Context, arg GetChannelPartTimeParams) (pgtype.Timestamptz, error)
 	GetCleanupSweepCutoff(ctx context.Context) (pgtype.Timestamptz, error)
 	GetCompletedUploadPart(ctx context.Context, arg GetCompletedUploadPartParams) (*GetCompletedUploadPartRow, error)
 	GetCompletedUploadPartProof(ctx context.Context, arg GetCompletedUploadPartProofParams) (*GetCompletedUploadPartProofRow, error)
@@ -212,6 +214,7 @@ type Querier interface {
 	// Without a scope folder every row of the user is in scope: the foreign key gives each row a
 	// parent of the same user, and no operation puts a folder below itself.
 	ListFilesAdvanced(ctx context.Context, arg ListFilesAdvancedParams) ([]*File, error)
+	ListFolderPaths(ctx context.Context, arg ListFolderPathsParams) ([]*ListFolderPathsRow, error)
 	ListHierarchyImportBatches(ctx context.Context, arg ListHierarchyImportBatchesParams) ([]pgtype.UUID, error)
 	ListHierarchyReceiptHints(ctx context.Context, arg ListHierarchyReceiptHintsParams) ([]*RemoteWriteReceipt, error)
 	ListHierarchyUploadIDs(ctx context.Context, arg ListHierarchyUploadIDsParams) ([]pgtype.UUID, error)
@@ -222,6 +225,12 @@ type Querier interface {
 	ListLifecycleSubtreeIDs(ctx context.Context, arg ListLifecycleSubtreeIDsParams) ([]pgtype.UUID, error)
 	// A channel that cannot be read says nothing about its messages.
 	ListLostParts(ctx context.Context) ([]*ListLostPartsRow, error)
+	// Parts of files that were completed one hour, one day or seven days before a moment after since, up to
+	// until. A file is never older than its parts in updated_at, which has the index.
+	ListNewFileParts(ctx context.Context, arg ListNewFilePartsParams) ([]*ListNewFilePartsRow, error)
+	// Uploads that can still be completed, those with a part on its way first. The parts are summed only
+	// for the uploads of the page. idle_since is when the last part arrived, or the start.
+	ListOpenUploads(ctx context.Context, arg ListOpenUploadsParams) ([]*ListOpenUploadsRow, error)
 	ListOrderedUserEvents(ctx context.Context, arg ListOrderedUserEventsParams) ([]*ListOrderedUserEventsRow, error)
 	ListProblemNames(ctx context.Context, arg ListProblemNamesParams) ([]*ListProblemNamesRow, error)
 	ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidatesParams) ([]*ListPurgeCandidatesRow, error)

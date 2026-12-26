@@ -140,6 +140,19 @@ func (g *floodGate) remaining(key uint32) (time.Duration, error) {
 	return d, entry.cause
 }
 
+// end is when the last flood wait of the account passes, or the zero time.
+func (g *floodGate) end() time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var end time.Time
+	for _, entry := range g.deadlines {
+		if entry.until.After(end) && entry.until.After(g.clock.now()) {
+			end = entry.until
+		}
+	}
+	return end
+}
+
 // Wait blocks until the method's flood wait has passed, plus a small jitter so
 // waiters do not wake together. A wait above maxWait fails at once with a
 // FLOOD_WAIT of the time that is left; one that would outlast ctx fails at once with

@@ -311,6 +311,12 @@ type Handler interface {
 	//
 	// GET /v1/jobs/statistics
 	GetJobStatistics(ctx context.Context) (GetJobStatisticsRes, error)
+	// GetNow implements getNow operation.
+	//
+	// What goes on right now: reads, uploads, waiting files of the clients, bots and the upload channel.
+	//
+	// GET /v1/now
+	GetNow(ctx context.Context) (GetNowRes, error)
 	// GetPeriodicJobCatalog implements getPeriodicJobCatalog operation.
 	//
 	// GET /v1/periodic-jobs/catalog
@@ -531,6 +537,13 @@ type Handler interface {
 	//
 	// DELETE /v1/jobs/purge
 	PurgeJobs(ctx context.Context, params PurgeJobsParams) (PurgeJobsRes, error)
+	// PutClientStatus implements putClientStatus operation.
+	//
+	// Tell what waits in the cache of a mount, for the page of its owner. The server keeps the last report
+	// of each client in memory for an hour, of at most 16 clients of a user.
+	//
+	// PUT /v1/clients/{clientId}/status
+	PutClientStatus(ctx context.Context, req *ClientStatus, params PutClientStatusParams) (PutClientStatusRes, error)
 	// PutFileViewState implements putFileViewState operation.
 	//
 	// Create or replace the authenticated user's synchronized viewer state.
@@ -648,6 +661,13 @@ type Handler interface {
 	//
 	// POST /v1/database-copy/runs
 	StartDatabaseCopy(ctx context.Context) (StartDatabaseCopyRes, error)
+	// StartLibraryCheck implements startLibraryCheck operation.
+	//
+	// Compare the authenticated user's channels with the catalog. It marks lost parts and parts that are
+	// there again, and deletes nothing. 409/library_check_running while an earlier check waits or runs.
+	//
+	// POST /v1/storage/check
+	StartLibraryCheck(ctx context.Context) (StartLibraryCheckRes, error)
 	// SyncChannels implements syncChannels operation.
 	//
 	// Register chosen manageable channels atomically. A blocked physical ID rejects the entire set with

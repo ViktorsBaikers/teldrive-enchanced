@@ -41,6 +41,7 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 			started := time.Now()
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			ctx, notes := api.WithRequestNotes(api.WithIdleTimeout(r.Context()))
+			notes.UserAgent = r.UserAgent()
 			r = r.WithContext(ctx)
 
 			defer func() {

@@ -113,6 +113,8 @@ func TestLongRunningWorkersDeclareTimeout(t *testing.T) {
 		"PendingFilePurgeWorker":             (&PendingFilePurgeWorker{}).Timeout(nil),
 		"TrashCleanupWorker":                 (&TrashCleanupWorker{}).Timeout(nil),
 		"OrphanedTelegramPartsCleanupWorker": (&OrphanedTelegramPartsCleanupWorker{}).Timeout(nil),
+		"LibraryCheckWorker":                 (&LibraryCheckWorker{}).Timeout(nil),
+		"NewFilesCheckWorker":                (&NewFilesCheckWorker{}).Timeout(nil),
 		"UploadCleanupWorker":                (&UploadCleanupWorker{}).Timeout(nil),
 		"BotProvisionWorker":                 (&BotProvisionWorker{}).Timeout(nil),
 		"BotHealthWorker":                    (&BotHealthWorker{}).Timeout(nil),

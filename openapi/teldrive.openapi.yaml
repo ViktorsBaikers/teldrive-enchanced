@@ -36,6 +36,7 @@ tags:
   - name: Storage
   - name: Problems
   - name: Database copy
+  - name: Now
 paths:
   /health/live:
     get:
@@ -1212,7 +1213,7 @@ paths:
                   items:
                     type: array
                     items:
-                      $ref: "#/components/schemas/ChannelSummary"
+                      $ref: "#/components/schemas/ChannelListItem"
                   nextCursor:
                     $ref: "#/components/schemas/Cursor"
         "401":
@@ -7207,6 +7208,48 @@ paths:
         - BearerAuth: []
         - CookieAuth: []
         - ExternalApiKeyAuth: []
+  /v1/storage/check:
+    post:
+      operationId: startLibraryCheck
+      description: >-
+        Compare the authenticated user's channels with the catalog. It marks
+        lost parts and parts that are
+
+        there again, and deletes nothing. 409/library_check_running while an
+        earlier check waits or runs.
+      parameters: []
+      responses:
+        "202":
+          description: The request has been accepted for processing, but processing has
+            not yet completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Storage
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
   /v1/problems:
     get:
       operationId: listProblems
@@ -7483,6 +7526,79 @@ paths:
         - Database copy
       security:
         - CookieAuth: []
+  /v1/clients/{clientId}/status:
+    put:
+      operationId: putClientStatus
+      description: >-
+        Tell what waits in the cache of a mount, for the page of its owner. The
+        server keeps the last report
+
+        of each client in memory for an hour, of at most 16 clients of a user.
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/ClientId"
+      responses:
+        "204":
+          description: "There is no content to send for this request, but the headers may
+            be useful. "
+        "400":
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Now
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientStatus"
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
+  /v1/now:
+    get:
+      operationId: getNow
+      description: "What goes on right now: reads, uploads, waiting files of the
+        clients, bots and the upload channel."
+      parameters: []
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Now"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Now
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
 components:
   parameters:
     IdempotencyHeader:
@@ -8490,6 +8606,54 @@ components:
         - healthy
         - degraded
         - unavailable
+    ChannelListItem:
+      type: object
+      required:
+        - id
+        - name
+        - selected
+        - health
+        - createdAt
+        - usedParts
+        - partLimit
+        - autoCreate
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        selected:
+          type: boolean
+        health:
+          $ref: "#/components/schemas/ChannelHealth"
+        createdAt:
+          type: string
+          format: date-time
+        usedParts:
+          type: integer
+          format: int64
+          description: "Parts that count toward the limit: those of all files, also in the
+            trash, and of open uploads."
+        partLimit:
+          type: integer
+          format: int64
+          description: Parts after which uploads leave the channel; 0 is no limit.
+        autoCreate:
+          type: boolean
+          description: Whether the server makes a new channel by itself when the selected
+            one is full.
+    DiscoveredChannel:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
     ChannelSummary:
       type: object
       required:
@@ -8511,17 +8675,6 @@ components:
         createdAt:
           type: string
           format: date-time
-    DiscoveredChannel:
-      type: object
-      required:
-        - id
-        - name
-      properties:
-        id:
-          type: integer
-          format: int64
-        name:
-          type: string
     ChannelSyncRequest:
       type: object
       required:
@@ -10157,6 +10310,9 @@ components:
         - health
         - partCount
         - storedBytes
+        - usedParts
+        - partLimit
+        - autoCreate
       properties:
         channelId:
           type: integer
@@ -10173,9 +10329,23 @@ components:
         partCount:
           type: integer
           format: int64
+          description: Parts of active files.
         storedBytes:
           type: integer
           format: int64
+        usedParts:
+          type: integer
+          format: int64
+          description: "Parts that count toward the limit: those of all files, also in the
+            trash, and of open uploads."
+        partLimit:
+          type: integer
+          format: int64
+          description: Parts after which uploads leave the channel; 0 is no limit.
+        autoCreate:
+          type: boolean
+          description: Whether the server makes a new channel by itself when the selected
+            one is full.
     StorageCleanupStatistics:
       type: object
       required:
@@ -10273,7 +10443,7 @@ components:
           type: integer
           format: int64
           description: Parts that Telegram missed twice, at least an hour apart. A failed
-            read finds one, the orphan cleanup finds all.
+            read finds one, the library check and the orphan cleanup find all.
     BrokenFileList:
       type: object
       required:
@@ -10298,6 +10468,7 @@ components:
         - channel
         - login
         - copy
+        - client
         - server
     ProblemSeverity:
       type: string
@@ -10337,8 +10508,8 @@ components:
           format: date-time
         subject:
           type: string
-          description: Name of the file, upload, bot or channel, for the server log only
-            if it belongs to the user.
+          description: Name of the file, upload, bot, channel or computer, for the server
+            log only if it belongs to the user.
         reason:
           type: string
           description: Stable name of the cause.
@@ -10615,6 +10786,285 @@ components:
           maxLength: 200
           description: Fingerprint of the first test, after the owner has compared it. It
             makes this host key the trusted one.
+    ClientId:
+      type: string
+      pattern: ^[0-9a-f]{32}$
+      description: >-
+        16 bytes in lower hex. It stays the same after a restart of the program,
+        so that the next report
+
+        replaces the last one.
+    WaitingFile:
+      type: object
+      required:
+        - path
+        - size
+        - dueInSeconds
+        - tries
+        - uploading
+      properties:
+        path:
+          type: string
+          maxLength: 8192
+          description: From the root of the drive.
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+        dueInSeconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Time from the report to the upload.
+        tries:
+          type: integer
+          format: int64
+          minimum: 0
+        uploading:
+          type: boolean
+        held:
+          type: string
+          maxLength: 8192
+          description: Why the file is not uploaded.
+      description: A file that a client holds in its cache until the upload.
+    ClientStatus:
+      type: object
+      required:
+        - program
+        - host
+        - cacheTotalBytes
+        - cacheFreeBytes
+        - cacheUsedBytes
+        - waitingFiles
+        - waitingBytes
+        - files
+      properties:
+        program:
+          type: string
+          maxLength: 255
+          description: Name and version.
+        host:
+          type: string
+          maxLength: 255
+          description: Name of the computer.
+        cacheTotalBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the disk with the cache. It is not known if this and
+            cacheFreeBytes are 0.
+        cacheFreeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        cacheUsedBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        waitingFiles:
+          type: integer
+          format: int64
+          minimum: 0
+          description: All waiting files, also those that are not in files.
+        waitingBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/WaitingFile"
+          maxItems: 500
+    NowStream:
+      type: object
+      required:
+        - fileId
+        - name
+        - size
+        - position
+        - bytesPerSecond
+        - startedAt
+      properties:
+        fileId:
+          $ref: "#/components/schemas/Uuid"
+        name:
+          type: string
+        parentId:
+          $ref: "#/components/schemas/Uuid"
+        parentPath:
+          type: string
+          description: Missing if the folder is gone.
+        size:
+          type: integer
+          format: int64
+        position:
+          type: integer
+          format: int64
+          description: Place in the file up to which this request has read.
+        bytesPerSecond:
+          type: integer
+          format: int64
+          description: Average of the last seconds.
+        startedAt:
+          type: string
+          format: date-time
+        program:
+          type: string
+          description: From the User-Agent header.
+        waitingSince:
+          type: string
+          format: date-time
+          description: Set while the request has waited for content from Telegram for two
+            seconds or more.
+      description: A request for the content of a file. A program can read one file
+        with several of them.
+    NowUpload:
+      type: object
+      required:
+        - uploadId
+        - name
+        - storedBytes
+        - startedAt
+        - active
+      properties:
+        uploadId:
+          $ref: "#/components/schemas/Uuid"
+        name:
+          type: string
+        parentId:
+          $ref: "#/components/schemas/Uuid"
+        parentPath:
+          type: string
+          description: Missing if the folder is gone.
+        storedBytes:
+          type: integer
+          format: int64
+          description: Bytes of the parts that Telegram has.
+        size:
+          type: integer
+          format: int64
+          description: Missing if the client did not tell it.
+        startedAt:
+          type: string
+          format: date-time
+        active:
+          type: boolean
+          description: Whether a part is on its way.
+        idleSince:
+          type: string
+          format: date-time
+          description: When the last part arrived, or the start if none has. Missing while
+            the upload is active.
+    NowClient:
+      type: object
+      required:
+        - id
+        - reportedAt
+        - silent
+        - status
+      properties:
+        id:
+          $ref: "#/components/schemas/ClientId"
+        reportedAt:
+          type: string
+          format: date-time
+        silent:
+          type: boolean
+          description: "Whether reports have stopped: the last one is older than 90
+            seconds."
+        status:
+          $ref: "#/components/schemas/ClientStatus"
+    NowBots:
+      type: object
+      required:
+        - working
+        - waiting
+        - disabled
+      properties:
+        working:
+          type: integer
+          format: int32
+        waiting:
+          type: integer
+          format: int32
+          description: Bots that have to wait, mostly because Telegram told them to.
+        disabled:
+          type: integer
+          format: int32
+    ChannelFill:
+      type: object
+      required:
+        - usedParts
+        - partLimit
+        - autoCreate
+      properties:
+        usedParts:
+          type: integer
+          format: int64
+          description: "Parts that count toward the limit: those of all files, also in the
+            trash, and of open uploads."
+        partLimit:
+          type: integer
+          format: int64
+          description: Parts after which uploads leave the channel; 0 is no limit.
+        autoCreate:
+          type: boolean
+          description: Whether the server makes a new channel by itself when the selected
+            one is full.
+      description: How much of a channel is in use. The count can be five minutes old.
+    NowChannel:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        fill:
+          allOf:
+            - $ref: "#/components/schemas/ChannelFill"
+          description: Missing until its parts are counted, which can take a moment after
+            the start of the server.
+      description: The channel that takes the uploads.
+    Now:
+      type: object
+      required:
+        - at
+        - streams
+        - uploads
+        - uploadsTotal
+        - clients
+        - bots
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: Time of the server, for the age of the other times.
+        streams:
+          type: array
+          items:
+            $ref: "#/components/schemas/NowStream"
+          description: Oldest first.
+        uploads:
+          type: array
+          items:
+            $ref: "#/components/schemas/NowUpload"
+          description: Those that move first, then those that got a part last. At most 200.
+        uploadsTotal:
+          type: integer
+          format: int64
+          description: All open uploads.
+        clients:
+          type: array
+          items:
+            $ref: "#/components/schemas/NowClient"
+        bots:
+          $ref: "#/components/schemas/NowBots"
+        channel:
+          $ref: "#/components/schemas/NowChannel"
   securitySchemes:
     CookieAuth:
       type: apiKey

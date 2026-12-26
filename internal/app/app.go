@@ -268,6 +268,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	handler.UploadEncryptionRequired = cfg.Uploads.EncryptionRequired
 	handler.StreamReadIdle, handler.StreamWriteIdle = cfg.HTTP.ReadTimeout, cfg.HTTP.WriteTimeout
 	handler.Images, handler.Journal, handler.Copies = imageService, dependencies.Journal, copyService
+	handler.FloodWaits = telegram.floodWaits
 	httpServer, err := api.NewServer(handler, api.NewSecurity(authenticator, eventService).WithPublicFileContent(cfg.Security.PublicFileContent))
 	if err != nil {
 		return nil, fmt.Errorf("create generated HTTP server: %w", err)

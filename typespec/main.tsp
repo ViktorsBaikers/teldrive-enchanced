@@ -14,6 +14,7 @@ import "./jobs.tsp";
 import "./storage.tsp";
 import "./problems.tsp";
 import "./database-copy.tsp";
+import "./now.tsp";
 
 using TypeSpec.Http;
 using TypeSpec.OpenAPI;

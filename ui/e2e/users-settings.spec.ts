@@ -122,6 +122,9 @@ test("channel discovery previews all channels and syncs only checked choices", a
                   selected: false,
                   health: "unknown",
                   createdAt: "2026-07-22T12:00:00Z",
+                  usedParts: 0,
+                  partLimit: 500000,
+                  autoCreate: true,
                 },
               ]
             : [],

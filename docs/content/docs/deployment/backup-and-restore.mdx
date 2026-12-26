@@ -524,6 +524,8 @@ The background workers stay off in a database that `teldrive restore` made, what
 
 Until then Teldrive also refuses what would delete something in Telegram for a request: deleting a channel, purging a file, and emptying the trash end with `409 workers_held`. Overwriting a file and moving it to the trash still work; the messages of an overwritten file stay until the workers run again.
 
+A library check or any other task that you start waits until the workers run. To look for lost files before that, use [`teldrive diagnose-content`](/operations/troubleshooting#how-teldrive-finds-broken-files): it needs no workers and only reads.
+
 When everything is checked and no other installation uses the same channels:
 
 ```bash

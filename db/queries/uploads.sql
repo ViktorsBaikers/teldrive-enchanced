@@ -98,6 +98,34 @@ WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 
+-- Uploads that can still be completed, those with a part on its way first. The parts are summed only
+-- for the uploads of the page. idle_since is when the last part arrived, or the start.
+-- name: ListOpenUploads :many
+WITH page AS (
+    SELECT s.id, s.name, s.parent_id, s.expected_size, s.created_at,
+        (s.state = 'completing' OR s.id IN (
+            SELECT part.upload_id FROM /* TEMPLATE: schema */upload_parts part
+            WHERE part.state = 'uploading' AND part.lease_expires_at > now()
+        ))::boolean AS active,
+        (count(*) OVER ())::bigint AS total
+    FROM /* TEMPLATE: schema */upload_sessions s
+    WHERE s.user_id = sqlc.arg(user_id)
+      AND s.state IN ('open', 'completing')
+      AND s.terminal_failure_code IS NULL
+      AND s.expires_at > now()
+    ORDER BY active DESC, s.created_at DESC, s.id
+    LIMIT sqlc.arg(page_size)
+)
+SELECT page.*, p.stored_bytes, COALESCE(p.last_part_at, page.created_at)::timestamptz AS idle_since
+FROM page
+CROSS JOIN LATERAL (
+    SELECT COALESCE(sum(part.plain_size), 0)::bigint AS stored_bytes, max(part.updated_at) AS last_part_at
+    FROM /* TEMPLATE: schema */upload_parts part
+    WHERE part.upload_id = page.id AND part.state = 'stored'
+) p
+ORDER BY page.active DESC, CASE WHEN NOT page.active THEN COALESCE(p.last_part_at, page.created_at) END DESC,
+    page.created_at DESC, page.id;
+
 -- name: GetUploadPart :one
 SELECT *
 FROM /* TEMPLATE: schema */upload_parts

@@ -7,6 +7,7 @@ import RefreshIcon from "~icons/gravity-ui/arrow-rotate-left";
 import TrashIcon from "~icons/gravity-ui/trash-bin";
 import { $api } from "@/api/client";
 import { userMessage } from "@/api/errors";
+import { ChannelFill } from "@/components/channel-fill";
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { AppDialog } from "@/components/dialogs/app-dialog";
 import { SettingsPageHeader, SettingsRow, SettingsSection } from "@/components/settings-layout";
@@ -182,7 +183,8 @@ function ChannelsSettings() {
               label={channel.name}
               description={t("channels.channelLine", { id: channel.id })}
             >
-              <div className="flex items-center justify-end gap-2">
+              <ChannelFill {...channel} />
+              <div className="mt-3 flex items-center justify-end gap-2">
                 {channel.selected ? (
                   <Chip color="success" variant="tertiary">
                     <CheckIcon className="size-3" />

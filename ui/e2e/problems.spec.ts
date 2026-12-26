@@ -401,6 +401,14 @@ const logLines: Record<string, { says: string; helps: string }> = {
     says: "Telegram did not answer a request as expected.",
     helps: "continues by itself",
   },
+  "new_files.channel_not_read": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "continues by itself",
+  },
+  "new_files.part_missing": {
+    says: "Telegram no longer has a part of a new file.",
+    helps: "Teldrive asks again, at the earliest after an hour.",
+  },
   "orphan_cleanup.listing_interrupted": {
     says: "Telegram did not answer a request as expected.",
     helps: "continues by itself",
@@ -514,6 +522,38 @@ test("each warning and error of the server log says what is true and what helps"
       await expect(rows.nth(index)).toContainText("Bot ID: 555");
     if (helps !== "continues by itself")
       await expect(rows.nth(index)).not.toContainText("continues by itself");
+  }
+});
+
+test("a nearly full upload channel says whether something has to be done", async ({ page }) => {
+  await install(
+    page,
+    ["channel_nearly_full", "channel_nearly_full_auto"].map((event, index) => ({
+      id: event,
+      source: "channel",
+      severity: "warning",
+      event,
+      count: 1,
+      firstAt: at(5),
+      lastAt: at(5),
+      subject: `Films ${index}`,
+      channelId: index + 1,
+    })),
+  );
+  await page.goto("/problems");
+  const rows = page.getByRole("list", { name: "Problems" }).locator(":scope > li");
+  for (const [index, helps] of [
+    "Uploads will stop when it is full. Turn on automatic channel creation or select another channel.",
+    "When it is full, a new channel is created by itself. You do not have to do anything.",
+  ].entries()) {
+    await expect(rows.nth(index)).toContainText(
+      `At least 80% of the upload channel is in use: Films ${index}`,
+    );
+    await expect(rows.nth(index)).toContainText(helps);
+    await expect(rows.nth(index).getByRole("link", { name: "Open channels" })).toHaveAttribute(
+      "href",
+      "/settings/channels",
+    );
   }
 });
 

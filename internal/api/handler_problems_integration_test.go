@@ -175,6 +175,14 @@ func TestListProblemsShowsEachUserTheirOwnOnly(t *testing.T) {
 		t.Errorf("limited list has %d of %d, want 3 of %d", len(short.Items), short.Total, own.Total)
 	}
 
+	limited := handler.Channels
+	handler.Channels = channels.NewService(db.Pool, nil, channels.Config{PartLimit: 3, AutoCreate: true})
+	automatic := index(list(principal.Identity{UserID: 1001}, 100))
+	handler.Channels = limited
+	if item := automatic["channel_nearly_full_auto"]; item.Severity != gen.ProblemSeverityWarning || item.Subject.Value != "1001 films" || item.ChannelId.Value != 1008 || automatic["channel_full"].Count != 0 {
+		t.Errorf("a full channel that gets a successor by itself: %+v", automatic)
+	}
+
 	all := list(principal.Identity{UserID: 1001, Roles: []string{"owner"}}, 100)
 	admin := index(all)
 	var failedRuns int64 // of the other user, whose bots are not in this list

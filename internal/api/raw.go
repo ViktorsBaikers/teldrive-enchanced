@@ -161,6 +161,8 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 		return nil
 	}
 
+	stream := h.handler.streams.start(ctx, userID, fileID, file, rangeSpec.Offset)
+	defer stream.end()
 	download, err := h.handler.Downloader.Open(ctx, transfer.DownloadRequest{
 		Attachment: attachment,
 		UserID:     userID, FileID: fileID, Offset: rangeSpec.Offset, Length: rangeSpec.Length,
@@ -174,13 +176,14 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 		return mapServiceError(err)
 	}
 	defer download.Reader.Close()
+	content := watchedReader{download.Reader, stream}
 
 	// Read the first bytes before committing the status line: when Telegram can't serve the
 	// part, the client gets an error status instead of a 206 that ends early with nothing in it.
 	first := make([]byte, min(rangeSpec.Length, streamFirstRead))
 	firstN := 0
 	if len(first) > 0 {
-		firstN, err = io.ReadAtLeast(download.Reader, first, 1)
+		firstN, err = io.ReadAtLeast(content, first, 1)
 		if firstN == 0 {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -214,7 +217,7 @@ func (h *RawHandler) streamFile(ctx context.Context, w http.ResponseWriter, user
 	written := int64(n)
 	if err == nil {
 		var copied int64
-		copied, err = io.CopyN(w, sourceReader{download.Reader}, rangeSpec.Length-int64(firstN))
+		copied, err = io.CopyN(w, sourceReader{content}, rangeSpec.Length-int64(firstN))
 		written += copied
 	}
 	if err != nil {

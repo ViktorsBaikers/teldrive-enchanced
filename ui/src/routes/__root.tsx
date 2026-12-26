@@ -38,6 +38,7 @@ import GridIcon from "~icons/gravity-ui/layout-header-cells";
 import TasksIcon from "~icons/gravity-ui/list-ul";
 import SearchIcon from "~icons/gravity-ui/magnifier";
 import MoonIcon from "~icons/gravity-ui/moon";
+import NowIcon from "~icons/gravity-ui/pulse";
 import SunIcon from "~icons/gravity-ui/sun";
 import ProblemsIcon from "~icons/gravity-ui/triangle-exclamation";
 import CloseIcon from "~icons/gravity-ui/xmark";
@@ -52,6 +53,7 @@ import { getQueryClient } from "../lib/queryClient";
 
 const mainNav = [
   { key: "files", icon: GridIcon, path: "/files" },
+  { key: "now", icon: NowIcon, path: "/now" },
   { key: "recent", icon: TasksIcon, path: "/files", recent: true },
   { key: "bookmarks", icon: BookmarkIcon, path: "/files", bookmarked: true },
   { key: "shared", icon: FolderIcon, path: "/shared" },
