@@ -27,6 +27,13 @@ const REFRESH_MS = 5_000;
 const FIRST_ROWS = 20;
 const LOW_PERCENT = 10;
 const LOW_BYTES = 50 * 1024 ** 3;
+const IDLE_SECONDS = 60;
+
+/** How the reasons end that rclone gives for a held file. It can put more words before them. */
+const HELD_REASONS = [
+  { end: "upload conflicts with a committed result", text: "now.heldConflict" },
+  { end: "stopped before this file was written in full", text: "now.heldCutOff" },
+];
 
 export const Route = createFileRoute("/now")({ component: NowPage });
 
@@ -265,6 +272,7 @@ function UploadRow({ upload, at }: { upload: NowUpload; at: string }) {
   const formatBytes = useFormatBytes();
   const formatDuration = useFormatDuration();
   const done = formatBytes(upload.storedBytes);
+  const idle = upload.idleSince ? secondsBetween(upload.idleSince, at) : 0;
   const stored =
     upload.size === undefined
       ? t("now.storedOpen", { done })
@@ -277,6 +285,7 @@ function UploadRow({ upload, at }: { upload: NowUpload; at: string }) {
       details={[
         t("now.for", { time: formatDuration(secondsBetween(upload.startedAt, at)) }),
         stored,
+        idle >= IDLE_SECONDS ? t("now.idle", { time: formatDuration(idle) }) : undefined,
       ]}
       status={
         <Chip size="sm" color={upload.active ? "accent" : "default"} variant="soft">
@@ -301,6 +310,7 @@ function WaitingRow({ file, age, silent }: { file: WaitingFile; age: number; sil
   const formatCount = useCountFormatter();
   const formatDuration = useFormatDuration();
   const slash = file.path.lastIndexOf("/");
+  const known = HELD_REASONS.find(({ end }) => file.held?.endsWith(end));
   const due = file.dueInSeconds - age;
   const when = due > 0 ? t("now.due", { time: formatDuration(due) }) : t("now.dueNow");
   return (
@@ -327,11 +337,21 @@ function WaitingRow({ file, age, silent }: { file: WaitingFile; age: number; sil
     >
       {file.held ? (
         <p className="select-text break-words text-xs text-foreground">
-          {t("now.heldReason", { reason: file.held })}
+          {known ? t(known.text) : t("now.heldReason", { reason: file.held })}
         </p>
       ) : null}
     </FileRow>
   );
+}
+
+/** A held file and a new one can have the same path. The key of a row stays when others leave. */
+function withKeys(files: WaitingFile[]) {
+  const counts = new Map<string, number>();
+  return files.map((file) => {
+    const count = (counts.get(file.path) ?? 0) + 1;
+    counts.set(file.path, count);
+    return { file, key: `${count} ${file.path}` };
+  });
 }
 
 function ClientSection({ client, at }: { client: NowClient; at: string }) {
@@ -387,11 +407,11 @@ function ClientSection({ client, at }: { client: NowClient; at: string }) {
       </div>
       <Rows
         label={`${t("now.waiting")} ${status.host}`.trim()}
-        items={status.files}
+        items={withKeys(status.files)}
         total={status.waitingFiles}
         empty={t("now.waitingNone")}
       >
-        {(file) => <WaitingRow key={file.path} file={file} age={age} silent={silent} />}
+        {({ file, key }) => <WaitingRow key={key} file={file} age={age} silent={silent} />}
       </Rows>
     </Section>
   );

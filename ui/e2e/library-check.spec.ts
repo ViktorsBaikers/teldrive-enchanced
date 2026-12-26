@@ -148,6 +148,25 @@ test("a check without a loss says so", async ({ page }) => {
   await expect(page.getByText("No part is missing.")).toBeVisible();
 });
 
+test("a check that was cancelled does not say that nothing is missing", async ({ page }) => {
+  const state = await install(page);
+  const stopped = { ...progress, incomplete: true, completedAt: at(30) };
+  state.tasks = [check("9", "cancelled", 1001, stopped)];
+  await page.goto("/tasks/9");
+  await expect(page.getByText(/^The check ended early/)).toBeVisible();
+  await expect(page.getByText("No part is missing.")).toHaveCount(0);
+
+  state.tasks = [
+    check("9", "cancelled", 1001, { ...stopped, channelsDone: 3, failedChannels: 1, lost: 4 }),
+  ];
+  await page.reload();
+  await expect(page.getByText("Channels that could not be checked completely: 1.")).toBeVisible();
+  await expect(page.getByText(/^The check ended early/)).toHaveCount(0);
+  await expect(
+    page.getByText(/^Files whose loss is confirmed are on the Storage page/),
+  ).toBeVisible();
+});
+
 test("a second check is refused in words and shows the one that runs", async ({ page }) => {
   const state = await install(page);
   state.refuse = true;

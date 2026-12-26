@@ -65,6 +65,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.storedOpen": "{done} stored, size not known",
     "now.partMoves": "Sending a part",
     "now.partWaits": "Waits for the next part",
+    "now.idle": "nothing received for {time}",
     "now.waiting": "Waiting in rclone",
     "now.waitingNone": "Nothing waits for its upload.",
     "now.waitingSum": "Files: {count} · {bytes}",
@@ -74,9 +75,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.tries": "tries: {count}",
     "now.held": "Held back",
     "now.heldReason": "rclone does not upload this file: {reason}",
+    "now.heldConflict":
+      "The server has another file with this name. Rename this file in the mount, or delete the other one here in Teldrive. rclone then uploads this file within 5 minutes.",
+    "now.heldCutOff":
+      "rclone or the computer stopped before this file was written in full. Copy it again from its source. If you know that it is complete, copy it to another name in the mount and move that over it. Do not delete it in the mount: that also deletes the version on the server.",
     "now.silent": "Silent",
     "now.silentDesc":
-      "No report for {time}. rclone may have been stopped or restarted. The rest is from its last report.",
+      "No report for {time}. rclone or its computer may be off, or cannot reach the server. The rest is from its last report.",
     "now.noClient": "This rclone does not report",
     "now.noClientDesc":
       "So Teldrive cannot tell whether files wait in its cache. Reports need rclone-enchanced 1.0.3 or newer and a mount with a VFS cache. After a restart of the server, the first one can take a minute.",
@@ -1076,8 +1081,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.check.found": "Parts that are there again: {count}.",
     "taskDetail.check.lost": "Missing parts: {count}. Files with missing parts: {files}.",
     "taskDetail.check.again":
-      "Teldrive asks again, at the earliest after an hour, before the Storage page lists these files.",
+      "Files whose loss is confirmed are on the Storage page. For a new loss Teldrive asks again, at the earliest after an hour, before the page lists the file.",
     "taskDetail.check.ok": "No part is missing.",
+    "taskDetail.check.early": "The check ended early. It has not looked at all parts.",
     "storage.parts": "{count} parts · {pct}%",
     "storage.emptyChannels": "No storage channels are configured.",
     "storage.cleanup": "Cleanup opportunities",
@@ -1472,6 +1478,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.storedOpen": "{done} guardados, tamaño desconocido",
     "now.partMoves": "Enviando una parte",
     "now.partWaits": "Espera la siguiente parte",
+    "now.idle": "sin recibir nada desde hace {time}",
     "now.waiting": "En espera en rclone",
     "now.waitingNone": "Nada espera su subida.",
     "now.waitingSum": "Archivos: {count} · {bytes}",
@@ -1481,9 +1488,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.tries": "intentos: {count}",
     "now.held": "Retenido",
     "now.heldReason": "rclone no sube este archivo: {reason}",
+    "now.heldConflict":
+      "El servidor tiene otro archivo con este nombre. Cambia el nombre de este archivo en el montaje o elimina el otro aquí en Teldrive. rclone subirá entonces este archivo en 5 minutos como máximo.",
+    "now.heldCutOff":
+      "rclone o el equipo se detuvo antes de que este archivo se escribiera por completo. Cópialo de nuevo desde su origen. Si sabes que está completo, cópialo con otro nombre en el montaje y mueve esa copia sobre él. No lo elimines en el montaje: eso también elimina la versión del servidor.",
     "now.silent": "Sin informes",
     "now.silentDesc":
-      "Sin informes desde hace {time}. Puede que rclone se haya detenido o reiniciado. El resto procede de su último informe.",
+      "Sin informes desde hace {time}. Puede que rclone o su equipo estén apagados o no lleguen al servidor. El resto procede de su último informe.",
     "now.noClient": "Este rclone no informa",
     "now.noClientDesc":
       "Por eso Teldrive no puede saber si hay archivos en espera en su caché. Los informes requieren rclone-enchanced 1.0.3 o posterior y un montaje con caché VFS. Tras reiniciar el servidor, el primero puede tardar un minuto.",
@@ -2496,8 +2507,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.check.found": "Partes que vuelven a estar: {count}.",
     "taskDetail.check.lost": "Partes que faltan: {count}. Archivos con partes que faltan: {files}.",
     "taskDetail.check.again":
-      "Teldrive vuelve a preguntar, como pronto al cabo de una hora, antes de que la página Almacenamiento muestre estos archivos.",
+      "Los archivos cuya pérdida está confirmada aparecen en la página Almacenamiento. Ante una pérdida nueva, Teldrive vuelve a preguntar, como pronto al cabo de una hora, antes de que la página muestre el archivo.",
     "taskDetail.check.ok": "No falta ninguna parte.",
+    "taskDetail.check.early":
+      "La comprobación terminó antes de tiempo. No ha revisado todas las partes.",
     "storage.parts": "{count} partes · {pct} %",
     "storage.emptyChannels": "No hay canales de almacenamiento configurados.",
     "storage.cleanup": "Oportunidades de limpieza",
@@ -2889,6 +2902,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.storedOpen": "{done} armazenados, tamanho desconhecido",
     "now.partMoves": "Enviando uma parte",
     "now.partWaits": "Aguarda a próxima parte",
+    "now.idle": "nada recebido há {time}",
     "now.waiting": "Em espera no rclone",
     "now.waitingNone": "Nada aguarda envio.",
     "now.waitingSum": "Arquivos: {count} · {bytes}",
@@ -2898,9 +2912,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.tries": "tentativas: {count}",
     "now.held": "Retido",
     "now.heldReason": "O rclone não envia este arquivo: {reason}",
+    "now.heldConflict":
+      "O servidor tem outro arquivo com este nome. Renomeie este arquivo na montagem ou exclua o outro aqui no Teldrive. O rclone então envia este arquivo em até 5 minutos.",
+    "now.heldCutOff":
+      "O rclone ou o computador parou antes que este arquivo fosse gravado por completo. Copie-o de novo da origem. Se você sabe que ele está completo, copie-o com outro nome na montagem e mova essa cópia sobre ele. Não o exclua na montagem: isso também exclui a versão no servidor.",
     "now.silent": "Sem relatórios",
     "now.silentDesc":
-      "Sem relatórios há {time}. O rclone pode ter sido parado ou reiniciado. O restante é do último relatório.",
+      "Sem relatórios há {time}. O rclone ou o computador dele pode estar desligado ou sem acesso ao servidor. O restante é do último relatório.",
     "now.noClient": "Este rclone não envia relatórios",
     "now.noClientDesc":
       "Por isso o Teldrive não sabe se há arquivos em espera no cache. Os relatórios exigem rclone-enchanced 1.0.3 ou mais recente e uma montagem com cache VFS. Após reiniciar o servidor, o primeiro pode levar um minuto.",
@@ -3907,8 +3925,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.check.found": "Partes que voltaram: {count}.",
     "taskDetail.check.lost": "Partes que faltam: {count}. Arquivos com partes que faltam: {files}.",
     "taskDetail.check.again":
-      "O Teldrive pergunta de novo, no mínimo uma hora depois, antes que a página Armazenamento mostre estes arquivos.",
+      "Os arquivos com perda confirmada estão na página Armazenamento. Para uma perda nova, o Teldrive pergunta de novo, no mínimo uma hora depois, antes que a página mostre o arquivo.",
     "taskDetail.check.ok": "Nenhuma parte está faltando.",
+    "taskDetail.check.early":
+      "A verificação terminou antes do fim. Ela não examinou todas as partes.",
     "storage.parts": "{count} partes · {pct}%",
     "storage.emptyChannels": "Nenhum canal de armazenamento configurado.",
     "storage.cleanup": "Oportunidades de limpeza",
@@ -4299,6 +4319,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.storedOpen": "сохранено {done}, размер неизвестен",
     "now.partMoves": "Отправляется часть",
     "now.partWaits": "Ждёт следующую часть",
+    "now.idle": "ничего не приходило уже {time}",
     "now.waiting": "Ждут в rclone",
     "now.waitingNone": "Ни один файл не ждёт загрузки.",
     "now.waitingSum": "Файлов: {count} · {bytes}",
@@ -4308,9 +4329,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.tries": "попыток: {count}",
     "now.held": "Задержан",
     "now.heldReason": "rclone не загружает этот файл: {reason}",
+    "now.heldConflict":
+      "На сервере есть другой файл с таким именем. Переименуйте этот файл в монтировании или удалите другой здесь, в Teldrive. После этого rclone загрузит файл в течение 5 минут.",
+    "now.heldCutOff":
+      "rclone или компьютер остановился раньше, чем этот файл был записан целиком. Скопируйте его из источника ещё раз. Если вы знаете, что он полный, скопируйте его в монтировании под другим именем и переместите копию поверх него. Не удаляйте его в монтировании: это удалит и версию на сервере.",
     "now.silent": "Молчит",
     "now.silentDesc":
-      "Нет отчётов уже {time}. Возможно, rclone остановлен или перезапущен. Остальное взято из последнего отчёта.",
+      "Нет отчётов уже {time}. Возможно, rclone или его компьютер выключен либо не может связаться с сервером. Остальное взято из последнего отчёта.",
     "now.noClient": "Этот rclone не присылает отчёты",
     "now.noClientDesc":
       "Поэтому Teldrive не знает, ждут ли файлы в его кэше. Для отчётов нужен rclone-enchanced 1.0.3 или новее и монтирование с кэшем VFS. После перезапуска сервера первый отчёт может прийти через минуту.",
@@ -5313,8 +5338,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.check.found": "Частей, которые снова на месте: {count}.",
     "taskDetail.check.lost": "Не хватает частей: {count}. Файлов, которых это касается: {files}.",
     "taskDetail.check.again":
-      "Teldrive спросит ещё раз, не раньше чем через час, и только потом покажет эти файлы на странице «Хранилище».",
+      "Файлы, потеря которых подтверждена, есть на странице «Хранилище». О новой потере Teldrive спросит ещё раз, не раньше чем через час, и только потом покажет там файл.",
     "taskDetail.check.ok": "Все части на месте.",
+    "taskDetail.check.early": "Проверка закончилась раньше времени. Она посмотрела не все части.",
     "storage.parts": "Частей: {count} · {pct}%",
     "storage.emptyChannels": "Каналы хранилища не настроены.",
     "storage.cleanup": "Возможности очистки",
@@ -5704,6 +5730,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.storedOpen": "{done} stockés, taille inconnue",
     "now.partMoves": "Envoi d’une partie",
     "now.partWaits": "Attend la partie suivante",
+    "now.idle": "rien reçu depuis {time}",
     "now.waiting": "En attente dans rclone",
     "now.waitingNone": "Rien n’attend son envoi.",
     "now.waitingSum": "Fichiers : {count} · {bytes}",
@@ -5713,9 +5740,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.tries": "tentatives : {count}",
     "now.held": "Retenu",
     "now.heldReason": "rclone n’envoie pas ce fichier : {reason}",
+    "now.heldConflict":
+      "Le serveur a un autre fichier de ce nom. Renommez ce fichier dans le montage, ou supprimez l’autre ici dans Teldrive. rclone enverra alors ce fichier dans les 5 minutes.",
+    "now.heldCutOff":
+      "rclone ou l’ordinateur s’est arrêté avant que ce fichier soit entièrement écrit. Copiez-le de nouveau depuis sa source. Si vous savez qu’il est complet, copiez-le sous un autre nom dans le montage, puis déplacez cette copie par-dessus. Ne le supprimez pas dans le montage : cela supprime aussi la version du serveur.",
     "now.silent": "Silencieux",
     "now.silentDesc":
-      "Aucun rapport depuis {time}. rclone a peut-être été arrêté ou redémarré. Le reste vient de son dernier rapport.",
+      "Aucun rapport depuis {time}. rclone ou son ordinateur est peut-être arrêté, ou ne peut pas joindre le serveur. Le reste vient de son dernier rapport.",
     "now.noClient": "Ce rclone n’envoie pas de rapport",
     "now.noClientDesc":
       "Teldrive ne peut donc pas savoir si des fichiers attendent dans son cache. Les rapports demandent rclone-enchanced 1.0.3 ou plus récent et un montage avec cache VFS. Après un redémarrage du serveur, le premier peut prendre une minute.",
@@ -6733,8 +6764,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.check.found": "Parties de nouveau présentes : {count}.",
     "taskDetail.check.lost": "Parties manquantes : {count}. Fichiers concernés : {files}.",
     "taskDetail.check.again":
-      "Teldrive redemande, au plus tôt une heure après, avant que la page Stockage affiche ces fichiers.",
+      "Les fichiers dont la perte est confirmée figurent sur la page Stockage. Pour une nouvelle perte, Teldrive redemande, au plus tôt une heure après, avant que la page affiche le fichier.",
     "taskDetail.check.ok": "Aucune partie ne manque.",
+    "taskDetail.check.early":
+      "La vérification s’est terminée avant la fin. Elle n’a pas examiné toutes les parties.",
     "storage.parts": "{count} parties · {pct} %",
     "storage.emptyChannels": "Aucun canal de stockage configuré.",
     "storage.cleanup": "Opportunités de nettoyage",
@@ -7131,6 +7164,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.storedOpen": "{done} gespeichert, Größe unbekannt",
     "now.partMoves": "Ein Teil wird gesendet",
     "now.partWaits": "Wartet auf den nächsten Teil",
+    "now.idle": "seit {time} nichts empfangen",
     "now.waiting": "Wartet in rclone",
     "now.waitingNone": "Nichts wartet auf den Upload.",
     "now.waitingSum": "Dateien: {count} · {bytes}",
@@ -7140,9 +7174,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.tries": "Versuche: {count}",
     "now.held": "Zurückgehalten",
     "now.heldReason": "rclone lädt diese Datei nicht hoch: {reason}",
+    "now.heldConflict":
+      "Der Server hat eine andere Datei mit diesem Namen. Benenne diese Datei im Mount um oder lösche die andere hier in Teldrive. rclone lädt diese Datei dann innerhalb von 5 Minuten hoch.",
+    "now.heldCutOff":
+      "rclone oder der Computer wurde beendet, bevor diese Datei ganz geschrieben war. Kopiere sie noch einmal von ihrer Quelle. Wenn du weißt, dass sie vollständig ist, kopiere sie im Mount unter einem anderen Namen und verschiebe die Kopie über sie. Lösche sie nicht im Mount: Das löscht auch die Version auf dem Server.",
     "now.silent": "Meldet sich nicht",
     "now.silentDesc":
-      "Seit {time} keine Meldung. rclone wurde vielleicht beendet oder neu gestartet. Der Rest stammt aus der letzten Meldung.",
+      "Seit {time} keine Meldung. rclone oder sein Computer ist vielleicht aus oder erreicht den Server nicht. Der Rest stammt aus der letzten Meldung.",
     "now.noClient": "Dieses rclone meldet nichts",
     "now.noClientDesc":
       "Teldrive weiß deshalb nicht, ob in seinem Cache Dateien warten. Meldungen brauchen rclone-enchanced 1.0.3 oder neuer und einen Mount mit VFS-Cache. Nach einem Neustart des Servers kann die erste eine Minute dauern.",
@@ -8162,8 +8200,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.check.found": "Teile, die wieder da sind: {count}.",
     "taskDetail.check.lost": "Fehlende Teile: {count}. Betroffene Dateien: {files}.",
     "taskDetail.check.again":
-      "Teldrive fragt noch einmal, frühestens nach einer Stunde, bevor die Seite „Speicher“ diese Dateien anzeigt.",
+      "Dateien, deren Verlust bestätigt ist, stehen auf der Seite „Speicher“. Bei einem neuen Verlust fragt Teldrive noch einmal, frühestens nach einer Stunde, bevor die Seite die Datei anzeigt.",
     "taskDetail.check.ok": "Es fehlt kein Teil.",
+    "taskDetail.check.early": "Die Prüfung endete vorzeitig. Sie hat nicht alle Teile angesehen.",
     "storage.parts": "{count} Teile · {pct} %",
     "storage.emptyChannels": "Keine Speicherkanäle konfiguriert.",
     "storage.cleanup": "Bereinigungsmöglichkeiten",
@@ -8557,6 +8596,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.storedOpen": "已存储 {done}，大小未知",
     "now.partMoves": "正在发送分段",
     "now.partWaits": "等待下一个分段",
+    "now.idle": "已 {time} 未收到数据",
     "now.waiting": "在 rclone 中等待",
     "now.waitingNone": "没有等待上传的文件。",
     "now.waitingSum": "文件：{count} · {bytes}",
@@ -8566,8 +8606,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "now.tries": "尝试次数：{count}",
     "now.held": "已暂停",
     "now.heldReason": "rclone 未上传此文件：{reason}",
+    "now.heldConflict":
+      "服务器上有另一个同名文件。请在挂载中重命名此文件，或在 Teldrive 中删除另一个文件。之后 rclone 会在 5 分钟内上传此文件。",
+    "now.heldCutOff":
+      "rclone 或计算机在此文件完整写入之前停止了。请从来源重新复制。如果确定文件是完整的，请在挂载中将其复制为另一个名称，再把副本移动覆盖它。不要在挂载中删除它：这也会删除服务器上的版本。",
     "now.silent": "无报告",
-    "now.silentDesc": "已有 {time} 没有报告。rclone 可能已停止或重启。其余内容来自最后一次报告。",
+    "now.silentDesc":
+      "已有 {time} 没有报告。rclone 或其计算机可能已关闭，或无法连接服务器。其余内容来自最后一次报告。",
     "now.noClient": "此 rclone 未发送报告",
     "now.noClientDesc":
       "因此 Teldrive 无法得知其缓存中是否有文件在等待。报告需要 rclone-enchanced 1.0.3 或更高版本，以及带 VFS 缓存的挂载。服务器重启后，首次报告可能需要一分钟。",
@@ -9527,8 +9572,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.check.found": "重新出现的分片：{count}。",
     "taskDetail.check.lost": "缺失的分片：{count}。涉及的文件：{files}。",
     "taskDetail.check.again":
-      "Teldrive 会再次询问，最早在一小时之后，然后“存储”页面才会列出这些文件。",
+      "已确认丢失的文件会列在“存储”页面。对于新的丢失，Teldrive 会再次询问，最早在一小时之后，然后页面才会列出该文件。",
     "taskDetail.check.ok": "没有缺失的分片。",
+    "taskDetail.check.early": "检查提前结束，并未查看所有分片。",
     "storage.parts": "{count} 个分片 · {pct}%",
     "storage.emptyChannels": "尚未配置存储频道。",
     "storage.cleanup": "清理机会",

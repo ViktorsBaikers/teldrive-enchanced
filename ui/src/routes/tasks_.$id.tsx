@@ -294,6 +294,7 @@ type LibraryCheckOutput = {
   lost: number;
   found: number;
   brokenFiles: number;
+  incomplete?: boolean;
   completedAt?: string;
 };
 
@@ -343,8 +344,13 @@ function LibraryCheckResult({ output }: { output: TaskOut["output"] }) {
           </p>
           <p className="text-muted">{t("taskDetail.check.again")}</p>
         </>
-      ) : check.completedAt && check.failedChannels === 0 ? (
+      ) : check.completedAt && !check.incomplete && check.failedChannels === 0 ? (
         <p>{t("taskDetail.check.ok")}</p>
+      ) : null}
+      {check.completedAt &&
+      check.incomplete &&
+      (check.channelsDone < check.channels || check.failedChannels === 0) ? (
+        <p>{t("taskDetail.check.early")}</p>
       ) : null}
       <Link to="/storage" className="inline-block text-accent underline">
         {t("problems.open.storage")}

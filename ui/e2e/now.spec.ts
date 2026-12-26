@@ -113,8 +113,12 @@ test("reads, uploads and waiting files are told with their place and state", asy
         stream(2, { program: "Chrome 140", waitingSince: ago(27), bytesPerSecond: 0 }),
         stream(3, { parentPath: undefined, program: undefined }),
       ],
-      uploads: [upload(1), upload(2, { active: false, size: undefined, startedAt: ago(7300) })],
-      uploadsTotal: 2,
+      uploads: [
+        upload(1),
+        upload(2, { active: false, size: undefined, startedAt: ago(7300), idleSince: ago(3700) }),
+        upload(3, { active: false, idleSince: ago(20) }),
+      ],
+      uploadsTotal: 3,
       clients: [
         client([
           waiting(1, { uploading: true }),
@@ -147,6 +151,8 @@ test("reads, uploads and waiting files are told with their place and state", asy
   await expect(uploads.nth(1)).toContainText("for 2 hr 1 min");
   await expect(uploads.nth(1)).toContainText("2.0 GB stored, size not known");
   await expect(uploads.nth(1)).toContainText("Waits for the next part");
+  await expect(uploads.nth(1)).toContainText("nothing received for 1 hr 1 min");
+  await expect(uploads.nth(2)).not.toContainText("nothing received");
 
   const files = page.getByRole("list", { name: "Waiting in rclone homeserver" });
   await expect(page.getByText("homeserver · rclone v1.0.3")).toBeVisible();
@@ -165,6 +171,37 @@ test("reads, uploads and waiting files are told with their place and state", asy
   await expect(link).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/files\?.*path=%2FSeries%2FSeason\+1/);
+});
+
+test("the known reasons of a held file come with the next step", async ({ page }) => {
+  const reasons = [
+    "upload conflicts with a committed result",
+    "vfs cache: rclone or the machine stopped before this file was written in full",
+  ];
+  const doubled: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("same key")) doubled.push(message.text());
+  });
+  await install(
+    page,
+    answer({
+      clients: [
+        client([
+          ...reasons.flatMap((held, n) => [
+            waiting(n, { held }),
+            waiting(n, { held: `vfs cache: upload is held: ${held}` }),
+          ]),
+          waiting(0),
+        ]),
+      ],
+    }),
+    "de",
+  );
+  await page.goto("/now");
+  await expect(page.getByText(STRINGS.de["now.heldConflict"])).toHaveCount(2);
+  await expect(page.getByText(STRINGS.de["now.heldCutOff"])).toHaveCount(2);
+  await expect(page.getByText(/vfs cache|committed result/)).toHaveCount(0);
+  expect(doubled).toEqual([]);
 });
 
 test("without any work the page says so and still shows the disk, bots and channel", async ({
