@@ -73,7 +73,9 @@ type simBot struct {
 
 	connectErr, channelErr, messageErr, fileErr error
 	coolingDown                                 bool
-	fileErrAt                                   int // getFile fails from this one on
+	fileErrAt                                   int                                           // getFile fails from this one on
+	retries                                     int                                           // of retryMiddleware, zero for none
+	fault                                       func(ctx context.Context, offset int64) error // of getFile, or nil
 }
 
 func newSim(size int, bots int) *simTelegram {
@@ -142,7 +144,11 @@ func (l *simLease) RunPooled(ctx context.Context, _ int, fn func(context.Context
 		l.bot.coolingDown = true // as the bot runner does
 		return l.bot.connectErr
 	}
-	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(l.bot.gate.again(limitAnswers.Handle(l.bot)))))
+	send := l.bot.gate.again(countRegularRoute(limitAnswers.Handle(l.bot)))
+	if l.bot.retries > 0 {
+		send = retryMiddleware{max: l.bot.retries}.Handle(send)
+	}
+	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(send)))
 }
 
 func (l *simLease) Release() {
@@ -191,6 +197,11 @@ func (b *simBot) Invoke(ctx context.Context, input bin.Encoder, output bin.Decod
 	}
 	if err := sleepContext(ctx, delay); err != nil {
 		return err
+	}
+	if isFile && b.fault != nil {
+		if err := b.fault(ctx, request.Offset); err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

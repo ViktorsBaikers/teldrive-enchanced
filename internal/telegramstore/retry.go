@@ -135,6 +135,12 @@ var transientTelegramMessages = []string{
 	"connection reset by peer",
 }
 
+// maxReadRetryDelay is how late a read may see that Telegram has the bytes again. A player
+// stands still meanwhile, and a read may be repeated as often as needed.
+const maxReadRetryDelay = time.Second
+
+// retryMiddleware repeats a request max times with a growing delay. A read is asked for more
+// often, but for no longer than that.
 type retryMiddleware struct{ max int }
 
 // The durable lifecycle policy, not either retry loop, owns destructive replay.
@@ -162,8 +168,14 @@ func isLifecycleRPC(input bin.Encoder) bool {
 }
 
 func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
+	var patience time.Duration
+	for attempt := range m.max {
+		patience += telegramRetryDelay(attempt)
+	}
 	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 		var last error // the transient Telegram error being retried
+		var waited time.Duration
+		_, read := input.(*tg.UploadGetFileRequest)
 		for attempt := 0; ; attempt++ {
 			if err := ctx.Err(); err != nil {
 				return deadlineWithCause(err, last)
@@ -190,13 +202,17 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 			if id := middleware.GetReqID(ctx); id != "" {
 				log = log.With("request_id", id)
 			}
-			if attempt >= m.max {
+			if waited >= patience {
 				log.LogAttrs(ctx, slog.LevelWarn, "telegram.rpc_retry_exhausted", append([]slog.Attr{
 					slog.Int64("client_id", clientID), slog.Int("attempts", attempt),
 				}, logging.ErrorAttrs(err)...)...)
 				return err
 			}
 			delay := telegramRetryDelay(attempt)
+			if read {
+				delay = min(delay, maxReadRetryDelay)
+			}
+			waited += delay
 			log.DebugContext(ctx, "telegram.rpc_retry",
 				"client_id", clientID,
 				"attempt", attempt+1,
