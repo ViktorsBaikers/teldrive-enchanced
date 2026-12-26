@@ -79,4 +79,14 @@ func TestNewFilesCheckStartsWhereTheLastOneEnded(t *testing.T) {
 	if output := check(); output.Checked != 2 {
 		t.Errorf("ten hours after a check: %+v", output)
 	}
+	// Cut off after it had asked for 78, the first of the three that was due.
+	if _, err := f.pool.Exec(context.Background(), `INSERT INTO river_job(kind,state,args,max_attempts,attempt,metadata)
+SELECT $1,'retryable','{}',3,1,jsonb_build_object('output',jsonb_build_object('until',now()-interval '5 hours',
+ 'behind',jsonb_build_object('9001',now()-interval '20 hours'),
+ 'progress',jsonb_build_object('9001',jsonb_build_object('at',created_at+interval '1 hour','after',message_id,'checked',1)))) FROM file_parts WHERE message_id=78`, jobs.NewFilesCheckKind); err != nil {
+		t.Fatal(err)
+	}
+	if output := check(); output.Checked != 2 || len(output.Behind) != 0 {
+		t.Errorf("after a check that was cut off: %+v", output)
+	}
 }

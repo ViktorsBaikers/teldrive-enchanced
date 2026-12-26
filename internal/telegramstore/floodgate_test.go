@@ -427,3 +427,32 @@ func TestFloodGateRefusesWithTheWaitThatIsLeft(t *testing.T) {
 		t.Fatalf("refused with a wait of %s (%t), want 1h", wait, ok)
 	}
 }
+
+func TestWithoutFloodWaitReturnsTheRefusalAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", MaxRetries: 3, FloodWaitMaxWait: 5 * time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, input := range []bin.Encoder{&tg.ChannelsGetMessagesRequest{}, &tg.MessagesGetHistoryRequest{}} {
+			sends, started := 0, time.Now()
+			invoker := factory.wrapInvoker(1, telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+				if sends++; sends == 1 {
+					return tgerr.New(420, "FLOOD_WAIT_31")
+				}
+				return nil
+			}))
+			for range 2 { // the second meets the closed gate
+				if wait, ok := tgerr.AsFloodWait(invoker.Invoke(WithoutFloodWait(t.Context()), input, nil)); !ok || wait != 31*time.Second {
+					t.Errorf("%T: refused with a wait of %s (%t), want 31s", input, wait, ok)
+				}
+			}
+			if sends != 1 || time.Since(started) != 0 {
+				t.Errorf("%T: %d requests within %s", input, sends, time.Since(started))
+			}
+			if err := invoker.Invoke(t.Context(), input, nil); err != nil || sends != 2 || time.Since(started) < 31*time.Second {
+				t.Errorf("%T: a patient request = %v after %s", input, err, time.Since(started))
+			}
+		}
+	})
+}

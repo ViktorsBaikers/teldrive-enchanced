@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -72,14 +73,22 @@ func (m *memoryCatalog) Query(_ context.Context, query string, args ...any) (pgx
 			}
 		}
 	case strings.Contains(query, "ListNewFileParts"):
-		since, until := args[1].(pgtype.Timestamptz).Time, args[3].(pgtype.Timestamptz).Time
+		until, since, after := args[0].(pgtype.Timestamptz).Time, args[2].(pgtype.Timestamptz).Time, args[4].(int64)
 		for _, part := range m.parts {
-			if part.channel == args[2] && !part.lost && slices.ContainsFunc([]time.Duration{time.Hour, 24 * time.Hour, 7 * 24 * time.Hour}, func(age time.Duration) bool {
-				return part.created.After(since.Add(-age)) && !part.created.After(until.Add(-age))
-			}) {
-				result.rows = append(result.rows, []any{part.message, part.file, pgtype.Timestamptz{Time: part.created, Valid: true}})
+			for _, age := range []time.Duration{7 * 24 * time.Hour, 24 * time.Hour, time.Hour} {
+				due := part.created.Add(age)
+				if due.After(until) {
+					continue
+				}
+				if part.channel == args[3] && !part.lost && (due.After(since) || due.Equal(since) && part.message > after) {
+					result.rows = append(result.rows, []any{part.message, part.file, pgtype.Timestamptz{Time: part.created, Valid: true}, pgtype.Timestamptz{Time: due, Valid: true}})
+				}
+				break
 			}
 		}
+		slices.SortFunc(result.rows, func(a, b []any) int {
+			return cmp.Or(a[3].(pgtype.Timestamptz).Time.Compare(b[3].(pgtype.Timestamptz).Time), cmp.Compare(a[0].(int64), b[0].(int64)))
+		})
 	default:
 		return nil, errors.New("unexpected query: " + query)
 	}
@@ -224,75 +233,84 @@ func TestLibraryCheckIsNotRepeatedAfterARefusal(t *testing.T) {
 	}
 }
 
+func unsaved(NewFilesCheckOutput) {}
+
 func TestNewFilesCheckBelievesTheListing(t *testing.T) {
-	catalog := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}}}
-	catalog.add(1, 70*time.Minute, 10, 11)
-	telegram := &watchedTelegram{t: t, there: map[int64][]int64{1: {10}}, denied: map[int64][]int64{1: {10}}}
-	output, err := (&NewFilesCheckWorker{queries: sqlcgen.New(catalog), lister: telegram}).
-		check(t.Context(), NewFilesCheckOutput{Until: time.Now().Add(-30 * time.Minute)})
-	if err != nil || output.Lost != 1 || !slices.Equal(catalog.lost(1), []int64{11}) {
-		t.Errorf("marked %v, want only the message that is not listed: %+v, %v", catalog.lost(1), output, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		catalog := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}}}
+		catalog.add(1, 70*time.Minute, 10, 11)
+		telegram := &watchedTelegram{t: t, there: map[int64][]int64{1: {10}}, denied: map[int64][]int64{1: {10}}}
+		output, err := (&NewFilesCheckWorker{queries: sqlcgen.New(catalog), lister: telegram}).
+			check(t.Context(), NewFilesCheckOutput{Until: time.Now().Add(-30 * time.Minute)}, unsaved)
+		if err != nil || output.Lost != 1 || !slices.Equal(catalog.lost(1), []int64{11}) {
+			t.Errorf("marked %v, want only the message that is not listed: %+v, %v", catalog.lost(1), output, err)
+		}
+	})
 }
 
 func TestNewFilesAreAskedForWithoutAGap(t *testing.T) {
-	const day = 24 * time.Hour
-	now := time.Now()
-	ages := []time.Duration{70 * time.Minute, 3 * time.Hour, 12 * time.Hour, day + 10*time.Minute, 3 * day, 7*day + 10*time.Minute, 14 * day, 16 * day}
-	for name, test := range map[string]struct {
-		last NewFilesCheckOutput
-		want []int64 // messages are numbered like ages
-	}{
-		"half an hour ago":           {NewFilesCheckOutput{Until: now.Add(-30 * time.Minute)}, []int64{1, 4, 6}},
-		"server was off ten hours":   {NewFilesCheckOutput{Until: now.Add(-10 * time.Hour)}, []int64{1, 2, 4, 6}},
-		"no earlier check":           {NewFilesCheckOutput{}, []int64{1, 2, 3, 4, 5, 6, 7}},
-		"server was off for a month": {NewFilesCheckOutput{Until: now.Add(-30 * day)}, []int64{1, 2, 3, 4, 5, 6, 7}},
-		"channel was not readable": {NewFilesCheckOutput{Until: now.Add(-30 * time.Minute), Behind: map[int64]time.Time{1: now.Add(-10 * time.Hour)}},
-			[]int64{1, 2, 4, 6}},
-	} {
-		catalog, telegram := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}}}, &watchedTelegram{t: t, there: map[int64][]int64{}}
-		for i, age := range ages {
-			catalog.add(1, age, int64(i+1))
-			telegram.there[1] = append(telegram.there[1], int64(i+1))
+	synctest.Test(t, func(t *testing.T) {
+		const day = 24 * time.Hour
+		now := time.Now()
+		ages := []time.Duration{70 * time.Minute, 3 * time.Hour, 12 * time.Hour, day + 10*time.Minute, 3 * day, 7*day + 10*time.Minute, 14 * day, 16 * day}
+		for name, test := range map[string]struct {
+			last NewFilesCheckOutput
+			want []int64 // messages are numbered like ages
+		}{
+			"half an hour ago":           {NewFilesCheckOutput{Until: now.Add(-30 * time.Minute)}, []int64{1, 4, 6}},
+			"server was off ten hours":   {NewFilesCheckOutput{Until: now.Add(-10 * time.Hour)}, []int64{1, 2, 4, 6}},
+			"no earlier check":           {NewFilesCheckOutput{}, []int64{1, 2, 3, 4, 5, 6, 7}},
+			"server was off for a month": {NewFilesCheckOutput{Until: now.Add(-30 * day)}, []int64{1, 2, 3, 4, 5, 6, 7}},
+			"channel was not readable": {NewFilesCheckOutput{Until: now.Add(-30 * time.Minute), Behind: map[int64]time.Time{1: now.Add(-10 * time.Hour)}},
+				[]int64{1, 2, 4, 6}},
+		} {
+			catalog, telegram := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}}}, &watchedTelegram{t: t, there: map[int64][]int64{}}
+			for i, age := range ages {
+				catalog.add(1, age, int64(i+1))
+				telegram.there[1] = append(telegram.there[1], int64(i+1))
+			}
+			output, err := (&NewFilesCheckWorker{queries: sqlcgen.New(catalog), lister: telegram}).check(t.Context(), test.last, unsaved)
+			slices.Sort(telegram.asked[1])
+			if err != nil || !slices.Equal(telegram.asked[1], test.want) || output.Checked != len(test.want) || len(output.Behind) != 0 || output.Until.Before(now) {
+				t.Errorf("%s: asked for %v, want %v; %+v, %v", name, telegram.asked[1], test.want, output, err)
+			}
 		}
-		output, err := (&NewFilesCheckWorker{queries: sqlcgen.New(catalog), lister: telegram}).check(t.Context(), test.last)
-		if err != nil || !slices.Equal(telegram.asked[1], test.want) || output.Checked != len(test.want) || len(output.Behind) != 0 || output.Until.Before(now) {
-			t.Errorf("%s: asked for %v, want %v; %+v, %v", name, telegram.asked[1], test.want, output, err)
-		}
-	}
+	})
 }
 
 func TestNewFilesCheckMarksOnlyWhatAReadableChannelLost(t *testing.T) {
-	var log bytes.Buffer
-	before := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-	t.Cleanup(func() { slog.SetDefault(before) })
-	catalog := &memoryCatalog{channels: []*sqlcgen.Channel{
-		{ChannelID: 1, UserID: 7}, {ChannelID: 2, UserID: 7}, {ChannelID: 3, UserID: 7}, {ChannelID: 4, UserID: 7, Health: sqlcgen.ChannelHealthDegraded},
-	}}
-	for channel := range int64(4) {
-		catalog.add(channel+1, 70*time.Minute, 10, 11)
-	}
-	telegram := &watchedTelegram{t: t, there: map[int64][]int64{1: {10}}, failure: map[int64]error{2: errors.New("connection lost")}}
-	worker := &NewFilesCheckWorker{queries: sqlcgen.New(catalog), lister: telegram}
-	last := NewFilesCheckOutput{Until: time.Now().Add(-30 * time.Minute)}
-	output, err := worker.check(t.Context(), last)
-	if err != nil || output.Lost != 1 || !slices.Equal(catalog.lost(1), []int64{11}) || !slices.Equal(telegram.asked[1], []int64{10, 11, 11}) {
-		t.Errorf("marked %v after asking for %v; %+v, %v", catalog.lost(1), telegram.asked[1], output, err)
-	}
-	for _, channel := range []int64{2, 3, 4} { // no answer, an answer that shows nothing, known as unreadable
-		if lost := catalog.lost(channel); len(lost) != 0 || !output.Behind[channel].Equal(last.Until) {
-			t.Errorf("channel %d: marked %v, next check starts at %v", channel, lost, output.Behind[channel])
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		before := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+		t.Cleanup(func() { slog.SetDefault(before) })
+		catalog := &memoryCatalog{channels: []*sqlcgen.Channel{
+			{ChannelID: 1, UserID: 7}, {ChannelID: 2, UserID: 7}, {ChannelID: 3, UserID: 7}, {ChannelID: 4, UserID: 7, Health: sqlcgen.ChannelHealthDegraded},
+		}}
+		for channel := range int64(4) {
+			catalog.add(channel+1, 70*time.Minute, 10, 11)
 		}
-	}
-	if lines := log.String(); strings.Count(lines, "new_files.part_missing") != 1 || strings.Count(lines, "new_files.channel_not_read") != 2 ||
-		!strings.Contains(lines, "age=1h10m0s") || strings.Contains(lines, "private name") {
-		t.Errorf("log: %s", lines)
-	}
+		telegram := &watchedTelegram{t: t, there: map[int64][]int64{1: {10}}, failure: map[int64]error{2: errors.New("connection lost")}}
+		worker := &NewFilesCheckWorker{queries: sqlcgen.New(catalog), lister: telegram}
+		last := NewFilesCheckOutput{Until: time.Now().Add(-30 * time.Minute)}
+		output, err := worker.check(t.Context(), last, unsaved)
+		if err != nil || output.Lost != 1 || !slices.Equal(catalog.lost(1), []int64{11}) || !slices.Equal(telegram.asked[1], []int64{10, 11, 11}) {
+			t.Errorf("marked %v after asking for %v; %+v, %v", catalog.lost(1), telegram.asked[1], output, err)
+		}
+		for _, channel := range []int64{2, 3, 4} { // no answer, an answer that shows nothing, known as unreadable
+			if lost := catalog.lost(channel); len(lost) != 0 || !output.Behind[channel].Equal(last.Until) {
+				t.Errorf("channel %d: marked %v, next check starts at %v", channel, lost, output.Behind[channel])
+			}
+		}
+		if lines := log.String(); strings.Count(lines, "new_files.part_missing") != 1 || strings.Count(lines, "new_files.channel_not_read") != 2 ||
+			!strings.Contains(lines, "age=1h10m0s") || strings.Contains(lines, "private name") {
+			t.Errorf("log: %s", lines)
+		}
 
-	log.Reset()
-	telegram.failure, telegram.there[2] = nil, []int64{10, 11}
-	if output, err = worker.check(t.Context(), output); err != nil || len(output.Behind) != 2 || log.Len() != 0 {
-		t.Errorf("second check: %+v, %v, log %s", output, err, log.String())
-	}
+		log.Reset()
+		telegram.failure, telegram.there[2] = nil, []int64{10, 11}
+		if output, err = worker.check(t.Context(), output, unsaved); err != nil || len(output.Behind) != 2 || log.Len() != 0 {
+			t.Errorf("second check: %+v, %v, log %s", output, err, log.String())
+		}
+	})
 }

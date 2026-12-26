@@ -226,7 +226,8 @@ type Querier interface {
 	// A channel that cannot be read says nothing about its messages.
 	ListLostParts(ctx context.Context) ([]*ListLostPartsRow, error)
 	// Parts of files that were completed one hour, one day or seven days before a moment after since, up to
-	// until. A file is never older than its parts in updated_at, which has the index.
+	// until. due_at is that moment, the last one if there are several. Those due at since itself come only
+	// with a message above after_id. A file is never older than its parts in updated_at, which has the index.
 	ListNewFileParts(ctx context.Context, arg ListNewFilePartsParams) ([]*ListNewFilePartsRow, error)
 	// Uploads that can still be completed, those with a part on its way first. The parts are summed only
 	// for the uploads of the page. idle_since is when the last part arrived, or the start.

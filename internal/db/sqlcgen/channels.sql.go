@@ -879,42 +879,51 @@ func (q *Queries) ListLostParts(ctx context.Context) ([]*ListLostPartsRow, error
 }
 
 const listNewFileParts = `-- name: ListNewFileParts :many
-SELECT fp.message_id::bigint AS message_id, fp.file_id, fp.created_at
+SELECT fp.message_id::bigint AS message_id, fp.file_id, fp.created_at, due.at::timestamptz AS due_at
 FROM /* TEMPLATE: schema */file_parts fp
 JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
+CROSS JOIN LATERAL (
+    SELECT fp.created_at + CASE
+        WHEN fp.created_at <= $1::timestamptz - interval '168 hours' THEN interval '168 hours'
+        WHEN fp.created_at <= $1::timestamptz - interval '24 hours' THEN interval '24 hours'
+        ELSE interval '1 hour' END AS at
+) due
 WHERE f.kind = 'file'
-  AND f.user_id = $1
-  AND f.updated_at > $2::timestamptz - interval '7 days'
+  AND f.user_id = $2
+  AND f.updated_at >= $3::timestamptz - interval '168 hours'
   AND f.status = 'active'
-  AND fp.channel_id = $3
+  AND fp.channel_id = $4
   AND fp.lost_at IS NULL
-  AND (fp.created_at > $2::timestamptz - interval '1 hour' AND fp.created_at <= $4::timestamptz - interval '1 hour'
-    OR fp.created_at > $2::timestamptz - interval '1 day' AND fp.created_at <= $4::timestamptz - interval '1 day'
-    OR fp.created_at > $2::timestamptz - interval '7 days' AND fp.created_at <= $4::timestamptz - interval '7 days')
-ORDER BY fp.message_id
+  AND fp.created_at <= $1::timestamptz - interval '1 hour'
+  AND (due.at, fp.message_id) > ($3::timestamptz, $5::bigint)
+ORDER BY due.at, fp.message_id
 `
 
 type ListNewFilePartsParams struct {
+	Until     pgtype.Timestamptz `json:"until"`
 	UserID    int64              `json:"user_id"`
 	Since     pgtype.Timestamptz `json:"since"`
 	ChannelID int64              `json:"channel_id"`
-	Until     pgtype.Timestamptz `json:"until"`
+	AfterID   int64              `json:"after_id"`
 }
 
 type ListNewFilePartsRow struct {
 	MessageID int64              `json:"message_id"`
 	FileID    pgtype.UUID        `json:"file_id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	DueAt     pgtype.Timestamptz `json:"due_at"`
 }
 
 // Parts of files that were completed one hour, one day or seven days before a moment after since, up to
-// until. A file is never older than its parts in updated_at, which has the index.
+// until. due_at is that moment, the last one if there are several. Those due at since itself come only
+// with a message above after_id. A file is never older than its parts in updated_at, which has the index.
 func (q *Queries) ListNewFileParts(ctx context.Context, arg ListNewFilePartsParams) ([]*ListNewFilePartsRow, error) {
 	rows, err := q.db.Query(ctx, listNewFileParts,
+		arg.Until,
 		arg.UserID,
 		arg.Since,
 		arg.ChannelID,
-		arg.Until,
+		arg.AfterID,
 	)
 	if err != nil {
 		return nil, err
@@ -923,7 +932,12 @@ func (q *Queries) ListNewFileParts(ctx context.Context, arg ListNewFilePartsPara
 	items := []*ListNewFilePartsRow{}
 	for rows.Next() {
 		var i ListNewFilePartsRow
-		if err := rows.Scan(&i.MessageID, &i.FileID, &i.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.FileID,
+			&i.CreatedAt,
+			&i.DueAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, &i)

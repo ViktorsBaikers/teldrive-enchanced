@@ -278,11 +278,17 @@ func failsFast(ctx context.Context, key uint32) bool {
 
 type impatientLookupKey struct{}
 
+// WithoutFloodWait lets a request for messages or for the history of a channel return a FLOOD_WAIT
+// above lookupPatience at once.
+func WithoutFloodWait(ctx context.Context) context.Context {
+	return context.WithValue(ctx, impatientLookupKey{}, true)
+}
+
 // lookupPatience is the longest flood wait of a lookup while another account may know the document.
 const lookupPatience = 2 * time.Second
 
 func impatientLookup(ctx context.Context, key uint32) bool {
-	return key == tg.ChannelsGetMessagesRequestTypeID && ctx.Value(impatientLookupKey{}) != nil
+	return (key == tg.ChannelsGetMessagesRequestTypeID || key == tg.MessagesGetHistoryRequestTypeID) && ctx.Value(impatientLookupKey{}) != nil
 }
 
 // admit waits until the request may be sent, or refuses it.

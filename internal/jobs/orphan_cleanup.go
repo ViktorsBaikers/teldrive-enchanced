@@ -153,21 +153,28 @@ func tooManyAbsent(absent, parts int) bool {
 }
 
 // confirmLost asks Telegram for exactly the absent messages, because it leaves some out of a
-// listing. It adds those that are there to seen, and drops the rows of those without an answer.
+// listing. It adds those that are there to seen, and drops the rows of those without an answer. A
+// request that lister has to repeat is one of lookupMessages, not all of them.
 func confirmLost(ctx context.Context, lister telegramstore.DocumentMessageLister, channel *sqlcgen.Channel, seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferencedPartsRow, absent []int64) ([]*sqlcgen.ListChannelReferencedPartsRow, error) {
 	if len(absent) == 0 {
 		return rows, nil
 	}
-	exist, err := lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, absent)
-	if err != nil {
-		return nil, err
-	}
 	unanswered := make(map[int64]struct{})
-	for _, id := range absent {
-		if exists, answered := exist[id]; exists {
-			seen[id] = struct{}{}
-		} else if !answered {
-			unanswered[id] = struct{}{}
+	pace := &lookupPace{}
+	for ids := range slices.Chunk(absent, lookupMessages) {
+		if err := pace.wait(ctx); err != nil {
+			return nil, err
+		}
+		exist, err := lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if exists, answered := exist[id]; exists {
+				seen[id] = struct{}{}
+			} else if !answered {
+				unanswered[id] = struct{}{}
+			}
 		}
 	}
 	return slices.DeleteFunc(rows, func(row *sqlcgen.ListChannelReferencedPartsRow) bool {
@@ -189,34 +196,53 @@ func changedParts(seen map[int64]struct{}, before map[referencedPart]bool, rows 
 	return lost, found
 }
 
-// lostPartsWait is for one channel, which otherwise waits minutes for a connection to Telegram.
-const lostPartsWait = time.Minute
+const (
+	// lostPartsWait is for one request, which otherwise waits minutes for a connection to Telegram.
+	lostPartsWait = time.Minute
+	// lostPartsPatience is how long one check waits in all while Telegram refuses its requests.
+	lostPartsPatience = 10 * time.Minute
+)
 
-// recheckLostParts asks once more for the messages that were missing, one request per channel and 100
-// messages: a second loss confirms the first, and a message that is there again takes the mark back.
+// recheckLostParts asks once more for the messages that were missing, 100 in a request, and marks after
+// each: a second loss confirms the first, and a message that is there again takes the mark back.
 func recheckLostParts(ctx context.Context, queries *sqlcgen.Queries, lister telegramstore.DocumentMessageLister) error {
 	channels, err := queries.ListLostParts(ctx)
 	if err != nil {
 		return fmt.Errorf("list lost parts: %w", err)
 	}
 	var failures []error
-	for _, channel := range channels {
-		askCtx, cancel := context.WithTimeout(ctx, lostPartsWait)
-		exist, err := lister.DocumentsExist(askCtx, channel.UserID, channel.ChannelID, channel.MessageIds)
-		cancel()
-		if err != nil {
-			failures = append(failures, fmt.Errorf("ask for lost messages: %w", err))
-			continue
-		}
-		var lost, found []int64
-		for id, exists := range exist {
-			if exists {
-				found = append(found, id)
-			} else {
-				lost = append(lost, id)
+	pace, patience := &lookupPace{}, lostPartsPatience
+	ask := func(channel *sqlcgen.ListLostPartsRow, ids []int64) (map[int64]bool, error) {
+		for {
+			exist, err := askInTime(ctx, pace, func(ctx context.Context) (map[int64]bool, error) {
+				return lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, ids)
+			})
+			wait, flood := tgerr.AsFloodWait(err)
+			wait = max(wait, lookupInterval)
+			if !flood || wait > patience {
+				return exist, err
 			}
+			patience -= wait
+			pace.next = time.Now().Add(wait)
 		}
-		failures = append(failures, markParts(ctx, queries, channel.ChannelID, lost, found))
+	}
+	for _, channel := range channels {
+		for ids := range slices.Chunk(channel.MessageIds, lookupMessages) {
+			exist, err := ask(channel, ids)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("ask for lost messages: %w", err))
+				break
+			}
+			var lost, found []int64
+			for id, exists := range exist {
+				if exists {
+					found = append(found, id)
+				} else {
+					lost = append(lost, id)
+				}
+			}
+			failures = append(failures, markParts(ctx, queries, channel.ChannelID, lost, found))
+		}
 	}
 	return errors.Join(failures...)
 }

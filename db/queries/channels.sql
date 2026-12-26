@@ -313,21 +313,27 @@ GROUP BY f.user_id, p.channel_id
 ORDER BY f.user_id, p.channel_id;
 
 -- Parts of files that were completed one hour, one day or seven days before a moment after since, up to
--- until. A file is never older than its parts in updated_at, which has the index.
+-- until. due_at is that moment, the last one if there are several. Those due at since itself come only
+-- with a message above after_id. A file is never older than its parts in updated_at, which has the index.
 -- name: ListNewFileParts :many
-SELECT fp.message_id::bigint AS message_id, fp.file_id, fp.created_at
+SELECT fp.message_id::bigint AS message_id, fp.file_id, fp.created_at, due.at::timestamptz AS due_at
 FROM /* TEMPLATE: schema */file_parts fp
 JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
+CROSS JOIN LATERAL (
+    SELECT fp.created_at + CASE
+        WHEN fp.created_at <= sqlc.arg(until)::timestamptz - interval '168 hours' THEN interval '168 hours'
+        WHEN fp.created_at <= sqlc.arg(until)::timestamptz - interval '24 hours' THEN interval '24 hours'
+        ELSE interval '1 hour' END AS at
+) due
 WHERE f.kind = 'file'
   AND f.user_id = sqlc.arg(user_id)
-  AND f.updated_at > sqlc.arg(since)::timestamptz - interval '7 days'
+  AND f.updated_at >= sqlc.arg(since)::timestamptz - interval '168 hours'
   AND f.status = 'active'
   AND fp.channel_id = sqlc.arg(channel_id)
   AND fp.lost_at IS NULL
-  AND (fp.created_at > sqlc.arg(since)::timestamptz - interval '1 hour' AND fp.created_at <= sqlc.arg(until)::timestamptz - interval '1 hour'
-    OR fp.created_at > sqlc.arg(since)::timestamptz - interval '1 day' AND fp.created_at <= sqlc.arg(until)::timestamptz - interval '1 day'
-    OR fp.created_at > sqlc.arg(since)::timestamptz - interval '7 days' AND fp.created_at <= sqlc.arg(until)::timestamptz - interval '7 days')
-ORDER BY fp.message_id;
+  AND fp.created_at <= sqlc.arg(until)::timestamptz - interval '1 hour'
+  AND (due.at, fp.message_id) > (sqlc.arg(since)::timestamptz, sqlc.arg(after_id)::bigint)
+ORDER BY due.at, fp.message_id;
 
 -- name: UpsertDiscoveredChannels :many
 INSERT INTO /* TEMPLATE: schema */channels AS channel (
