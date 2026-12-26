@@ -147,10 +147,6 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 		})
 	}
 	session, err := p.leaseSession(ctx, userID)
-	// No other account is ready either. On a slow network the first one may only need longer.
-	if _, stuck := errors.AsType[*accountStuckError](err); stuck && ctx.Err() == nil {
-		session, err = p.openWithin(ctx, slowStartTimeout, userID)
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +198,15 @@ func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, use
 	started := time.Now()
 	further := len(used) > 0
 	var failure error
+	var stuckOnce bool
+	var failed []int64
+	giveUp := func(err error) (*gotdDownloadSession, error) {
+		if further || !stuckOnce || ctx.Err() != nil {
+			return nil, err
+		}
+		// On a slow network an account that was not ready in time may only need longer.
+		return p.openWithin(ctx, slowStartTimeout, userID, failed...)
+	}
 	for tried := 1; ; tried++ {
 		var session *gotdDownloadSession
 		var err error
@@ -210,21 +215,26 @@ func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, use
 		} else {
 			session, err = p.openWithin(ctx, startTimeout, userID, used...)
 		}
+		if err == nil {
+			return session, nil
+		}
 		if errors.Is(err, ErrNoFurtherAccount) && failure != nil {
-			return nil, failure
+			return giveUp(failure)
 		}
 		if errors.Is(err, ErrAccountRevoked) {
 			tried--
 			continue
 		}
 		var accountID int64
-		if failed, ok := errors.AsType[*accountStartError](err); ok {
-			accountID = failed.accountID
+		if start, ok := errors.AsType[*accountStartError](err); ok {
+			accountID = start.accountID
+			failed = append(failed, accountID)
 		} else if stuck, ok := errors.AsType[*accountStuckError](err); ok {
 			accountID = stuck.accountID
+			stuckOnce = true
 		}
 		if accountID == 0 || ctx.Err() != nil || !MayTryAnotherAccount(tried, started) || p.networkGone() {
-			return session, err
+			return giveUp(err)
 		}
 		failure = err
 		used = append(slices.Clip(used), accountID)

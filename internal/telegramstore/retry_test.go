@@ -257,7 +257,7 @@ func TestRetryMiddlewareSaveWithoutAnswer(t *testing.T) {
 	t.Run("repeated", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			started, calls := time.Now(), 0
-			err := retryMiddleware{max: 1}.Handle(limitSaves.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+			err := retryMiddleware{max: 1}.Handle(limitAnswers.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
 				if calls++; calls == 1 {
 					return silent(ctx)
 				}
@@ -271,7 +271,7 @@ func TestRetryMiddlewareSaveWithoutAnswer(t *testing.T) {
 	t.Run("bounded", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			calls := 0
-			err := retryMiddleware{max: 1}.Handle(limitSaves.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+			err := retryMiddleware{max: 1}.Handle(limitAnswers.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
 				calls++
 				return silent(ctx)
 			})))(t.Context(), &tg.UploadSaveFilePartRequest{}, nil)
@@ -285,7 +285,7 @@ func TestRetryMiddlewareSaveWithoutAnswer(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 			defer cancel()
 			started, calls := time.Now(), 0
-			err := retryMiddleware{max: 1}.Handle(limitSaves.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+			err := retryMiddleware{max: 1}.Handle(limitAnswers.Handle(telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
 				calls++
 				return silent(ctx)
 			})))(ctx, &tg.MessagesSendMediaRequest{}, nil)
@@ -317,7 +317,7 @@ func TestSaveLimitDoesNotCountAQueue(t *testing.T) {
 						return ctx.Err()
 					case <-time.After(2 * saveAnswerLimit):
 					}
-					return limitSaves.Handle(pool)(ctx, input, output)
+					return limitAnswers.Handle(pool)(ctx, input, output)
 				})
 				started := time.Now()
 				err := retryMiddleware{max: 1}.Handle(limiter)(t.Context(), &tg.UploadSaveFilePartRequest{}, &tg.BoolBox{})
@@ -339,7 +339,7 @@ func TestSaveLimitStartsOncePerConnection(t *testing.T) {
 		fired := make(chan time.Duration, 1)
 		timer := time.AfterFunc(saveAnswerLimit, func() { fired <- time.Since(started) })
 		timer.Stop()
-		call := &pooledCall{Context: t.Context(), input: &tg.UploadSaveFilePartRequest{}, pacer: newRedialPacer(nil), saveTimer: timer}
+		call := &pooledCall{Context: t.Context(), input: &tg.UploadSaveFilePartRequest{}, pacer: newRedialPacer(nil), answerTimer: timer}
 		encode := func() {
 			if err := call.Encode(&bin.Buffer{}); err != nil {
 				t.Fatal(err)
@@ -425,3 +425,33 @@ func TestAccountMiddlewareLimitsSilentLookups(t *testing.T) {
 		}
 	})
 }
+
+// A busy pool says nothing about Telegram, but a lookup does not wait for it for ever.
+func TestLookupWaitsForAConnection(t *testing.T) {
+	for _, tt := range []struct {
+		busy, ends time.Duration
+		works      bool
+	}{{25 * time.Second, 25 * time.Second, true}, {time.Hour, lookupConnectLimit, false}} {
+		synctest.Test(t, func(t *testing.T) {
+			pool := newCancelSafePool(instantPool{}, 1, newRedialPacer(nil))
+			if err := pool.slots.Acquire(t.Context(), 1); err != nil {
+				t.Fatal(err)
+			}
+			release := time.AfterFunc(tt.busy, func() { pool.slots.Release(1) })
+			started := time.Now()
+			err := limitAnswers.Handle(pool)(t.Context(), &tg.ChannelsGetMessagesRequest{ID: []tg.InputMessageClass{}, Channel: &tg.InputChannel{}}, &tg.MessagesMessagesBox{})
+			if (err == nil) != tt.works || time.Since(started) != tt.ends {
+				t.Errorf("busy for %s: %v after %s", tt.busy, err, time.Since(started))
+			}
+			release.Stop()
+		})
+	}
+}
+
+type instantPool struct{}
+
+func (instantPool) Invoke(ctx context.Context, input bin.Encoder, _ bin.Decoder) error {
+	return errors.Join(ctx.Err(), input.Encode(&bin.Buffer{}))
+}
+
+func (instantPool) Close() error { return nil }

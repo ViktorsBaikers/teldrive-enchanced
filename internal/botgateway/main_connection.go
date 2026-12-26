@@ -20,6 +20,7 @@ const (
 	// to a minute. On a slow link the limit is mainLookupFactor times the last answer time.
 	mainLookupLimit  = 3 * time.Second
 	mainLookupFactor = 3
+	mainLookupMax    = 10 * time.Second // less than telegramstore gives a lookup, or the pool gets none
 	// mainSilentPause is how long the lookups avoid a silent main connection. One that is
 	// still up after it has answered a ping, so only that lookup was lost.
 	mainSilentPause = time.Minute
@@ -41,12 +42,17 @@ type mainConnection struct {
 type mainSession struct {
 	up     context.Context
 	lose   context.CancelFunc
-	silent atomic.Bool // a lookup had no answer in time, none has come since, and mainSilentPause is not over
+	silent atomic.Pointer[time.Time] // when a lookup had no answer in time, nil once one has come
 }
 
 func (s *mainSession) avoid() {
-	s.silent.Store(true)
-	time.AfterFunc(mainSilentPause, func() { s.silent.Store(false) })
+	now := time.Now()
+	s.silent.Store(&now)
+}
+
+func (s *mainSession) avoided() bool {
+	since := s.silent.Load()
+	return since != nil && time.Since(*since) < mainSilentPause
 }
 
 func newMainConnection(ctx context.Context, observe func(error)) *mainConnection {
@@ -92,7 +98,7 @@ func (m *mainConnection) sent() func(error) {
 }
 
 func (m *mainConnection) limit(ctx context.Context) time.Duration {
-	limit := max(mainLookupLimit, mainLookupFactor*time.Duration(m.took.Load()))
+	limit := min(max(mainLookupLimit, mainLookupFactor*time.Duration(m.took.Load())), mainLookupMax)
 	if deadline, ok := ctx.Deadline(); ok {
 		limit = min(limit, time.Until(deadline)/2) // the pool gets the other half
 	}
@@ -109,7 +115,7 @@ func (a *rawAnswer) Decode(b *bin.Buffer) error {
 
 func (m *mainConnection) lookup(ctx context.Context, client, pool tg.Invoker, input bin.Encoder, output bin.Decoder) error {
 	session := m.session.Load()
-	if session.up.Err() == nil && !session.silent.Load() {
+	if session.up.Err() == nil && !session.avoided() {
 		if done, err := m.try(ctx, session, client, input, output); done {
 			return err
 		}
@@ -153,7 +159,7 @@ func (m *mainConnection) try(ctx context.Context, session *mainSession, client t
 			defer mu.Unlock()
 			sending = false
 			if answered(err) {
-				session.silent.Store(false)
+				session.silent.Store(nil)
 			}
 		}
 	})

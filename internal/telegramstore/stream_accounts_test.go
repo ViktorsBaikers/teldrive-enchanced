@@ -142,7 +142,7 @@ func (l *simLease) RunPooled(ctx context.Context, _ int, fn func(context.Context
 		l.bot.coolingDown = true // as the bot runner does
 		return l.bot.connectErr
 	}
-	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(l.bot.gate.again(limitLookups.Handle(l.bot)))))
+	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(l.bot.gate.again(limitAnswers.Handle(l.bot)))))
 }
 
 func (l *simLease) Release() {
@@ -1292,10 +1292,14 @@ func TestReadLeavesAFirstBotThatDoesNotConnect(t *testing.T) {
 	}{
 		{"others are free", 4, "connect", 0, startTimeout + 5*time.Second, true},
 		{"the only one needs longer", 1, "", 2 * startTimeout, 2*startTimeout + 5*time.Second, true},
+		{"the other one fails", 2, "", 2 * startTimeout, 2*startTimeout + 5*time.Second, true},
 		{"the only one never does", 1, "connect", 0, startTimeout + slowStartTimeout + time.Second, false},
 	} {
 		inSim(t, 4*telegramReadChunk, tt.bots, DownloadClientPoolConfig{StreamBots: 8}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 			sim.bots[0].hang, sim.bots[0].connectDelay = tt.hang, tt.delay
+			if tt.bots == 2 {
+				sim.bots[1].connectErr = ErrAccountUnreachable
+			}
 			start := time.Now()
 			if _, err := readSim(t, sim, pool, 0); (err == nil) != tt.works || time.Since(start) > tt.limit {
 				t.Errorf("%s: read = %v after %s", tt.name, err, time.Since(start))
