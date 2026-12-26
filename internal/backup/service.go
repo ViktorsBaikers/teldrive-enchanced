@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tgdrive/teldrive/v2/internal/config"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
@@ -128,6 +129,14 @@ type TestResult struct {
 	FreeBytes          *uint64 // not every server tells it
 }
 
+// KeysOf returns the keys that a restored database needs.
+func KeysOf(cfg config.Config) Keys {
+	return Keys{
+		DataKey: cfg.Security.DataKey, SigningKey: cfg.Security.SigningKey,
+		ActiveEncryptionKey: cfg.Encryption.ActiveKeyVersion, EncryptionKeysByNumber: cfg.Encryption.Keys,
+	}
+}
+
 type Service struct {
 	pool      *pgxpool.Pool
 	queries   *sqlcgen.Queries
@@ -172,6 +181,17 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return fmt.Errorf("stop the database copy: %w", ctx.Err())
 	}
+}
+
+// background runs work that Close waits for. It returns false after Close.
+func (s *Service) background(work func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.base.Err() != nil {
+		return false
+	}
+	s.runs.Go(work)
+	return true
 }
 
 // load makes the row with a new key pair at the first call, because the page shows the public key
@@ -424,9 +444,7 @@ func (s *Service) start(ctx context.Context, scheduled bool) (_ Run, err error) 
 	if err != nil {
 		return Run{}, fmt.Errorf("record the database copy: %w", err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.runs.Go(func() {
+	begun := s.background(func() {
 		defer unlock()
 		ctx, cancel := context.WithTimeout(s.base, maxCopyTime)
 		defer cancel()
@@ -436,6 +454,9 @@ func (s *Service) start(ctx context.Context, scheduled bool) (_ Run, err error) 
 		}
 		s.finish(context.WithoutCancel(ctx), stored, size, rows, err)
 	})
+	if !begun {
+		return Run{}, fmt.Errorf("start the database copy: %w", context.Canceled)
+	}
 	return runFromRow(stored), nil
 }
 
@@ -562,20 +583,22 @@ func runFromRow(row *sqlcgen.DatabaseCopyRun) Run {
 	return run
 }
 
-// Schedule starts the daily copies until ctx ends.
-func (s *Service) Schedule(ctx context.Context) {
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		if err := s.startIfDue(ctx, time.Now()); err != nil && !errors.Is(err, ErrRunning) && ctx.Err() == nil {
-			s.logger.Error("database_copy.not_started", "error", err)
+// Schedule starts the daily copies until Close.
+func (s *Service) Schedule() {
+	s.background(func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			if err := s.startIfDue(s.base, time.Now()); err != nil && !errors.Is(err, ErrRunning) && s.base.Err() == nil {
+				s.logger.Error("database_copy.not_started", "error", err)
+			}
+			select {
+			case <-s.base.Done():
+				return
+			case <-ticker.C:
+			}
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+	})
 }
 
 func (s *Service) startIfDue(ctx context.Context, now time.Time) error {

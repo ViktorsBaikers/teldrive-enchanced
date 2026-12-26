@@ -34,6 +34,9 @@ type Restored struct {
 //
 // Afterwards the background workers stay off in this database until ReleaseWorkers.
 func Restore(ctx context.Context, cfg database.Config, src io.ReadSeeker, password string, useKeys func(Keys) error) (Restored, error) {
+	if cfg.URL == "" {
+		return Restored{}, errors.New("database URL is required")
+	}
 	var keys Keys
 	header, manifest, err := readContainer(src, password, visitor{start: func(header Header, fromCopy Keys) error {
 		keys = fromCopy

@@ -23,6 +23,7 @@ import (
 
 	api "github.com/tgdrive/teldrive/v2/internal/api"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
+	"github.com/tgdrive/teldrive/v2/internal/backup"
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
@@ -66,6 +67,7 @@ type App struct {
 	pool              *pgxpool.Pool
 	http              *http.Server
 	jobs              *jobs.Runtime
+	copies            *backup.Service
 	events            *userevents.Service
 	telegramDownloads *telegramstore.DownloadClientPool
 	downloadCache     *varccache.Cache
@@ -248,6 +250,10 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	if err != nil {
 		return nil, fmt.Errorf("create job runtime: %w", err)
 	}
+	copyService, err := backup.NewService(pool, secureCipher, cfg.Database.Schema, dependencies.Version, backup.KeysOf(cfg), dependencies.Logger)
+	if err != nil {
+		return nil, fmt.Errorf("create database copy service: %w", err)
+	}
 	jobRuntime.SetEventRetention(cfg.Events.Retention)
 	channelService.SetBotProvisioner(jobRuntime)
 	channelService.SetCache(globalCache)
@@ -290,6 +296,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 		config:            cfg,
 		pool:              pool,
 		jobs:              jobRuntime,
+		copies:            copyService,
 		events:            eventService,
 		telegramDownloads: telegram.downloadClients,
 		downloadCache:     downloadCache,
@@ -466,7 +473,7 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 		return fmt.Errorf("start event service: %w", err)
 	}
 	if a.config.Jobs.RunWorkers {
-		if err := a.jobs.Start(ctx); err != nil {
+		if err := a.startWorkers(ctx); err != nil {
 			_ = listener.Close()
 			closeCtx, cancel := context.WithTimeout(context.Background(), a.config.HTTP.ShutdownTimeout)
 			defer cancel()
@@ -496,10 +503,30 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 	}
 }
 
+// startWorkers leaves them off in a restored database: it does not know what happened after the
+// copy, so its cleanup would delete Telegram messages that are still in use.
+func (a *App) startWorkers(ctx context.Context) error {
+	hold, err := backup.WorkersHeld(ctx, a.pool)
+	if err != nil {
+		return err
+	}
+	if hold != nil {
+		slog.WarnContext(ctx, "jobs.workers_held",
+			"reason", "this database was restored from a copy", "copied_at", hold.CopiedAt, "restored_at", hold.RestoredAt,
+			"next_step", `check the restored drive, then run "teldrive resume-workers" and start TelDrive again`)
+		return nil
+	}
+	if err := a.jobs.Start(ctx); err != nil {
+		return err
+	}
+	a.copies.Schedule()
+	return nil
+}
+
 // Shutdown closes the listener and ends content and SSE streams. Other requests may finish for half
 // of the time that ctx has left; after three quarters the remaining connections are closed. Then it
-// closes the event service and warm Telegram download clients, drains RiverPro workers, and finally
-// closes PostgreSQL. It is safe to call repeatedly.
+// closes the event service and warm Telegram download clients, drains RiverPro workers, stops a
+// database copy, and finally closes PostgreSQL. It is safe to call repeatedly.
 func (a *App) Shutdown(ctx context.Context) error {
 	if a == nil {
 		return nil
@@ -551,6 +578,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 		if err := a.jobs.Stop(ctx); err != nil && !errors.Is(err, jobs.ErrRuntimeNotConfigured) {
 			result = errors.Join(result, err)
 		}
+	}
+	if a.copies != nil {
+		result = errors.Join(result, a.copies.Close(ctx))
 	}
 	if a.pool != nil {
 		a.pool.Close()

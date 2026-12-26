@@ -84,6 +84,9 @@ func (l *Loader) LoadDatabase(flags *pflag.FlagSet) (database.Config, error) {
 	return cfg.Database, nil
 }
 
+// LoadUnchecked is for a restore, where the server secrets may still be missing.
+func (l *Loader) LoadUnchecked(flags *pflag.FlagSet) (Config, error) { return l.load(flags) }
+
 func (l *Loader) load(flags *pflag.FlagSet) (Config, error) {
 	if l == nil || l.lookup == nil || l.homeDir == nil {
 		return Config{}, fmt.Errorf("%w: configuration loader is not initialized", ErrInvalid)
