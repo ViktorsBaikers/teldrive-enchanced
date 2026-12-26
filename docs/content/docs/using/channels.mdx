@@ -27,7 +27,7 @@ Open **Settings → Storage channels** to:
 - select the active channel;
 - remove an unused channel.
 
-A channel cannot be removed while files still reference it.
+A channel cannot be removed while files still reference it, or while a database that was restored from a copy [holds its workers](/deployment/backup-and-restore#turn-the-workers-on-again): the restored catalog can take a filled channel for an empty one.
 
 Changing the active channel affects new parts only; existing files stay mapped to their current channels.
 

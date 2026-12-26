@@ -474,7 +474,7 @@ What to know about these copies:
 - Before a copy gets its final name, Teldrive reads it back from the other machine to the end and compares it with what was sent. A name that ends in `.part` is a copy that did not finish.
 - The newest 14 copies are kept. Teldrive removes only files with the name of its own copies.
 - Background jobs that were waiting or running are left out, because they would act on an old state.
-- Making and opening a copy needs about 400 MiB of memory for a moment.
+- Making and opening a copy needs up to about 500 MB of memory for a moment.
 
 ### Look into a copy without Teldrive
 
@@ -521,6 +521,8 @@ You do not need the steps 5, 6 and 8 of the restore above: the command also give
 ### Turn the workers on again
 
 The background workers stay off in a database that `teldrive restore` made, whatever `jobs.run-workers` says. The log says `jobs.workers_held` at every start. The restored database does not know what happened after the copy, and [its cleanup could delete Telegram messages that are still in use](#never-run-workers-on-a-restored-copy).
+
+Until then Teldrive also refuses what would delete something in Telegram for a request: deleting a channel, purging a file, and emptying the trash end with `409 workers_held`. Overwriting a file and moving it to the trash still work; the messages of an overwritten file stay until the workers run again.
 
 When everything is checked and no other installation uses the same channels:
 

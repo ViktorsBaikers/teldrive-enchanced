@@ -23,13 +23,15 @@ You need a computer or NAS with SSH and SFTP, a user on it, and an empty folder 
 8. Turn on **Daily copy**. The switch stays off until a test with these settings was good, and says what is missing.
 9. Press **Copy now** for the first copy, and wait until the table shows **Good**.
 
-The newest 14 copies are kept on the other machine. If you later change host, port, user, or folder, the daily copy goes off until you have tested again. A new password is valid for new copies only: keep the old one as long as you keep older copies.
+The newest 14 copies are kept on the other machine. Files that a broken connection has left there are removed before the next copy. If you later change host, port, user, or folder, the daily copy goes off until you have tested again. A new password is valid for new copies only: keep the old one as long as you keep older copies.
 
 ## Download a copy
 
 **Download a copy** makes a fresh copy for the device in front of you, encrypted with the same password. It does not need another machine, only the password of the copies. The size is not known before the end. If the download breaks off, delete the file and start again.
 
 Only one copy, download, or test runs at a time.
+
+The log gets a line, without the values, when the other machine or the password is changed, a host key is trusted or forgotten, the daily copy is turned on or off, and a copy is downloaded.
 
 ## When something goes wrong
 
