@@ -167,5 +167,5 @@ func shortProgram(agent string) string {
 	if letters := []rune(name); len(letters) > 60 {
 		name = string(letters[:60])
 	}
-	return name
+	return strings.TrimSuffix(name, "/") // rclone without a version
 }

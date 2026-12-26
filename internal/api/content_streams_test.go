@@ -142,6 +142,7 @@ func TestShortProgram(t *testing.T) {
 	for agent, want := range map[string]string{
 		"":              "",
 		"rclone/v1.0.3": "rclone/v1.0.3",
+		"rclone/":       "rclone",
 		"VLC/3.0.21 LibVLC/3.0.21 (private detail)":                                                                       "VLC/3.0.21",
 		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36":           "Chrome 140",
 		"Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.1": "Edge 140",
