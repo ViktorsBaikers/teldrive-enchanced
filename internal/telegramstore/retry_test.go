@@ -455,3 +455,28 @@ func (instantPool) Invoke(ctx context.Context, input bin.Encoder, _ bin.Decoder)
 }
 
 func (instantPool) Close() error { return nil }
+
+// A read is asked for each second, but no longer than max-retries allows, and a write as before.
+func TestRetryMiddlewareAsksOftenForReads(t *testing.T) {
+	refuse := tgerr.New(-503, "Timeout")
+	for name, tt := range map[string]struct {
+		input bin.Encoder
+		calls int
+	}{
+		"read":  {&tg.UploadGetFileRequest{}, 17},
+		"write": {&tg.UploadSaveBigFilePartRequest{}, 6},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started, calls := time.Now(), 0
+				err := retryMiddleware{max: 5}.Handle(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+					calls++
+					return refuse
+				}))(t.Context(), tt.input, nil)
+				if took := time.Since(started); !tgerr.Is(err, "Timeout") || calls != tt.calls || took != 15500*time.Millisecond {
+					t.Errorf("%d calls in %s, error %v; want %d in 15.5s", calls, took, err, tt.calls)
+				}
+			})
+		})
+	}
+}

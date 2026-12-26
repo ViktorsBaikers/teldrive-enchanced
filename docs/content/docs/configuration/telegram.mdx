@@ -20,6 +20,8 @@ telegram:
 
 The rate limit is off by default; Teldrive waits when Telegram answers with a flood wait. When you turn it on, it also caps the speed of each account; see [Performance tuning](/advanced/performance#telegram-rate-limiting) first. It applies to each Telegram account separately: your user account and every bot each get their own `rate-interval`/`rate-burst` budget, so adding bots adds request capacity.
 
+`max-retries` is how often a request is sent again after a fault of Telegram or of the connection, with a delay that grows from half a second to 10 seconds. A file read is asked for again each second instead, for the same time in total, so that a player goes on as soon as Telegram has the bytes.
+
 ## NTP clock
 
 NTP is **disabled by default**. Enable it explicitly if the server clock is incorrect and Telegram rejects messages:
