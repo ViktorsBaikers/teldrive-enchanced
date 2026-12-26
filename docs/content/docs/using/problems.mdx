@@ -15,9 +15,10 @@ The same fault is one line with a counter. A line shows what happened, what it c
 | Bot | Bots that are off, were refused by a channel, or failed three times in a row |
 | Channel | A full or missing upload channel while automatic channels are off, and channels that Telegram does not show |
 | Login | A Telegram login that ended or ends within seven days |
+| Database copy | A [copy of the database](/using/database-copy) that failed, no good copy for more than 48 hours, and a restored database whose background workers are still off |
 | Server | Warnings and errors of the server log, such as failed requests and flood waits of a minute or more |
 
-A line of the first six sources disappears when its cause is gone.
+A line of the first seven sources disappears when its cause is gone.
 
 A run that failed for one of your bots is part of the line of that bot, which links to the task. It has a line of its own only if it ended before the bot got an answer.
 
@@ -25,7 +26,7 @@ The page counts the parts of the selected channel at most every five minutes, so
 
 ## Who sees what
 
-Everyone sees the problems of their own files, uploads, bots, channels, and login. Owners and administrators also see the tasks of all users and the lines of the whole server log. The page needs a browser login or a bearer token; an API key cannot read it.
+Everyone sees the problems of their own files, uploads, bots, channels, and login. Owners and administrators also see the tasks of all users and the lines of the whole server log. Only the owner of the installation sees the lines about the database copy. The page needs a browser login or a bearer token; an API key cannot read it.
 
 ## Server log lines
 

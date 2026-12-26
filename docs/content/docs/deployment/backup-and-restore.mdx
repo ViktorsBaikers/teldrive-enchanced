@@ -465,7 +465,7 @@ sudo systemctl enable --now teldrive-backup.timer
 
 ## Restore a copy made by Teldrive
 
-Teldrive can send a copy of its database to another machine over SFTP every day. This is off by default. Such a copy is one file, for example `teldrive-1a2b3c4d-20260131T030000Z.tar.gz.age`; the time in its name is UTC. It does not replace a backup of PostgreSQL: it holds the tables of Teldrive only, no roles and no other databases.
+Teldrive can send a copy of its database to another machine over SFTP every day. This is off by default; [Database copy](/using/database-copy) tells how to set it up and how to try a restore. Such a copy is one file, for example `teldrive-1a2b3c4d-20260131T030000Z.tar.gz.age`; the time in its name is UTC. It does not replace a backup of PostgreSQL: it holds the tables of Teldrive only, no roles and no other databases.
 
 What to know about these copies:
 

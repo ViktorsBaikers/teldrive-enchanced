@@ -1,0 +1,78 @@
+---
+title: Database copy
+description: Send an encrypted copy of the database to another machine every day, and try a restore.
+---
+
+Teldrive can send an encrypted copy of its database to another machine every day. The files are in Telegram, but only the database knows which messages belong to which file. Without it, nobody can put them together again.
+
+This is **off by default**. Only the owner of the installation, the first user who signed in, can see and use the page. Administrators cannot, because a copy holds the data of all users and the keys of the server. The page needs a browser login; API keys, bearer tokens, and shares are refused.
+
+What a copy holds, and what it does not, is described in [Restore a copy made by Teldrive](/deployment/backup-and-restore#restore-a-copy-made-by-teldrive).
+
+## Set it up
+
+You need a computer or NAS with SSH and SFTP, a user on it, and an empty folder that this user may write to. Do not use the server that runs Teldrive: a broken disk would take the copies with it.
+
+1. Open **Settings → Database copy**.
+2. Under **Other machine**, fill in host, port, user, and folder. The folder must exist already.
+3. Press **Copy the key** and add this line to `~/.ssh/authorized_keys` of that user on the other machine. Teldrive signs in with this key only; it does not use a password of the other machine.
+4. Under **Password of the copies**, enter a password of at least 12 characters twice. **Nobody can open a copy without it, and Teldrive cannot show it again.** Write it down and keep it outside this server.
+5. Choose the **Time of day**. The page shows your local time. Teldrive keeps it in UTC, so it moves by an hour when the clocks change.
+6. Press **Save**, then **Test the connection**.
+7. The first test shows the fingerprint of the other machine and trusts nothing yet. Run the command that the page shows on the other machine itself. If one of its lines has the same fingerprint, press **It is the same, trust this machine**. If none has, another machine has answered: do not trust it.
+8. Turn on **Daily copy**. The switch stays off until a test with these settings was good, and says what is missing.
+9. Press **Copy now** for the first copy, and wait until the table shows **Good**.
+
+The newest 14 copies are kept on the other machine. If you later change host, port, user, or folder, the daily copy goes off until you have tested again. A new password is valid for new copies only: keep the old one as long as you keep older copies.
+
+## Download a copy
+
+**Download a copy** makes a fresh copy for the device in front of you, encrypted with the same password. It does not need another machine, only the password of the copies. The size is not known before the end. If the download breaks off, delete the file and start again.
+
+Only one copy, download, or test runs at a time.
+
+## When something goes wrong
+
+The table shows the last copies. For a failed one it says what to do next. The [Problems](/using/problems) page shows a line when the last copy failed, and when there has been no good copy for more than 48 hours while the daily copy is on.
+
+**The other machine shows another host key:** nothing is sent any more. This happens when that machine was set up anew, but also when somebody stands between the two machines. If you know the reason, press **Accept a new host key**. Teldrive forgets the old key, turns the daily copy off, and shows the new fingerprint. Compare it as in step 7, then turn the daily copy on again.
+
+## Try a restore
+
+A copy that you have never restored is only a hope. Try it once now, and again from time to time. The trial below uses a database of its own, never contacts Telegram, and does not touch your installation. Do it on any computer with Docker.
+
+1. Put a copy into an empty private directory and go there. Take it from the other machine, or use **Download a copy**.
+2. Start an empty database:
+
+   ```bash
+   docker network create teldrive-trial
+   docker run -d --name teldrive-trial-db --network teldrive-trial \
+     -e POSTGRES_USER=teldrive -e POSTGRES_PASSWORD=trial -e POSTGRES_DB=teldrive \
+     postgres:18-alpine
+   ```
+
+3. Restore the copy into it. Use the version of Teldrive that made the copy, and the name of your file. The command asks for the password of the copies:
+
+   ```bash
+   docker run --rm -it --network teldrive-trial --user 0 -v "$PWD:/copy:ro" \
+     ghcr.io/viktorsbaikers/teldrive-enchanced:X.Y.Z \
+     restore /copy/teldrive-1a2b3c4d-20260131T030000Z.tar.gz.age --keys-file /tmp/keys.toml \
+     --database-url 'postgres://teldrive:trial@teldrive-trial-db:5432/teldrive?sslmode=disable'
+   ```
+
+   It must end with `Restored ... rows`. Teldrive has then read the whole file, and compared every table in the database with the copy. The keys of the copy are gone with the container.
+4. See whether the number of files is what you expect:
+
+   ```bash
+   docker exec teldrive-trial-db psql -U teldrive -c \
+     "SELECT count(*) AS files, pg_size_pretty(sum(size)) AS size FROM teldrive.files WHERE kind = 'file' AND status = 'active'"
+   ```
+
+5. Delete everything again, also the copy if you do not need it:
+
+   ```bash
+   docker rm -f -v teldrive-trial-db
+   docker network rm teldrive-trial
+   ```
+
+**Do not start Teldrive with the trial database while your installation is in use, and never run `resume-workers` on it.** Its cleanup could delete Telegram messages that are still in use. For a real restore, follow [Restore it](/deployment/backup-and-restore#restore-it).
