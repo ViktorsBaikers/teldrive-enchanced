@@ -456,8 +456,9 @@ func (instantPool) Invoke(ctx context.Context, input bin.Encoder, _ bin.Decoder)
 
 func (instantPool) Close() error { return nil }
 
-// A chunk that the reader waits for is asked for each second, but no longer than max-retries
-// allows. One behind it, and every other request, keeps the growing delay until it is its turn.
+// A chunk that the reader waits for is asked for each second, and one behind it, after an early
+// first repeat, every 10 seconds until it is its turn. Neither waits longer than the growing
+// delay of the other requests does for max-retries.
 func TestRetryMiddlewareAsksOftenForAnAwaitedChunk(t *testing.T) {
 	const never = time.Hour
 	at := func(seconds ...float64) (times []time.Duration) {
@@ -469,15 +470,20 @@ func TestRetryMiddlewareAsksOftenForAnAwaitedChunk(t *testing.T) {
 	chunk := &tg.UploadGetFileRequest{}
 	for name, tt := range map[string]struct {
 		input   bin.Encoder
+		max     int
 		awaited time.Duration // when the reader starts to wait
 		want    []time.Duration
 	}{
-		"from the start":       {chunk, 0, at(0, .5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5)},
-		"never":                {chunk, never, at(0, .5, 1.5, 3.5, 7.5)},
-		"late in a long delay": {chunk, 6 * time.Second, at(0, .5, 1.5, 3.5, 6, 7, 8)},
-		"early in one":         {chunk, 3700 * time.Millisecond, at(0, .5, 1.5, 3.5, 4.5, 5.5, 6.5, 7.5)},
-		"lookup":               {&tg.ChannelsGetMessagesRequest{}, 0, at(0, .5, 1.5, 3.5, 7.5)},
-		"write":                {&tg.UploadSaveBigFilePartRequest{}, 0, at(0, .5, 1.5, 3.5, 7.5)},
+		"from the start":       {chunk, 4, 0, at(0, .5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5)},
+		"never":                {chunk, 4, never, at(0, .5, 7.5)},
+		"never, 0 retries":     {chunk, 0, never, at(0)},
+		"never, 1 retry":       {chunk, 1, never, at(0, .5)},
+		"never, 10 retries":    {chunk, 10, never, at(0, .5, 10.5, 20.5, 30.5, 40.5, 50.5, 60.5, 65.5)},
+		"late in a long delay": {chunk, 4, 6 * time.Second, at(0, .5, 6, 7, 7.5)},
+		"early in one":         {chunk, 4, 700 * time.Millisecond, at(0, .5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5)},
+		"lookup":               {&tg.ChannelsGetMessagesRequest{}, 4, 0, at(0, .5, 1.5, 3.5, 7.5)},
+		"write":                {&tg.UploadSaveBigFilePartRequest{}, 4, 0, at(0, .5, 1.5, 3.5, 7.5)},
+		"write, 10 retries":    {&tg.UploadSaveBigFilePartRequest{}, 10, 0, at(0, .5, 1.5, 3.5, 7.5, 15.5, 25.5, 35.5, 45.5, 55.5, 65.5)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -488,7 +494,7 @@ func TestRetryMiddlewareAsksOftenForAnAwaitedChunk(t *testing.T) {
 				}
 				ctx, _ := noteTries(t.Context(), next)
 				var asked []time.Duration
-				err := retryMiddleware{max: 4}.Handle(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+				err := retryMiddleware{max: tt.max}.Handle(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
 					asked = append(asked, time.Since(started))
 					return tgerr.New(-503, "Timeout")
 				}))(ctx, tt.input, nil)

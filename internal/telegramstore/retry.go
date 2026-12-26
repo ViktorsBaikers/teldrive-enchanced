@@ -136,12 +136,16 @@ var transientTelegramMessages = []string{
 }
 
 // awaitedRetryDelay is how late a reader may see that Telegram has its next chunk again: a
-// player stands still meanwhile. The chunks behind it keep the growing delay, as each request
+// player stands still meanwhile. aheadRetryDelay is that of the chunks behind it, as each request
 // counts in the rate of the bot, which other streams need.
-const awaitedRetryDelay = time.Second
+const (
+	awaitedRetryDelay = time.Second
+	aheadRetryDelay   = 10 * time.Second
+)
 
-// retryMiddleware repeats a request max times with a growing delay. A chunk that its reader
-// waits for is asked for more often, but for no longer than that.
+// retryMiddleware repeats a request max times with a growing delay. A chunk of a stream has the
+// delays above from its second repeat on, but for no longer in all. The first comes early for
+// each chunk: most refusals are single ones, and the reader is there soon.
 type retryMiddleware struct{ max int }
 
 // The durable lifecycle policy, not either retry loop, owns destructive replay.
@@ -213,6 +217,10 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 				return err
 			}
 			delay := telegramRetryDelay(attempt)
+			if awaited != nil && attempt > 0 {
+				delay = aheadRetryDelay
+			}
+			delay = min(delay, patience-waited)
 			log.DebugContext(ctx, "telegram.rpc_retry",
 				"client_id", clientID,
 				"attempt", attempt+1,

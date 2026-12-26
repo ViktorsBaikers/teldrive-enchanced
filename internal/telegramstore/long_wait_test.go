@@ -27,7 +27,7 @@ func TestStreamWaitsForAChunkThatNoBotGets(t *testing.T) {
 		"for 12 s": {12 * time.Second, 0, []string{"INFO msg=telegram.download_chunk_slow message_id=5 part_offset=6291456 .*tries=1[23] answers=\"regular Timeout 100ms x1[12], regular ok 100ms x1\" bots=1"}},
 		"for 29 s": {29 * time.Second, 0, []string{"telegram.download_chunk_slow .*bots=1"}},
 		"for 75 s": {75 * time.Second, 0, []string{
-			"telegram.download_stream_account_dropped bot_id=101 accounts_left=1 waited=40.*answers=\"regular Timeout 100ms x[13][0-9]\" bots=1",
+			"telegram.download_stream_account_dropped bot_id=101 accounts_left=1 waited=40.*answers=\"regular Timeout 100ms x(6|3[0-9])\" bots=1",
 			"telegram.download_chunk_slow .*waited=1m1.*bots=2",
 		}},
 		"for 75 s with late answers": {75 * time.Second, 5 * time.Second, []string{
@@ -104,11 +104,11 @@ func TestChunkTriesNameTheRoute(t *testing.T) {
 }
 
 // Films that stand still at a place which Telegram refuses leave the bots their rate for a film
-// that does not.
+// that does not. A player has one connection for a film, a mount several.
 func TestStuckStreamsLeaveTheRateToOthers(t *testing.T) {
 	const refused, measured = 20, 30 * time.Second // chunks from the start of the file
-	for _, tt := range []struct{ bots, chunks int }{{1, 100}, {2, 300}, {4, 600}} {
-		t.Run(fmt.Sprintf("%d bots", tt.bots), func(t *testing.T) {
+	for _, tt := range []struct{ stuck, bots, chunks int }{{3, 1, 140}, {3, 2, 430}, {3, 4, 700}, {12, 2, 65}, {12, 3, 290}, {12, 4, 530}} {
+		t.Run(fmt.Sprintf("%d stuck, %d bots", tt.stuck, tt.bots), func(t *testing.T) {
 			captureLog(t)
 			inSim(t, 80*telegramReadChunk, tt.bots, DownloadClientPoolConfig{StreamBots: 8}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 				ctx, cancel := context.WithTimeout(t.Context(), measured)
@@ -124,13 +124,13 @@ func TestStuckStreamsLeaveTheRateToOthers(t *testing.T) {
 						return tgerr.New(-503, "Timeout")
 					}
 				}
-				read := func(offset int64) (total int64) {
+				read := func(offset, length int64) (total int64) {
 					for ctx.Err() == nil {
 						session, err := pool.OpenDownloadSession(ctx, 7)
 						if err != nil {
 							return total
 						}
-						stream, err := session.OpenRange(ctx, RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: simMessage, Offset: offset, Length: -1})
+						stream, err := session.OpenRange(ctx, RangeRequest{UserID: 7, ChannelID: simChannel, MessageID: simMessage, Offset: offset, Length: length})
 						if err == nil {
 							n, _ := io.Copy(io.Discard, stream)
 							total += n
@@ -141,12 +141,12 @@ func TestStuckStreamsLeaveTheRateToOthers(t *testing.T) {
 					return total
 				}
 				var streams sync.WaitGroup
-				for range 3 {
-					streams.Go(func() { read(0) })
+				for i := range int64(tt.stuck) {
+					streams.Go(func() { read(i%4*4*telegramReadChunk, 4*telegramReadChunk) })
 				}
-				chunks := int(read(refused*telegramReadChunk) / telegramReadChunk)
+				chunks := int(read(refused*telegramReadChunk, -1) / telegramReadChunk)
 				streams.Wait()
-				t.Logf("%.1f MiB/s beside three stuck streams, each with %.1f requests a second", float64(chunks)/measured.Seconds(), float64(asked.Load())/3/measured.Seconds())
+				t.Logf("%.1f MiB/s beside the stuck streams, each with %.1f requests a second", float64(chunks)/measured.Seconds(), float64(asked.Load())/float64(tt.stuck)/measured.Seconds())
 				if chunks < tt.chunks {
 					t.Errorf("%d chunks, want %d", chunks, tt.chunks)
 				}
