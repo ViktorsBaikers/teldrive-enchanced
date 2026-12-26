@@ -1771,6 +1771,71 @@ func (q *Queries) ListImportDestinationPins(ctx context.Context, arg ListImportD
 	return items, nil
 }
 
+const listOpenUploads = `-- name: ListOpenUploads :many
+SELECT s.id, s.name, s.parent_id, s.expected_size, s.created_at,
+    p.stored_bytes, (s.state = 'completing' OR p.sending)::boolean AS active,
+    (count(*) OVER ())::bigint AS total
+FROM /* TEMPLATE: schema */upload_sessions s
+CROSS JOIN LATERAL (
+    SELECT COALESCE(sum(part.plain_size) FILTER (WHERE part.state = 'stored'), 0)::bigint AS stored_bytes,
+        COALESCE(bool_or(part.state = 'uploading' AND part.lease_expires_at > now()), false)::boolean AS sending
+    FROM /* TEMPLATE: schema */upload_parts part
+    WHERE part.upload_id = s.id
+) p
+WHERE s.user_id = $1
+  AND s.state IN ('open', 'completing')
+  AND s.terminal_failure_code IS NULL
+  AND s.expires_at > now()
+ORDER BY active DESC, s.created_at DESC, s.id
+LIMIT $2
+`
+
+type ListOpenUploadsParams struct {
+	UserID   int64 `json:"user_id"`
+	PageSize int32 `json:"page_size"`
+}
+
+type ListOpenUploadsRow struct {
+	ID           pgtype.UUID        `json:"id"`
+	Name         string             `json:"name"`
+	ParentID     pgtype.UUID        `json:"parent_id"`
+	ExpectedSize int64              `json:"expected_size"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	StoredBytes  int64              `json:"stored_bytes"`
+	Active       bool               `json:"active"`
+	Total        int64              `json:"total"`
+}
+
+// Uploads that can still be completed, those with a part on its way first.
+func (q *Queries) ListOpenUploads(ctx context.Context, arg ListOpenUploadsParams) ([]*ListOpenUploadsRow, error) {
+	rows, err := q.db.Query(ctx, listOpenUploads, arg.UserID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListOpenUploadsRow{}
+	for rows.Next() {
+		var i ListOpenUploadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ParentID,
+			&i.ExpectedSize,
+			&i.CreatedAt,
+			&i.StoredBytes,
+			&i.Active,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUploadDailyStatistics = `-- name: ListUploadDailyStatistics :many
 WITH days AS (
   SELECT generate_series(

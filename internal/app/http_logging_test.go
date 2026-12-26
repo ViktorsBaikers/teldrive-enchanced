@@ -126,6 +126,9 @@ func TestHTTPRequestLoggerKeepsRoutineReadsForDebug(t *testing.T) {
 		{"content headers that come late", http.MethodHead, content, http.StatusOK, slowRequest, 0, slog.LevelInfo},
 		{"health", http.MethodGet, "/health/ready", http.StatusOK, 0, 0, slog.LevelDebug},
 		{"failed health", http.MethodGet, "/health/ready", http.StatusServiceUnavailable, 0, 0, slog.LevelError},
+		{"report of a mount", http.MethodPut, "/api/v1/clients/0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a/status", http.StatusNoContent, 0, 0, slog.LevelDebug},
+		{"refused report of a mount", http.MethodPut, "/api/v1/clients/0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a/status", http.StatusBadRequest, 0, 0, slog.LevelWarn},
+		{"what goes on now", http.MethodGet, "/api/v1/now", http.StatusOK, 0, 0, slog.LevelDebug},
 		{"deletion", http.MethodDelete, "/api/v1/files/0193b1a2-0000-7000-8000-000000000001", http.StatusNoContent, 0, 0, slog.LevelInfo},
 	} {
 		t.Run(test.name, func(t *testing.T) {

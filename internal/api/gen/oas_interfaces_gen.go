@@ -205,6 +205,10 @@ type GetJobStatisticsRes interface {
 	getJobStatisticsRes()
 }
 
+type GetNowRes interface {
+	getNowRes()
+}
+
 type GetPeriodicJobCatalogRes interface {
 	getPeriodicJobCatalogRes()
 }
@@ -371,6 +375,10 @@ type PurgeFileRes interface {
 
 type PurgeJobsRes interface {
 	purgeJobsRes()
+}
+
+type PutClientStatusRes interface {
+	putClientStatusRes()
 }
 
 type PutFileViewStateRes interface {

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -108,6 +109,13 @@ type Service struct {
 	unfinished sync.Map
 	// retained holds the last logged cause per user: every waiting upload fails for the same one.
 	retained sync.Map
+	// lastFills holds a lastFill by channel.
+	lastFills sync.Map
+}
+
+type lastFill struct {
+	fill     atomic.Pointer[Fill]
+	counting atomic.Bool
 }
 
 func NewService(pool *pgxpool.Pool, creator Creator, cfg Config) *Service {
@@ -623,6 +631,38 @@ func (s *Service) Fill(ctx context.Context, channelID int64) (Fill, error) {
 		return Fill{}, fmt.Errorf("count channel parts: %w", err)
 	}
 	return Fill{UsedParts: used, PartLimit: max(s.config.PartLimit, 0), AutoCreate: s.config.AutoCreate}, nil
+}
+
+// SelectedFill is for a page that asks every few seconds: it does not wait for a count but starts it
+// and returns the last one, or nil before the first. Without a selected channel all is nil.
+func (s *Service) SelectedFill(ctx context.Context, userID int64) (*sqlcgen.Channel, *Fill, error) {
+	selected, err := s.queries.GetSelectedChannel(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("get selected channel: %w", err)
+	}
+	return selected, s.lastFill(ctx, selected.ChannelID, s.Fill), nil
+}
+
+func (s *Service) lastFill(ctx context.Context, channelID int64, count func(context.Context, int64) (Fill, error)) *Fill {
+	stored, _ := s.lastFills.LoadOrStore(channelID, new(lastFill))
+	last := stored.(*lastFill)
+	if last.counting.CompareAndSwap(false, true) {
+		go func() {
+			defer last.counting.Store(false)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			fill, err := count(ctx, channelID)
+			if err != nil {
+				slog.DebugContext(ctx, "channels.count_failed", "channel_id", channelID, "error", err)
+				return
+			}
+			last.fill.Store(&fill)
+		}()
+	}
+	return last.fill.Load()
 }
 
 // NearlyFullPercent is the part of the limit from which the owner is told.

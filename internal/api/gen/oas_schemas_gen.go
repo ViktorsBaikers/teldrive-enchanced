@@ -2006,6 +2006,47 @@ func (s *ChannelCreateRequest) SetSelected(val OptBool) {
 	s.Selected = val
 }
 
+// How much of a channel is in use. The count can be five minutes old.
+// Ref: #/components/schemas/ChannelFill
+type ChannelFill struct {
+	// Parts that count toward the limit: those of all files, also in the trash, and of open uploads.
+	UsedParts int64 `json:"usedParts"`
+	// Parts after which uploads leave the channel; 0 is no limit.
+	PartLimit int64 `json:"partLimit"`
+	// Whether the server makes a new channel by itself when the selected one is full.
+	AutoCreate bool `json:"autoCreate"`
+}
+
+// GetUsedParts returns the value of UsedParts.
+func (s *ChannelFill) GetUsedParts() int64 {
+	return s.UsedParts
+}
+
+// GetPartLimit returns the value of PartLimit.
+func (s *ChannelFill) GetPartLimit() int64 {
+	return s.PartLimit
+}
+
+// GetAutoCreate returns the value of AutoCreate.
+func (s *ChannelFill) GetAutoCreate() bool {
+	return s.AutoCreate
+}
+
+// SetUsedParts sets the value of UsedParts.
+func (s *ChannelFill) SetUsedParts(val int64) {
+	s.UsedParts = val
+}
+
+// SetPartLimit sets the value of PartLimit.
+func (s *ChannelFill) SetPartLimit(val int64) {
+	s.PartLimit = val
+}
+
+// SetAutoCreate sets the value of AutoCreate.
+func (s *ChannelFill) SetAutoCreate(val bool) {
+	s.AutoCreate = val
+}
+
 // Ref: #/components/schemas/ChannelHealth
 type ChannelHealth string
 
@@ -2241,6 +2282,104 @@ type Checksum string
 type CleanTrashNoContent struct{}
 
 func (*CleanTrashNoContent) cleanTrashRes() {}
+
+type ClientId string
+
+// Ref: #/components/schemas/ClientStatus
+type ClientStatus struct {
+	// Name and version.
+	Program string `json:"program"`
+	// Name of the computer.
+	Host string `json:"host"`
+	// Size of the disk with the cache. It is not known if this and cacheFreeBytes are 0.
+	CacheTotalBytes int64 `json:"cacheTotalBytes"`
+	CacheFreeBytes  int64 `json:"cacheFreeBytes"`
+	CacheUsedBytes  int64 `json:"cacheUsedBytes"`
+	// All waiting files, also those that are not in files.
+	WaitingFiles int64         `json:"waitingFiles"`
+	WaitingBytes int64         `json:"waitingBytes"`
+	Files        []WaitingFile `json:"files"`
+}
+
+// GetProgram returns the value of Program.
+func (s *ClientStatus) GetProgram() string {
+	return s.Program
+}
+
+// GetHost returns the value of Host.
+func (s *ClientStatus) GetHost() string {
+	return s.Host
+}
+
+// GetCacheTotalBytes returns the value of CacheTotalBytes.
+func (s *ClientStatus) GetCacheTotalBytes() int64 {
+	return s.CacheTotalBytes
+}
+
+// GetCacheFreeBytes returns the value of CacheFreeBytes.
+func (s *ClientStatus) GetCacheFreeBytes() int64 {
+	return s.CacheFreeBytes
+}
+
+// GetCacheUsedBytes returns the value of CacheUsedBytes.
+func (s *ClientStatus) GetCacheUsedBytes() int64 {
+	return s.CacheUsedBytes
+}
+
+// GetWaitingFiles returns the value of WaitingFiles.
+func (s *ClientStatus) GetWaitingFiles() int64 {
+	return s.WaitingFiles
+}
+
+// GetWaitingBytes returns the value of WaitingBytes.
+func (s *ClientStatus) GetWaitingBytes() int64 {
+	return s.WaitingBytes
+}
+
+// GetFiles returns the value of Files.
+func (s *ClientStatus) GetFiles() []WaitingFile {
+	return s.Files
+}
+
+// SetProgram sets the value of Program.
+func (s *ClientStatus) SetProgram(val string) {
+	s.Program = val
+}
+
+// SetHost sets the value of Host.
+func (s *ClientStatus) SetHost(val string) {
+	s.Host = val
+}
+
+// SetCacheTotalBytes sets the value of CacheTotalBytes.
+func (s *ClientStatus) SetCacheTotalBytes(val int64) {
+	s.CacheTotalBytes = val
+}
+
+// SetCacheFreeBytes sets the value of CacheFreeBytes.
+func (s *ClientStatus) SetCacheFreeBytes(val int64) {
+	s.CacheFreeBytes = val
+}
+
+// SetCacheUsedBytes sets the value of CacheUsedBytes.
+func (s *ClientStatus) SetCacheUsedBytes(val int64) {
+	s.CacheUsedBytes = val
+}
+
+// SetWaitingFiles sets the value of WaitingFiles.
+func (s *ClientStatus) SetWaitingFiles(val int64) {
+	s.WaitingFiles = val
+}
+
+// SetWaitingBytes sets the value of WaitingBytes.
+func (s *ClientStatus) SetWaitingBytes(val int64) {
+	s.WaitingBytes = val
+}
+
+// SetFiles sets the value of Files.
+func (s *ClientStatus) SetFiles(val []WaitingFile) {
+	s.Files = val
+}
 
 type CompleteGuardedUploadBadRequest ErrorEnvelope
 
@@ -4729,6 +4868,7 @@ func (*ErrorEnvelope) getCurrentUserRes()            {}
 func (*ErrorEnvelope) getDriveStatisticsRes()        {}
 func (*ErrorEnvelope) getFileCategoryStatisticsRes() {}
 func (*ErrorEnvelope) getJobStatisticsRes()          {}
+func (*ErrorEnvelope) getNowRes()                    {}
 func (*ErrorEnvelope) getPeriodicJobCatalogRes()     {}
 func (*ErrorEnvelope) getStorageStatsRes()           {}
 func (*ErrorEnvelope) getUserPreferencesRes()        {}
@@ -9679,6 +9819,435 @@ func (o NilUUID) Or(d UUID) UUID {
 	return d
 }
 
+// Ref: #/components/schemas/Now
+type Now struct {
+	// Time of the server, for the age of the other times.
+	At time.Time `json:"at"`
+	// Oldest first.
+	Streams []NowStream `json:"streams"`
+	// Those that move first, at most 200.
+	Uploads []NowUpload `json:"uploads"`
+	// All open uploads.
+	UploadsTotal int64         `json:"uploadsTotal"`
+	Clients      []NowClient   `json:"clients"`
+	Bots         NowBots       `json:"bots"`
+	Channel      OptNowChannel `json:"channel"`
+}
+
+// GetAt returns the value of At.
+func (s *Now) GetAt() time.Time {
+	return s.At
+}
+
+// GetStreams returns the value of Streams.
+func (s *Now) GetStreams() []NowStream {
+	return s.Streams
+}
+
+// GetUploads returns the value of Uploads.
+func (s *Now) GetUploads() []NowUpload {
+	return s.Uploads
+}
+
+// GetUploadsTotal returns the value of UploadsTotal.
+func (s *Now) GetUploadsTotal() int64 {
+	return s.UploadsTotal
+}
+
+// GetClients returns the value of Clients.
+func (s *Now) GetClients() []NowClient {
+	return s.Clients
+}
+
+// GetBots returns the value of Bots.
+func (s *Now) GetBots() NowBots {
+	return s.Bots
+}
+
+// GetChannel returns the value of Channel.
+func (s *Now) GetChannel() OptNowChannel {
+	return s.Channel
+}
+
+// SetAt sets the value of At.
+func (s *Now) SetAt(val time.Time) {
+	s.At = val
+}
+
+// SetStreams sets the value of Streams.
+func (s *Now) SetStreams(val []NowStream) {
+	s.Streams = val
+}
+
+// SetUploads sets the value of Uploads.
+func (s *Now) SetUploads(val []NowUpload) {
+	s.Uploads = val
+}
+
+// SetUploadsTotal sets the value of UploadsTotal.
+func (s *Now) SetUploadsTotal(val int64) {
+	s.UploadsTotal = val
+}
+
+// SetClients sets the value of Clients.
+func (s *Now) SetClients(val []NowClient) {
+	s.Clients = val
+}
+
+// SetBots sets the value of Bots.
+func (s *Now) SetBots(val NowBots) {
+	s.Bots = val
+}
+
+// SetChannel sets the value of Channel.
+func (s *Now) SetChannel(val OptNowChannel) {
+	s.Channel = val
+}
+
+func (*Now) getNowRes() {}
+
+// Ref: #/components/schemas/NowBots
+type NowBots struct {
+	Working int32 `json:"working"`
+	// Bots that have to wait, mostly because Telegram told them to.
+	Waiting  int32 `json:"waiting"`
+	Disabled int32 `json:"disabled"`
+}
+
+// GetWorking returns the value of Working.
+func (s *NowBots) GetWorking() int32 {
+	return s.Working
+}
+
+// GetWaiting returns the value of Waiting.
+func (s *NowBots) GetWaiting() int32 {
+	return s.Waiting
+}
+
+// GetDisabled returns the value of Disabled.
+func (s *NowBots) GetDisabled() int32 {
+	return s.Disabled
+}
+
+// SetWorking sets the value of Working.
+func (s *NowBots) SetWorking(val int32) {
+	s.Working = val
+}
+
+// SetWaiting sets the value of Waiting.
+func (s *NowBots) SetWaiting(val int32) {
+	s.Waiting = val
+}
+
+// SetDisabled sets the value of Disabled.
+func (s *NowBots) SetDisabled(val int32) {
+	s.Disabled = val
+}
+
+// The channel that takes the uploads.
+// Ref: #/components/schemas/NowChannel
+type NowChannel struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	// Missing until its parts are counted, which can take a moment after the start of the server.
+	Fill OptChannelFill `json:"fill"`
+}
+
+// GetID returns the value of ID.
+func (s *NowChannel) GetID() int64 {
+	return s.ID
+}
+
+// GetName returns the value of Name.
+func (s *NowChannel) GetName() string {
+	return s.Name
+}
+
+// GetFill returns the value of Fill.
+func (s *NowChannel) GetFill() OptChannelFill {
+	return s.Fill
+}
+
+// SetID sets the value of ID.
+func (s *NowChannel) SetID(val int64) {
+	s.ID = val
+}
+
+// SetName sets the value of Name.
+func (s *NowChannel) SetName(val string) {
+	s.Name = val
+}
+
+// SetFill sets the value of Fill.
+func (s *NowChannel) SetFill(val OptChannelFill) {
+	s.Fill = val
+}
+
+// Ref: #/components/schemas/NowClient
+type NowClient struct {
+	ID         ClientId  `json:"id"`
+	ReportedAt time.Time `json:"reportedAt"`
+	// Whether reports have stopped: the last one is older than 90 seconds.
+	Silent bool         `json:"silent"`
+	Status ClientStatus `json:"status"`
+}
+
+// GetID returns the value of ID.
+func (s *NowClient) GetID() ClientId {
+	return s.ID
+}
+
+// GetReportedAt returns the value of ReportedAt.
+func (s *NowClient) GetReportedAt() time.Time {
+	return s.ReportedAt
+}
+
+// GetSilent returns the value of Silent.
+func (s *NowClient) GetSilent() bool {
+	return s.Silent
+}
+
+// GetStatus returns the value of Status.
+func (s *NowClient) GetStatus() ClientStatus {
+	return s.Status
+}
+
+// SetID sets the value of ID.
+func (s *NowClient) SetID(val ClientId) {
+	s.ID = val
+}
+
+// SetReportedAt sets the value of ReportedAt.
+func (s *NowClient) SetReportedAt(val time.Time) {
+	s.ReportedAt = val
+}
+
+// SetSilent sets the value of Silent.
+func (s *NowClient) SetSilent(val bool) {
+	s.Silent = val
+}
+
+// SetStatus sets the value of Status.
+func (s *NowClient) SetStatus(val ClientStatus) {
+	s.Status = val
+}
+
+// A request for the content of a file. A program can read one file with several of them.
+// Ref: #/components/schemas/NowStream
+type NowStream struct {
+	FileId   UUID    `json:"fileId"`
+	Name     string  `json:"name"`
+	ParentId OptUUID `json:"parentId"`
+	// Missing if the folder is gone.
+	ParentPath OptString `json:"parentPath"`
+	Size       int64     `json:"size"`
+	// Place in the file up to which this request has read.
+	Position int64 `json:"position"`
+	// Average of the last seconds.
+	BytesPerSecond int64     `json:"bytesPerSecond"`
+	StartedAt      time.Time `json:"startedAt"`
+	// From the User-Agent header.
+	Program OptString `json:"program"`
+	// Set while the request has waited for content from Telegram for two seconds or more.
+	WaitingSince OptDateTime `json:"waitingSince"`
+}
+
+// GetFileId returns the value of FileId.
+func (s *NowStream) GetFileId() UUID {
+	return s.FileId
+}
+
+// GetName returns the value of Name.
+func (s *NowStream) GetName() string {
+	return s.Name
+}
+
+// GetParentId returns the value of ParentId.
+func (s *NowStream) GetParentId() OptUUID {
+	return s.ParentId
+}
+
+// GetParentPath returns the value of ParentPath.
+func (s *NowStream) GetParentPath() OptString {
+	return s.ParentPath
+}
+
+// GetSize returns the value of Size.
+func (s *NowStream) GetSize() int64 {
+	return s.Size
+}
+
+// GetPosition returns the value of Position.
+func (s *NowStream) GetPosition() int64 {
+	return s.Position
+}
+
+// GetBytesPerSecond returns the value of BytesPerSecond.
+func (s *NowStream) GetBytesPerSecond() int64 {
+	return s.BytesPerSecond
+}
+
+// GetStartedAt returns the value of StartedAt.
+func (s *NowStream) GetStartedAt() time.Time {
+	return s.StartedAt
+}
+
+// GetProgram returns the value of Program.
+func (s *NowStream) GetProgram() OptString {
+	return s.Program
+}
+
+// GetWaitingSince returns the value of WaitingSince.
+func (s *NowStream) GetWaitingSince() OptDateTime {
+	return s.WaitingSince
+}
+
+// SetFileId sets the value of FileId.
+func (s *NowStream) SetFileId(val UUID) {
+	s.FileId = val
+}
+
+// SetName sets the value of Name.
+func (s *NowStream) SetName(val string) {
+	s.Name = val
+}
+
+// SetParentId sets the value of ParentId.
+func (s *NowStream) SetParentId(val OptUUID) {
+	s.ParentId = val
+}
+
+// SetParentPath sets the value of ParentPath.
+func (s *NowStream) SetParentPath(val OptString) {
+	s.ParentPath = val
+}
+
+// SetSize sets the value of Size.
+func (s *NowStream) SetSize(val int64) {
+	s.Size = val
+}
+
+// SetPosition sets the value of Position.
+func (s *NowStream) SetPosition(val int64) {
+	s.Position = val
+}
+
+// SetBytesPerSecond sets the value of BytesPerSecond.
+func (s *NowStream) SetBytesPerSecond(val int64) {
+	s.BytesPerSecond = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *NowStream) SetStartedAt(val time.Time) {
+	s.StartedAt = val
+}
+
+// SetProgram sets the value of Program.
+func (s *NowStream) SetProgram(val OptString) {
+	s.Program = val
+}
+
+// SetWaitingSince sets the value of WaitingSince.
+func (s *NowStream) SetWaitingSince(val OptDateTime) {
+	s.WaitingSince = val
+}
+
+// Ref: #/components/schemas/NowUpload
+type NowUpload struct {
+	UploadId UUID    `json:"uploadId"`
+	Name     string  `json:"name"`
+	ParentId OptUUID `json:"parentId"`
+	// Missing if the folder is gone.
+	ParentPath OptString `json:"parentPath"`
+	// Bytes of the parts that Telegram has.
+	StoredBytes int64 `json:"storedBytes"`
+	// Missing if the client did not tell it.
+	Size      OptInt64  `json:"size"`
+	StartedAt time.Time `json:"startedAt"`
+	// Whether a part is on its way.
+	Active bool `json:"active"`
+}
+
+// GetUploadId returns the value of UploadId.
+func (s *NowUpload) GetUploadId() UUID {
+	return s.UploadId
+}
+
+// GetName returns the value of Name.
+func (s *NowUpload) GetName() string {
+	return s.Name
+}
+
+// GetParentId returns the value of ParentId.
+func (s *NowUpload) GetParentId() OptUUID {
+	return s.ParentId
+}
+
+// GetParentPath returns the value of ParentPath.
+func (s *NowUpload) GetParentPath() OptString {
+	return s.ParentPath
+}
+
+// GetStoredBytes returns the value of StoredBytes.
+func (s *NowUpload) GetStoredBytes() int64 {
+	return s.StoredBytes
+}
+
+// GetSize returns the value of Size.
+func (s *NowUpload) GetSize() OptInt64 {
+	return s.Size
+}
+
+// GetStartedAt returns the value of StartedAt.
+func (s *NowUpload) GetStartedAt() time.Time {
+	return s.StartedAt
+}
+
+// GetActive returns the value of Active.
+func (s *NowUpload) GetActive() bool {
+	return s.Active
+}
+
+// SetUploadId sets the value of UploadId.
+func (s *NowUpload) SetUploadId(val UUID) {
+	s.UploadId = val
+}
+
+// SetName sets the value of Name.
+func (s *NowUpload) SetName(val string) {
+	s.Name = val
+}
+
+// SetParentId sets the value of ParentId.
+func (s *NowUpload) SetParentId(val OptUUID) {
+	s.ParentId = val
+}
+
+// SetParentPath sets the value of ParentPath.
+func (s *NowUpload) SetParentPath(val OptString) {
+	s.ParentPath = val
+}
+
+// SetStoredBytes sets the value of StoredBytes.
+func (s *NowUpload) SetStoredBytes(val int64) {
+	s.StoredBytes = val
+}
+
+// SetSize sets the value of Size.
+func (s *NowUpload) SetSize(val OptInt64) {
+	s.Size = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *NowUpload) SetStartedAt(val time.Time) {
+	s.StartedAt = val
+}
+
+// SetActive sets the value of Active.
+func (s *NowUpload) SetActive(val bool) {
+	s.Active = val
+}
+
 // NewOptAppearancePreferencesUpdate returns new OptAppearancePreferencesUpdate with value set to v.
 func NewOptAppearancePreferencesUpdate(v AppearancePreferencesUpdate) OptAppearancePreferencesUpdate {
 	return OptAppearancePreferencesUpdate{
@@ -10087,6 +10656,52 @@ func (o OptCaptionPreferencesUpdateFontSize) Get() (v CaptionPreferencesUpdateFo
 
 // Or returns value if set, or given parameter if does not.
 func (o OptCaptionPreferencesUpdateFontSize) Or(d CaptionPreferencesUpdateFontSize) CaptionPreferencesUpdateFontSize {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptChannelFill returns new OptChannelFill with value set to v.
+func NewOptChannelFill(v ChannelFill) OptChannelFill {
+	return OptChannelFill{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptChannelFill is optional ChannelFill.
+type OptChannelFill struct {
+	Value ChannelFill
+	Set   bool
+}
+
+// IsSet returns true if OptChannelFill was set.
+func (o OptChannelFill) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptChannelFill) Reset() {
+	var v ChannelFill
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptChannelFill) SetTo(v ChannelFill) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptChannelFill) Get() (v ChannelFill, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptChannelFill) Or(d ChannelFill) ChannelFill {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -11519,6 +12134,52 @@ func (o OptNameConflictPolicy) Or(d NameConflictPolicy) NameConflictPolicy {
 	return d
 }
 
+// NewOptNowChannel returns new OptNowChannel with value set to v.
+func NewOptNowChannel(v NowChannel) OptNowChannel {
+	return OptNowChannel{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNowChannel is optional NowChannel.
+type OptNowChannel struct {
+	Value NowChannel
+	Set   bool
+}
+
+// IsSet returns true if OptNowChannel was set.
+func (o OptNowChannel) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNowChannel) Reset() {
+	var v NowChannel
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptNowChannel) SetTo(v NowChannel) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNowChannel) Get() (v NowChannel, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNowChannel) Or(d NowChannel) NowChannel {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptShareCreateRequestPermission returns new OptShareCreateRequestPermission with value set to v.
 func NewOptShareCreateRequestPermission(v ShareCreateRequestPermission) OptShareCreateRequestPermission {
 	return OptShareCreateRequestPermission{
@@ -12790,7 +13451,8 @@ type Problem struct {
 	Count   int64     `json:"count"`
 	FirstAt time.Time `json:"firstAt"`
 	LastAt  time.Time `json:"lastAt"`
-	// Name of the file, upload, bot or channel, for the server log only if it belongs to the user.
+	// Name of the file, upload, bot, channel or computer, for the server log only if it belongs to the
+	// user.
 	Subject OptString `json:"subject"`
 	// Stable name of the cause.
 	Reason OptString `json:"reason"`
@@ -13176,6 +13838,7 @@ const (
 	ProblemSourceBot     ProblemSource = "bot"
 	ProblemSourceChannel ProblemSource = "channel"
 	ProblemSourceLogin   ProblemSource = "login"
+	ProblemSourceClient  ProblemSource = "client"
 	ProblemSourceServer  ProblemSource = "server"
 )
 
@@ -13188,6 +13851,7 @@ func (ProblemSource) AllValues() []ProblemSource {
 		ProblemSourceBot,
 		ProblemSourceChannel,
 		ProblemSourceLogin,
+		ProblemSourceClient,
 		ProblemSourceServer,
 	}
 }
@@ -13206,6 +13870,8 @@ func (s ProblemSource) MarshalText() ([]byte, error) {
 	case ProblemSourceChannel:
 		return []byte(s), nil
 	case ProblemSourceLogin:
+		return []byte(s), nil
+	case ProblemSourceClient:
 		return []byte(s), nil
 	case ProblemSourceServer:
 		return []byte(s), nil
@@ -13234,6 +13900,9 @@ func (s *ProblemSource) UnmarshalText(data []byte) error {
 		return nil
 	case ProblemSourceLogin:
 		*s = ProblemSourceLogin
+		return nil
+	case ProblemSourceClient:
+		*s = ProblemSourceClient
 		return nil
 	case ProblemSourceServer:
 		*s = ProblemSourceServer
@@ -13369,6 +14038,23 @@ func (*PurgeJobsConflict) purgeJobsRes() {}
 type PurgeJobsUnauthorized ErrorEnvelope
 
 func (*PurgeJobsUnauthorized) purgeJobsRes() {}
+
+type PutClientStatusBadRequest ErrorEnvelope
+
+func (*PutClientStatusBadRequest) putClientStatusRes() {}
+
+// PutClientStatusNoContent is response for PutClientStatus operation.
+type PutClientStatusNoContent struct{}
+
+func (*PutClientStatusNoContent) putClientStatusRes() {}
+
+type PutClientStatusRequestEntityTooLarge ErrorEnvelope
+
+func (*PutClientStatusRequestEntityTooLarge) putClientStatusRes() {}
+
+type PutClientStatusUnauthorized ErrorEnvelope
+
+func (*PutClientStatusUnauthorized) putClientStatusRes() {}
 
 type PutFileViewStateNotFound ErrorEnvelope
 
@@ -16964,4 +17650,78 @@ func (s *ViewerKind) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// A file that a client holds in its cache until the upload.
+// Ref: #/components/schemas/WaitingFile
+type WaitingFile struct {
+	// From the root of the drive.
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	// Time from the report to the upload.
+	DueInSeconds int64 `json:"dueInSeconds"`
+	Tries        int64 `json:"tries"`
+	Uploading    bool  `json:"uploading"`
+	// Why the file is not uploaded.
+	Held OptString `json:"held"`
+}
+
+// GetPath returns the value of Path.
+func (s *WaitingFile) GetPath() string {
+	return s.Path
+}
+
+// GetSize returns the value of Size.
+func (s *WaitingFile) GetSize() int64 {
+	return s.Size
+}
+
+// GetDueInSeconds returns the value of DueInSeconds.
+func (s *WaitingFile) GetDueInSeconds() int64 {
+	return s.DueInSeconds
+}
+
+// GetTries returns the value of Tries.
+func (s *WaitingFile) GetTries() int64 {
+	return s.Tries
+}
+
+// GetUploading returns the value of Uploading.
+func (s *WaitingFile) GetUploading() bool {
+	return s.Uploading
+}
+
+// GetHeld returns the value of Held.
+func (s *WaitingFile) GetHeld() OptString {
+	return s.Held
+}
+
+// SetPath sets the value of Path.
+func (s *WaitingFile) SetPath(val string) {
+	s.Path = val
+}
+
+// SetSize sets the value of Size.
+func (s *WaitingFile) SetSize(val int64) {
+	s.Size = val
+}
+
+// SetDueInSeconds sets the value of DueInSeconds.
+func (s *WaitingFile) SetDueInSeconds(val int64) {
+	s.DueInSeconds = val
+}
+
+// SetTries sets the value of Tries.
+func (s *WaitingFile) SetTries(val int64) {
+	s.Tries = val
+}
+
+// SetUploading sets the value of Uploading.
+func (s *WaitingFile) SetUploading(val bool) {
+	s.Uploading = val
+}
+
+// SetHeld sets the value of Held.
+func (s *WaitingFile) SetHeld(val OptString) {
+	s.Held = val
 }

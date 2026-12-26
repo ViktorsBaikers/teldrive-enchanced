@@ -202,6 +202,7 @@ type Querier interface {
 	// Without a scope folder every row of the user is in scope: the foreign key gives each row a
 	// parent of the same user, and no operation puts a folder below itself.
 	ListFilesAdvanced(ctx context.Context, arg ListFilesAdvancedParams) ([]*File, error)
+	ListFolderPaths(ctx context.Context, arg ListFolderPathsParams) ([]*ListFolderPathsRow, error)
 	ListHierarchyImportBatches(ctx context.Context, arg ListHierarchyImportBatchesParams) ([]pgtype.UUID, error)
 	ListHierarchyReceiptHints(ctx context.Context, arg ListHierarchyReceiptHintsParams) ([]*RemoteWriteReceipt, error)
 	ListHierarchyUploadIDs(ctx context.Context, arg ListHierarchyUploadIDsParams) ([]pgtype.UUID, error)
@@ -215,6 +216,8 @@ type Querier interface {
 	// Parts of files that were completed one hour, one day or seven days before a moment after since, up to
 	// until. A file is never older than its parts in updated_at, which has the index.
 	ListNewFileParts(ctx context.Context, arg ListNewFilePartsParams) ([]*ListNewFilePartsRow, error)
+	// Uploads that can still be completed, those with a part on its way first.
+	ListOpenUploads(ctx context.Context, arg ListOpenUploadsParams) ([]*ListOpenUploadsRow, error)
 	ListOrderedUserEvents(ctx context.Context, arg ListOrderedUserEventsParams) ([]*ListOrderedUserEventsRow, error)
 	ListProblemNames(ctx context.Context, arg ListProblemNamesParams) ([]*ListProblemNamesRow, error)
 	ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidatesParams) ([]*ListPurgeCandidatesRow, error)

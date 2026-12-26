@@ -11,6 +11,9 @@ enum ProblemSource {
   channel,
   login,
 
+  /** A program that reports what waits in its cache. */
+  client,
+
   /** Warnings and errors of the server log. They are kept in memory only. */
   server,
 }
@@ -35,7 +38,7 @@ model Problem {
   firstAt: utcDateTime;
   lastAt: utcDateTime;
 
-  /** Name of the file, upload, bot or channel, for the server log only if it belongs to the user. */
+  /** Name of the file, upload, bot, channel or computer, for the server log only if it belongs to the user. */
   subject?: string;
 
   /** Stable name of the cause. */

@@ -98,6 +98,25 @@ WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 
+-- Uploads that can still be completed, those with a part on its way first.
+-- name: ListOpenUploads :many
+SELECT s.id, s.name, s.parent_id, s.expected_size, s.created_at,
+    p.stored_bytes, (s.state = 'completing' OR p.sending)::boolean AS active,
+    (count(*) OVER ())::bigint AS total
+FROM /* TEMPLATE: schema */upload_sessions s
+CROSS JOIN LATERAL (
+    SELECT COALESCE(sum(part.plain_size) FILTER (WHERE part.state = 'stored'), 0)::bigint AS stored_bytes,
+        COALESCE(bool_or(part.state = 'uploading' AND part.lease_expires_at > now()), false)::boolean AS sending
+    FROM /* TEMPLATE: schema */upload_parts part
+    WHERE part.upload_id = s.id
+) p
+WHERE s.user_id = sqlc.arg(user_id)
+  AND s.state IN ('open', 'completing')
+  AND s.terminal_failure_code IS NULL
+  AND s.expires_at > now()
+ORDER BY active DESC, s.created_at DESC, s.id
+LIMIT sqlc.arg(page_size);
+
 -- name: GetUploadPart :one
 SELECT *
 FROM /* TEMPLATE: schema */upload_parts

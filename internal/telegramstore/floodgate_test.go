@@ -127,6 +127,23 @@ func TestFloodGateStopsAtMaxWait(t *testing.T) {
 	}
 }
 
+func TestFactoryTellsWhichAccountsWait(t *testing.T) {
+	clock := newFakeFloodClock()
+	factory := &Factory{floodClock: clock.clock()}
+	start := clock.clock().now()
+	factory.floodGate(1).Note(tg.UploadGetFileRequestTypeID, time.Minute)
+	factory.floodGate(1).Note(tg.UploadSaveFilePartRequestTypeID, time.Hour)
+	factory.floodGate(2).Note(tg.UploadGetFileRequestTypeID, time.Second)
+	factory.floodGate(3)
+	if waits := factory.FloodWaits(); len(waits) != 2 || !waits[1].Equal(start.Add(time.Hour)) || !waits[2].Equal(start.Add(time.Second)) {
+		t.Fatalf("FloodWaits() = %v", waits)
+	}
+	_ = clock.clock().sleep(t.Context(), 2*time.Second)
+	if waits := factory.FloodWaits(); len(waits) != 1 || waits[1].IsZero() {
+		t.Fatalf("FloodWaits() = %v after the short wait", waits)
+	}
+}
+
 func TestFloodGateRecordsWaitAboveMaxWait(t *testing.T) {
 	records := &floodRecords{}
 	previous := slog.Default()

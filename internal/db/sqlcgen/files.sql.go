@@ -1327,6 +1327,52 @@ func (q *Queries) ListFilesAdvanced(ctx context.Context, arg ListFilesAdvancedPa
 	return items, nil
 }
 
+const listFolderPaths = `-- name: ListFolderPaths :many
+WITH RECURSIVE ancestors AS (
+  SELECT f.id AS folder_id, f.parent_id, f.name, 0 AS depth
+  FROM /* TEMPLATE: schema */files f
+  WHERE f.user_id = $1 AND f.id = ANY($2::uuid[])
+  UNION ALL
+  SELECT a.folder_id, parent.parent_id, parent.name, a.depth + 1
+  FROM ancestors a
+  JOIN /* TEMPLATE: schema */files parent ON parent.id = a.parent_id
+  WHERE parent.user_id = $1
+)
+SELECT a.folder_id, ('/' || string_agg(a.name, '/' ORDER BY a.depth DESC))::text AS path
+FROM ancestors a
+GROUP BY a.folder_id
+`
+
+type ListFolderPathsParams struct {
+	UserID    int64         `json:"user_id"`
+	FolderIds []pgtype.UUID `json:"folder_ids"`
+}
+
+type ListFolderPathsRow struct {
+	FolderID pgtype.UUID `json:"folder_id"`
+	Path     string      `json:"path"`
+}
+
+func (q *Queries) ListFolderPaths(ctx context.Context, arg ListFolderPathsParams) ([]*ListFolderPathsRow, error) {
+	rows, err := q.db.Query(ctx, listFolderPaths, arg.UserID, arg.FolderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListFolderPathsRow{}
+	for rows.Next() {
+		var i ListFolderPathsRow
+		if err := rows.Scan(&i.FolderID, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHierarchyImportBatches = `-- name: ListHierarchyImportBatches :many
 SELECT b.batch_id FROM /* TEMPLATE: schema */import_batches b
 WHERE b.user_id=$1::bigint AND (
