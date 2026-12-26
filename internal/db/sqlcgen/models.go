@@ -466,6 +466,34 @@ type ChannelDeletionIntent struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type DatabaseCopyRun struct {
+	ID           pgtype.UUID        `json:"id"`
+	Scheduled    bool               `json:"scheduled"`
+	State        string             `json:"state"`
+	StartedAt    pgtype.Timestamptz `json:"started_at"`
+	FinishedAt   pgtype.Timestamptz `json:"finished_at"`
+	FileName     string             `json:"file_name"`
+	SizeBytes    pgtype.Int8        `json:"size_bytes"`
+	RowCount     pgtype.Int8        `json:"row_count"`
+	ErrorCode    pgtype.Text        `json:"error_code"`
+	ErrorMessage pgtype.Text        `json:"error_message"`
+}
+
+type DatabaseCopySetting struct {
+	Singleton            bool               `json:"singleton"`
+	Enabled              bool               `json:"enabled"`
+	MinuteOfDay          int16              `json:"minute_of_day"`
+	Host                 string             `json:"host"`
+	Port                 int32              `json:"port"`
+	Username             string             `json:"username"`
+	Folder               string             `json:"folder"`
+	HostKey              pgtype.Text        `json:"host_key"`
+	PrivateKeyCiphertext []byte             `json:"private_key_ciphertext"`
+	PasswordCiphertext   []byte             `json:"password_ciphertext"`
+	FileID               string             `json:"file_id"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+}
+
 type EventOwnerIncarnation struct {
 	UserID      int64              `json:"user_id"`
 	Incarnation pgtype.UUID        `json:"incarnation"`
@@ -711,6 +739,12 @@ type RequestAdmission struct {
 	UploadID           pgtype.UUID        `json:"upload_id"`
 	CopyOperationID    pgtype.UUID        `json:"copy_operation_id"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+}
+
+type RestoreHold struct {
+	Singleton  bool               `json:"singleton"`
+	CopiedAt   pgtype.Timestamptz `json:"copied_at"`
+	RestoredAt pgtype.Timestamptz `json:"restored_at"`
 }
 
 type Session struct {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strings"
 	"testing/fstest"
 
@@ -59,6 +60,24 @@ func Up(ctx context.Context, db *sql.DB, schema string) error {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return nil
+}
+
+// Versions returns the numbers of all embedded migrations in ascending order.
+func Versions() ([]int64, error) {
+	entries, err := fs.ReadDir(Files, ".")
+	if err != nil {
+		return nil, fmt.Errorf("read embedded migrations: %w", err)
+	}
+	versions := make([]int64, 0, len(entries))
+	for _, entry := range entries {
+		version, err := goose.NumericComponent(entry.Name())
+		if err != nil {
+			return nil, fmt.Errorf("read the number of migration %s: %w", entry.Name(), err)
+		}
+		versions = append(versions, version)
+	}
+	slices.Sort(versions)
+	return versions, nil
 }
 
 // checkServerVersion refuses servers without transaction_timeout. The migrations would
