@@ -27,12 +27,14 @@ type testServer struct {
 	dir     string
 	memory  *sftp.Handlers
 	host    ed25519.PrivateKey
-	allowed ssh.PublicKey
+	allowed atomic.Pointer[ssh.PublicKey]
 	// after counts the bytes that arrive on a connection before trouble begins.
 	after   int64
 	trouble func(net.Conn)
-	address string
+	port    int
 }
+
+func (s *testServer) allow(key ssh.PublicKey) { s.allowed.Store(&key) }
 
 func newKey(t testing.TB) ed25519.PrivateKey {
 	t.Helper()
@@ -50,7 +52,8 @@ func startServer(t *testing.T, server *testServer) (*testServer, target) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.host, server.allowed, server.dir = newKey(t), signer.PublicKey(), t.TempDir()
+	server.host, server.dir = newKey(t), t.TempDir()
+	server.allow(signer.PublicKey())
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -66,12 +69,12 @@ func startServer(t *testing.T, server *testServer) (*testServer, target) {
 			connections.Go(func() { server.serve(conn) })
 		}
 	}()
-	server.address = listener.Addr().String()
+	server.port = listener.Addr().(*net.TCPAddr).Port
 	folder := server.dir
 	if server.memory != nil {
 		folder = "/"
 	}
-	return server, target{host: "127.0.0.1", port: listener.Addr().(*net.TCPAddr).Port, username: "copy", folder: folder, key: client}
+	return server, target{host: "127.0.0.1", port: server.port, username: "copy", folder: folder, key: client}
 }
 
 type troubledConn struct {
@@ -93,7 +96,7 @@ func (s *testServer) serve(raw net.Conn) {
 	conn := &troubledConn{Conn: raw, trouble: s.trouble}
 	conn.left.Store(s.after)
 	config := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-		if !bytes.Equal(key.Marshal(), s.allowed.Marshal()) {
+		if !bytes.Equal(key.Marshal(), (*s.allowed.Load()).Marshal()) {
 			return nil, errors.New("unknown key")
 		}
 		return nil, nil

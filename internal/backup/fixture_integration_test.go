@@ -3,10 +3,26 @@
 package backup
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
+	"maps"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tgdrive/teldrive/v2/internal/database"
+	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 )
 
 // fillSQL puts invented rows into every table, with the values that are hard to carry in text: line
@@ -145,4 +161,438 @@ func shape(t *testing.T, ctx context.Context, conn *pgx.Conn) string {
 		t.Fatal(err)
 	}
 	return text
+}
+
+func connect(t *testing.T, url string) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
+}
+
+func acceptKeys(Keys) error { return nil }
+
+func testExport(t *testing.T, conn *pgx.Conn) ([]byte, Manifest, error) {
+	t.Helper()
+	var file bytes.Buffer
+	manifest, err := export(t.Context(), conn, "teldrive", "test", testKeys, cheapRecipient(t), &file)
+	return file.Bytes(), manifest, err
+}
+
+// checkRoundTrip needs a filled and an empty database.
+func checkRoundTrip(t *testing.T, source, target string) {
+	ctx := t.Context()
+	from := connect(t, source)
+	file, manifest, err := testExport(t, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, wantShape := tableRows(t, ctx, from), shape(t, ctx, from)
+	var keys Keys
+	restored, err := Restore(ctx, database.Config{URL: target}, bytes.NewReader(file), testPassword, func(k Keys) error { keys = k; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys.DataKey != testKeys.DataKey || len(restored.Unknown) != 0 || restored.Manifest.Rows() != manifest.Rows() {
+		t.Fatalf("restored: %v, %d of %d rows", restored.Unknown, restored.Manifest.Rows(), manifest.Rows())
+	}
+	to := connect(t, target)
+	got := tableRows(t, ctx, to)
+	var changed []string
+	for name := range maps.Keys(want) {
+		if got[name] != want[name] {
+			changed = append(changed, name)
+		}
+	}
+	slices.Sort(changed)
+	if separated := []string{"database_copy_runs", "database_copy_settings", "event_stream_allocator", "recovery_incarnations", "restore_hold"}; !slices.Equal(changed, separated) {
+		t.Fatalf("tables that differ: %v, want only %v", changed, separated)
+	}
+	if shape(t, ctx, to) != wantShape {
+		t.Error("constraints or triggers differ after the restore")
+	}
+	for _, sequence := range manifest.Sequences {
+		var next, last int64
+		if err := errors.Join(
+			from.QueryRow(ctx, "SELECT last_value FROM teldrive."+sequence.Name).Scan(&last),
+			to.QueryRow(ctx, "SELECT nextval($1::text::regclass)", "teldrive."+sequence.Name).Scan(&next)); err != nil || next < last || sequence.IsCalled && next != last+1 {
+			t.Errorf("sequence %s: next value %d after %d, %v", sequence.Name, next, last, err)
+		}
+	}
+	var enabled bool
+	var sourceID, fileID string
+	if err := errors.Join(
+		from.QueryRow(ctx, "SELECT file_id FROM teldrive.database_copy_settings").Scan(&sourceID),
+		to.QueryRow(ctx, "SELECT enabled, file_id FROM teldrive.database_copy_settings").Scan(&enabled, &fileID)); err != nil || enabled || fileID == sourceID {
+		t.Errorf("copies of the restored database: enabled %v, same names %v, %v", enabled, fileID == sourceID, err)
+	}
+	var waiting int
+	if err := to.QueryRow(ctx, "SELECT count(*) FROM teldrive.river_job WHERE finalized_at IS NULL").Scan(&waiting); err != nil || waiting != 0 {
+		t.Errorf("%d jobs would start, %v", waiting, err)
+	}
+	pool, err := pgxpool.New(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	hold, err := WorkersHeld(ctx, pool)
+	if err != nil || hold == nil || !hold.CopiedAt.Equal(restored.Header.CreatedAt.Truncate(time.Microsecond)) {
+		t.Fatalf("hold = %+v, %v", hold, err)
+	}
+	if err := database.Rollback(ctx, database.Config{URL: target}); err == nil || !strings.Contains(err.Error(), "resume-workers") {
+		t.Errorf("roll back a held database: %v", err)
+	}
+	if hold, err = ReleaseWorkers(ctx, pool); err != nil || hold == nil {
+		t.Fatalf("release: %+v, %v", hold, err)
+	}
+	if hold, err = WorkersHeld(ctx, pool); err != nil || hold != nil {
+		t.Fatalf("hold after release = %+v, %v", hold, err)
+	}
+}
+
+// checkRefusals needs a filled and an empty database, and leaves the second one empty.
+func checkRefusals(t *testing.T, source, target string) {
+	ctx := t.Context()
+	from := connect(t, source)
+	file, _, err := testExport(t, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := func(url string, file []byte, password string, keys func(Keys) error) error {
+		_, err := Restore(ctx, database.Config{URL: url}, bytes.NewReader(file), password, keys)
+		return err
+	}
+	before := tableRows(t, ctx, from)
+	if err := restore(source, file, testPassword, acceptKeys); !errors.Is(err, ErrNotEmpty) {
+		t.Errorf("filled database: %v", err)
+	}
+	if !maps.Equal(tableRows(t, ctx, from), before) {
+		t.Error("the refused restore changed the filled database")
+	}
+	refused := errors.New("no")
+	for name, attempt := range map[string]struct {
+		file     []byte
+		password string
+		keys     func(Keys) error
+		want     error
+	}{
+		"wrong password": {file, "wrong", acceptKeys, ErrPassword},
+		"cut file":       {file[:len(file)-1], testPassword, acceptKeys, ErrDamaged},
+		"keys refused":   {file, testPassword, func(Keys) error { return refused }, refused},
+	} {
+		if err := restore(target, attempt.file, attempt.password, attempt.keys); !errors.Is(err, attempt.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	other := connect(t, target)
+	if err := restore(target, file, testPassword, acceptKeys); !errors.Is(err, ErrInUse) {
+		t.Errorf("another connection: %v", err)
+	}
+	for create, drop := range map[string]string{
+		"CREATE TABLE public.own (a int)":                       "DROP TABLE public.own",
+		"CREATE SCHEMA own; CREATE VIEW own.v AS SELECT 1 AS a": "DROP SCHEMA own CASCADE",
+		"CREATE TYPE public.own AS ENUM ('a')":                  "DROP TYPE public.own",
+		"SELECT lo_create(4242)":                                "SELECT lo_unlink(4242)",
+	} {
+		if _, err := other.Exec(ctx, create); err != nil {
+			t.Fatal(err)
+		}
+		if err := restore(target, file, testPassword, acceptKeys); !errors.Is(err, ErrNotEmpty) {
+			t.Errorf("after %s: %v", create, err)
+		}
+		if _, err := other.Exec(ctx, drop); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkEmpty(ctx, other); err != nil {
+		t.Errorf("refused restores left something: %v", err)
+	}
+}
+
+// checkStopped needs a filled and an empty database. A restore that is cancelled while it writes
+// leaves no rows, and workers stay off.
+func checkStopped(t *testing.T, source, target string) {
+	file, _, err := testExport(t, connect(t, source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err = Restore(ctx, database.Config{URL: target}, &cancelOnSecondRead{Reader: bytes.NewReader(file), cancel: cancel, after: len(file) / 2}, testPassword, acceptKeys)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v", err)
+	}
+	conn := connect(t, target)
+	var users, holds int
+	if err := conn.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM teldrive.users), (SELECT count(*) FROM teldrive.restore_hold)").Scan(&users, &holds); err != nil || users != 0 || holds != 1 {
+		t.Fatalf("%d users, %d holds, %v", users, holds, err)
+	}
+}
+
+type cancelOnSecondRead struct {
+	*bytes.Reader
+	cancel context.CancelFunc
+	after  int
+	second bool
+}
+
+func (r *cancelOnSecondRead) Seek(offset int64, whence int) (int64, error) {
+	r.second = true
+	return r.Reader.Seek(offset, whence)
+}
+
+func (r *cancelOnSecondRead) Read(p []byte) (int, error) {
+	if r.second && r.Reader.Len() < r.after {
+		r.cancel()
+	}
+	return r.Reader.Read(p)
+}
+
+// checkUnusualSource needs a filled database and changes it.
+func checkUnusualSource(t *testing.T, source, target string) {
+	ctx := t.Context()
+	from := connect(t, source)
+	change := func(sql string) {
+		t.Helper()
+		if _, err := from.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change("INSERT INTO teldrive.migrations(version_id, is_applied) VALUES (999999, true)")
+	if _, _, err := testExport(t, from); !errors.Is(err, ErrMigrations) {
+		t.Errorf("unknown migration: %v", err)
+	}
+	change("DELETE FROM teldrive.migrations WHERE version_id = 999999; ALTER TABLE teldrive.users ADD COLUMN own int")
+	if _, _, err := testExport(t, from); !errors.Is(err, ErrSchema) {
+		t.Errorf("additional column: %v", err)
+	}
+	change("ALTER TABLE teldrive.users DROP COLUMN own; CREATE TABLE teldrive.own (a text); INSERT INTO teldrive.own VALUES ('x')")
+	file, manifest, err := testExport(t, from)
+	if err != nil || manifest.Tables["own"].Rows != 1 {
+		t.Fatalf("additional table: %+v %v", manifest.Tables["own"], err)
+	}
+	restored, err := Restore(ctx, database.Config{URL: target}, bytes.NewReader(file), testPassword, acceptKeys)
+	if err != nil || !slices.Equal(restored.Unknown, []string{"own"}) {
+		t.Fatalf("restore with an additional table: %v %v", restored.Unknown, err)
+	}
+	change("DROP TABLE teldrive.own")
+}
+
+// checkService needs a filled database. It sets the copy up, makes one, and lets one fail.
+func checkService(t *testing.T, source string) {
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "DELETE FROM teldrive.database_copy_settings; DELETE FROM teldrive.database_copy_runs"); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secureblob.NewWithKey(make([]byte, 32), rand.NewChaCha8([32]byte{1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewService(pool, cipher, "teldrive", "test", testKeys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close(context.Background())
+	service.recipient = func(password string) (age.Recipient, error) {
+		if password != testPassword {
+			t.Errorf("another password is used")
+		}
+		return cheapRecipient(t), nil
+	}
+	status, err := service.Status(ctx)
+	if err != nil || status.Settings.Enabled || status.LastGood != nil || !strings.HasPrefix(status.Settings.PublicKey, "ssh-ed25519 ") {
+		t.Fatalf("first status: %+v %v", status, err)
+	}
+	if _, err := service.Start(ctx); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("start without settings: %v", err)
+	}
+	server, to := startServer(t, &testServer{})
+	key, err := service.load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := service.privateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.allow(signer.PublicKey())
+	password := testPassword
+	input := SettingsInput{Host: to.host, Port: to.port, Username: "copy", Folder: server.dir, MinuteOfDay: 200, Password: &password}
+	if _, err := service.Save(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	input.Enabled, input.Password = true, nil
+	if _, err := service.Save(ctx, input); !errors.Is(err, ErrHostKeyUnknown) {
+		t.Fatalf("turn on before a test: %v", err)
+	}
+	if _, err := service.Start(ctx); !errors.Is(err, ErrHostKeyUnknown) {
+		t.Fatalf("start before a test: %v", err)
+	}
+	tested, err := service.Test(ctx)
+	if err != nil || !strings.Contains(tested.HostKeyFingerprint, "SHA256:") {
+		t.Fatalf("test: %+v %v", tested, err)
+	}
+	settings, err := service.Save(ctx, input)
+	if err != nil || !settings.Enabled || !settings.PasswordSet || settings.HostKeyFingerprint != tested.HostKeyFingerprint {
+		t.Fatalf("turn on: %+v %v", settings, err)
+	}
+	// Nothing that was ever copied: the schedule starts at once, and only once.
+	if err := service.startIfDue(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Start(ctx); !errors.Is(err, ErrRunning) {
+		t.Errorf("second start: %v", err)
+	}
+	run := waitForRun(t, service)
+	if run.State != "succeeded" || !run.Scheduled || run.SizeBytes == nil || *run.Rows < 40000 {
+		t.Fatalf("run = %+v", run)
+	}
+	if err := service.startIfDue(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if status, err = service.Status(ctx); err != nil || len(status.Runs) != 1 || status.LastGood == nil || status.LastGood.ID != run.ID {
+		t.Fatalf("status = %+v %v", status, err)
+	}
+	stored, err := os.ReadFile(filepath.Join(server.dir, run.FileName))
+	if err != nil || int64(len(stored)) != *run.SizeBytes {
+		t.Fatalf("stored %d bytes: %v", len(stored), err)
+	}
+	if _, manifest, err := Verify(bytes.NewReader(stored), testPassword); err != nil || manifest.Rows() != *run.Rows {
+		t.Fatalf("verify: %d rows, %v", manifest.Rows(), err)
+	}
+	var download bytes.Buffer
+	if err := service.Write(ctx, &download); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Verify(&download, testPassword); err != nil {
+		t.Fatalf("download: %v", err)
+	}
+	if err := service.Write(ctx, &fullDisk{100000}); !errors.Is(err, errFull) {
+		t.Fatalf("download that stops: %v", err)
+	}
+	other, _ := startServer(t, &testServer{})
+	if _, err := pool.Exec(ctx, "UPDATE teldrive.database_copy_settings SET port = $1", other.port); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if run := waitForRun(t, service); run.State != "failed" || run.ErrorCode != "host_key_changed" {
+		t.Fatalf("run with another host key = %+v", run)
+	}
+	input.Port, input.Enabled = other.port, false
+	if _, err := pool.Exec(ctx, "UPDATE teldrive.database_copy_settings SET port = $1", to.port); err != nil {
+		t.Fatal(err)
+	}
+	if settings, err := service.Save(ctx, input); err != nil || settings.HostKeyFingerprint != "" {
+		t.Fatalf("another port keeps the host key: %+v %v", settings, err)
+	}
+	var secrets int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM teldrive.database_copy_settings s, teldrive.database_copy_runs r
+WHERE s::text || r::text LIKE '%' || $1 || '%'`, testPassword).Scan(&secrets); err != nil || secrets != 0 {
+		t.Fatalf("the password is readable in %d rows, %v", secrets, err)
+	}
+}
+
+func waitForRun(t *testing.T, service *Service) Run {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		status, err := service.Status(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run := status.Runs[0]; run.State != "running" {
+			service.runs.Wait()
+			return run
+		}
+	}
+	t.Fatal("the copy did not end")
+	return Run{}
+}
+
+// checkClose needs a filled database: the end of the server stops a copy and removes its file.
+func checkClose(t *testing.T, source string) {
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	server, to := startServer(t, &testServer{})
+	to.hostKey = dialTest(t, to).hostKey
+	base, stop := context.WithCancel(ctx)
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	service := &Service{pool: pool, schema: "teldrive", recipient: func(string) (age.Recipient, error) { return cheapRecipient(t), nil }}
+	r, err := to.dial(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.close()
+	_, _, err = r.send(base, copyName("0123abcd", time.Now()), func(dst io.Writer) (Manifest, error) {
+		return service.export(base, conn, testPassword, &stopAfter{Writer: dst, left: 1 << 20, stop: stop})
+	}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v", err)
+	}
+	if names := server.names(t); len(names) != 0 {
+		t.Fatalf("files left: %v", names)
+	}
+}
+
+type stopAfter struct {
+	io.Writer
+	left int
+	stop func()
+}
+
+func (w *stopAfter) Write(p []byte) (int, error) {
+	if w.left -= len(p); w.left < 0 {
+		w.stop()
+	}
+	return w.Writer.Write(p)
+}
+
+func checkExpectedSchema(t *testing.T, migrated string) {
+	conn := connect(t, migrated)
+	tx, err := conn.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	tables, err := readSchema(t.Context(), tx, "teldrive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := formatSchema(tables); got != expectedSchema {
+		t.Fatalf("schema.txt is not what the migrations make; replace its content with:\n%s", got)
+	}
+	for name := range copiedOnly {
+		if !slices.ContainsFunc(tables, func(table Table) bool { return table.Name == name }) {
+			t.Errorf("table %s is left out but does not exist", name)
+		}
+	}
+	applied, err := database.AppliedVersions(t.Context(), conn, "teldrive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	known, err := database.KnownVersions()
+	if err != nil || sameVersions(applied, known) != nil {
+		t.Fatalf("applied %v, known %v, %v", applied, known, err)
+	}
 }
