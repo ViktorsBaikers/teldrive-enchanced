@@ -37,6 +37,7 @@ type Config struct {
 	MaxConnectionIdle   time.Duration `koanf:"max-connection-idle" default:"5m" validate:"gte=0" description:"Maximum idle time for a PostgreSQL connection"`
 	MaxConnectionLife   time.Duration `koanf:"max-connection-life" default:"30m" validate:"gte=0" description:"Maximum lifetime for a PostgreSQL connection"`
 	HealthCheckInterval time.Duration `koanf:"health-check-interval" default:"30s" validate:"gt=0" description:"PostgreSQL pool health-check interval"`
+	PingTimeout         time.Duration `koanf:"ping-timeout" default:"5s" validate:"gte=0" description:"Timeout for PostgreSQL connection liveness pings; zero disables a separate timeout"`
 	ConnectTimeout      time.Duration `koanf:"connect-timeout" default:"10s" validate:"gt=0" description:"PostgreSQL connection timeout"`
 	AutoMigrateLegacy   bool          `koanf:"auto-migrate-legacy" default:"true" description:"Automatically migrate a detected TelDrive v1 database during startup"`
 	AllowLegacySchema   bool          `koanf:"-"`
@@ -59,6 +60,9 @@ func (c Config) validate() error {
 	}
 	if c.MaxConnections < 0 || c.MinConnections < 0 {
 		return errors.New("database connection limits cannot be negative")
+	}
+	if c.PingTimeout < 0 {
+		return errors.New("database ping timeout cannot be negative")
 	}
 	if c.MaxConnections > 0 && c.MinConnections > c.MaxConnections {
 		return errors.New("database minimum connections cannot exceed maximum connections")
@@ -96,6 +100,11 @@ func Open(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 	if cfg.HealthCheckInterval > 0 {
 		poolConfig.HealthCheckPeriod = cfg.HealthCheckInterval
 	}
+	if cfg.PingTimeout > 0 {
+		poolConfig.PingTimeout = cfg.PingTimeout
+	}
+
+	poolConfig.AfterConnect = registerDates
 
 	timeout := cfg.ConnectTimeout
 	if timeout <= 0 {

@@ -78,6 +78,11 @@ model FileEntry {
   updatedAt: utcDateTime;
   /** Location path, included for drive and recursive listings. */
   parentPath?: string;
+  /**
+   * Included only in the answer to a restore: entries of the restored folders that stay in the
+   * trash, because one with the same name was deleted after them and is back.
+   */
+  olderCopies?: FileEntry[];
 }
 
 enum ViewerKind {
@@ -118,6 +123,12 @@ model FileListQuery {
   @query
   @maxLength(4096)
   path?: string;
+
+  /** Exact, case-sensitive file name in the listed folder, at most 255 bytes in UTF-8. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+  @query
+  @minLength(1)
+  @maxLength(255)
+  name?: string;
 
   @query
   kind?: FileKind;
@@ -180,6 +191,39 @@ model FileBulkMoveRequest {
 
 model FileBulkResult {
   items: FileEntry[];
+}
+
+model FileBulkRestoreRequest {
+  @minItems(1)
+  @maxItems(500)
+  fileIds: Uuid[];
+}
+
+enum FileRestoreStatus {
+  /** The entry is active, also if it was before the request. */
+  restored,
+
+  /** Its folder contains an active entry with the same name. */
+  name_conflict,
+
+  /** Its folder is in the trash or deleted. */
+  parent_unavailable,
+
+  /** The authenticated user has no such entry in the trash. */
+  not_found,
+}
+
+model FileRestoreResult {
+  fileId: Uuid;
+  status: FileRestoreStatus;
+
+  /** Entries of the restored folder that stay in the trash, as in FileEntry. */
+  olderCopies?: FileEntry[];
+}
+
+model FileBulkRestoreResult {
+  /** One result for each requested entry. */
+  results: FileRestoreResult[];
 }
 
 model FileCategoryStatistics {
@@ -267,6 +311,10 @@ model FileContentRequestOptions {
 
   @header("If-None-Match")
   ifNoneMatch?: ETag;
+
+  /** Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+  @header("If-Range")
+  ifRange?: string;
 
   /** Force a browser download instead of inline display. */
   @query
@@ -387,6 +435,7 @@ namespace Files {
     | EmptyResponse<204>
     | ErrorResponse<401>
     | ErrorResponse<404>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Remove bookmarks from selected files and folders. */
@@ -395,7 +444,8 @@ namespace Files {
   @operationId("removeFileBookmarks")
   op removeBookmarks(@body body: BookmarkFilesRequest):
     | EmptyResponse<204>
-    | ErrorResponse<401>;
+    | ErrorResponse<401>
+    | ErrorResponse<413>;
 
   /** Return file or folder metadata. */
   @get
@@ -420,6 +470,7 @@ namespace Files {
     | ErrorResponse<404>
     | ErrorResponse<409>
     | ErrorResponse<412>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Move a file or folder using metadata only. */
@@ -437,9 +488,25 @@ namespace Files {
     | ErrorResponse<404>
     | ErrorResponse<409>
     | ErrorResponse<412>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
-  /** Copy a file or folder to another destination. */
+  /**
+   * Copy a file or folder with actor-scoped stable request admission.
+   * The same Idempotency-Key and original request return the current authorized
+   * result with the existing 201/FileEntry/ETag/Location response, without another copy.
+   * Changed requests or inflight operations return ordinary 409/conflict after authorization.
+   * The key of a copy that has finally failed returns 503/copy_failed, or 409/copy_conflict if it
+   * ended in a conflict. Nothing was created. Both codes are final for this key: a new try needs
+   * a new key.
+   * Destination loss returns 409/upload_parent_unavailable with message
+   * "upload destination folder is unavailable"; restore cannot revive that attempt.
+   * Current result access, not former source or destination access, governs completed replay.
+   * A folder with more than 8000 entries and file parts, counting the entries that it
+   * replaces and the parts of unfinished uploads in them, returns 422/copy_too_large before anything is copied. A retry cannot succeed.
+   * With conflictPolicy=replace, a copy that would replace its source, a part of it, a folder
+   * that contains it or an entry of another kind returns 409/conflict. A retry cannot succeed.
+   */
   @post
   @route("/{fileId}/copy")
   @operationId("copyFile")
@@ -451,8 +518,11 @@ namespace Files {
     | FileCreatedResponse
     | ErrorResponse<401>
     | ErrorResponse<404>
+    | ErrorResponse<403>
     | ErrorResponse<409>
-    | ErrorResponse<422>;
+    | ErrorResponse<413>
+    | ErrorResponse<422>
+    | ErrorResponse<503>;
 
   /** Move a file or folder to trash. */
   @delete
@@ -462,9 +532,13 @@ namespace Files {
     | EmptyResponse<204>
     | ErrorResponse<401>
     | ErrorResponse<404>
-    | ErrorResponse<409>;
+    | ErrorResponse<409>
+    | ErrorResponse<422>;
 
-  /** Restore a trashed file or folder. */
+  /**
+   * Restore a trashed file or folder with its content. Of several entries with one name in a
+   * folder, the one deleted last is restored; the others stay in the trash as olderCopies.
+   */
   @post
   @route("/{fileId}/restore")
   @operationId("restoreFile")
@@ -472,9 +546,10 @@ namespace Files {
     | FileMutationResponse
     | ErrorResponse<401>
     | ErrorResponse<404>
-    | ErrorResponse<409>;
+    | ErrorResponse<409>
+    | ErrorResponse<422>;
 
-  /** Permanently delete a trashed file or folder from the catalog. */
+  /** Queue permanent deletion of a trashed file or folder. Physical completion requires proven ownership and confirmed cleanup. */
   @delete
   @route("/{fileId}/purge")
   @operationId("purgeFile")
@@ -565,6 +640,7 @@ namespace Files {
     | JsonResponse<200, FileViewState>
     | ErrorResponse<401>
     | ErrorResponse<404>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Clear the authenticated user's synchronized viewer state. */
@@ -584,6 +660,7 @@ namespace Files {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Transactionally move multiple files or folders to trash. */
@@ -595,6 +672,22 @@ namespace Files {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
+    | ErrorResponse<422>;
+
+  /**
+   * Restore multiple trashed files or folders. Each entry is restored on its own: an entry that
+   * cannot be restored stays in the trash, with the reason in its result, and does not stop the
+   * others. After an error answer some entries may be restored; the request can be repeated.
+   * Of several entries with one name in one folder, the one deleted last is restored.
+   */
+  @post
+  @route("/bulk/restore")
+  @operationId("bulkRestoreFiles")
+  op bulkRestore(...IdempotencyHeader, @body body: FileBulkRestoreRequest):
+    | JsonResponse<200, FileBulkRestoreResult>
+    | ErrorResponse<401>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   /** Aggregate active file counts and bytes by category. */
@@ -623,5 +716,6 @@ namespace Folders {
     | ErrorResponse<401>
     | ErrorResponse<404>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 }

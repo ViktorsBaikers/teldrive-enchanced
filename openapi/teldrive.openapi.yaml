@@ -8,6 +8,13 @@ info:
 
     durable, API instances are stateless, and completed files are immediately
     readable.
+
+
+    A request body may have at most 1 MiB, except the bytes of an upload part. A
+    larger one gets
+
+    413 with the code `request_too_large`; split long lists into several
+    requests.
 tags:
   - name: System
   - name: Authentication
@@ -27,6 +34,7 @@ tags:
   - name: Jobs
   - name: Periodic Jobs
   - name: Storage
+  - name: Problems
 paths:
   /health/live:
     get:
@@ -88,6 +96,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -195,6 +209,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -255,6 +275,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -308,6 +334,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -344,6 +376,12 @@ paths:
                 $ref: "#/components/schemas/TokenPair"
         "401":
           description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -410,6 +448,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -466,6 +510,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "410":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
           description: Client error
           content:
             application/json:
@@ -534,6 +584,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "410":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
           description: Client error
           content:
             application/json:
@@ -741,6 +797,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -892,6 +954,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -1001,6 +1069,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -1176,6 +1250,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -1203,8 +1283,8 @@ paths:
   /v1/channels/discover:
     get:
       operationId: discoverChannels
-      description: List broadcast channels where the authenticated user can add
-        administrators. Groups are excluded.
+      description: List manageable broadcast channels, excluding known closing/deleted
+        physical channels. Discovery is only a hint.
       parameters: []
       responses:
         "200":
@@ -1236,8 +1316,8 @@ paths:
   /v1/channels/sync:
     post:
       operationId: syncChannels
-      description: Register only chosen manageable broadcast channels, without
-        deleting existing channels.
+      description: Register chosen manageable channels atomically. A blocked physical
+        ID rejects the entire set with 409/conflict.
       parameters:
         - $ref: "#/components/parameters/IdempotencyHeader"
       responses:
@@ -1257,6 +1337,18 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -1329,6 +1421,18 @@ paths:
   /v1/channels/{channelId}:
     delete:
       operationId: deleteChannel
+      description: >-
+        Explicitly delete an owned channel only when all owners' selections,
+        references
+
+        and nondeleted remote-write receipts, including inflight reservations,
+        permit it.
+
+        Failed or ambiguous deletion leaves the physical channel closed to new
+        writes.
+
+        Admission/selection/deletion refusal uses ordinary 409/conflict, not
+        parent loss.
       parameters:
         - name: channelId
           in: path
@@ -1420,6 +1524,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -1471,6 +1581,42 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "429":
           description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Bots
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+  /v1/bots/{botId}/channels:
+    get:
+      operationId: listBotChannels
+      description: What the last run found out about each registered channel. Reads
+        the database only.
+      parameters:
+        - name: botId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotChannelList"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The server cannot find the requested resource.
           content:
             application/json:
               schema:
@@ -1625,6 +1771,14 @@ paths:
             items:
               type: string
           explode: false
+        - name: mode
+          in: query
+          required: false
+          description: Selects the strict ordered stream when set to "ordered"; absent
+            keeps legacy.
+          schema:
+            type: string
+          explode: false
       responses:
         "200":
           description: The request has succeeded.
@@ -1635,6 +1789,20 @@ paths:
                 type: string
                 enum:
                   - no-cache, no-transform
+            X-TelDrive-Events:
+              required: false
+              description: Present only on confirmed ordered streams.
+              schema:
+                type: string
+                enum:
+                  - ordered
+            X-TelDrive-Heartbeat-Ms:
+              required: false
+              description: Advertised ordered-stream heartbeat in positive decimal
+                milliseconds.
+              schema:
+                type: integer
+                format: int32
           content:
             text/event-stream:
               schema:
@@ -1681,6 +1849,7 @@ paths:
         - $ref: "#/components/parameters/FileListQuery.scope"
         - $ref: "#/components/parameters/FileListQuery.parentId"
         - $ref: "#/components/parameters/FileListQuery.path"
+        - $ref: "#/components/parameters/FileListQuery.name"
         - $ref: "#/components/parameters/FileListQuery.kind"
         - $ref: "#/components/parameters/FileListQuery.status"
         - $ref: "#/components/parameters/FileListQuery.search"
@@ -1753,6 +1922,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -1781,6 +1956,12 @@ paths:
             be useful. "
         "401":
           description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -1883,6 +2064,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -1928,6 +2115,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
           content:
             application/json:
               schema:
@@ -1986,6 +2179,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -2007,7 +2206,45 @@ paths:
   /v1/files/{fileId}/copy:
     post:
       operationId: copyFile
-      description: Copy a file or folder to another destination.
+      description: >-
+        Copy a file or folder with actor-scoped stable request admission.
+
+        The same Idempotency-Key and original request return the current
+        authorized
+
+        result with the existing 201/FileEntry/ETag/Location response, without
+        another copy.
+
+        Changed requests or inflight operations return ordinary 409/conflict
+        after authorization.
+
+        The key of a copy that has finally failed returns 503/copy_failed, or
+        409/copy_conflict if it
+
+        ended in a conflict. Nothing was created. Both codes are final for this
+        key: a new try needs
+
+        a new key.
+
+        Destination loss returns 409/upload_parent_unavailable with message
+
+        "upload destination folder is unavailable"; restore cannot revive that
+        attempt.
+
+        Current result access, not former source or destination access, governs
+        completed replay.
+
+        A folder with more than 8000 entries and file parts, counting the
+        entries that it
+
+        replaces and the parts of unfinished uploads in them, returns
+        422/copy_too_large before anything is copied. A retry cannot succeed.
+
+        With conflictPolicy=replace, a copy that would replace its source, a
+        part of it, a folder
+
+        that contains it or an entry of another kind returns 409/conflict. A
+        retry cannot succeed.
       parameters:
         - $ref: "#/components/parameters/IdempotencyHeader"
         - name: fileId
@@ -2038,6 +2275,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
           content:
@@ -2050,8 +2293,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Service unavailable.
           content:
             application/json:
               schema:
@@ -2071,7 +2326,12 @@ paths:
   /v1/files/{fileId}/restore:
     post:
       operationId: restoreFile
-      description: Restore a trashed file or folder.
+      description: >-
+        Restore a trashed file or folder with its content. Of several entries
+        with one name in a
+
+        folder, the one deleted last is restored; the others stay in the trash
+        as olderCopies.
       parameters:
         - $ref: "#/components/parameters/IdempotencyHeader"
         - name: fileId
@@ -2109,6 +2369,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
       tags:
         - Files
       security:
@@ -2118,7 +2384,8 @@ paths:
   /v1/files/{fileId}/purge:
     delete:
       operationId: purgeFile
-      description: Permanently delete a trashed file or folder from the catalog.
+      description: Queue permanent deletion of a trashed file or folder. Physical
+        completion requires proven ownership and confirmed cleanup.
       parameters:
         - name: fileId
           in: path
@@ -2185,6 +2452,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - $ref: "#/components/parameters/ImageResizeOptions.q"
@@ -2397,6 +2665,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - $ref: "#/components/parameters/ImageResizeOptions.q"
@@ -2657,6 +2926,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -2731,6 +3006,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -2780,6 +3061,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -2794,6 +3081,60 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/FileBulkTrashRequest"
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
+  /v1/files/bulk/restore:
+    post:
+      operationId: bulkRestoreFiles
+      description: >-
+        Restore multiple trashed files or folders. Each entry is restored on its
+        own: an entry that
+
+        cannot be restored stays in the trash, with the reason in its result,
+        and does not stop the
+
+        others. After an error answer some entries may be restored; the request
+        can be repeated.
+
+        Of several entries with one name in one folder, the one deleted last is
+        restored.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyHeader"
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileBulkRestoreResult"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Files
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FileBulkRestoreRequest"
       security:
         - BearerAuth: []
         - CookieAuth: []
@@ -2888,6 +3229,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -2955,7 +3302,26 @@ paths:
         - ExternalApiKeyAuth: []
     post:
       operationId: createUpload
-      description: Create a durable upload session.
+      description: >-
+        Create a durable upload session scoped by the current actor and
+        Idempotency-Key.
+
+        Matching requests return the same session; changed requests return
+        409/conflict
+
+        only after current authorization. A key never grants access.
+
+        Authorized terminal attempts return 409/upload_parent_unavailable with
+        message
+
+        "upload destination folder is unavailable"; restoring a folder cannot
+        reopen them.
+
+        Unpublished legacy sessions whose original destination cannot be
+        established
+
+        also refuse resume and require a genuinely new attempt, without deleting
+        bytes.
       parameters:
         - $ref: "#/components/parameters/IdempotencyHeader"
       responses:
@@ -2966,8 +3332,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UploadSession"
+        "400":
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
           content:
             application/json:
               schema:
@@ -3056,11 +3434,504 @@ paths:
         - BearerAuth: []
         - CookieAuth: []
         - ExternalApiKeyAuth: []
+  /v1/uploads/guarded:
+    get:
+      operationId: discoverGuardedUpload
+      description: |-
+        Return the current recovery incarnation to authorized guarded clients.
+        The empty object proves only discovery; it grants no upload capability.
+      parameters: []
+      responses:
+        "200":
+          description: The request has succeeded.
+          headers:
+            X-TelDrive-Recovery-Incarnation:
+              required: true
+              schema:
+                $ref: "#/components/schemas/Uuid"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuardedUploadDiscovery"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Uploads
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
+    post:
+      operationId: createGuardedUpload
+      description: >-
+        Create an owner-only guarded upload from an immutable destination
+        intent.
+
+        The required incarnation must match the current one; a mismatch returns
+
+        412/upload_recovery_changed before allocation. A slot mismatch returns
+
+        412/upload_destination_changed. A same-key changed DTO returns
+        409/conflict,
+
+        and terminal destination loss returns 409/upload_parent_unavailable.
+
+        Semantically malformed guards return 422; undecodable JSON returns 400.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyHeader"
+        - $ref: "#/components/parameters/RecoveryIncarnationHeader"
+      responses:
+        "201":
+          description: The request has succeeded and a new resource has been created as a
+            result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSession"
+        "400":
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "412":
+          description: Precondition failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Uploads
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GuardedUploadCreateRequest"
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
+  /v1/uploads/guarded/{uploadId}:
+    get:
+      operationId: getGuardedUpload
+      description: >-
+        Inspect a guarded attempt under the current recovery incarnation.
+
+        Returns the guarded-only session extension and `X-TelDrive-Upload-Guard:
+        1`
+
+        only after a current guard or exact result check succeeds. An
+        incarnation
+
+        mismatch returns 412/upload_recovery_changed; a changed destination
+        returns
+
+        412/upload_destination_changed. Terminal destination loss returns
+
+        409/upload_parent_unavailable, and expiry returns 410.
+      parameters:
+        - $ref: "#/components/parameters/RecoveryIncarnationHeader"
+        - name: uploadId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Uuid"
+      responses:
+        "200":
+          description: The request has succeeded.
+          headers:
+            X-TelDrive-Recovery-Incarnation:
+              required: true
+              schema:
+                $ref: "#/components/schemas/Uuid"
+            X-TelDrive-Upload-Guard:
+              required: true
+              description: Emitted only after a current guard or exact result check succeeded.
+              schema:
+                type: string
+                enum:
+                  - "1"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuardedUploadSession"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "412":
+          description: Precondition failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Uploads
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
+  /v1/uploads/guarded/{uploadId}/parts/{partNo}:
+    put:
+      operationId: putGuardedUploadPart
+      description: >-
+        Upload one guarded part. The `(uploadId, partNo)` pair is the
+        idempotency key.
+
+        The incarnation and admitted destination are rechecked before any body
+        is read;
+
+        refusal consumes no part body, allocates nothing and publishes nothing.
+
+        Completed-part retries verify the exact body before returning stored
+        metadata.
+
+        A mismatched incarnation returns 412/upload_recovery_changed and a
+        changed slot
+
+        returns 412/upload_destination_changed. Terminal destination loss
+        returns
+
+        409/upload_parent_unavailable without relocation.
+      parameters:
+        - $ref: "#/components/parameters/UploadPartHeaders.contentLength"
+        - $ref: "#/components/parameters/UploadPartHeaders.checksum"
+        - $ref: "#/components/parameters/RecoveryIncarnationHeader"
+        - name: uploadId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Uuid"
+        - name: partNo
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+        - name: channelId
+          in: query
+          required: false
+          description: Store the part in this owned channel instead of the selected channel.
+          schema:
+            type: integer
+            format: int64
+          explode: false
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadPart"
+        "201":
+          description: The request has succeeded and a new resource has been created as a
+            result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadPart"
+        "400":
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "412":
+          description: Precondition failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Uploads
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
+  /v1/uploads/guarded/{uploadId}/complete:
+    post:
+      operationId: completeGuardedUpload
+      description: >-
+        Atomically publish a guarded upload after validating the exact size and
+
+        BLAKE3 plaintext tree digest against every stored part. The required
+
+        incarnation and frozen destination are rechecked under the commit guard;
+
+        a mismatch returns 412/upload_recovery_changed or
+        412/upload_destination_changed
+
+        without publication. A same-key changed request returns 409/conflict,
+        terminal
+
+        destination loss returns 409/upload_parent_unavailable, and expiry
+        returns 410.
+
+        Success returns the extended FileEntry with the current commit-time
+        location.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyHeader"
+        - $ref: "#/components/parameters/RecoveryIncarnationHeader"
+        - name: uploadId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Uuid"
+      responses:
+        "200":
+          description: The request has succeeded.
+          headers:
+            Etag:
+              required: true
+              schema:
+                $ref: "#/components/schemas/ETag"
+            Location:
+              required: true
+              schema:
+                $ref: "#/components/schemas/Uri"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuardedFileEntry"
+        "201":
+          description: The request has succeeded and a new resource has been created as a
+            result.
+          headers:
+            Etag:
+              required: true
+              schema:
+                $ref: "#/components/schemas/ETag"
+            Location:
+              required: true
+              schema:
+                $ref: "#/components/schemas/Uri"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuardedFileEntry"
+        "400":
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "412":
+          description: Precondition failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Uploads
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GuardedUploadCompleteRequest"
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
   /v1/uploads/imports:
     post:
       operationId: createUploadImport
-      description: Queue local paths, recursive folders, and HTTP URLs for server-side
-        upload.
+      description: >-
+        Queue server-side imports only after durable destination admission.
+
+        Concrete existing ancestor identities are pinned before source access;
+
+        destination loss permanently fences that admitted batch, even after
+        restore.
+
+        Authorized parent loss returns 409/upload_parent_unavailable with
+        message
+
+        "upload destination folder is unavailable". Generic jobs cannot bypass
+        admission.
       parameters: []
       responses:
         "202":
@@ -3078,6 +3949,30 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -3109,7 +4004,8 @@ paths:
   /v1/uploads/{uploadId}:
     get:
       operationId: getUpload
-      description: Inspect an upload for resume and conflict handling.
+      description: Inspect an authorized attempt. Terminal destination loss returns
+        409/upload_parent_unavailable.
       parameters:
         - name: uploadId
           in: path
@@ -3129,13 +4025,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "410":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
           description: Client error
           content:
             application/json:
@@ -3218,13 +4132,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "410":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
           description: Client error
           content:
             application/json:
@@ -3242,8 +4174,25 @@ paths:
       description: >-
         Upload one part. The `(uploadId, partNo)` pair is the idempotency key.
 
-        An exact retry returns the existing stored part; conflicting
-        size/checksum returns 409.
+        Every retry consumes the exact body and verifies equality before
+        returning stored metadata.
+
+        Nonfinal parts use the negotiated aligned size; only the final part may
+        be shorter.
+
+        Completed-part retries recheck access to the actual current result after
+        body verification.
+
+        Closing/deleted storage channels return ordinary 409/conflict, not
+        parent loss.
+
+        A channel that Telegram refuses to the account of its owner too returns
+        409/channel_unavailable:
+
+        no repetition helps until another channel is selected.
+
+        Terminal destination loss returns 409/upload_parent_unavailable without
+        relocation.
       parameters:
         - $ref: "#/components/parameters/UploadPartHeaders.contentLength"
         - $ref: "#/components/parameters/UploadPartHeaders.checksum"
@@ -3296,6 +4245,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
           content:
             application/json:
               schema:
@@ -3359,10 +4314,25 @@ paths:
     post:
       operationId: completeUpload
       description: >-
-        Validate all parts and transactionally publish the file. A successful
-        response
+        Validate the current-attempt size/hash against every stored part and
+        atomically publish.
 
-        guarantees immediate read-after-write visibility.
+        The body is optional: without it the size comes from the session or its
+        stored parts.
+
+        Contradictory completed replays fail; agreeing replays return the
+        original file.
+
+        Current result access remains required, including after moves,
+        revocation, trash or purge.
+
+        Terminal destination loss returns 409/upload_parent_unavailable with
+        message
+
+        "upload destination folder is unavailable", even after restore or
+        restart.
+
+        Secondary cleanup failure never changes that primary response.
       parameters:
         - $ref: "#/components/parameters/IdempotencyHeader"
         - name: uploadId
@@ -3402,8 +4372,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FileEntry"
+        "400":
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
           content:
             application/json:
               schema:
@@ -3426,6 +4408,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -3434,6 +4422,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
       tags:
         - Uploads
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadCompleteRequest"
       security:
         - BearerAuth: []
         - CookieAuth: []
@@ -3470,6 +4464,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -3564,6 +4564,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -3647,6 +4653,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -3724,6 +4736,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -3999,6 +5017,7 @@ paths:
         - $ref: "#/components/parameters/ShareDownloadCookie"
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - name: token
@@ -4221,6 +5240,7 @@ paths:
         - $ref: "#/components/parameters/ShareDownloadCookie"
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - name: token
@@ -4433,6 +5453,7 @@ paths:
         - $ref: "#/components/parameters/ShareDownloadCookie"
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - name: token
@@ -4645,6 +5666,7 @@ paths:
         - $ref: "#/components/parameters/ShareDownloadCookie"
         - $ref: "#/components/parameters/FileContentRequestOptions.range"
         - $ref: "#/components/parameters/FileContentRequestOptions.ifNoneMatch"
+        - $ref: "#/components/parameters/FileContentRequestOptions.ifRange"
         - $ref: "#/components/parameters/FileContentRequestOptions.download"
         - $ref: "#/components/parameters/FileContentRequestOptions.d"
         - name: token
@@ -4881,6 +5903,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -4954,6 +5982,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -5006,6 +6040,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "410":
           description: Client error
           content:
@@ -5019,6 +6059,19 @@ paths:
   /v1/public/shares/{token}/uploads:
     post:
       operationId: createPublicShareUpload
+      description: >-
+        Create using the immutable public-share scope and Idempotency-Key.
+
+        Replay always rechecks password, permission and the original destination
+        or
+
+        actual current completed result before exposing an outcome or mismatch.
+
+        Authorized terminal loss returns 409/upload_parent_unavailable with
+        message
+
+        "upload destination folder is unavailable"; restore never reopens the
+        attempt.
       parameters:
         - $ref: "#/components/parameters/SharePasswordHeader"
         - $ref: "#/components/parameters/IdempotencyHeader"
@@ -5035,6 +6088,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UploadSession"
+        "400":
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: Access is unauthorized.
           content:
@@ -5065,6 +6124,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -5084,6 +6149,9 @@ paths:
   /v1/public/shares/{token}/uploads/{uploadId}/parts/{partNo}:
     put:
       operationId: putPublicShareUploadPart
+      description: Exact-body replay rechecks current result access after
+        verification; terminal destination loss returns
+        409/upload_parent_unavailable.
       parameters:
         - $ref: "#/components/parameters/SharePasswordHeader"
         - $ref: "#/components/parameters/UploadPartHeaders.contentLength"
@@ -5181,6 +6249,10 @@ paths:
   /v1/public/shares/{token}/uploads/{uploadId}/complete:
     post:
       operationId: completePublicShareUpload
+      description: Publish with the optional size/hash manifest; without a body the
+        size comes from the session or its stored parts. Current result access
+        remains required on replay; terminal loss returns
+        409/upload_parent_unavailable.
       parameters:
         - $ref: "#/components/parameters/SharePasswordHeader"
         - $ref: "#/components/parameters/IdempotencyHeader"
@@ -5226,6 +6298,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FileEntry"
+        "400":
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: Access is unauthorized.
           content:
@@ -5256,6 +6334,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Client error
           content:
@@ -5264,6 +6348,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
       tags:
         - Public shares
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadCompleteRequest"
       security:
         - {}
   /v1/public/shares/{token}/uploads/{uploadId}:
@@ -5299,6 +6389,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
           content:
             application/json:
               schema:
@@ -5372,6 +6468,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -5722,8 +6824,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -5780,6 +6894,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
       tags:
         - Periodic Jobs
       security:
@@ -5814,8 +6934,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
           content:
             application/json:
               schema:
@@ -5850,8 +6988,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
           content:
             application/json:
               schema:
@@ -5925,8 +7075,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
           content:
             application/json:
               schema:
@@ -5959,8 +7121,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
           content:
             application/json:
               schema:
@@ -5995,6 +7169,68 @@ paths:
         - BearerAuth: []
         - CookieAuth: []
         - ExternalApiKeyAuth: []
+  /v1/storage/broken-files:
+    get:
+      operationId: listBrokenFiles
+      description: List the authenticated user's files whose content is gone from Telegram.
+      parameters: []
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrokenFileList"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Storage
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
+  /v1/problems:
+    get:
+      operationId: listProblems
+      description: >-
+        What went wrong with the files, uploads, tasks, bots, channels and the
+        login of the user.
+
+        Lines of the server log that concern no single user go to administrators
+        only.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 500
+            default: 200
+          explode: false
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemList"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Problems
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
 components:
   parameters:
     IdempotencyHeader:
@@ -6071,6 +7307,18 @@ components:
       schema:
         type: string
         maxLength: 4096
+      explode: false
+    FileListQuery.name:
+      name: name
+      in: query
+      required: false
+      description: Exact, case-sensitive file name in the listed folder, at most 255
+        bytes in UTF-8. Requires scope=folder and parentId or path; returns at
+        most one active item and no cursor.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
       explode: false
     FileListQuery.kind:
       name: kind
@@ -6187,6 +7435,14 @@ components:
       required: false
       schema:
         $ref: "#/components/schemas/ETag"
+    FileContentRequestOptions.ifRange:
+      name: If-Range
+      in: header
+      required: false
+      description: Serve Range only while this equals the current strong ETag;
+        otherwise answer 200 with the full body.
+      schema:
+        type: string
     FileContentRequestOptions.download:
       name: download
       in: query
@@ -6240,6 +7496,14 @@ components:
         minimum: 1
         maximum: 2048
       explode: false
+    RecoveryIncarnationHeader:
+      name: X-TelDrive-Recovery-Incarnation
+      in: header
+      required: true
+      description: Current recovery incarnation; a mismatch returns
+        412/upload_recovery_changed.
+      schema:
+        $ref: "#/components/schemas/Uuid"
     UploadPartHeaders.contentLength:
       name: Content-Length
       in: header
@@ -6533,9 +7797,9 @@ components:
           type: integer
           format: int64
           minimum: 16777216
-          maximum: 2147483648
+          maximum: 2097152000
           description: Preferred part size in bytes; a multiple of 16 MiB between 16 MiB
-            and 2 GiB.
+            and 2000 MiB.
     FileBrowserSort:
       type: string
       enum:
@@ -6735,9 +7999,9 @@ components:
           type: integer
           format: int64
           minimum: 16777216
-          maximum: 2147483648
+          maximum: 2097152000
           description: Preferred part size in bytes; a multiple of 16 MiB between 16 MiB
-            and 2 GiB.
+            and 2000 MiB.
     FileBrowserPreferencesUpdate:
       type: object
       properties:
@@ -7028,12 +8292,54 @@ components:
         selected:
           type: boolean
           default: true
+    BotOffReason:
+      type: string
+      enum:
+        - not_set_up
+        - switched_off
+      description: Why a bot is off. Only the server switches bots on and off.
+    BotFailureReason:
+      type: string
+      enum:
+        - token_rejected
+        - account_deleted
+        - owner_account
+        - groups_blocked
+        - removed_from_channel
+        - too_many_channels
+        - too_many_admins
+        - admin_rights_missing
+        - admin_change_too_early
+        - channel_unavailable
+        - rate_limited
+        - signed_out
+        - connection_failed
+        - database_failed
+        - other
+      description: Why a bot failed last. The stored error text can name accounts and
+        channels and is not returned.
+    BotAdvice:
+      type: string
+      enum:
+        - wait
+        - new_token
+        - allow_groups
+        - remove
+        - check_channels
+        - try_again
+      description: >-
+        What the answer in lastFailureReason proves about the next step. A known
+        reason without a proof
+
+        has no advice.
     BotSummary:
       type: object
       required:
         - id
         - enabled
         - createdAt
+        - consecutiveFailures
+        - failedChannels
       properties:
         id:
           type: integer
@@ -7042,9 +8348,56 @@ components:
           type: string
         enabled:
           type: boolean
+        offReason:
+          allOf:
+            - $ref: "#/components/schemas/BotOffReason"
+          description: Set for a bot that is off.
         createdAt:
           type: string
           format: date-time
+        consecutiveFailures:
+          type: integer
+          format: int32
+          description: Failures since the last success.
+        lastFailureReason:
+          $ref: "#/components/schemas/BotFailureReason"
+        telegramError:
+          type: string
+          description: Telegram's name for the last failure, such as FLOOD_WAIT.
+        failedJobId:
+          type: string
+          description: Provisioning task that ended with this failure. Not set for a
+            failure of a transfer.
+        advice:
+          $ref: "#/components/schemas/BotAdvice"
+        adviceUntil:
+          type: string
+          format: date-time
+          description: End of the wait that Telegram asked for, if it named one.
+        lastTriedAt:
+          type: string
+          format: date-time
+          description: Last time the server tried to add the bot to channels.
+        failedChannels:
+          type: integer
+          format: int32
+          description: Channels in which the last try failed.
+        openJobId:
+          type: string
+          description: Provisioning task that is not finished. The other fields tell the
+            last finished answer.
+        nextTryAt:
+          type: string
+          format: date-time
+          description: Next try of that task, if it waits for one.
+        retryAfter:
+          type: string
+          format: date-time
+          description: The bot takes no transfers before this time. Can be in the past.
+        lastUsedAt:
+          type: string
+          format: date-time
+          description: Last successful upload with this bot.
     BotCreateResponse:
       type: object
       required:
@@ -7091,6 +8444,46 @@ components:
           type: array
           items:
             type: string
+    BotChannelState:
+      type: string
+      enum:
+        - administrator
+        - refused
+        - not_member
+        - failed
+        - untried
+    BotChannel:
+      type: object
+      required:
+        - channelId
+        - channelName
+        - state
+      properties:
+        channelId:
+          type: integer
+          format: int64
+        channelName:
+          type: string
+        state:
+          $ref: "#/components/schemas/BotChannelState"
+        reason:
+          $ref: "#/components/schemas/BotFailureReason"
+        telegramError:
+          type: string
+          description: Telegram's name for the refusal, such as ADMINS_TOO_MUCH.
+        checkedAt:
+          type: string
+          format: date-time
+      description: The result of the last try for one channel.
+    BotChannelList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BotChannel"
     BotProvisionResponse:
       type: object
       required:
@@ -7164,6 +8557,17 @@ components:
           $ref: "#/components/schemas/HashAlgorithm"
         value:
           $ref: "#/components/schemas/Checksum"
+    GuardedFileEntry:
+      type: object
+      properties:
+        parentSegments:
+          type: array
+          items:
+            type: string
+      allOf:
+        - $ref: "#/components/schemas/FileEntry"
+      description: Canonical stored-name segments from the pinned root to the parent;
+        `[]` at root.
     FileEntry:
       type: object
       required:
@@ -7211,6 +8615,16 @@ components:
         parentPath:
           type: string
           description: Location path, included for drive and recursive listings.
+        olderCopies:
+          description: >-
+            Included only in the answer to a restore: entries of the restored
+            folders that stay in the
+
+            trash, because one with the same name was deleted after them and is
+            back.
+          type: array
+          items:
+            $ref: "#/components/schemas/FileEntry"
     BookmarkFilesRequest:
       type: object
       required:
@@ -7358,6 +8772,50 @@ components:
             $ref: "#/components/schemas/Uuid"
           minItems: 1
           maxItems: 500
+    FileRestoreStatus:
+      type: string
+      enum:
+        - restored
+        - name_conflict
+        - parent_unavailable
+        - not_found
+    FileRestoreResult:
+      type: object
+      required:
+        - fileId
+        - status
+      properties:
+        fileId:
+          $ref: "#/components/schemas/Uuid"
+        status:
+          $ref: "#/components/schemas/FileRestoreStatus"
+        olderCopies:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileEntry"
+          description: Entries of the restored folder that stay in the trash, as in
+            FileEntry.
+    FileBulkRestoreResult:
+      type: object
+      required:
+        - results
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileRestoreResult"
+          description: One result for each requested entry.
+    FileBulkRestoreRequest:
+      type: object
+      required:
+        - fileIds
+      properties:
+        fileIds:
+          type: array
+          items:
+            $ref: "#/components/schemas/Uuid"
+          minItems: 1
+          maxItems: 500
     FileCategoryStatistics:
       type: object
       required:
@@ -7427,6 +8885,38 @@ components:
         - completed
         - aborted
         - expired
+    GuardedCompletedReceipt:
+      type: object
+      required:
+        - admissionKey
+        - uploadId
+        - size
+        - hash
+        - result
+      properties:
+        admissionKey:
+          type: string
+        uploadId:
+          $ref: "#/components/schemas/Uuid"
+        size:
+          type: integer
+          format: int64
+        hash:
+          $ref: "#/components/schemas/FileHash"
+        result:
+          $ref: "#/components/schemas/GuardedFileEntry"
+      description: Immutable publication receipt for a reauthorized exact guarded result.
+    GuardedUploadSession:
+      type: object
+      properties:
+        completedReceipt:
+          allOf:
+            - $ref: "#/components/schemas/GuardedCompletedReceipt"
+          description: Present only for a reauthorized exact result in the current
+            incarnation.
+      allOf:
+        - $ref: "#/components/schemas/UploadSession"
+      description: Guarded-only extension of the existing session DTO.
     UploadSession:
       type: object
       required:
@@ -7437,6 +8927,7 @@ components:
         - encryption
         - conflictPolicy
         - partSize
+        - requiresCompletionManifest
         - state
         - expiresAt
         - createdAt
@@ -7457,6 +8948,7 @@ components:
         modTime:
           type: string
           format: date-time
+          x-ogen-time-format: 2006-01-02T15:04:05.999999999Z07:00
         encryption:
           type: boolean
         conflictPolicy:
@@ -7464,6 +8956,11 @@ components:
         partSize:
           type: integer
           format: int64
+        requiresCompletionManifest:
+          type: boolean
+          enum:
+            - true
+          description: Requires current-attempt completion proof and exact-body part replay.
         state:
           $ref: "#/components/schemas/UploadState"
         expiresAt:
@@ -7493,6 +8990,159 @@ components:
         completedFiles:
           type: integer
           format: int64
+    GuardedUploadDiscovery:
+      type: object
+      description: Authorized guarded discovery response; the body is intentionally empty.
+    GuardedSlotAbsent:
+      type: object
+      required:
+        - kind
+      properties:
+        kind:
+          type: string
+          enum:
+            - absent
+      description: "Empty-slot intent: the admitted destination must stay empty
+        through commit."
+    GuardedSlotVersion:
+      type: object
+      required:
+        - kind
+        - fileId
+        - generation
+      properties:
+        kind:
+          type: string
+          enum:
+            - version
+        fileId:
+          $ref: "#/components/schemas/Uuid"
+        generation:
+          type: string
+          description: Positive canonical int64 decimal file generation.
+      description: "Occupied-slot intent: exactly this file identity and generation
+        are replaced."
+    GuardedSlotExpectation:
+      oneOf:
+        - $ref: "#/components/schemas/GuardedSlotAbsent"
+        - $ref: "#/components/schemas/GuardedSlotVersion"
+    GuardedUploadDestination:
+      type: object
+      required:
+        - mountRoot
+        - parentId
+        - expected
+      properties:
+        mountRoot:
+          type: string
+          allOf:
+            - $ref: "#/components/schemas/Uuid"
+          nullable: true
+        parentId:
+          type: string
+          allOf:
+            - $ref: "#/components/schemas/Uuid"
+          nullable: true
+        expected:
+          $ref: "#/components/schemas/GuardedSlotExpectation"
+      description: >-
+        Immutable destination intent for a guarded upload.
+
+        A null mountRoot or parentId explicitly means the account root;
+        omissions are invalid.
+
+        The leaf is the guarded create `name` and is never a path or rename
+        request.
+    GuardedUploadCreateRequest:
+      type: object
+      required:
+        - destination
+        - name
+        - size
+        - modTime
+      properties:
+        destination:
+          $ref: "#/components/schemas/GuardedUploadDestination"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        size:
+          type: integer
+          format: int64
+          minimum: -1
+          description: Expected size in bytes, or -1 when the size is unknown until
+            completion.
+        mimeType:
+          type: string
+        modTime:
+          type: string
+          format: date-time
+        hash:
+          $ref: "#/components/schemas/FileHash"
+        encryption:
+          type: boolean
+          default: false
+        preferredPartSize:
+          type: integer
+          format: int64
+          minimum: 1048576
+          description: Optional preferred part size, rounded upward to a 16 MiB multiple.
+      description: |-
+        Guarded create body. The destination owns the parent slot, so the legacy
+        `parentId` and derived `conflictPolicy` are not accepted here.
+    UploadPartState:
+      type: string
+      enum:
+        - reserved
+        - uploading
+        - stored
+        - failed
+    UploadPart:
+      type: object
+      required:
+        - uploadId
+        - partNo
+        - state
+        - plainSize
+        - createdAt
+        - updatedAt
+      properties:
+        uploadId:
+          $ref: "#/components/schemas/Uuid"
+        partNo:
+          type: integer
+          format: int32
+        state:
+          $ref: "#/components/schemas/UploadPartState"
+        plainSize:
+          type: integer
+          format: int64
+        storedSize:
+          type: integer
+          format: int64
+        checksum:
+          $ref: "#/components/schemas/Checksum"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    GuardedUploadCompleteRequest:
+      type: object
+      required:
+        - size
+        - hash
+      properties:
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+        hash:
+          $ref: "#/components/schemas/FileHash"
+      description: Guarded completion always carries the exact plaintext size and
+        BLAKE3 tree digest.
     JobState:
       type: string
       enum:
@@ -7648,6 +9298,8 @@ components:
           format: int32
           minimum: 1
           maximum: 16
+          description: Parts of one local file sent at the same time. HTTP sources are
+            read once and sent part by part.
           default: 4
         chunkSize:
           type: integer
@@ -7696,46 +9348,19 @@ components:
           type: integer
           format: int64
           minimum: 1048576
-          description: Optional preferred part size. The server may choose a different
-            value.
-    UploadPartState:
-      type: string
-      enum:
-        - reserved
-        - uploading
-        - stored
-        - failed
-    UploadPart:
+          description: Optional preferred part size, rounded upward to a 16 MiB multiple.
+    UploadCompleteRequest:
       type: object
       required:
-        - uploadId
-        - partNo
-        - state
-        - plainSize
-        - createdAt
-        - updatedAt
+        - size
       properties:
-        uploadId:
-          $ref: "#/components/schemas/Uuid"
-        partNo:
-          type: integer
-          format: int32
-        state:
-          $ref: "#/components/schemas/UploadPartState"
-        plainSize:
+        size:
           type: integer
           format: int64
-        storedSize:
-          type: integer
-          format: int64
-        checksum:
-          $ref: "#/components/schemas/Checksum"
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
+          minimum: 0
+        hash:
+          $ref: "#/components/schemas/FileHash"
+      description: Current-attempt plaintext EOF and optional whole-source tree hash.
     SharePermission:
       type: string
       enum:
@@ -8372,6 +9997,173 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/StorageActivity"
+    BrokenFile:
+      type: object
+      required:
+        - fileId
+        - parentPath
+        - name
+        - size
+        - missingParts
+      properties:
+        fileId:
+          $ref: "#/components/schemas/Uuid"
+        parentId:
+          $ref: "#/components/schemas/Uuid"
+        parentPath:
+          type: string
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        missingParts:
+          type: integer
+          format: int64
+          description: Parts that Telegram missed twice, at least an hour apart. A failed
+            read finds one, the orphan cleanup finds all.
+    BrokenFileList:
+      type: object
+      required:
+        - total
+        - items
+      properties:
+        total:
+          type: integer
+          format: int64
+          description: All broken files; items holds the first 1000.
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BrokenFile"
+    ProblemSource:
+      type: string
+      enum:
+        - task
+        - file
+        - upload
+        - bot
+        - channel
+        - login
+        - server
+    ProblemSeverity:
+      type: string
+      enum:
+        - warning
+        - error
+    Problem:
+      type: object
+      required:
+        - id
+        - source
+        - severity
+        - event
+        - count
+        - firstAt
+        - lastAt
+      properties:
+        id:
+          type: string
+          description: The same fault keeps its ID.
+        source:
+          $ref: "#/components/schemas/ProblemSource"
+        severity:
+          $ref: "#/components/schemas/ProblemSeverity"
+        event:
+          type: string
+          description: Stable name of what happened, for the server log the name of the
+            event.
+        count:
+          type: integer
+          format: int64
+        firstAt:
+          type: string
+          format: date-time
+        lastAt:
+          type: string
+          format: date-time
+        subject:
+          type: string
+          description: Name of the file, upload, bot or channel, for the server log only
+            if it belongs to the user.
+        reason:
+          type: string
+          description: Stable name of the cause.
+        code:
+          type: string
+          description: Error code of the API.
+        telegramError:
+          type: string
+          description: Telegram's name for the error, such as FLOOD_WAIT.
+        status:
+          type: integer
+          format: int32
+          description: HTTP status of the answer of the server.
+        sqlState:
+          type: string
+          description: Error code of PostgreSQL, such as 42P01.
+        operation:
+          type: string
+          description: API operation that failed.
+        kind:
+          type: string
+          description: Kind of the task or of the Telegram request, or the step at which a
+            part of an upload failed.
+        advice:
+          $ref: "#/components/schemas/BotAdvice"
+        until:
+          type: string
+          format: date-time
+          description: End of a wait or of a login, or the next try of a task.
+        openJobId:
+          type: string
+          description: Task that runs a bot again. The other fields tell the last finished
+            answer.
+        nextTryAt:
+          type: string
+          format: date-time
+          description: Next try of that task, if it waits for one.
+        requestId:
+          type: string
+        jobId:
+          type: string
+        botId:
+          type: integer
+          format: int64
+        channelId:
+          type: integer
+          format: int64
+        fileId:
+          $ref: "#/components/schemas/Uuid"
+        uploadId:
+          $ref: "#/components/schemas/Uuid"
+      description: All occurrences of one fault. The other fields are those of the
+        last occurrence.
+    ProblemList:
+      type: object
+      required:
+        - items
+        - total
+        - checkedAt
+        - logSince
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Problem"
+          description: Newest first.
+        total:
+          type: integer
+          format: int32
+          description: All problems, also those beyond the limit.
+        checkedAt:
+          type: string
+          format: date-time
+        logSince:
+          type: string
+          format: date-time
+          description: "Problems of the server log are known from this time on: the start
+            of the server."
   securitySchemes:
     CookieAuth:
       type: apiKey

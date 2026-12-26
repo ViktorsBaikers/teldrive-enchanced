@@ -16,6 +16,8 @@ telegram:
 
 Teldrive creates another channel when the active channel reaches the configured part limit.
 
+If Telegram refuses one bot in the new channel, for example because the channel has too many administrators, Teldrive uses the channel without that bot. The bot is switched off, because an enabled bot can get a file of any channel. The log names it in a `telegram.bot_disabled` line, **Settings → Telegram bots** shows the reason, and a background job tries it again. If Telegram refuses more than a quarter of the bots (one bot is always allowed), or the reason concerns your own account, no bot is switched off: the attempt fails, the log names the numbers and the most frequent reason, and the next attempt goes on with the same channel. For `ADMINS_TOO_MUCH`, remove bots. A channel that you select while a new one is being created stays selected if it has room. No bot is switched off then; if the new channel lacks bots, Teldrive keeps it for the next time without listing it.
+
 ## UI
 
 Open **Settings → Storage channels** to:
@@ -30,5 +32,7 @@ A channel cannot be removed while files still reference it.
 Changing the active channel affects new parts only; existing files stay mapped to their current channels.
 
 `channel-part-limit` counts parts, not logical files.
+
+If the upload channel was deleted in Telegram, or is closed to your account, every upload ends with `409 channel_unavailable`. Teldrive says so only after Telegram has refused the channel to your own account too, not when a single bot is outside it. Teldrive does not change the channel by itself: create or select another one. rclone keeps the files in its write-back cache and sends them by itself after that.
 
 Bots are added to storage channels through background jobs. See [Telegram bots](/using/bots).

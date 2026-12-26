@@ -294,6 +294,46 @@ func swapSchemas(ctx context.Context, tx pgx.Tx, cfg Config) error {
 	if _, err := tx.Exec(ctx, "ALTER SCHEMA "+staging+" RENAME TO "+final); err != nil {
 		return fmt.Errorf("promote staging schema: %w", err)
 	}
+	if err := rerenderPromotedFunctions(ctx, tx, cfg.Target.Schema, cfg.FinalSchema); err != nil {
+		return err
+	}
+	return nil
+}
+
+// rerenderPromotedFunctions rewrites schema-qualified references left in plpgsql
+// bodies by the staging-to-final rename. PostgreSQL renames catalog objects
+// but keeps the old schema name in the stored function source.
+func rerenderPromotedFunctions(ctx context.Context, tx pgx.Tx, oldSchema, newSchema string) error {
+	rows, err := tx.Query(ctx, `
+SELECT pg_get_functiondef(p.oid)
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = $1
+ORDER BY p.oid`, newSchema)
+	if err != nil {
+		return fmt.Errorf("list promoted functions: %w", err)
+	}
+	definitions := make([]string, 0, 16)
+	for rows.Next() {
+		var definition string
+		if err := rows.Scan(&definition); err != nil {
+			rows.Close()
+			return fmt.Errorf("read promoted function: %w", err)
+		}
+		definitions = append(definitions, definition)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read promoted functions: %w", err)
+	}
+	oldPrefix := pgx.Identifier{oldSchema}.Sanitize() + "."
+	newPrefix := pgx.Identifier{newSchema}.Sanitize() + "."
+	for _, definition := range definitions {
+		rewritten := strings.ReplaceAll(definition, oldPrefix, newPrefix)
+		if _, err := tx.Exec(ctx, rewritten); err != nil {
+			return fmt.Errorf("re-render promoted function: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -306,6 +346,28 @@ func verifyLegacy(ctx context.Context, conn *pgx.Conn) error {
 		return errors.New("source is not a legacy TelDrive production database")
 	}
 	return nil
+}
+
+// legacyTimestamps builds expressions without referencing absent v1 columns.
+// Preserve each available timestamp, use its counterpart if missing or NULL,
+// and use the migration transaction time only when neither is available.
+func legacyTimestamps(ctx context.Context, source legacyReader, table string) (string, string, error) {
+	var hasCreated, hasUpdated bool
+	if err := source.QueryRow(ctx, `SELECT
+EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'created_at' AND attnum > 0 AND NOT attisdropped),
+EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'updated_at' AND attnum > 0 AND NOT attisdropped)`,
+		"teldrive."+table).Scan(&hasCreated, &hasUpdated); err != nil {
+		return "", "", fmt.Errorf("inspect legacy %s timestamp columns: %w", table, err)
+	}
+	created, updated := "NULL::timestamptz", "NULL::timestamptz"
+	if hasCreated {
+		created = "created_at"
+	}
+	if hasUpdated {
+		updated = "updated_at"
+	}
+	return fmt.Sprintf("COALESCE(%s, %s, now())", created, updated),
+		fmt.Sprintf("COALESCE(%s, %s, now())", updated, created), nil
 }
 
 func inspect(ctx context.Context, source legacyReader) (Report, []legacyFile, error) {
@@ -339,12 +401,16 @@ WHERE attrelid = 'teldrive.files'::regclass AND attname = 'hash'
 	if hasHash {
 		hashColumn = "hash"
 	}
+	created, updated, err := legacyTimestamps(ctx, source, "files")
+	if err != nil {
+		return Report{}, nil, err
+	}
 	rows, err := source.Query(ctx, fmt.Sprintf(`
 SELECT id, name, type, mime_type, size, user_id, parent_id, status,
        channel_id, COALESCE(parts, '[]'::jsonb), COALESCE(encrypted, false),
-       %s, created_at, updated_at
+        %s, %s AS created_at, %s AS updated_at
 FROM teldrive.files
-ORDER BY created_at, id`, hashColumn))
+ORDER BY created_at, id`, hashColumn, created, updated))
 	if err != nil {
 		return Report{}, nil, fmt.Errorf("read legacy files: %w", err)
 	}
@@ -503,11 +569,15 @@ func setCopyEventTriggers(ctx context.Context, tx pgx.Tx, schema string, enabled
 }
 
 func migrateUsers(ctx context.Context, source legacyReader, tx pgx.Tx, schema string) error {
-	rows, err := source.Query(ctx, `
-SELECT user_id, name, user_name, is_premium, created_at, updated_at,
-       CASE WHEN row_number() OVER (ORDER BY created_at ASC, user_id ASC) = 1 THEN 'owner' ELSE 'user' END
+	created, updated, err := legacyTimestamps(ctx, source, "users")
+	if err != nil {
+		return err
+	}
+	rows, err := source.Query(ctx, fmt.Sprintf(`
+SELECT user_id, name, user_name, is_premium, %s, %s,
+       CASE WHEN row_number() OVER (ORDER BY %s ASC, user_id ASC) = 1 THEN 'owner' ELSE 'user' END
 FROM teldrive.users
-ORDER BY user_id`)
+ORDER BY user_id`, created, updated, created))
 	if err != nil {
 		return fmt.Errorf("read users: %w", err)
 	}
@@ -533,7 +603,11 @@ ORDER BY user_id`)
 }
 
 func migrateChannels(ctx context.Context, source legacyReader, tx pgx.Tx, schema string) error {
-	rows, err := source.Query(ctx, `SELECT channel_id,user_id,channel_name,COALESCE(selected,false),COALESCE(created_at,now()) FROM teldrive.channels ORDER BY user_id,channel_id`)
+	created, _, err := legacyTimestamps(ctx, source, "channels")
+	if err != nil {
+		return err
+	}
+	rows, err := source.Query(ctx, fmt.Sprintf(`SELECT channel_id,user_id,channel_name,COALESCE(selected,false),%s FROM teldrive.channels ORDER BY user_id,channel_id`, created))
 	if err != nil {
 		return fmt.Errorf("read channels: %w", err)
 	}

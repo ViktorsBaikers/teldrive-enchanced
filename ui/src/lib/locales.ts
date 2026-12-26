@@ -43,7 +43,148 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "nav.sharedWithMe": "Shared with me",
     "nav.storage": "Storage",
     "nav.tasks": "Tasks",
+    "nav.problems": "Problems",
     "nav.trash": "Trash",
+    "problems.title": "Problems",
+    "problems.desc": "What went wrong, newest first. The same fault is one line with a counter.",
+    "problems.refresh": "Refresh",
+    "problems.loadFailed": "The problems could not be loaded",
+    "problems.empty": "Nothing went wrong",
+    "problems.emptyDesc":
+      "Failed tasks, lost files, stuck uploads, refused bots and errors of the server appear here.",
+    "problems.new": "New",
+    "problems.newBadge": "New problems",
+    "problems.count": "Count: {count}",
+    "problems.first": "First on {date}",
+    "problems.more": "Older problems that are not shown: {count}",
+    "problems.logSince":
+      "The server keeps the messages of its log in memory only. This page knows them since the start of the server on {date}.",
+    "problems.severity.warning": "Warning",
+    "problems.severity.error": "Error",
+    "problems.source.task": "Task",
+    "problems.source.file": "File",
+    "problems.source.upload": "Upload",
+    "problems.source.bot": "Bot",
+    "problems.source.channel": "Channel",
+    "problems.source.login": "Login",
+    "problems.source.server": "Server",
+    "problems.id.request": "Request ID",
+    "problems.id.task": "Task ID",
+    "problems.id.bot": "Bot ID",
+    "problems.id.channel": "Channel ID",
+    "problems.id.file": "File ID",
+    "problems.id.upload": "Upload ID",
+    "problems.last.file": "Last file:",
+    "problems.last.bot": "Last bot:",
+    "problems.last.channel": "Last channel:",
+    "problems.answer.given": "Telegram answered: {answer}",
+    "problems.answer.late": "Telegram did not answer in time.",
+    "problems.answer.connection": "The connection to Telegram broke off.",
+    "problems.open.task": "Open task",
+    "problems.open.tasks": "Open tasks",
+    "problems.open.storage": "Open storage",
+    "problems.open.bots": "Open bots",
+    "problems.open.bot": "Open bot",
+    "problems.open.channels": "Open channels",
+    "problems.open.sessions": "Open sessions",
+    "problems.event.task_failed": "A task failed for good.",
+    "problems.event.task_retrying": "A task failed and will be tried again.",
+    "problems.event.import_failed": "Sources of an import could not be read. Last ones:",
+    "problems.event.import_retrying":
+      "Sources of an import could not be read and will be tried again. Last ones:",
+    "problems.event.files_lost": "The content of files is gone from Telegram. Last file:",
+    "problems.event.upload_failed": "An upload failed for good. Last file:",
+    "problems.event.upload_expired": "An upload was not finished in time. Last file:",
+    "problems.event.upload_idle": "An upload has received nothing for a day. Last file:",
+    "problems.event.bot_off": "A bot is switched off. Last bot:",
+    "problems.event.bot_failing": "A bot has problems. Last bot:",
+    "problems.event.channel_full":
+      "The upload channel is full, and new channels are not created automatically. Channel:",
+    "problems.event.channel_not_selected": "No channel is selected for uploads.",
+    "problems.event.channel_unavailable":
+      "Telegram no longer has the upload channel, or it is closed to your account.",
+    "problems.event.channel_unreadable": "Telegram does not show a large part of this channel:",
+    "problems.event.login_ending": "Your Telegram login ends soon.",
+    "problems.event.login_ended": "Your Telegram login has ended.",
+    "problems.event.request": "The server could not carry out a request.",
+    "problems.event.uploadPart": "A part of an upload did not reach Telegram.",
+    "problems.event.stream": "A download or another transfer broke off.",
+    "problems.event.flood": "Telegram makes an account or a bot wait.",
+    "problems.event.telegram": "Telegram did not answer a request as expected.",
+    "problems.event.botLogin":
+      "Telegram no longer accepted the login of a bot. The server signs it in again.",
+    "problems.event.botLoginLost":
+      "Telegram ended the login of a bot, because the same login was in use twice at once.",
+    "problems.event.signedOut":
+      "Telegram no longer accepts the login of an account on this server.",
+    "problems.event.database": "The database did not answer in time or was not available.",
+    "problems.event.defaultApplication":
+      "The server uses the sample application of Telegram, not one of its own.",
+    "problems.event.serverFault":
+      "An error in the program of the server ended a request to Telegram.",
+    "problems.event.preview": "The server could not make the preview of a picture.",
+    "problems.event.noPreviews":
+      "The server cannot make new previews of pictures. Everything else goes on.",
+    "problems.event.botCheck": "The check of a bot gave no clear result. The bot stays as it is.",
+    "problems.event.contentMissing": "Telegram did not find a part of the content of a file.",
+    "problems.event.botAnswersLost": "What Telegram answered for a bot could not be saved.",
+    "problems.event.botsNotQueued":
+      "Bots are missing in a new channel, and the task that adds them could not be created.",
+    "problems.event.channelNotReady": "The server could not finish a new upload channel.",
+    "problems.event.deletionLate":
+      "The content of a deleted file could not be cleared away at once.",
+    "problems.event.downloadCache":
+      "The disk of the download cache cannot be used, for example because it is full.",
+    "problems.event.other": "The server reported a problem.",
+    "problems.next.task_failed": "Look at the error of the task, then start it again.",
+    "problems.next.task_retrying": "You need to do nothing. Next try: {date}",
+    "problems.next.import_failed":
+      "The other sources of the import are not affected. Repair the source, then start its task again: only this source is read.",
+    "problems.next.files_lost": "Open the Storage page: it names the files and says what to do.",
+    "problems.next.contentMissing":
+      "Open the file again at the same place. If it plays, leave it. The server asks Telegram again by itself, and a file that is really lost is on the Storage page, normally within a day.",
+    "problems.next.upload_failed": "Upload the file again.",
+    "problems.next.upload_expired":
+      "Upload the file again. The server deletes the parts that had arrived.",
+    "problems.next.upload_idle":
+      "Continue the upload with the program that started it, or upload the file again.",
+    "problems.next.bot":
+      "Run this bot alone on the Bots page: the answer for each channel shows the cause.",
+    "problems.next.new_token":
+      "In @BotFather send /mybots, choose the bot, then API Token. Add the new token on the Bots page.",
+    "problems.next.channel_full": "Create or select another channel.",
+    "problems.next.channel_not_selected": "Select a channel.",
+    "problems.next.channel_unreadable":
+      "Check in Telegram that the channel still exists and that your account is in it. The Storage page shows the affected channel.",
+    "problems.next.login_ending": "Sign out and sign in again before {date}.",
+    "problems.next.login_ended": "Sign out and sign in again.",
+    "problems.next.request":
+      "Try it again. If it happens again, look for the request ID in the log of the server.",
+    "problems.next.uploadPart":
+      "The program that uploads has to send this part again. rclone does so by itself; in the browser, resume the upload. If the count grows and the file does not appear, run the bots on the Bots page: their answers show the cause.",
+    "problems.next.flood": "The server continues by itself after {date}.",
+    "problems.next.log": "Look in the log of the server at the time of this line.",
+    "problems.next.preview":
+      "The picture is not changed; you can still open and download it. It is damaged, or its preview needs too much memory.",
+    "problems.next.again":
+      "If something broke off at this time, start it again. If this happens again, look in the log of the server at the time of this line.",
+    "problems.next.signedOut":
+      "If it is your account, sign out and sign in again. For another account its owner has to do this.",
+    "problems.next.defaultApplication":
+      "Telegram limits this sample. Create your own application at my.telegram.org, set telegram.app-id and telegram.app-hash in the configuration of the server to its values, and restart the server. Some logins may be needed again after that.",
+    "problems.next.lease":
+      "The server tries again. If the database does not answer in time, a part of an upload fails, and the program that uploads has to send it again.",
+    "problems.next.botAnswers":
+      "If answers are missing on the Bots page, run that bot alone there.",
+    "problems.next.runBots": "Run all bots on the Bots page.",
+    "problems.next.channelNotReady":
+      "The next upload tries again. A channel that you create yourself needs another try on the Channels page.",
+    "problems.next.downloadCache":
+      "Files are read directly from Telegram until then. Make room on this disk, or check that the server may write to it.",
+    "problems.next.auto":
+      "The server continues by itself. If the counter grows, look in the log of the server at the time of this line.",
+    "problems.next.botLoginLost":
+      "The server continues by itself: it signs the bot in again with its token. If this happens often, check that only one Teldrive server uses this database, then press “Provision” for this bot alone.",
     "app.tagline": "Cloud drive",
     "title.app": "Teldrive",
     "title.recent": "Recent",
@@ -239,6 +380,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Expand preview",
     "preview.restore": "Restore preview",
     "preview.download": "Download",
+    "player.lost": "The content of this video is no longer available in Telegram.",
+    "player.format":
+      "This browser cannot play the format of this video. Download it to play it in another app.",
     "preview.zoomOut": "Zoom out",
     "preview.zoomIn": "Zoom in",
     "preview.rotate": "Rotate image",
@@ -322,12 +466,34 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.chooseUpload": "Choose upload files",
     "files.nameLabel": "Name",
     "files.folderCreated": "Folder created",
+    "errors.serverResultUnknown":
+      "Teldrive encountered a server error. If you were changing something, check the result before you try again.",
+    "errors.unreachable":
+      "Teldrive could not reach the server. Check your connection and try again.",
+    "errors.signInExpired": "Your sign-in has expired. Sign in again to continue.",
+    "errors.forbidden": "You do not have permission to perform this action.",
+    "errors.notFound": "The requested item no longer exists.",
+    "errors.tooManyRequests": "Teldrive is receiving too many requests. Try again shortly.",
+    "errors.folderFailed": "This folder could not be loaded",
+    "errors.listFailed": "This list could not be loaded",
+    "errors.pageFailed": "This page could not be shown",
+    "errors.pageFailedHint": "Try again. If that does not help, reload the page in the browser.",
+    "errors.staleShown": "Could not refresh. You see the last loaded state.",
+    "files.copyFailed": "This item was not copied. You can copy it again.",
+    "files.copyUnfinished":
+      "The first copy is still running or was interrupted. Try again in two minutes. Nothing is copied twice.",
+    "files.copyTooLarge":
+      "This folder has too many files for one copy. Copy its subfolders one at a time.",
     "files.folderCreateFailed": "Folder could not be created",
     "files.renamed": "Item renamed",
     "files.renameFailed": "Item could not be renamed",
     "files.trashedOne": "{count} item moved to trash",
     "files.trashedMany": "{count} items moved to trash",
     "files.trashFailed": "Items could not be moved to trash",
+    "files.trashTooLarge":
+      "There are too many entries for one step, and nothing was changed. Move them to the trash in smaller parts, for example one subfolder at a time.",
+    "files.restoreTooLarge":
+      "The folder has too many entries for one step and stays in the trash. Restore it when the server is less busy, and do not empty the trash before.",
     "files.unsharedOne": "{count} item no longer shared",
     "files.unsharedMany": "{count} items no longer shared",
     "files.unshareFailed": "Sharing could not be removed",
@@ -349,6 +515,17 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Deleted files and folders will appear here.",
     "trash.deletedOn": "Deleted {date}",
     "trash.restore": "Restore",
+    "trash.restoreSelected": "Restore selected ({count})",
+    "trash.selectAll": "Select all",
+    "trash.items": "Items in the trash",
+    "trash.restoredCount": "Restored: {count}",
+    "trash.notRestored": "Not restored: {count}",
+    "trash.reasonName":
+      "Another item has this name in the original folder. Rename it, then restore again.",
+    "trash.reasonFolder": "The original folder is in the trash or deleted.",
+    "trash.reasonOlder":
+      "An older copy with the same name. The one deleted last is back; this one can be restored when its name is free.",
+    "trash.reasonGone": "No longer in the trash.",
     "trash.deleteForever": "Delete forever",
     "trash.purgeTitle": "Permanently delete this item?",
     "trash.purgeMessage":
@@ -613,6 +790,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "manager.dropSkippedMany": "At least {count} dropped items could not be read.",
     "manager.dropEmpty": "The dropped folder contained no files.",
     "manager.dropFailed": "The dropped files could not be read.",
+    "manager.uploadFailed": "The upload could not start.",
     "manager.dropHere": "Drop files to upload into {path}",
     "manager.bookmarkedOne": "{count} item bookmarked",
     "manager.bookmarkedMany": "{count} items bookmarked",
@@ -745,10 +923,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Broken files",
     "taskDetail.brokenDesc":
-      "Files with messages missing from Telegram — re-upload the originals to repair them.",
-    "taskDetail.brokenTruncated": "List truncated; download for the full set shown here.",
+      "Telegram did not find a part of the content of these files, and the server cannot repair them. Open a file first, at the place where it stopped: if it plays, leave it, the server checks the list again by itself. If it does not, get the file again from where it came from, delete it here (it goes to the trash), then upload it. A file leaves this list once it is deleted or replaced.",
+    "taskDetail.brokenTruncated": "Showing the first {shown} of {total}.",
     "taskDetail.downloadList": "Download list",
-    "taskDetail.unnamed": "Unnamed file",
     "taskDetail.missingOne": "{count} missing part",
     "taskDetail.missingMany": "{count} missing parts",
     "taskDetail.parent": "Parent {id}",
@@ -769,8 +946,23 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.retryable": "Waiting for another retry attempt",
     "taskDetail.sum.running": "Task is currently running",
     "taskDetail.sum.completed": "Task completed successfully",
+    "taskDetail.sum.partial": "Completed, but {failed} of {sources} sources could not be read",
     "taskDetail.sum.discarded": "Task exhausted its retry attempts",
     "taskDetail.sum.cancelled": "Task was cancelled",
+    "imports.reason.not_found": "The file does not exist there.",
+    "imports.reason.refused": "The server may not read it.",
+    "imports.reason.unreachable": "The other server did not answer.",
+    "imports.reason.not_asked": "Not asked: the time for reading the list was used up.",
+    "imports.reason.certificate": "The certificate of the other server is not valid.",
+    "imports.reason.private_address":
+      "The address belongs to a private network. Such addresses are not read.",
+    "imports.reason.no_length": "The other server does not tell the size of the file.",
+    "imports.reason.changed":
+      "The file has changed since the import was started. Start a new import.",
+    "imports.reason.bad_answer": "The other server gave an answer that is not a complete file.",
+    "imports.reason.invalid": "The address, path or target name cannot be used.",
+    "taskDetail.import.read": "Sources read: {read} of {sources}. Files queued: {files}.",
+    "taskDetail.import.failed": "Not read. Each has a task of its own that tries it again:",
     "taskDetail.delete": "Delete",
     "storage.title": "Storage",
     "storage.desc":
@@ -798,6 +990,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.distributionDesc": "Stored Telegram parts across configured channels.",
     "storage.manage": "Manage channels",
     "storage.selected": "Selected",
+    "storage.unreadable": "Not readable",
     "storage.parts": "{count} parts · {pct}%",
     "storage.emptyChannels": "No storage channels are configured.",
     "storage.cleanup": "Cleanup opportunities",
@@ -913,7 +1106,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "No Telegram bots are configured.",
     "bots.allTitle": "Provision all Telegram bots?",
     "bots.allMsg":
-      "Verify every configured bot and repair its admin access to your registered Telegram channels using your logged-in account. Each bot runs in its own background task, including bots not shown on this page. Track progress in Tasks.",
+      "Verify every configured bot and repair its admin access to your registered Telegram channels using your logged-in account. Each bot runs in its own background task. Track progress in Tasks.",
     "bots.allConfirm": "Provision all bots",
     "bots.oneTitle": "Provision Telegram bot?",
     "bots.oneMsg":
@@ -928,6 +1121,71 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} token had an invalid format",
     "bots.invalidMany": "{count} tokens had an invalid format",
     "bots.addedAt": "Added {date}",
+    "bots.summary": "{working} work, {stopped} stopped",
+    "bots.summaryWaiting": "{working} work, {waiting} waiting, {stopped} stopped",
+    "bots.waiting": "Waiting",
+    "bots.waitingUntil": "Waiting until {date}",
+    "bots.lastUpload": "Last successful upload {date}",
+    "bots.failures": "Failures since the last success: {count}",
+    "bots.retry": "Retry",
+    "bots.retryAria": "Retry bot {name}",
+    "bots.retryRunning": "The bot is being checked…",
+    "bots.retryNext": "Not done yet. Next try: {date}",
+    "bots.retryDone": "Done. The bot works again.",
+    "bots.retryFailed": "The check failed.",
+    "bots.reason.token_rejected":
+      "Telegram does not accept the token. Add the bot again with a valid token.",
+    "bots.reason.too_many_admins":
+      "A channel has reached Telegram's limit for admins or bots. Remove one there, then retry.",
+    "bots.reason.admin_rights_missing":
+      "Admin rights are missing in a channel. Your account must be allowed to add admins there.",
+    "bots.reason.admin_change_too_early":
+      "Telegram does not let a new sign-in change admins yet. Retry later.",
+    "bots.reason.channel_unavailable":
+      "A channel is private, deleted or not known to your account.",
+    "bots.reason.rate_limited": "Telegram asked the bot to wait.",
+    "bots.reason.signed_out":
+      "The Telegram sign-in is no longer valid. Retry; if that fails, sign in to Teldrive again.",
+    "bots.reason.connection_failed": "Telegram could not be reached.",
+    "bots.reason.database_failed": "The database of the server did not answer.",
+    "bots.reason.other": "An unexpected error occurred.",
+    "bots.reason.owner_account":
+      "Telegram refuses your own account, not the bot. Check the account in Telegram, then sign in to Teldrive again.",
+    "bots.reason.account_deleted": "Telegram says that the account was deleted or banned.",
+    "bots.reason.groups_blocked": "A setting at BotFather keeps the bot out of channels.",
+    "bots.reason.removed_from_channel":
+      "The bot was removed from a channel. Unblock it there in Telegram, then retry.",
+    "bots.reason.too_many_channels": "The bot is in too many channels.",
+    "bots.off.not_set_up": "Not in use yet: it has not been added to all channels.",
+    "bots.off.switched_off": "Switched off by the server.",
+    "bots.advice.wait": "Try again later: Telegram accepts no request before {date}.",
+    "bots.advice.waitOpen":
+      "Try again later: Telegram lets a new sign-in change admins after 24 to 48 hours.",
+    "bots.advice.new_token":
+      "Renew the token: in @BotFather send /mybots, choose the bot, then API Token. Add that token above.",
+    "bots.advice.allow_groups":
+      "Allow the bot in channels: in @BotFather send /setjoingroups, choose the bot, then Enable. Then retry.",
+    "bots.advice.remove": "Remove this bot: it does not come back.",
+    "bots.advice.check_channels":
+      "Look at the channels of this bot: the list shows where it failed.",
+    "bots.advice.try_again": "Try again: run this bot once more.",
+    "bots.channels": "Channels",
+    "bots.channelsAria": "Channels of bot {name}",
+    "bots.channelsEmpty": "No channels are registered.",
+    "bots.channelsFailed": "Channels with a problem: {count}",
+    "bots.channelState.administrator": "Administrator",
+    "bots.channelState.refused": "Refused",
+    "bots.channelState.not_member": "Not a member",
+    "bots.channelState.failed": "No answer",
+    "bots.channelState.untried": "Not tried yet",
+    "bots.checkedAt": "Checked {date}",
+    "bots.lastFinished":
+      "This is the result of the last finished check. A new check is not finished yet.",
+    "bots.lastFinishedNext":
+      "This is the result of the last finished check. The next check starts at {date}.",
+    "bots.lastTried": "Last try {date}",
+    "bots.checkDone": "Done. The bot is an administrator in every channel.",
+    "bots.allProgress": "{done} of {total} bots checked",
     "users.updated": "User updated",
     "users.updateFailed": "User could not be updated",
     "users.title": "Users & roles",
@@ -1104,7 +1362,150 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "nav.sharedWithMe": "Compartidos conmigo",
     "nav.storage": "Almacenamiento",
     "nav.tasks": "Tareas",
+    "nav.problems": "Problemas",
     "nav.trash": "Papelera",
+    "problems.title": "Problemas",
+    "problems.desc":
+      "Qué ha fallado, lo más reciente primero. El mismo fallo es una sola línea con un contador.",
+    "problems.refresh": "Actualizar",
+    "problems.loadFailed": "No se pudieron cargar los problemas",
+    "problems.empty": "No ha fallado nada",
+    "problems.emptyDesc":
+      "Aquí aparecen las tareas fallidas, los archivos perdidos, las subidas atascadas, los bots rechazados y los errores del servidor.",
+    "problems.new": "Nuevo",
+    "problems.newBadge": "Problemas nuevos",
+    "problems.count": "Cantidad: {count}",
+    "problems.first": "Primero el {date}",
+    "problems.more": "Problemas más antiguos que no se muestran: {count}",
+    "problems.logSince":
+      "El servidor guarda los mensajes de su registro solo en memoria. Esta página los conoce desde el inicio del servidor, el {date}.",
+    "problems.severity.warning": "Aviso",
+    "problems.severity.error": "Error",
+    "problems.source.task": "Tarea",
+    "problems.source.file": "Archivo",
+    "problems.source.upload": "Subida",
+    "problems.source.bot": "Bot",
+    "problems.source.channel": "Canal",
+    "problems.source.login": "Sesión",
+    "problems.source.server": "Servidor",
+    "problems.id.request": "ID de solicitud",
+    "problems.id.task": "ID de tarea",
+    "problems.id.bot": "ID del bot",
+    "problems.id.channel": "ID del canal",
+    "problems.id.file": "ID del archivo",
+    "problems.id.upload": "ID de la subida",
+    "problems.last.file": "Último archivo:",
+    "problems.last.bot": "Último bot:",
+    "problems.last.channel": "Último canal:",
+    "problems.answer.given": "Telegram respondió: {answer}",
+    "problems.answer.late": "Telegram no respondió a tiempo.",
+    "problems.answer.connection": "Se cortó la conexión con Telegram.",
+    "problems.open.task": "Abrir tarea",
+    "problems.open.tasks": "Abrir tareas",
+    "problems.open.storage": "Abrir almacenamiento",
+    "problems.open.bots": "Abrir bots",
+    "problems.open.bot": "Abrir bot",
+    "problems.open.channels": "Abrir canales",
+    "problems.open.sessions": "Abrir sesiones",
+    "problems.event.task_failed": "Una tarea falló definitivamente.",
+    "problems.event.task_retrying": "Una tarea falló y se intentará de nuevo.",
+    "problems.event.import_failed": "No se pudieron leer orígenes de una importación. Los últimos:",
+    "problems.event.import_retrying":
+      "No se pudieron leer orígenes de una importación y se intentará de nuevo. Los últimos:",
+    "problems.event.files_lost": "El contenido de archivos ya no está en Telegram. Último archivo:",
+    "problems.event.upload_failed": "Una subida falló definitivamente. Último archivo:",
+    "problems.event.upload_expired": "Una subida no terminó a tiempo. Último archivo:",
+    "problems.event.upload_idle": "Una subida lleva un día sin recibir nada. Último archivo:",
+    "problems.event.bot_off": "Un bot está desactivado. Último bot:",
+    "problems.event.bot_failing": "Un bot tiene problemas. Último bot:",
+    "problems.event.channel_full":
+      "El canal de subida está lleno y no se crean canales nuevos automáticamente. Canal:",
+    "problems.event.channel_not_selected": "No hay ningún canal seleccionado para las subidas.",
+    "problems.event.channel_unavailable":
+      "Telegram ya no tiene el canal de subida, o está cerrado para tu cuenta.",
+    "problems.event.channel_unreadable": "Telegram no muestra una gran parte de este canal:",
+    "problems.event.login_ending": "Tu sesión de Telegram termina pronto.",
+    "problems.event.login_ended": "Tu sesión de Telegram ha terminado.",
+    "problems.event.request": "El servidor no pudo realizar una solicitud.",
+    "problems.event.uploadPart": "Una parte de una subida no llegó a Telegram.",
+    "problems.event.stream": "Se interrumpió una descarga u otra transferencia.",
+    "problems.event.flood": "Telegram hace esperar a una cuenta o a un bot.",
+    "problems.event.telegram": "Telegram no respondió a una solicitud como se esperaba.",
+    "problems.event.botLogin":
+      "Telegram dejó de aceptar la sesión de un bot. El servidor la inicia de nuevo.",
+    "problems.event.botLoginLost":
+      "Telegram terminó la sesión de un bot porque la misma sesión se usaba dos veces a la vez.",
+    "problems.event.signedOut": "Telegram ya no acepta la sesión de una cuenta de este servidor.",
+    "problems.event.database": "La base de datos no respondió a tiempo o no estaba disponible.",
+    "problems.event.defaultApplication":
+      "El servidor usa la aplicación de ejemplo de Telegram, no una propia.",
+    "problems.event.serverFault":
+      "Un error en el programa del servidor interrumpió una solicitud a Telegram.",
+    "problems.event.preview": "El servidor no pudo crear la vista previa de una imagen.",
+    "problems.event.noPreviews":
+      "El servidor no puede crear vistas previas nuevas de imágenes. Todo lo demás sigue funcionando.",
+    "problems.event.botCheck":
+      "La comprobación de un bot no dio un resultado claro. El bot queda como está.",
+    "problems.event.contentMissing": "Telegram no encontró una parte del contenido de un archivo.",
+    "problems.event.botAnswersLost": "No se pudo guardar lo que Telegram respondió sobre un bot.",
+    "problems.event.botsNotQueued":
+      "Faltan bots en un canal nuevo y no se pudo crear la tarea que los añade.",
+    "problems.event.channelNotReady": "El servidor no pudo terminar un canal de subida nuevo.",
+    "problems.event.deletionLate":
+      "El contenido de un archivo eliminado no se pudo borrar de inmediato.",
+    "problems.event.downloadCache":
+      "No se puede usar el disco de la caché de descargas, por ejemplo porque está lleno.",
+    "problems.event.other": "El servidor informó de un problema.",
+    "problems.next.task_failed": "Mira el error de la tarea y vuelve a iniciarla.",
+    "problems.next.task_retrying": "No tienes que hacer nada. Próximo intento: {date}",
+    "problems.next.import_failed":
+      "Los demás orígenes de la importación no se ven afectados. Corrige el origen y vuelve a iniciar su tarea: solo se lee ese origen.",
+    "problems.next.files_lost":
+      "Abre la página Almacenamiento: nombra los archivos y dice qué hacer.",
+    "problems.next.contentMissing":
+      "Abre el archivo de nuevo en el mismo punto. Si se reproduce, déjalo. El servidor vuelve a preguntar a Telegram por sí mismo, y un archivo realmente perdido aparece en la página Almacenamiento, normalmente en el plazo de un día.",
+    "problems.next.upload_failed": "Vuelve a subir el archivo.",
+    "problems.next.upload_expired":
+      "Vuelve a subir el archivo. El servidor elimina las partes que habían llegado.",
+    "problems.next.upload_idle":
+      "Continúa la subida con el programa que la inició o vuelve a subir el archivo.",
+    "problems.next.bot":
+      "Ejecuta solo este bot en la página Bots: la respuesta de cada canal muestra la causa.",
+    "problems.next.new_token":
+      "En @BotFather envía /mybots, elige el bot y luego API Token. Añade el token nuevo en la página Bots.",
+    "problems.next.channel_full": "Crea o selecciona otro canal.",
+    "problems.next.channel_not_selected": "Selecciona un canal.",
+    "problems.next.channel_unreadable":
+      "Comprueba en Telegram que el canal todavía existe y que tu cuenta está en él. La página Almacenamiento muestra el canal afectado.",
+    "problems.next.login_ending": "Cierra la sesión y vuelve a iniciarla antes del {date}.",
+    "problems.next.login_ended": "Cierra la sesión y vuelve a iniciarla.",
+    "problems.next.request":
+      "Inténtalo de nuevo. Si se repite, busca el ID de solicitud en el registro del servidor.",
+    "problems.next.uploadPart":
+      "El programa que sube el archivo debe enviar esta parte de nuevo. rclone lo hace por sí solo; en el navegador, reanuda la subida. Si el contador aumenta y el archivo no aparece, ejecuta los bots en la página Bots: sus respuestas muestran la causa.",
+    "problems.next.flood": "El servidor continúa por sí solo después del {date}.",
+    "problems.next.log": "Mira el registro del servidor a la hora de esta línea.",
+    "problems.next.preview":
+      "La imagen no ha cambiado; puedes seguir abriéndola y descargándola. Está dañada o su vista previa necesita demasiada memoria.",
+    "problems.next.again":
+      "Si algo se interrumpió a esa hora, inícialo de nuevo. Si se repite, mira el registro del servidor a la hora de esta línea.",
+    "problems.next.signedOut":
+      "Si es tu cuenta, cierra la sesión y vuelve a iniciarla. Si es otra cuenta, debe hacerlo su dueño.",
+    "problems.next.defaultApplication":
+      "Telegram limita esta aplicación de ejemplo. Crea la tuya en my.telegram.org, pon sus valores en telegram.app-id y telegram.app-hash en la configuración del servidor y reinicia el servidor. Puede que después haya que iniciar sesión de nuevo.",
+    "problems.next.lease":
+      "El servidor lo intenta de nuevo. Si la base de datos no responde a tiempo, falla una parte de una subida y el programa que sube tiene que enviarla otra vez.",
+    "problems.next.botAnswers":
+      "Si faltan respuestas en la página Bots, ejecuta allí solo ese bot.",
+    "problems.next.runBots": "Ejecuta todos los bots en la página Bots.",
+    "problems.next.channelNotReady":
+      "La próxima subida lo intenta de nuevo. Un canal que creas tú mismo necesita otro intento en la página Canales.",
+    "problems.next.downloadCache":
+      "Hasta entonces los archivos se leen directamente de Telegram. Libera espacio en ese disco o comprueba que el servidor pueda escribir en él.",
+    "problems.next.auto":
+      "El servidor continúa por sí solo. Si el contador aumenta, mira el registro del servidor a la hora de esta línea.",
+    "problems.next.botLoginLost":
+      "El servidor continúa por sí solo: vuelve a iniciar la sesión del bot con su token. Si ocurre a menudo, comprueba que solo un servidor Teldrive use esta base de datos y pulsa «Aprovisionar» solo para este bot.",
     "app.tagline": "Unidad en la nube",
     "title.app": "Teldrive",
     "title.recent": "Recientes",
@@ -1300,6 +1701,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Ampliar vista previa",
     "preview.restore": "Restaurar vista previa",
     "preview.download": "Descargar",
+    "player.lost": "El contenido de este vídeo ya no está disponible en Telegram.",
+    "player.format":
+      "Este navegador no puede reproducir el formato de este vídeo. Descárgalo para verlo en otra aplicación.",
     "preview.zoomOut": "Reducir",
     "preview.zoomIn": "Ampliar",
     "preview.rotate": "Girar imagen",
@@ -1383,12 +1787,36 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.chooseUpload": "Elegir archivos para subir",
     "files.nameLabel": "Nombre",
     "files.folderCreated": "Carpeta creada",
+    "errors.serverResultUnknown":
+      "Teldrive encontró un error del servidor. Si estabas cambiando algo, comprueba el resultado antes de volver a intentarlo.",
+    "errors.unreachable":
+      "Teldrive no pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
+    "errors.signInExpired": "Tu sesión ha caducado. Vuelve a iniciar sesión para continuar.",
+    "errors.forbidden": "No tienes permiso para realizar esta acción.",
+    "errors.notFound": "El elemento solicitado ya no existe.",
+    "errors.tooManyRequests":
+      "Teldrive está recibiendo demasiadas solicitudes. Inténtalo de nuevo en breve.",
+    "errors.folderFailed": "No se pudo cargar esta carpeta",
+    "errors.listFailed": "No se pudo cargar esta lista",
+    "errors.pageFailed": "No se pudo mostrar esta página",
+    "errors.pageFailedHint":
+      "Inténtalo de nuevo. Si no funciona, recarga la página en el navegador.",
+    "errors.staleShown": "No se pudo actualizar. Ves el último estado cargado.",
+    "files.copyFailed": "Este elemento no se copió. Puedes volver a copiarlo.",
+    "files.copyUnfinished":
+      "La primera copia sigue en curso o se interrumpió. Vuelve a intentarlo en dos minutos. Nada se copia dos veces.",
+    "files.copyTooLarge":
+      "Esta carpeta tiene demasiados archivos para una sola copia. Copia sus subcarpetas una por una.",
     "files.folderCreateFailed": "No se pudo crear la carpeta",
     "files.renamed": "Elemento renombrado",
     "files.renameFailed": "No se pudo renombrar el elemento",
     "files.trashedOne": "{count} elemento movido a la papelera",
     "files.trashedMany": "{count} elementos movidos a la papelera",
     "files.trashFailed": "No se pudieron mover los elementos a la papelera",
+    "files.trashTooLarge":
+      "Hay demasiados elementos para un solo paso y no se cambió nada. Muévelos a la papelera en partes más pequeñas, por ejemplo una subcarpeta cada vez.",
+    "files.restoreTooLarge":
+      "La carpeta tiene demasiados elementos para un solo paso y sigue en la papelera. Restáurala cuando el servidor esté menos ocupado y no vacíes antes la papelera.",
     "files.unsharedOne": "{count} elemento ya no compartido",
     "files.unsharedMany": "{count} elementos ya no compartidos",
     "files.unshareFailed": "No se pudo dejar de compartir",
@@ -1410,6 +1838,17 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Los archivos y carpetas eliminados aparecerán aquí.",
     "trash.deletedOn": "Eliminado {date}",
     "trash.restore": "Restaurar",
+    "trash.restoreSelected": "Restaurar selección ({count})",
+    "trash.selectAll": "Seleccionar todo",
+    "trash.items": "Elementos en la papelera",
+    "trash.restoredCount": "Restaurados: {count}",
+    "trash.notRestored": "Sin restaurar: {count}",
+    "trash.reasonName":
+      "Otro elemento tiene este nombre en la carpeta original. Cámbiale el nombre y restaura de nuevo.",
+    "trash.reasonFolder": "La carpeta original está en la papelera o se eliminó.",
+    "trash.reasonOlder":
+      "Una copia anterior con el mismo nombre. Ha vuelto la que se eliminó en último lugar; esta se puede restaurar cuando el nombre quede libre.",
+    "trash.reasonGone": "Ya no está en la papelera.",
     "trash.deleteForever": "Eliminar para siempre",
     "trash.purgeTitle": "¿Eliminar este elemento para siempre?",
     "trash.purgeMessage":
@@ -1676,6 +2115,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "manager.dropSkippedMany": "No se pudieron leer al menos {count} elementos soltados.",
     "manager.dropEmpty": "La carpeta soltada no contiene archivos.",
     "manager.dropFailed": "No se pudieron leer los archivos soltados.",
+    "manager.uploadFailed": "No se pudo iniciar la subida.",
     "manager.dropHere": "Suelta archivos para subir a {path}",
     "manager.bookmarkedOne": "{count} elemento guardado",
     "manager.bookmarkedMany": "{count} elementos guardados",
@@ -1810,10 +2250,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Traza",
     "taskDetail.broken": "Archivos dañados",
     "taskDetail.brokenDesc":
-      "Archivos con mensajes ausentes en Telegram; vuelve a subir los originales para repararlos.",
-    "taskDetail.brokenTruncated": "Lista truncada; descarga para ver el conjunto completo.",
+      "Telegram no encontró una parte del contenido de estos archivos y el servidor no puede repararlos. Abre primero el archivo en el punto donde se detuvo: si se reproduce, déjalo, el servidor vuelve a comprobar la lista por sí mismo. Si no, consigue de nuevo el archivo donde lo obtuviste, elimínalo aquí (va a la papelera) y luego súbelo. Un archivo sale de esta lista en cuanto se elimina o se reemplaza.",
+    "taskDetail.brokenTruncated": "Se muestran los primeros {shown} de {total}.",
     "taskDetail.downloadList": "Descargar lista",
-    "taskDetail.unnamed": "Archivo sin nombre",
     "taskDetail.missingOne": "{count} parte ausente",
     "taskDetail.missingMany": "{count} partes ausentes",
     "taskDetail.parent": "Padre {id}",
@@ -1834,8 +2273,25 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.retryable": "En espera de otro intento",
     "taskDetail.sum.running": "La tarea se está ejecutando",
     "taskDetail.sum.completed": "Tarea completada correctamente",
+    "taskDetail.sum.partial": "Completada, pero orígenes sin leer: {failed} de {sources}",
     "taskDetail.sum.discarded": "La tarea agotó sus intentos",
     "taskDetail.sum.cancelled": "La tarea fue cancelada",
+    "imports.reason.not_found": "El archivo no existe allí.",
+    "imports.reason.refused": "El servidor no tiene permiso para leerlo.",
+    "imports.reason.unreachable": "El otro servidor no respondió.",
+    "imports.reason.not_asked": "No se consultó: se agotó el tiempo para leer la lista.",
+    "imports.reason.certificate": "El certificado del otro servidor no es válido.",
+    "imports.reason.private_address":
+      "La dirección pertenece a una red privada. Esas direcciones no se leen.",
+    "imports.reason.no_length": "El otro servidor no indica el tamaño del archivo.",
+    "imports.reason.changed":
+      "El archivo cambió desde que se inició la importación. Inicia una nueva.",
+    "imports.reason.bad_answer":
+      "El otro servidor dio una respuesta que no es un archivo completo.",
+    "imports.reason.invalid": "No se puede usar la dirección, la ruta o el nombre de destino.",
+    "taskDetail.import.read": "Orígenes leídos: {read} de {sources}. Archivos en cola: {files}.",
+    "taskDetail.import.failed":
+      "No leídos. Cada uno tiene su propia tarea que lo intenta de nuevo:",
     "taskDetail.delete": "Eliminar",
     "storage.title": "Almacenamiento",
     "storage.desc":
@@ -1863,6 +2319,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.distributionDesc": "Partes de Telegram almacenadas en los canales configurados.",
     "storage.manage": "Gestionar canales",
     "storage.selected": "Seleccionado",
+    "storage.unreadable": "No legible",
     "storage.parts": "{count} partes · {pct} %",
     "storage.emptyChannels": "No hay canales de almacenamiento configurados.",
     "storage.cleanup": "Oportunidades de limpieza",
@@ -1979,7 +2436,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "No hay bots de Telegram configurados.",
     "bots.allTitle": "¿Aprovisionar todos los bots de Telegram?",
     "bots.allMsg":
-      "Verifica cada bot configurado y repara su acceso de admin a tus canales registrados con tu cuenta. Cada bot corre en su propia tarea, incluidos los no mostrados aquí. Revisa el progreso en Tareas.",
+      "Verifica cada bot configurado y repara su acceso de admin a tus canales registrados con tu cuenta. Cada bot corre en su propia tarea. Revisa el progreso en Tareas.",
     "bots.allConfirm": "Aprovisionar todos los bots",
     "bots.oneTitle": "¿Aprovisionar bot de Telegram?",
     "bots.oneMsg":
@@ -1993,6 +2450,69 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} token tenía formato inválido",
     "bots.invalidMany": "{count} tokens tenían formato inválido",
     "bots.addedAt": "Añadido el {date}",
+    "bots.summary": "{working} funcionan, {stopped} detenidos",
+    "bots.summaryWaiting": "{working} funcionan, {waiting} en espera, {stopped} detenidos",
+    "bots.waiting": "En espera",
+    "bots.waitingUntil": "En espera hasta el {date}",
+    "bots.lastUpload": "Última subida correcta: {date}",
+    "bots.failures": "Fallos desde el último éxito: {count}",
+    "bots.retry": "Reintentar",
+    "bots.retryAria": "Reintentar el bot {name}",
+    "bots.retryRunning": "Se está comprobando el bot…",
+    "bots.retryNext": "Aún sin terminar. Próximo intento: {date}",
+    "bots.retryDone": "Listo. El bot vuelve a funcionar.",
+    "bots.retryFailed": "La comprobación falló.",
+    "bots.reason.token_rejected":
+      "Telegram no acepta el token. Añade el bot de nuevo con un token válido.",
+    "bots.reason.too_many_admins":
+      "Un canal alcanzó el límite de Telegram de administradores o bots. Quita uno y reintenta.",
+    "bots.reason.admin_rights_missing":
+      "Faltan permisos de administrador en un canal. Tu cuenta debe poder añadir administradores.",
+    "bots.reason.admin_change_too_early":
+      "Telegram aún no permite que un inicio de sesión nuevo cambie administradores. Reintenta más tarde.",
+    "bots.reason.channel_unavailable": "Un canal es privado, se eliminó o tu cuenta no lo conoce.",
+    "bots.reason.rate_limited": "Telegram pidió al bot que espere.",
+    "bots.reason.signed_out":
+      "La sesión de Telegram ya no es válida. Reintenta; si falla, inicia sesión en Teldrive de nuevo.",
+    "bots.reason.connection_failed": "No se pudo conectar con Telegram.",
+    "bots.reason.database_failed": "La base de datos del servidor no respondió.",
+    "bots.reason.other": "Se produjo un error inesperado.",
+    "bots.reason.owner_account":
+      "Telegram rechaza tu propia cuenta, no el bot. Comprueba la cuenta en Telegram y luego inicia sesión en Teldrive de nuevo.",
+    "bots.reason.account_deleted": "Telegram dice que la cuenta se eliminó o se bloqueó.",
+    "bots.reason.groups_blocked": "Un ajuste de BotFather impide que el bot entre en canales.",
+    "bots.reason.removed_from_channel":
+      "El bot fue expulsado de un canal. Desbloquéalo allí en Telegram y reintenta.",
+    "bots.reason.too_many_channels": "El bot está en demasiados canales.",
+    "bots.off.not_set_up": "Aún no se usa: no se ha añadido a todos los canales.",
+    "bots.off.switched_off": "Desactivado por el servidor.",
+    "bots.advice.wait": "Inténtalo más tarde: Telegram no acepta solicitudes antes del {date}.",
+    "bots.advice.waitOpen":
+      "Inténtalo más tarde: Telegram permite que un inicio de sesión nuevo cambie administradores pasadas entre 24 y 48 horas.",
+    "bots.advice.new_token":
+      "Renueva el token: en @BotFather envía /mybots, elige el bot y luego API Token. Añade ese token arriba.",
+    "bots.advice.allow_groups":
+      "Permite el bot en canales: en @BotFather envía /setjoingroups, elige el bot y luego Enable. Después, reintenta.",
+    "bots.advice.remove": "Elimina este bot: no volverá a funcionar.",
+    "bots.advice.check_channels": "Mira los canales de este bot: la lista muestra dónde falló.",
+    "bots.advice.try_again": "Inténtalo de nuevo: ejecuta este bot otra vez.",
+    "bots.channels": "Canales",
+    "bots.channelsAria": "Canales del bot {name}",
+    "bots.channelsEmpty": "No hay canales registrados.",
+    "bots.channelsFailed": "Canales con un problema: {count}",
+    "bots.channelState.administrator": "Administrador",
+    "bots.channelState.refused": "Rechazado",
+    "bots.channelState.not_member": "No es miembro",
+    "bots.channelState.failed": "Sin respuesta",
+    "bots.channelState.untried": "Aún sin probar",
+    "bots.checkedAt": "Comprobado el {date}",
+    "bots.lastFinished":
+      "Este es el resultado de la última comprobación terminada. Una nueva aún no ha terminado.",
+    "bots.lastFinishedNext":
+      "Este es el resultado de la última comprobación terminada. La próxima empieza el {date}.",
+    "bots.lastTried": "Último intento: {date}",
+    "bots.checkDone": "Listo. El bot es administrador en todos los canales.",
+    "bots.allProgress": "{done} de {total} bots comprobados",
     "users.updated": "Usuario actualizado",
     "users.updateFailed": "No se pudo actualizar el usuario",
     "users.title": "Usuarios y roles",
@@ -2168,7 +2688,152 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "nav.sharedWithMe": "Compartilhados comigo",
     "nav.storage": "Armazenamento",
     "nav.tasks": "Tarefas",
+    "nav.problems": "Problemas",
     "nav.trash": "Lixeira",
+    "problems.title": "Problemas",
+    "problems.desc":
+      "O que deu errado, do mais recente ao mais antigo. A mesma falha é uma só linha com um contador.",
+    "problems.refresh": "Atualizar",
+    "problems.loadFailed": "Não foi possível carregar os problemas",
+    "problems.empty": "Nada deu errado",
+    "problems.emptyDesc":
+      "Tarefas com falha, arquivos perdidos, envios parados, bots recusados e erros do servidor aparecem aqui.",
+    "problems.new": "Novo",
+    "problems.newBadge": "Problemas novos",
+    "problems.count": "Quantidade: {count}",
+    "problems.first": "Primeiro em {date}",
+    "problems.more": "Problemas mais antigos que não são mostrados: {count}",
+    "problems.logSince":
+      "O servidor guarda as mensagens do seu log apenas na memória. Esta página as conhece desde o início do servidor em {date}.",
+    "problems.severity.warning": "Aviso",
+    "problems.severity.error": "Erro",
+    "problems.source.task": "Tarefa",
+    "problems.source.file": "Arquivo",
+    "problems.source.upload": "Envio",
+    "problems.source.bot": "Bot",
+    "problems.source.channel": "Canal",
+    "problems.source.login": "Login",
+    "problems.source.server": "Servidor",
+    "problems.id.request": "ID da solicitação",
+    "problems.id.task": "ID da tarefa",
+    "problems.id.bot": "ID do bot",
+    "problems.id.channel": "ID do canal",
+    "problems.id.file": "ID do arquivo",
+    "problems.id.upload": "ID do envio",
+    "problems.last.file": "Último arquivo:",
+    "problems.last.bot": "Último bot:",
+    "problems.last.channel": "Último canal:",
+    "problems.answer.given": "O Telegram respondeu: {answer}",
+    "problems.answer.late": "O Telegram não respondeu a tempo.",
+    "problems.answer.connection": "A conexão com o Telegram caiu.",
+    "problems.open.task": "Abrir tarefa",
+    "problems.open.tasks": "Abrir tarefas",
+    "problems.open.storage": "Abrir armazenamento",
+    "problems.open.bots": "Abrir bots",
+    "problems.open.bot": "Abrir bot",
+    "problems.open.channels": "Abrir canais",
+    "problems.open.sessions": "Abrir sessões",
+    "problems.event.task_failed": "Uma tarefa falhou definitivamente.",
+    "problems.event.task_retrying": "Uma tarefa falhou e será tentada de novo.",
+    "problems.event.import_failed": "Não foi possível ler origens de uma importação. As últimas:",
+    "problems.event.import_retrying":
+      "Não foi possível ler origens de uma importação, e haverá nova tentativa. As últimas:",
+    "problems.event.files_lost":
+      "O conteúdo de arquivos não está mais no Telegram. Último arquivo:",
+    "problems.event.upload_failed": "Um envio falhou definitivamente. Último arquivo:",
+    "problems.event.upload_expired": "Um envio não terminou a tempo. Último arquivo:",
+    "problems.event.upload_idle": "Um envio não recebe nada há um dia. Último arquivo:",
+    "problems.event.bot_off": "Um bot está desligado. Último bot:",
+    "problems.event.bot_failing": "Um bot está com problemas. Último bot:",
+    "problems.event.channel_full":
+      "O canal de envio está cheio e novos canais não são criados automaticamente. Canal:",
+    "problems.event.channel_not_selected": "Nenhum canal está selecionado para envios.",
+    "problems.event.channel_unavailable":
+      "O Telegram não tem mais o canal de envio, ou ele está fechado para sua conta.",
+    "problems.event.channel_unreadable": "O Telegram não mostra uma grande parte deste canal:",
+    "problems.event.login_ending": "Seu login do Telegram termina em breve.",
+    "problems.event.login_ended": "Seu login do Telegram terminou.",
+    "problems.event.request": "O servidor não conseguiu executar uma solicitação.",
+    "problems.event.uploadPart": "Uma parte de um envio não chegou ao Telegram.",
+    "problems.event.stream": "Um download ou outra transferência foi interrompido.",
+    "problems.event.flood": "O Telegram faz uma conta ou um bot esperar.",
+    "problems.event.telegram": "O Telegram não respondeu a uma solicitação como esperado.",
+    "problems.event.botLogin":
+      "O Telegram deixou de aceitar o login de um bot. O servidor entra novamente.",
+    "problems.event.botLoginLost":
+      "O Telegram encerrou o login de um bot porque o mesmo login estava em uso duas vezes ao mesmo tempo.",
+    "problems.event.signedOut": "O Telegram não aceita mais o login de uma conta deste servidor.",
+    "problems.event.database": "O banco de dados não respondeu a tempo ou não estava disponível.",
+    "problems.event.defaultApplication":
+      "O servidor usa o aplicativo de exemplo do Telegram, não um próprio.",
+    "problems.event.serverFault":
+      "Um erro no programa do servidor encerrou uma solicitação ao Telegram.",
+    "problems.event.preview": "O servidor não conseguiu criar a prévia de uma imagem.",
+    "problems.event.noPreviews":
+      "O servidor não consegue criar novas prévias de imagens. Todo o resto continua funcionando.",
+    "problems.event.botCheck":
+      "A verificação de um bot não deu um resultado claro. O bot fica como está.",
+    "problems.event.contentMissing":
+      "O Telegram não encontrou uma parte do conteúdo de um arquivo.",
+    "problems.event.botAnswersLost":
+      "Não foi possível salvar o que o Telegram respondeu sobre um bot.",
+    "problems.event.botsNotQueued":
+      "Faltam bots em um canal novo, e não foi possível criar a tarefa que os adiciona.",
+    "problems.event.channelNotReady": "O servidor não conseguiu concluir um novo canal de envio.",
+    "problems.event.deletionLate":
+      "O conteúdo de um arquivo excluído não pôde ser removido na hora.",
+    "problems.event.downloadCache":
+      "Não é possível usar o disco do cache de downloads, por exemplo porque está cheio.",
+    "problems.event.other": "O servidor informou um problema.",
+    "problems.next.task_failed": "Veja o erro da tarefa e inicie-a de novo.",
+    "problems.next.task_retrying": "Você não precisa fazer nada. Próxima tentativa: {date}",
+    "problems.next.import_failed":
+      "As outras origens da importação não são afetadas. Corrija a origem e inicie a tarefa dela de novo: só essa origem é lida.",
+    "problems.next.files_lost":
+      "Abra a página Armazenamento: ela mostra os nomes dos arquivos e diz o que fazer.",
+    "problems.next.contentMissing":
+      "Abra o arquivo de novo no mesmo ponto. Se ele reproduzir, deixe-o. O servidor pergunta de novo ao Telegram sozinho, e um arquivo realmente perdido aparece na página Armazenamento, normalmente em até um dia.",
+    "problems.next.upload_failed": "Envie o arquivo de novo.",
+    "problems.next.upload_expired":
+      "Envie o arquivo de novo. O servidor exclui as partes que tinham chegado.",
+    "problems.next.upload_idle":
+      "Continue o envio com o programa que o iniciou ou envie o arquivo de novo.",
+    "problems.next.bot":
+      "Execute só este bot na página Bots: a resposta de cada canal mostra a causa.",
+    "problems.next.new_token":
+      "No @BotFather, envie /mybots, escolha o bot e depois API Token. Adicione o token novo na página Bots.",
+    "problems.next.channel_full": "Crie ou selecione outro canal.",
+    "problems.next.channel_not_selected": "Selecione um canal.",
+    "problems.next.channel_unreadable":
+      "Verifique no Telegram se o canal ainda existe e se a sua conta está nele. A página Armazenamento mostra o canal afetado.",
+    "problems.next.login_ending": "Saia e entre de novo antes de {date}.",
+    "problems.next.login_ended": "Saia e entre de novo.",
+    "problems.next.request":
+      "Tente de novo. Se acontecer outra vez, procure o ID da solicitação no log do servidor.",
+    "problems.next.uploadPart":
+      "O programa que envia o arquivo precisa mandar esta parte de novo. O rclone faz isso sozinho; no navegador, retome o envio. Se o contador crescer e o arquivo não aparecer, execute os bots na página Bots: as respostas mostram a causa.",
+    "problems.next.flood": "O servidor continua sozinho depois de {date}.",
+    "problems.next.log": "Veja o log do servidor no horário desta linha.",
+    "problems.next.preview":
+      "A imagem não mudou; você ainda pode abri-la e baixá-la. Ela está danificada ou a prévia precisa de memória demais.",
+    "problems.next.again":
+      "Se algo foi interrompido nesse horário, inicie de novo. Se acontecer outra vez, veja o log do servidor no horário desta linha.",
+    "problems.next.signedOut":
+      "Se for a sua conta, saia e entre de novo. Se for outra conta, o dono dela precisa fazer isso.",
+    "problems.next.defaultApplication":
+      "O Telegram limita esse exemplo. Crie o seu aplicativo em my.telegram.org, coloque os valores dele em telegram.app-id e telegram.app-hash na configuração do servidor e reinicie o servidor. Depois disso, talvez seja preciso entrar de novo.",
+    "problems.next.lease":
+      "O servidor tenta de novo. Se o banco de dados não responder a tempo, uma parte de um envio falha, e o programa que envia precisa mandá-la outra vez.",
+    "problems.next.botAnswers": "Se faltarem respostas na página Bots, execute lá só esse bot.",
+    "problems.next.runBots": "Execute todos os bots na página Bots.",
+    "problems.next.channelNotReady":
+      "O próximo envio tenta de novo. Um canal que você mesmo cria precisa de outra tentativa na página Canais.",
+    "problems.next.downloadCache":
+      "Até lá os arquivos são lidos diretamente do Telegram. Libere espaço nesse disco ou verifique se o servidor pode gravar nele.",
+    "problems.next.auto":
+      "O servidor continua sozinho. Se o contador crescer, veja o log do servidor no horário desta linha.",
+    "problems.next.botLoginLost":
+      "O servidor continua sozinho: entra de novo com o token do bot. Se isso acontecer com frequência, verifique se só um servidor Teldrive usa este banco de dados e clique em “Provisionar” só para este bot.",
     "app.tagline": "Disco em nuvem",
     "title.app": "Teldrive",
     "title.recent": "Recentes",
@@ -2364,6 +3029,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Expandir prévia",
     "preview.restore": "Restaurar prévia",
     "preview.download": "Baixar",
+    "player.lost": "O conteúdo deste vídeo não está mais disponível no Telegram.",
+    "player.format":
+      "Este navegador não consegue reproduzir o formato deste vídeo. Baixe-o para assistir em outro aplicativo.",
     "preview.zoomOut": "Reduzir",
     "preview.zoomIn": "Ampliar",
     "preview.rotate": "Girar imagem",
@@ -2447,12 +3115,35 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.chooseUpload": "Escolher arquivos para envio",
     "files.nameLabel": "Nome",
     "files.folderCreated": "Pasta criada",
+    "errors.serverResultUnknown":
+      "O Teldrive encontrou um erro no servidor. Se você estava alterando algo, confira o resultado antes de tentar novamente.",
+    "errors.unreachable":
+      "O Teldrive não conseguiu acessar o servidor. Verifique sua conexão e tente novamente.",
+    "errors.signInExpired": "Sua sessão expirou. Entre novamente para continuar.",
+    "errors.forbidden": "Você não tem permissão para realizar esta ação.",
+    "errors.notFound": "O item solicitado não existe mais.",
+    "errors.tooManyRequests":
+      "O Teldrive está recebendo solicitações demais. Tente novamente em instantes.",
+    "errors.folderFailed": "Não foi possível carregar esta pasta",
+    "errors.listFailed": "Não foi possível carregar esta lista",
+    "errors.pageFailed": "Não foi possível exibir esta página",
+    "errors.pageFailedHint": "Tente novamente. Se não ajudar, recarregue a página no navegador.",
+    "errors.staleShown": "Não foi possível atualizar. Você vê o último estado carregado.",
+    "files.copyFailed": "Este item não foi copiado. Você pode copiá-lo novamente.",
+    "files.copyUnfinished":
+      "A primeira cópia ainda está em andamento ou foi interrompida. Tente novamente em dois minutos. Nada é copiado duas vezes.",
+    "files.copyTooLarge":
+      "Esta pasta tem arquivos demais para uma única cópia. Copie as subpastas uma de cada vez.",
     "files.folderCreateFailed": "Não foi possível criar a pasta",
     "files.renamed": "Item renomeado",
     "files.renameFailed": "Não foi possível renomear o item",
     "files.trashedOne": "{count} item movido para a lixeira",
     "files.trashedMany": "{count} itens movidos para a lixeira",
     "files.trashFailed": "Não foi possível mover os itens para a lixeira",
+    "files.trashTooLarge":
+      "Há itens demais para uma única etapa e nada foi alterado. Mova-os para a lixeira em partes menores, por exemplo uma subpasta de cada vez.",
+    "files.restoreTooLarge":
+      "A pasta tem itens demais para uma única etapa e continua na lixeira. Restaure-a quando o servidor estiver menos ocupado e não esvazie a lixeira antes.",
     "files.unsharedOne": "{count} item não mais compartilhado",
     "files.unsharedMany": "{count} itens não mais compartilhados",
     "files.unshareFailed": "Não foi possível remover o compartilhamento",
@@ -2474,6 +3165,17 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Arquivos e pastas excluídos aparecem aqui.",
     "trash.deletedOn": "Excluído {date}",
     "trash.restore": "Restaurar",
+    "trash.restoreSelected": "Restaurar seleção ({count})",
+    "trash.selectAll": "Selecionar tudo",
+    "trash.items": "Itens na lixeira",
+    "trash.restoredCount": "Restaurados: {count}",
+    "trash.notRestored": "Não restaurados: {count}",
+    "trash.reasonName":
+      "Outro item tem este nome na pasta original. Renomeie-o e restaure novamente.",
+    "trash.reasonFolder": "A pasta original está na lixeira ou foi excluída.",
+    "trash.reasonOlder":
+      "Uma cópia mais antiga com o mesmo nome. Voltou a que foi excluída por último; esta pode ser restaurada quando o nome estiver livre.",
+    "trash.reasonGone": "Não está mais na lixeira.",
     "trash.deleteForever": "Excluir para sempre",
     "trash.purgeTitle": "Excluir este item permanentemente?",
     "trash.purgeMessage":
@@ -2738,6 +3440,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "manager.dropSkippedMany": "Não foi possível ler pelo menos {count} itens soltos.",
     "manager.dropEmpty": "A pasta solta não contém arquivos.",
     "manager.dropFailed": "Não foi possível ler os arquivos soltos.",
+    "manager.uploadFailed": "Não foi possível iniciar o envio.",
     "manager.dropHere": "Solte arquivos para enviar para {path}",
     "manager.bookmarkedOne": "{count} item favoritado",
     "manager.bookmarkedMany": "{count} itens favoritados",
@@ -2872,10 +3575,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Rastreamento",
     "taskDetail.broken": "Arquivos quebrados",
     "taskDetail.brokenDesc":
-      "Arquivos com mensagens ausentes no Telegram; reenvie os originais para repará-los.",
-    "taskDetail.brokenTruncated": "Lista truncada; baixe para ver o conjunto completo.",
+      "O Telegram não encontrou uma parte do conteúdo destes arquivos, e o servidor não consegue repará-los. Abra primeiro o arquivo no ponto em que ele parou: se ele reproduzir, deixe-o, o servidor verifica a lista de novo sozinho. Se não, obtenha o arquivo de novo onde você o conseguiu, exclua-o aqui (ele vai para a lixeira) e depois envie-o. Um arquivo sai desta lista assim que é excluído ou substituído.",
+    "taskDetail.brokenTruncated": "Mostrando os primeiros {shown} de {total}.",
     "taskDetail.downloadList": "Baixar lista",
-    "taskDetail.unnamed": "Arquivo sem nome",
     "taskDetail.missingOne": "{count} parte ausente",
     "taskDetail.missingMany": "{count} partes ausentes",
     "taskDetail.parent": "Pai {id}",
@@ -2896,8 +3598,22 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.retryable": "Aguardando outra tentativa",
     "taskDetail.sum.running": "A tarefa está em execução",
     "taskDetail.sum.completed": "Tarefa concluída com sucesso",
+    "taskDetail.sum.partial": "Concluída, mas origens não lidas: {failed} de {sources}",
     "taskDetail.sum.discarded": "A tarefa esgotou as tentativas",
     "taskDetail.sum.cancelled": "A tarefa foi cancelada",
+    "imports.reason.not_found": "O arquivo não existe lá.",
+    "imports.reason.refused": "O servidor não tem permissão para ler.",
+    "imports.reason.unreachable": "O outro servidor não respondeu.",
+    "imports.reason.not_asked": "Não consultada: o tempo para ler a lista acabou.",
+    "imports.reason.certificate": "O certificado do outro servidor não é válido.",
+    "imports.reason.private_address":
+      "O endereço pertence a uma rede privada. Esses endereços não são lidos.",
+    "imports.reason.no_length": "O outro servidor não informa o tamanho do arquivo.",
+    "imports.reason.changed": "O arquivo mudou desde o início da importação. Inicie uma nova.",
+    "imports.reason.bad_answer": "O outro servidor deu uma resposta que não é um arquivo completo.",
+    "imports.reason.invalid": "Não é possível usar o endereço, o caminho ou o nome de destino.",
+    "taskDetail.import.read": "Origens lidas: {read} de {sources}. Arquivos na fila: {files}.",
+    "taskDetail.import.failed": "Não lidas. Cada uma tem uma tarefa própria que tenta de novo:",
     "taskDetail.delete": "Excluir",
     "storage.title": "Armazenamento",
     "storage.desc":
@@ -2925,6 +3641,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.distributionDesc": "Partes do Telegram armazenadas nos canais configurados.",
     "storage.manage": "Gerenciar canais",
     "storage.selected": "Selecionado",
+    "storage.unreadable": "Não legível",
     "storage.parts": "{count} partes · {pct}%",
     "storage.emptyChannels": "Nenhum canal de armazenamento configurado.",
     "storage.cleanup": "Oportunidades de limpeza",
@@ -3040,7 +3757,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "Nenhum bot do Telegram configurado.",
     "bots.allTitle": "Provisionar todos os bots do Telegram?",
     "bots.allMsg":
-      "Verifica cada bot configurado e repara seu acesso de admin aos seus canais registrados usando sua conta. Cada bot roda em sua própria tarefa, incluindo bots não mostrados aqui. Acompanhe em Tarefas.",
+      "Verifica cada bot configurado e repara seu acesso de admin aos seus canais registrados usando sua conta. Cada bot roda em sua própria tarefa. Acompanhe em Tarefas.",
     "bots.allConfirm": "Provisionar todos os bots",
     "bots.oneTitle": "Provisionar bot do Telegram?",
     "bots.oneMsg":
@@ -3054,6 +3771,70 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} token tinha formato inválido",
     "bots.invalidMany": "{count} tokens tinham formato inválido",
     "bots.addedAt": "Adicionado em {date}",
+    "bots.summary": "{working} funcionam, {stopped} parados",
+    "bots.summaryWaiting": "{working} funcionam, {waiting} aguardando, {stopped} parados",
+    "bots.waiting": "Aguardando",
+    "bots.waitingUntil": "Aguardando até {date}",
+    "bots.lastUpload": "Último envio bem-sucedido: {date}",
+    "bots.failures": "Falhas desde o último sucesso: {count}",
+    "bots.retry": "Tentar novamente",
+    "bots.retryAria": "Tentar novamente o bot {name}",
+    "bots.retryRunning": "O bot está sendo verificado…",
+    "bots.retryNext": "Ainda não concluído. Próxima tentativa: {date}",
+    "bots.retryDone": "Pronto. O bot voltou a funcionar.",
+    "bots.retryFailed": "A verificação falhou.",
+    "bots.reason.token_rejected":
+      "O Telegram não aceita o token. Adicione o bot novamente com um token válido.",
+    "bots.reason.too_many_admins":
+      "Um canal atingiu o limite do Telegram de administradores ou bots. Remova um e tente novamente.",
+    "bots.reason.admin_rights_missing":
+      "Faltam direitos de administrador em um canal. Sua conta precisa poder adicionar administradores.",
+    "bots.reason.admin_change_too_early":
+      "O Telegram ainda não permite que um novo login altere administradores. Tente mais tarde.",
+    "bots.reason.channel_unavailable":
+      "Um canal é privado, foi excluído ou não é conhecido pela sua conta.",
+    "bots.reason.rate_limited": "O Telegram pediu que o bot aguarde.",
+    "bots.reason.signed_out":
+      "O login do Telegram não é mais válido. Tente de novo; se falhar, entre no Teldrive novamente.",
+    "bots.reason.connection_failed": "Não foi possível acessar o Telegram.",
+    "bots.reason.database_failed": "O banco de dados do servidor não respondeu.",
+    "bots.reason.other": "Ocorreu um erro inesperado.",
+    "bots.reason.owner_account":
+      "O Telegram recusa a sua própria conta, não o bot. Verifique a conta no Telegram e depois entre no Teldrive novamente.",
+    "bots.reason.account_deleted": "O Telegram informa que a conta foi excluída ou banida.",
+    "bots.reason.groups_blocked": "Uma configuração no BotFather impede o bot de entrar em canais.",
+    "bots.reason.removed_from_channel":
+      "O bot foi removido de um canal. Desbloqueie-o lá no Telegram e tente novamente.",
+    "bots.reason.too_many_channels": "O bot está em canais demais.",
+    "bots.off.not_set_up": "Ainda não está em uso: não foi adicionado a todos os canais.",
+    "bots.off.switched_off": "Desativado pelo servidor.",
+    "bots.advice.wait": "Tente mais tarde: o Telegram não aceita solicitações antes de {date}.",
+    "bots.advice.waitOpen":
+      "Tente mais tarde: o Telegram permite que um novo login altere administradores depois de 24 a 48 horas.",
+    "bots.advice.new_token":
+      "Renove o token: no @BotFather, envie /mybots, escolha o bot e depois API Token. Adicione esse token acima.",
+    "bots.advice.allow_groups":
+      "Permita o bot em canais: no @BotFather, envie /setjoingroups, escolha o bot e depois Enable. Em seguida, tente novamente.",
+    "bots.advice.remove": "Remova este bot: ele não voltará a funcionar.",
+    "bots.advice.check_channels": "Veja os canais deste bot: a lista mostra onde ele falhou.",
+    "bots.advice.try_again": "Tente de novo: execute este bot mais uma vez.",
+    "bots.channels": "Canais",
+    "bots.channelsAria": "Canais do bot {name}",
+    "bots.channelsEmpty": "Nenhum canal registrado.",
+    "bots.channelsFailed": "Canais com problema: {count}",
+    "bots.channelState.administrator": "Administrador",
+    "bots.channelState.refused": "Recusado",
+    "bots.channelState.not_member": "Não é membro",
+    "bots.channelState.failed": "Sem resposta",
+    "bots.channelState.untried": "Ainda não testado",
+    "bots.checkedAt": "Verificado em {date}",
+    "bots.lastFinished":
+      "Este é o resultado da última verificação concluída. Uma nova ainda não terminou.",
+    "bots.lastFinishedNext":
+      "Este é o resultado da última verificação concluída. A próxima começa em {date}.",
+    "bots.lastTried": "Última tentativa: {date}",
+    "bots.checkDone": "Pronto. O bot é administrador em todos os canais.",
+    "bots.allProgress": "{done} de {total} bots verificados",
     "users.updated": "Usuário atualizado",
     "users.updateFailed": "Não foi possível atualizar o usuário",
     "users.title": "Usuários e papéis",
@@ -3228,7 +4009,147 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "nav.sharedWithMe": "Доступные мне",
     "nav.storage": "Хранилище",
     "nav.tasks": "Задачи",
+    "nav.problems": "Проблемы",
     "nav.trash": "Корзина",
+    "problems.title": "Проблемы",
+    "problems.desc":
+      "Что пошло не так, сначала новое. Одинаковый сбой занимает одну строку со счётчиком.",
+    "problems.refresh": "Обновить",
+    "problems.loadFailed": "Не удалось загрузить список проблем",
+    "problems.empty": "Проблем нет",
+    "problems.emptyDesc":
+      "Здесь появляются неудачные задачи, потерянные файлы, зависшие загрузки, отклонённые боты и ошибки сервера.",
+    "problems.new": "Новое",
+    "problems.newBadge": "Новые проблемы",
+    "problems.count": "Количество: {count}",
+    "problems.first": "Впервые {date}",
+    "problems.more": "Более старые проблемы, которые не показаны: {count}",
+    "problems.logSince":
+      "Сообщения своего журнала сервер хранит только в памяти. Эта страница знает их с запуска сервера {date}.",
+    "problems.severity.warning": "Предупреждение",
+    "problems.severity.error": "Ошибка",
+    "problems.source.task": "Задача",
+    "problems.source.file": "Файл",
+    "problems.source.upload": "Загрузка",
+    "problems.source.bot": "Бот",
+    "problems.source.channel": "Канал",
+    "problems.source.login": "Вход",
+    "problems.source.server": "Сервер",
+    "problems.id.request": "ID запроса",
+    "problems.id.task": "ID задачи",
+    "problems.id.bot": "ID бота",
+    "problems.id.channel": "ID канала",
+    "problems.id.file": "ID файла",
+    "problems.id.upload": "ID загрузки",
+    "problems.last.file": "Последний файл:",
+    "problems.last.bot": "Последний бот:",
+    "problems.last.channel": "Последний канал:",
+    "problems.answer.given": "Ответ Telegram: {answer}",
+    "problems.answer.late": "Telegram не ответил вовремя.",
+    "problems.answer.connection": "Соединение с Telegram оборвалось.",
+    "problems.open.task": "Открыть задачу",
+    "problems.open.tasks": "Открыть задачи",
+    "problems.open.storage": "Открыть хранилище",
+    "problems.open.bots": "Открыть ботов",
+    "problems.open.bot": "Открыть бота",
+    "problems.open.channels": "Открыть каналы",
+    "problems.open.sessions": "Открыть сеансы",
+    "problems.event.task_failed": "Задача окончательно не выполнена.",
+    "problems.event.task_retrying": "Задача не выполнена и будет повторена.",
+    "problems.event.import_failed": "Не удалось прочитать источники импорта. Последние:",
+    "problems.event.import_retrying":
+      "Не удалось прочитать источники импорта, попытка будет повторена. Последние:",
+    "problems.event.files_lost": "Содержимого файлов больше нет в Telegram. Последний файл:",
+    "problems.event.upload_failed": "Загрузка окончательно не удалась. Последний файл:",
+    "problems.event.upload_expired": "Загрузка не завершилась вовремя. Последний файл:",
+    "problems.event.upload_idle": "Загрузка сутки ничего не получает. Последний файл:",
+    "problems.event.bot_off": "Бот отключён. Последний бот:",
+    "problems.event.bot_failing": "У бота проблемы. Последний бот:",
+    "problems.event.channel_full":
+      "Канал для загрузок заполнен, а новые каналы не создаются автоматически. Канал:",
+    "problems.event.channel_not_selected": "Канал для загрузок не выбран.",
+    "problems.event.channel_unavailable":
+      "Канала для загрузок больше нет в Telegram, или он закрыт для вашего аккаунта.",
+    "problems.event.channel_unreadable": "Telegram не показывает большую часть этого канала:",
+    "problems.event.login_ending": "Ваш вход в Telegram скоро закончится.",
+    "problems.event.login_ended": "Ваш вход в Telegram закончился.",
+    "problems.event.request": "Сервер не смог выполнить запрос.",
+    "problems.event.uploadPart": "Часть загружаемого файла не дошла до Telegram.",
+    "problems.event.stream": "Скачивание или другая передача прервалась.",
+    "problems.event.flood": "Telegram заставляет ждать аккаунт или бота.",
+    "problems.event.telegram": "Telegram ответил на запрос не так, как ожидалось.",
+    "problems.event.botLogin": "Telegram перестал принимать вход бота. Сервер входит заново.",
+    "problems.event.botLoginLost":
+      "Telegram завершил вход бота, потому что один и тот же вход использовался дважды одновременно.",
+    "problems.event.signedOut":
+      "Telegram больше не принимает вход одного из аккаунтов этого сервера.",
+    "problems.event.database": "База данных не ответила вовремя или была недоступна.",
+    "problems.event.defaultApplication":
+      "Сервер использует пример приложения Telegram, а не собственное приложение.",
+    "problems.event.serverFault": "Ошибка в программе сервера прервала запрос к Telegram.",
+    "problems.event.preview": "Сервер не смог создать превью изображения.",
+    "problems.event.noPreviews":
+      "Сервер не может создавать новые превью изображений. Всё остальное работает.",
+    "problems.event.botCheck": "Проверка бота не дала ясного результата. Бот остаётся как есть.",
+    "problems.event.contentMissing": "Telegram не нашёл часть содержимого файла.",
+    "problems.event.botAnswersLost": "Не удалось сохранить, что Telegram ответил по боту.",
+    "problems.event.botsNotQueued":
+      "В новом канале не хватает ботов, а задачу, которая их добавит, создать не удалось.",
+    "problems.event.channelNotReady": "Сервер не смог подготовить новый канал для загрузок.",
+    "problems.event.deletionLate": "Содержимое удалённого файла не удалось убрать сразу.",
+    "problems.event.downloadCache":
+      "Диск кеша загрузок нельзя использовать, например потому что он заполнен.",
+    "problems.event.other": "Сервер сообщил о проблеме.",
+    "problems.next.task_failed": "Посмотрите ошибку задачи и запустите её снова.",
+    "problems.next.task_retrying": "Ничего делать не нужно. Следующая попытка: {date}",
+    "problems.next.import_failed":
+      "Другие источники импорта это не затрагивает. Исправьте источник и снова запустите его задачу: будет прочитан только он.",
+    "problems.next.files_lost":
+      "Откройте страницу «Хранилище»: там названы файлы и сказано, что делать.",
+    "problems.next.contentMissing":
+      "Откройте файл ещё раз на том же месте. Если он воспроизводится, оставьте его. Сервер сам ещё раз спросит Telegram, и действительно потерянный файл появится на странице «Хранилище», обычно в течение суток.",
+    "problems.next.upload_failed": "Загрузите файл заново.",
+    "problems.next.upload_expired":
+      "Загрузите файл заново. Сервер удалит части, которые успели прийти.",
+    "problems.next.upload_idle":
+      "Продолжите загрузку программой, которая её начала, или загрузите файл заново.",
+    "problems.next.bot":
+      "Запустите только этого бота на странице ботов: ответ по каждому каналу покажет причину.",
+    "problems.next.new_token":
+      "В @BotFather отправьте /mybots, выберите бота, затем API Token. Добавьте новый токен на странице ботов.",
+    "problems.next.channel_full": "Создайте или выберите другой канал.",
+    "problems.next.channel_not_selected": "Выберите канал.",
+    "problems.next.channel_unreadable":
+      "Проверьте в Telegram, что канал ещё существует и что ваш аккаунт в нём состоит. Нужный канал показан на странице «Хранилище».",
+    "problems.next.login_ending": "Выйдите и войдите снова до {date}.",
+    "problems.next.login_ended": "Выйдите и войдите снова.",
+    "problems.next.request":
+      "Попробуйте ещё раз. Если это повторится, найдите ID запроса в журнале сервера.",
+    "problems.next.uploadPart":
+      "Программа, которая загружает файл, должна отправить эту часть ещё раз. rclone делает это сам; в браузере продолжите загрузку. Если счётчик растёт, а файл не появляется, запустите ботов на странице ботов: их ответы покажут причину.",
+    "problems.next.flood": "Сервер продолжит сам после {date}.",
+    "problems.next.log": "Посмотрите журнал сервера за время этой строки.",
+    "problems.next.preview":
+      "Само изображение не изменилось: его по-прежнему можно открыть и скачать. Оно повреждено, или для превью нужно слишком много памяти.",
+    "problems.next.again":
+      "Если в это время что-то прервалось, запустите это снова. Если это повторится, посмотрите журнал сервера за время этой строки.",
+    "problems.next.signedOut":
+      "Если это ваш аккаунт, выйдите и войдите снова. Если чужой, это должен сделать его владелец.",
+    "problems.next.defaultApplication":
+      "Telegram ограничивает этот пример. Создайте своё приложение на my.telegram.org, укажите его значения в telegram.app-id и telegram.app-hash в настройках сервера и перезапустите сервер. После этого может понадобиться войти заново.",
+    "problems.next.lease":
+      "Сервер пробует снова. Если база данных не ответит вовремя, часть загрузки не сохранится, и программа, которая загружает, должна отправить её ещё раз.",
+    "problems.next.botAnswers":
+      "Если на странице ботов не хватает ответов, запустите там только этого бота.",
+    "problems.next.runBots": "Запустите всех ботов на странице ботов.",
+    "problems.next.channelNotReady":
+      "Следующая загрузка попробует снова. Канал, который вы создаёте сами, нужно создать ещё раз на странице каналов.",
+    "problems.next.downloadCache":
+      "До тех пор файлы читаются прямо из Telegram. Освободите место на этом диске или проверьте, что сервер может на него писать.",
+    "problems.next.auto":
+      "Сервер продолжает работу сам. Если счётчик растёт, посмотрите журнал сервера за время этой строки.",
+    "problems.next.botLoginLost":
+      "Сервер продолжает работу сам: он снова входит с токеном бота. Если это случается часто, проверьте, что эту базу данных использует только один сервер Teldrive, затем нажмите «Подготовить» только для этого бота.",
     "app.tagline": "Облачный диск",
     "title.app": "Teldrive",
     "title.recent": "Недавние",
@@ -3424,6 +4345,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Развернуть просмотр",
     "preview.restore": "Восстановить просмотр",
     "preview.download": "Скачать",
+    "player.lost": "Содержимого этого видео больше нет в Telegram.",
+    "player.format":
+      "Этот браузер не может воспроизвести формат этого видео. Скачайте его и откройте в другом приложении.",
     "preview.zoomOut": "Уменьшить",
     "preview.zoomIn": "Увеличить",
     "preview.rotate": "Повернуть изображение",
@@ -3506,12 +4430,36 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.chooseUpload": "Выбрать файлы для загрузки",
     "files.nameLabel": "Имя",
     "files.folderCreated": "Папка создана",
+    "errors.serverResultUnknown":
+      "На сервере Teldrive произошла ошибка. Если вы что-то меняли, проверьте результат, прежде чем повторить попытку.",
+    "errors.unreachable":
+      "Не удалось связаться с сервером Teldrive. Проверьте подключение и повторите попытку.",
+    "errors.signInExpired": "Срок действия входа истёк. Войдите снова, чтобы продолжить.",
+    "errors.forbidden": "У вас нет прав на это действие.",
+    "errors.notFound": "Запрошенного элемента больше нет.",
+    "errors.tooManyRequests":
+      "Teldrive получает слишком много запросов. Повторите попытку чуть позже.",
+    "errors.folderFailed": "Не удалось загрузить эту папку",
+    "errors.listFailed": "Не удалось загрузить этот список",
+    "errors.pageFailed": "Не удалось показать эту страницу",
+    "errors.pageFailedHint":
+      "Повторите попытку. Если это не поможет, обновите страницу в браузере.",
+    "errors.staleShown": "Не удалось обновить. Показано последнее загруженное состояние.",
+    "files.copyFailed": "Этот элемент не скопирован. Его можно скопировать ещё раз.",
+    "files.copyUnfinished":
+      "Первое копирование ещё выполняется или было прервано. Повторите попытку через две минуты. Ничего не будет скопировано дважды.",
+    "files.copyTooLarge":
+      "В этой папке слишком много файлов для одного копирования. Копируйте вложенные папки по одной.",
     "files.folderCreateFailed": "Не удалось создать папку",
     "files.renamed": "Элемент переименован",
     "files.renameFailed": "Не удалось переименовать элемент",
     "files.trashedOne": "Элементов в корзину: {count}",
     "files.trashedMany": "Элементов в корзину: {count}",
     "files.trashFailed": "Не удалось переместить элементы в корзину",
+    "files.trashTooLarge":
+      "Для одного шага элементов слишком много, ничего не изменено. Перемещайте их в корзину частями, например по одной вложенной папке.",
+    "files.restoreTooLarge":
+      "В папке слишком много элементов для одного шага, она осталась в корзине. Восстановите её, когда сервер будет менее загружен, и до этого не очищайте корзину.",
     "files.unsharedOne": "Доступ закрыт: {count} шт.",
     "files.unsharedMany": "Доступ закрыт: {count} шт.",
     "files.unshareFailed": "Не удалось закрыть доступ",
@@ -3534,6 +4482,17 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Удалённые файлы и папки появятся здесь.",
     "trash.deletedOn": "Удалён {date}",
     "trash.restore": "Восстановить",
+    "trash.restoreSelected": "Восстановить выбранные ({count})",
+    "trash.selectAll": "Выбрать всё",
+    "trash.items": "Элементы в корзине",
+    "trash.restoredCount": "Восстановлено: {count}",
+    "trash.notRestored": "Не восстановлено: {count}",
+    "trash.reasonName":
+      "В исходной папке есть другой элемент с таким именем. Переименуйте его и повторите восстановление.",
+    "trash.reasonFolder": "Исходная папка в корзине или удалена.",
+    "trash.reasonOlder":
+      "Более старая копия с тем же именем. Вернулась та, что удалена последней; эту можно восстановить, когда имя освободится.",
+    "trash.reasonGone": "Больше нет в корзине.",
     "trash.deleteForever": "Удалить навсегда",
     "trash.purgeTitle": "Удалить этот элемент навсегда?",
     "trash.purgeMessage":
@@ -3799,6 +4758,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "manager.dropSkippedMany": "Не удалось прочитать как минимум {count} перетащенных элементов.",
     "manager.dropEmpty": "В перетащенной папке нет файлов.",
     "manager.dropFailed": "Не удалось прочитать перетащенные файлы.",
+    "manager.uploadFailed": "Не удалось начать загрузку.",
     "manager.dropHere": "Перетащите файлы для загрузки в {path}",
     "manager.bookmarkedOne": "В закладках: {count} шт.",
     "manager.bookmarkedMany": "В закладках: {count} шт.",
@@ -3932,10 +4892,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Трассировка",
     "taskDetail.broken": "Повреждённые файлы",
     "taskDetail.brokenDesc":
-      "Файлы с отсутствующими сообщениями в Telegram — загрузите оригиналы повторно.",
-    "taskDetail.brokenTruncated": "Список обрезан; скачайте для полного списка.",
+      "Telegram не нашёл часть содержимого этих файлов, и сервер не может их восстановить. Сначала откройте файл на том месте, где он остановился: если он воспроизводится, оставьте его, сервер сам ещё раз проверит список. Если нет, скачайте файл заново там, где вы его брали, удалите его здесь (он попадёт в корзину) и загрузите снова. Файл исчезнет из списка, как только он удалён или заменён.",
+    "taskDetail.brokenTruncated": "Показаны первые {shown} из {total}.",
     "taskDetail.downloadList": "Скачать список",
-    "taskDetail.unnamed": "Файл без имени",
     "taskDetail.missingOne": "Отсутствует частей: {count}",
     "taskDetail.missingMany": "Отсутствует частей: {count}",
     "taskDetail.parent": "Родитель {id}",
@@ -3956,8 +4915,22 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.retryable": "Ожидает следующей попытки",
     "taskDetail.sum.running": "Задача выполняется",
     "taskDetail.sum.completed": "Задача успешно завершена",
+    "taskDetail.sum.partial": "Завершена, но не прочитано источников: {failed} из {sources}",
     "taskDetail.sum.discarded": "Задача исчерпала попытки",
     "taskDetail.sum.cancelled": "Задача была отменена",
+    "imports.reason.not_found": "Файла там нет.",
+    "imports.reason.refused": "У сервера нет права его читать.",
+    "imports.reason.unreachable": "Другой сервер не ответил.",
+    "imports.reason.not_asked": "Не запрашивался: время на чтение списка вышло.",
+    "imports.reason.certificate": "Сертификат другого сервера недействителен.",
+    "imports.reason.private_address": "Адрес принадлежит частной сети. Такие адреса не читаются.",
+    "imports.reason.no_length": "Другой сервер не сообщает размер файла.",
+    "imports.reason.changed": "Файл изменился после запуска импорта. Запустите новый импорт.",
+    "imports.reason.bad_answer": "Ответ другого сервера не является целым файлом.",
+    "imports.reason.invalid": "Адрес, путь или имя назначения использовать нельзя.",
+    "taskDetail.import.read":
+      "Прочитано источников: {read} из {sources}. Файлов в очереди: {files}.",
+    "taskDetail.import.failed": "Не прочитаны. У каждого своя задача, которая повторяет попытку:",
     "taskDetail.delete": "Удалить",
     "storage.title": "Хранилище",
     "storage.desc":
@@ -3985,6 +4958,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.distributionDesc": "Части Telegram на настроенных каналах.",
     "storage.manage": "Управление каналами",
     "storage.selected": "Выбран",
+    "storage.unreadable": "Не читается",
     "storage.parts": "Частей: {count} · {pct}%",
     "storage.emptyChannels": "Каналы хранилища не настроены.",
     "storage.cleanup": "Возможности очистки",
@@ -4114,6 +5088,70 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "Неверный формат: {count}",
     "bots.invalidMany": "Неверный формат: {count}",
     "bots.addedAt": "Добавлен {date}",
+    "bots.summary": "Работают: {working}, остановлены: {stopped}",
+    "bots.summaryWaiting": "Работают: {working}, ждут: {waiting}, остановлены: {stopped}",
+    "bots.waiting": "Ждёт",
+    "bots.waitingUntil": "Ждёт до {date}",
+    "bots.lastUpload": "Последняя успешная отправка в Telegram: {date}",
+    "bots.failures": "Сбоев после последнего успеха: {count}",
+    "bots.retry": "Повторить",
+    "bots.retryAria": "Повторить для бота {name}",
+    "bots.retryRunning": "Бот проверяется…",
+    "bots.retryNext": "Пока не готово. Следующая попытка: {date}",
+    "bots.retryDone": "Готово. Бот снова работает.",
+    "bots.retryFailed": "Проверка не удалась.",
+    "bots.reason.token_rejected":
+      "Telegram не принимает токен. Добавьте бота снова с действующим токеном.",
+    "bots.reason.too_many_admins":
+      "В канале достигнут лимит Telegram на администраторов или ботов. Удалите одного и повторите.",
+    "bots.reason.admin_rights_missing":
+      "Не хватает прав администратора в канале. Ваш аккаунт должен иметь право добавлять администраторов.",
+    "bots.reason.admin_change_too_early":
+      "Telegram пока не разрешает новому входу менять администраторов. Повторите позже.",
+    "bots.reason.channel_unavailable": "Канал закрыт, удалён или неизвестен вашему аккаунту.",
+    "bots.reason.rate_limited": "Telegram попросил бота подождать.",
+    "bots.reason.signed_out":
+      "Вход в Telegram больше не действует. Повторите; если не поможет, войдите в Teldrive снова.",
+    "bots.reason.connection_failed": "Не удалось связаться с Telegram.",
+    "bots.reason.database_failed": "База данных сервера не ответила.",
+    "bots.reason.other": "Произошла непредвиденная ошибка.",
+    "bots.reason.owner_account":
+      "Telegram не принимает ваш собственный аккаунт, а не бота. Проверьте аккаунт в Telegram, затем снова войдите в Teldrive.",
+    "bots.reason.account_deleted": "Telegram сообщает, что аккаунт удалён или заблокирован.",
+    "bots.reason.groups_blocked": "Настройка в BotFather не пускает бота в каналы.",
+    "bots.reason.removed_from_channel":
+      "Бота удалили из канала. Разблокируйте его там в Telegram и повторите.",
+    "bots.reason.too_many_channels": "Бот состоит в слишком большом числе каналов.",
+    "bots.off.not_set_up": "Ещё не используется: бот добавлен не во все каналы.",
+    "bots.off.switched_off": "Отключён сервером.",
+    "bots.advice.wait": "Попробуйте позже: Telegram не принимает запросы до {date}.",
+    "bots.advice.waitOpen":
+      "Попробуйте позже: Telegram разрешает новому входу менять администраторов через 24–48 часов.",
+    "bots.advice.new_token":
+      "Обновите токен: в @BotFather отправьте /mybots, выберите бота, затем API Token. Добавьте этот токен выше.",
+    "bots.advice.allow_groups":
+      "Разрешите боту каналы: в @BotFather отправьте /setjoingroups, выберите бота, затем Enable. После этого повторите.",
+    "bots.advice.remove": "Удалите этого бота: он больше не заработает.",
+    "bots.advice.check_channels":
+      "Посмотрите каналы этого бота: в списке видно, где произошла ошибка.",
+    "bots.advice.try_again": "Попробуйте ещё раз: запустите проверку этого бота снова.",
+    "bots.channels": "Каналы",
+    "bots.channelsAria": "Каналы бота {name}",
+    "bots.channelsEmpty": "Нет зарегистрированных каналов.",
+    "bots.channelsFailed": "Каналы с проблемой: {count}",
+    "bots.channelState.administrator": "Администратор",
+    "bots.channelState.refused": "Отказано",
+    "bots.channelState.not_member": "Не участник",
+    "bots.channelState.failed": "Нет ответа",
+    "bots.channelState.untried": "Ещё не проверялся",
+    "bots.checkedAt": "Проверено {date}",
+    "bots.lastFinished":
+      "Это результат последней завершённой проверки. Новая проверка ещё не закончена.",
+    "bots.lastFinishedNext":
+      "Это результат последней завершённой проверки. Следующая проверка начнётся {date}.",
+    "bots.lastTried": "Последняя попытка: {date}",
+    "bots.checkDone": "Готово. Бот — администратор во всех каналах.",
+    "bots.allProgress": "Проверено ботов: {done} из {total}",
     "users.updated": "Пользователь обновлён",
     "users.updateFailed": "Не удалось обновить пользователя",
     "users.title": "Пользователи и роли",
@@ -4287,7 +5325,153 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "nav.sharedWithMe": "Partagés avec moi",
     "nav.storage": "Stockage",
     "nav.tasks": "Tâches",
+    "nav.problems": "Problèmes",
     "nav.trash": "Corbeille",
+    "problems.title": "Problèmes",
+    "problems.desc":
+      "Ce qui a échoué, du plus récent au plus ancien. Une même panne tient sur une ligne avec un compteur.",
+    "problems.refresh": "Actualiser",
+    "problems.loadFailed": "Impossible de charger les problèmes",
+    "problems.empty": "Aucun problème",
+    "problems.emptyDesc":
+      "Les tâches échouées, les fichiers perdus, les envois bloqués, les bots refusés et les erreurs du serveur apparaissent ici.",
+    "problems.new": "Nouveau",
+    "problems.newBadge": "Nouveaux problèmes",
+    "problems.count": "Nombre : {count}",
+    "problems.first": "Première fois le {date}",
+    "problems.more": "Problèmes plus anciens non affichés : {count}",
+    "problems.logSince":
+      "Le serveur garde les messages de son journal en mémoire seulement. Cette page les connaît depuis le démarrage du serveur, le {date}.",
+    "problems.severity.warning": "Avertissement",
+    "problems.severity.error": "Erreur",
+    "problems.source.task": "Tâche",
+    "problems.source.file": "Fichier",
+    "problems.source.upload": "Envoi",
+    "problems.source.bot": "Bot",
+    "problems.source.channel": "Canal",
+    "problems.source.login": "Connexion",
+    "problems.source.server": "Serveur",
+    "problems.id.request": "ID de la requête",
+    "problems.id.task": "ID de la tâche",
+    "problems.id.bot": "ID du bot",
+    "problems.id.channel": "ID du canal",
+    "problems.id.file": "ID du fichier",
+    "problems.id.upload": "ID de l’envoi",
+    "problems.last.file": "Dernier fichier :",
+    "problems.last.bot": "Dernier bot :",
+    "problems.last.channel": "Dernier canal :",
+    "problems.answer.given": "Réponse de Telegram : {answer}",
+    "problems.answer.late": "Telegram n’a pas répondu à temps.",
+    "problems.answer.connection": "La connexion à Telegram s’est interrompue.",
+    "problems.open.task": "Ouvrir la tâche",
+    "problems.open.tasks": "Ouvrir les tâches",
+    "problems.open.storage": "Ouvrir le stockage",
+    "problems.open.bots": "Ouvrir les bots",
+    "problems.open.bot": "Ouvrir le bot",
+    "problems.open.channels": "Ouvrir les canaux",
+    "problems.open.sessions": "Ouvrir les sessions",
+    "problems.event.task_failed": "Une tâche a définitivement échoué.",
+    "problems.event.task_retrying": "Une tâche a échoué et sera relancée.",
+    "problems.event.import_failed":
+      "Des sources d’une importation n’ont pas pu être lues. Les dernières :",
+    "problems.event.import_retrying":
+      "Des sources d’une importation n’ont pas pu être lues et seront réessayées. Les dernières :",
+    "problems.event.files_lost":
+      "Le contenu de fichiers n’est plus dans Telegram. Dernier fichier :",
+    "problems.event.upload_failed": "Un envoi a définitivement échoué. Dernier fichier :",
+    "problems.event.upload_expired": "Un envoi ne s’est pas terminé à temps. Dernier fichier :",
+    "problems.event.upload_idle": "Un envoi n’a rien reçu depuis un jour. Dernier fichier :",
+    "problems.event.bot_off": "Un bot est désactivé. Dernier bot :",
+    "problems.event.bot_failing": "Un bot a des problèmes. Dernier bot :",
+    "problems.event.channel_full":
+      "Le canal d’envoi est plein et de nouveaux canaux ne sont pas créés automatiquement. Canal :",
+    "problems.event.channel_not_selected": "Aucun canal n’est sélectionné pour les envois.",
+    "problems.event.channel_unavailable":
+      "Telegram n’a plus le canal d’envoi, ou il est fermé à votre compte.",
+    "problems.event.channel_unreadable": "Telegram ne montre pas une grande partie de ce canal :",
+    "problems.event.login_ending": "Votre connexion Telegram se termine bientôt.",
+    "problems.event.login_ended": "Votre connexion Telegram est terminée.",
+    "problems.event.request": "Le serveur n’a pas pu exécuter une requête.",
+    "problems.event.uploadPart": "Une partie d’un envoi n’est pas arrivée sur Telegram.",
+    "problems.event.stream": "Un téléchargement ou un autre transfert s’est interrompu.",
+    "problems.event.flood": "Telegram fait attendre un compte ou un bot.",
+    "problems.event.telegram": "Telegram n’a pas répondu à une requête comme prévu.",
+    "problems.event.botLogin":
+      "Telegram n’acceptait plus la connexion d’un bot. Le serveur le reconnecte.",
+    "problems.event.botLoginLost":
+      "Telegram a mis fin à la connexion d’un bot, car la même connexion était utilisée deux fois en même temps.",
+    "problems.event.signedOut": "Telegram n’accepte plus la connexion d’un compte de ce serveur.",
+    "problems.event.database":
+      "La base de données n’a pas répondu à temps ou n’était pas disponible.",
+    "problems.event.defaultApplication":
+      "Le serveur utilise l’application d’exemple de Telegram, pas la sienne.",
+    "problems.event.serverFault":
+      "Une erreur dans le programme du serveur a interrompu une requête à Telegram.",
+    "problems.event.preview": "Le serveur n’a pas pu créer l’aperçu d’une image.",
+    "problems.event.noPreviews":
+      "Le serveur ne peut pas créer de nouveaux aperçus d’images. Tout le reste continue.",
+    "problems.event.botCheck":
+      "La vérification d’un bot n’a pas donné de résultat clair. Le bot reste tel quel.",
+    "problems.event.contentMissing": "Telegram n’a pas trouvé une partie du contenu d’un fichier.",
+    "problems.event.botAnswersLost":
+      "La réponse de Telegram au sujet d’un bot n’a pas pu être enregistrée.",
+    "problems.event.botsNotQueued":
+      "Il manque des bots dans un nouveau canal, et la tâche qui les ajoute n’a pas pu être créée.",
+    "problems.event.channelNotReady": "Le serveur n’a pas pu terminer un nouveau canal d’envoi.",
+    "problems.event.deletionLate":
+      "Le contenu d’un fichier supprimé n’a pas pu être effacé tout de suite.",
+    "problems.event.downloadCache":
+      "Le disque du cache de téléchargement est inutilisable, par exemple parce qu’il est plein.",
+    "problems.event.other": "Le serveur a signalé un problème.",
+    "problems.next.task_failed": "Consultez l’erreur de la tâche, puis relancez-la.",
+    "problems.next.task_retrying": "Vous n’avez rien à faire. Prochain essai : {date}",
+    "problems.next.import_failed":
+      "Les autres sources de l’importation ne sont pas concernées. Corrigez la source, puis relancez sa tâche : seule cette source est lue.",
+    "problems.next.files_lost":
+      "Ouvrez la page Stockage : elle donne les noms des fichiers et dit quoi faire.",
+    "problems.next.contentMissing":
+      "Ouvrez de nouveau le fichier au même endroit. S’il se lit, laissez-le. Le serveur interroge de nouveau Telegram de lui-même, et un fichier vraiment perdu figure sur la page Stockage, normalement dans la journée qui suit.",
+    "problems.next.upload_failed": "Envoyez de nouveau le fichier.",
+    "problems.next.upload_expired":
+      "Envoyez de nouveau le fichier. Le serveur supprime les parties déjà arrivées.",
+    "problems.next.upload_idle":
+      "Continuez l’envoi avec le programme qui l’a commencé, ou envoyez de nouveau le fichier.",
+    "problems.next.bot":
+      "Lancez ce bot seul sur la page Bots : la réponse pour chaque canal montre la cause.",
+    "problems.next.new_token":
+      "Dans @BotFather, envoyez /mybots, choisissez le bot, puis API Token. Ajoutez le nouveau jeton sur la page Bots.",
+    "problems.next.channel_full": "Créez ou sélectionnez un autre canal.",
+    "problems.next.channel_not_selected": "Sélectionnez un canal.",
+    "problems.next.channel_unreadable":
+      "Vérifiez dans Telegram que le canal existe encore et que votre compte en fait partie. La page Stockage montre le canal concerné.",
+    "problems.next.login_ending": "Déconnectez-vous et reconnectez-vous avant le {date}.",
+    "problems.next.login_ended": "Déconnectez-vous et reconnectez-vous.",
+    "problems.next.request":
+      "Réessayez. Si cela se reproduit, cherchez l’ID de la requête dans le journal du serveur.",
+    "problems.next.uploadPart":
+      "Le programme qui envoie le fichier doit renvoyer cette partie. rclone le fait de lui-même ; dans le navigateur, reprenez l’envoi. Si le compteur augmente et que le fichier n’apparaît pas, lancez les bots sur la page Bots : leurs réponses montrent la cause.",
+    "problems.next.flood": "Le serveur continue de lui-même après le {date}.",
+    "problems.next.log": "Regardez le journal du serveur à l’heure de cette ligne.",
+    "problems.next.preview":
+      "L’image n’a pas changé ; vous pouvez toujours l’ouvrir et la télécharger. Elle est endommagée, ou son aperçu demande trop de mémoire.",
+    "problems.next.again":
+      "Si quelque chose s’est interrompu à cette heure, relancez-le. Si cela se reproduit, regardez le journal du serveur à l’heure de cette ligne.",
+    "problems.next.signedOut":
+      "Si c’est votre compte, déconnectez-vous et reconnectez-vous. Pour un autre compte, c’est à son propriétaire de le faire.",
+    "problems.next.defaultApplication":
+      "Telegram limite cet exemple. Créez votre application sur my.telegram.org, reportez ses valeurs dans telegram.app-id et telegram.app-hash dans la configuration du serveur, puis redémarrez le serveur. Il faudra peut-être se reconnecter ensuite.",
+    "problems.next.lease":
+      "Le serveur réessaie. Si la base de données ne répond pas à temps, une partie d’un envoi échoue et le programme qui envoie doit la renvoyer.",
+    "problems.next.botAnswers": "S’il manque des réponses sur la page Bots, lancez-y ce bot seul.",
+    "problems.next.runBots": "Lancez tous les bots sur la page Bots.",
+    "problems.next.channelNotReady":
+      "Le prochain envoi réessaie. Pour un canal que vous créez vous-même, réessayez sur la page Canaux.",
+    "problems.next.downloadCache":
+      "D’ici là, les fichiers sont lus directement depuis Telegram. Libérez de la place sur ce disque ou vérifiez que le serveur peut y écrire.",
+    "problems.next.auto":
+      "Le serveur continue de lui-même. Si le compteur augmente, regardez le journal du serveur à l’heure de cette ligne.",
+    "problems.next.botLoginLost":
+      "Le serveur continue de lui-même : il reconnecte le bot avec son jeton. Si cela arrive souvent, vérifiez qu’un seul serveur Teldrive utilise cette base de données, puis cliquez sur « Provisionner » pour ce bot seulement.",
     "app.tagline": "Disque cloud",
     "title.app": "Teldrive",
     "title.recent": "Récents",
@@ -4486,6 +5670,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Agrandir l’aperçu",
     "preview.restore": "Rétablir l’aperçu",
     "preview.download": "Télécharger",
+    "player.lost": "Le contenu de cette vidéo n’est plus disponible dans Telegram.",
+    "player.format":
+      "Ce navigateur ne peut pas lire le format de cette vidéo. Téléchargez-la pour la lire dans une autre application.",
     "preview.zoomOut": "Zoom arrière",
     "preview.zoomIn": "Zoom avant",
     "preview.rotate": "Pivoter l’image",
@@ -4569,12 +5756,35 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.chooseUpload": "Choisir les fichiers à téléverser",
     "files.nameLabel": "Nom",
     "files.folderCreated": "Dossier créé",
+    "errors.serverResultUnknown":
+      "Teldrive a rencontré une erreur du serveur. Si vous modifiiez quelque chose, vérifiez le résultat avant de réessayer.",
+    "errors.unreachable":
+      "Teldrive n'a pas pu joindre le serveur. Vérifiez votre connexion et réessayez.",
+    "errors.signInExpired": "Votre session a expiré. Reconnectez-vous pour continuer.",
+    "errors.forbidden": "Vous n'avez pas l'autorisation d'effectuer cette action.",
+    "errors.notFound": "L'élément demandé n'existe plus.",
+    "errors.tooManyRequests": "Teldrive reçoit trop de requêtes. Réessayez dans un instant.",
+    "errors.folderFailed": "Ce dossier n'a pas pu être chargé",
+    "errors.listFailed": "Cette liste n'a pas pu être chargée",
+    "errors.pageFailed": "Cette page n'a pas pu être affichée",
+    "errors.pageFailedHint":
+      "Réessayez. Si cela ne suffit pas, rechargez la page dans le navigateur.",
+    "errors.staleShown": "Actualisation impossible. Vous voyez le dernier état chargé.",
+    "files.copyFailed": "Cet élément n'a pas été copié. Vous pouvez le copier à nouveau.",
+    "files.copyUnfinished":
+      "La première copie est encore en cours ou a été interrompue. Réessayez dans deux minutes. Rien n'est copié deux fois.",
+    "files.copyTooLarge":
+      "Ce dossier contient trop de fichiers pour une seule copie. Copiez ses sous-dossiers un par un.",
     "files.folderCreateFailed": "Impossible de créer le dossier",
     "files.renamed": "Élément renommé",
     "files.renameFailed": "Impossible de renommer l’élément",
     "files.trashedOne": "{count} élément mis à la corbeille",
     "files.trashedMany": "{count} éléments mis à la corbeille",
     "files.trashFailed": "Impossible de mettre les éléments à la corbeille",
+    "files.trashTooLarge":
+      "Il y a trop d’éléments pour une seule étape et rien n’a été modifié. Mettez-les à la corbeille en plusieurs parties, par exemple un sous-dossier à la fois.",
+    "files.restoreTooLarge":
+      "Le dossier contient trop d’éléments pour une seule étape et reste dans la corbeille. Restaurez-le quand le serveur sera moins occupé et ne videz pas la corbeille avant.",
     "files.unsharedOne": "{count} élément n’est plus partagé",
     "files.unsharedMany": "{count} éléments ne sont plus partagés",
     "files.unshareFailed": "Impossible de retirer le partage",
@@ -4597,6 +5807,17 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Les fichiers et dossiers supprimés apparaîtront ici.",
     "trash.deletedOn": "Supprimé {date}",
     "trash.restore": "Restaurer",
+    "trash.restoreSelected": "Restaurer la sélection ({count})",
+    "trash.selectAll": "Tout sélectionner",
+    "trash.items": "Éléments de la corbeille",
+    "trash.restoredCount": "Restaurés : {count}",
+    "trash.notRestored": "Non restaurés : {count}",
+    "trash.reasonName":
+      "Un autre élément porte ce nom dans le dossier d'origine. Renommez-le, puis restaurez à nouveau.",
+    "trash.reasonFolder": "Le dossier d'origine est dans la corbeille ou supprimé.",
+    "trash.reasonOlder":
+      "Une copie plus ancienne du même nom. Celle supprimée en dernier est revenue ; celle-ci peut être restaurée quand le nom sera libre.",
+    "trash.reasonGone": "N'est plus dans la corbeille.",
     "trash.deleteForever": "Supprimer définitivement",
     "trash.purgeTitle": "Supprimer définitivement cet élément ?",
     "trash.purgeMessage":
@@ -4865,6 +6086,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "manager.dropSkippedMany": "Impossible de lire au moins {count} éléments déposés.",
     "manager.dropEmpty": "Le dossier déposé ne contient aucun fichier.",
     "manager.dropFailed": "Impossible de lire les fichiers déposés.",
+    "manager.uploadFailed": "Impossible de démarrer le téléversement.",
     "manager.dropHere": "Déposez des fichiers pour les téléverser dans {path}",
     "manager.bookmarkedOne": "{count} élément ajouté aux favoris",
     "manager.bookmarkedMany": "{count} éléments ajoutés aux favoris",
@@ -4998,10 +6220,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Fichiers endommagés",
     "taskDetail.brokenDesc":
-      "Fichiers dont des messages manquent sur Telegram — téléversez de nouveau les originaux pour les réparer.",
-    "taskDetail.brokenTruncated": "Liste tronquée ; téléchargez pour l’ensemble complet.",
+      "Telegram n’a pas trouvé une partie du contenu de ces fichiers, et le serveur ne peut pas les réparer. Ouvrez d’abord le fichier à l’endroit où il s’est arrêté : s’il se lit, laissez-le, le serveur vérifie de nouveau la liste de lui-même. Sinon, récupérez le fichier là où vous l’aviez obtenu, supprimez-le ici (il va dans la corbeille), puis envoyez-le de nouveau. Un fichier quitte cette liste dès qu’il est supprimé ou remplacé.",
+    "taskDetail.brokenTruncated": "Affichage des {shown} premiers sur {total}.",
     "taskDetail.downloadList": "Télécharger la liste",
-    "taskDetail.unnamed": "Fichier sans nom",
     "taskDetail.missingOne": "{count} partie manquante",
     "taskDetail.missingMany": "{count} parties manquantes",
     "taskDetail.parent": "Parent {id}",
@@ -5022,8 +6243,24 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.retryable": "En attente d’un autre essai",
     "taskDetail.sum.running": "La tâche est en cours d’exécution",
     "taskDetail.sum.completed": "Tâche terminée avec succès",
+    "taskDetail.sum.partial": "Terminée, mais sources non lues : {failed} sur {sources}",
     "taskDetail.sum.discarded": "La tâche a épuisé ses essais",
     "taskDetail.sum.cancelled": "La tâche a été annulée",
+    "imports.reason.not_found": "Le fichier n’existe pas à cet endroit.",
+    "imports.reason.refused": "Le serveur n’a pas le droit de la lire.",
+    "imports.reason.unreachable": "L’autre serveur n’a pas répondu.",
+    "imports.reason.not_asked": "Non interrogée : le temps prévu pour lire la liste est écoulé.",
+    "imports.reason.certificate": "Le certificat de l’autre serveur n’est pas valide.",
+    "imports.reason.private_address":
+      "L’adresse appartient à un réseau privé. Ces adresses ne sont pas lues.",
+    "imports.reason.no_length": "L’autre serveur n’indique pas la taille du fichier.",
+    "imports.reason.changed":
+      "Le fichier a changé depuis le début de l’importation. Lancez-en une nouvelle.",
+    "imports.reason.bad_answer":
+      "L’autre serveur a donné une réponse qui n’est pas un fichier complet.",
+    "imports.reason.invalid": "L’adresse, le chemin ou le nom de destination est inutilisable.",
+    "taskDetail.import.read": "Sources lues : {read} sur {sources}. Fichiers en attente : {files}.",
+    "taskDetail.import.failed": "Non lues. Chacune a sa propre tâche qui réessaie :",
     "taskDetail.delete": "Supprimer",
     "storage.title": "Stockage",
     "storage.desc":
@@ -5051,6 +6288,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.distributionDesc": "Parties Telegram sur les canaux configurés.",
     "storage.manage": "Gérer les canaux",
     "storage.selected": "Sélectionné",
+    "storage.unreadable": "Illisible",
     "storage.parts": "{count} parties · {pct} %",
     "storage.emptyChannels": "Aucun canal de stockage configuré.",
     "storage.cleanup": "Opportunités de nettoyage",
@@ -5166,7 +6404,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "Aucun bot Telegram configuré.",
     "bots.allTitle": "Provisionner tous les bots Telegram ?",
     "bots.allMsg":
-      "Vérifie chaque bot configuré et répare son accès admin à vos canaux enregistrés avec votre compte. Chaque bot tourne dans sa propre tâche, y compris ceux non affichés ici. Suivez la progression dans Tâches.",
+      "Vérifie chaque bot configuré et répare son accès admin à vos canaux enregistrés avec votre compte. Chaque bot tourne dans sa propre tâche. Suivez la progression dans Tâches.",
     "bots.allConfirm": "Provisionner tous les bots",
     "bots.oneTitle": "Provisionner le bot Telegram ?",
     "bots.oneMsg":
@@ -5181,6 +6419,70 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} jeton au format invalide",
     "bots.invalidMany": "{count} jetons au format invalide",
     "bots.addedAt": "Ajouté le {date}",
+    "bots.summary": "{working} fonctionnent, {stopped} arrêtés",
+    "bots.summaryWaiting": "{working} fonctionnent, {waiting} en attente, {stopped} arrêtés",
+    "bots.waiting": "En attente",
+    "bots.waitingUntil": "En attente jusqu'au {date}",
+    "bots.lastUpload": "Dernier envoi réussi : {date}",
+    "bots.failures": "Échecs depuis le dernier succès : {count}",
+    "bots.retry": "Réessayer",
+    "bots.retryAria": "Réessayer le bot {name}",
+    "bots.retryRunning": "Vérification du bot…",
+    "bots.retryNext": "Pas encore terminé. Prochain essai : {date}",
+    "bots.retryDone": "Terminé. Le bot fonctionne à nouveau.",
+    "bots.retryFailed": "La vérification a échoué.",
+    "bots.reason.token_rejected":
+      "Telegram n'accepte pas le jeton. Ajoutez à nouveau le bot avec un jeton valide.",
+    "bots.reason.too_many_admins":
+      "Un canal a atteint la limite Telegram d'administrateurs ou de bots. Retirez-en un, puis réessayez.",
+    "bots.reason.admin_rights_missing":
+      "Il manque des droits d'administrateur dans un canal. Votre compte doit pouvoir y ajouter des administrateurs.",
+    "bots.reason.admin_change_too_early":
+      "Telegram n'autorise pas encore une nouvelle session à modifier les administrateurs. Réessayez plus tard.",
+    "bots.reason.channel_unavailable": "Un canal est privé, supprimé ou inconnu de votre compte.",
+    "bots.reason.rate_limited": "Telegram a demandé au bot d'attendre.",
+    "bots.reason.signed_out":
+      "La session Telegram n'est plus valide. Réessayez ; en cas d'échec, reconnectez-vous à Teldrive.",
+    "bots.reason.connection_failed": "Impossible de joindre Telegram.",
+    "bots.reason.database_failed": "La base de données du serveur n'a pas répondu.",
+    "bots.reason.other": "Une erreur inattendue s'est produite.",
+    "bots.reason.owner_account":
+      "Telegram refuse votre propre compte, pas le bot. Vérifiez le compte dans Telegram, puis reconnectez-vous à Teldrive.",
+    "bots.reason.account_deleted": "Telegram indique que le compte a été supprimé ou banni.",
+    "bots.reason.groups_blocked":
+      "Un réglage de BotFather empêche le bot d'entrer dans des canaux.",
+    "bots.reason.removed_from_channel":
+      "Le bot a été retiré d'un canal. Débloquez-le dans Telegram, puis réessayez.",
+    "bots.reason.too_many_channels": "Le bot est dans trop de canaux.",
+    "bots.off.not_set_up": "Pas encore utilisé : il n'a pas été ajouté à tous les canaux.",
+    "bots.off.switched_off": "Désactivé par le serveur.",
+    "bots.advice.wait": "Réessayez plus tard : Telegram n'accepte aucune requête avant le {date}.",
+    "bots.advice.waitOpen":
+      "Réessayez plus tard : Telegram autorise une nouvelle connexion à modifier les administrateurs après 24 à 48 heures.",
+    "bots.advice.new_token":
+      "Renouvelez le jeton : dans @BotFather, envoyez /mybots, choisissez le bot, puis API Token. Ajoutez ce jeton ci-dessus.",
+    "bots.advice.allow_groups":
+      "Autorisez le bot dans les canaux : dans @BotFather, envoyez /setjoingroups, choisissez le bot, puis Enable. Réessayez ensuite.",
+    "bots.advice.remove": "Supprimez ce bot : il ne fonctionnera plus.",
+    "bots.advice.check_channels": "Regardez les canaux de ce bot : la liste montre où il a échoué.",
+    "bots.advice.try_again": "Réessayez : relancez ce bot.",
+    "bots.channels": "Canaux",
+    "bots.channelsAria": "Canaux du bot {name}",
+    "bots.channelsEmpty": "Aucun canal enregistré.",
+    "bots.channelsFailed": "Canaux avec un problème : {count}",
+    "bots.channelState.administrator": "Administrateur",
+    "bots.channelState.refused": "Refusé",
+    "bots.channelState.not_member": "Non membre",
+    "bots.channelState.failed": "Aucune réponse",
+    "bots.channelState.untried": "Pas encore essayé",
+    "bots.checkedAt": "Vérifié le {date}",
+    "bots.lastFinished":
+      "Voici le résultat de la dernière vérification terminée. Une nouvelle n'est pas encore terminée.",
+    "bots.lastFinishedNext":
+      "Voici le résultat de la dernière vérification terminée. La prochaine commence le {date}.",
+    "bots.lastTried": "Dernier essai : {date}",
+    "bots.checkDone": "Terminé. Le bot est administrateur dans tous les canaux.",
+    "bots.allProgress": "{done} bots vérifiés sur {total}",
     "users.updated": "Utilisateur mis à jour",
     "users.updateFailed": "Impossible de mettre à jour l’utilisateur",
     "users.title": "Utilisateurs et rôles",
@@ -5360,7 +6662,156 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "nav.sharedWithMe": "Für mich freigegeben",
     "nav.storage": "Speicher",
     "nav.tasks": "Aufgaben",
+    "nav.problems": "Probleme",
     "nav.trash": "Papierkorb",
+    "problems.title": "Probleme",
+    "problems.desc":
+      "Was schiefging, Neues zuerst. Derselbe Fehler ist eine Zeile mit einem Zähler.",
+    "problems.refresh": "Aktualisieren",
+    "problems.loadFailed": "Die Probleme konnten nicht geladen werden",
+    "problems.empty": "Keine Probleme",
+    "problems.emptyDesc":
+      "Fehlgeschlagene Aufgaben, verlorene Dateien, hängende Uploads, abgelehnte Bots und Fehler des Servers erscheinen hier.",
+    "problems.new": "Neu",
+    "problems.newBadge": "Neue Probleme",
+    "problems.count": "Anzahl: {count}",
+    "problems.first": "Zuerst am {date}",
+    "problems.more": "Ältere Probleme, die nicht angezeigt werden: {count}",
+    "problems.logSince":
+      "Der Server behält die Meldungen seines Protokolls nur im Speicher. Diese Seite kennt sie seit dem Start des Servers am {date}.",
+    "problems.severity.warning": "Warnung",
+    "problems.severity.error": "Fehler",
+    "problems.source.task": "Aufgabe",
+    "problems.source.file": "Datei",
+    "problems.source.upload": "Upload",
+    "problems.source.bot": "Bot",
+    "problems.source.channel": "Kanal",
+    "problems.source.login": "Anmeldung",
+    "problems.source.server": "Server",
+    "problems.id.request": "Anfrage-ID",
+    "problems.id.task": "Aufgaben-ID",
+    "problems.id.bot": "Bot-ID",
+    "problems.id.channel": "Kanal-ID",
+    "problems.id.file": "Datei-ID",
+    "problems.id.upload": "Upload-ID",
+    "problems.last.file": "Letzte Datei:",
+    "problems.last.bot": "Letzter Bot:",
+    "problems.last.channel": "Letzter Kanal:",
+    "problems.answer.given": "Telegram antwortete: {answer}",
+    "problems.answer.late": "Telegram antwortete nicht rechtzeitig.",
+    "problems.answer.connection": "Die Verbindung zu Telegram brach ab.",
+    "problems.open.task": "Aufgabe öffnen",
+    "problems.open.tasks": "Aufgaben öffnen",
+    "problems.open.storage": "Speicher öffnen",
+    "problems.open.bots": "Bots öffnen",
+    "problems.open.bot": "Bot öffnen",
+    "problems.open.channels": "Kanäle öffnen",
+    "problems.open.sessions": "Sitzungen öffnen",
+    "problems.event.task_failed": "Eine Aufgabe ist endgültig fehlgeschlagen.",
+    "problems.event.task_retrying": "Eine Aufgabe ist fehlgeschlagen und wird wiederholt.",
+    "problems.event.import_failed":
+      "Quellen eines Imports konnten nicht gelesen werden. Die letzten:",
+    "problems.event.import_retrying":
+      "Quellen eines Imports konnten nicht gelesen werden und werden wieder versucht. Die letzten:",
+    "problems.event.files_lost": "Der Inhalt von Dateien ist nicht mehr in Telegram. Letzte Datei:",
+    "problems.event.upload_failed": "Ein Upload ist endgültig fehlgeschlagen. Letzte Datei:",
+    "problems.event.upload_expired": "Ein Upload wurde nicht rechtzeitig fertig. Letzte Datei:",
+    "problems.event.upload_idle": "Ein Upload hat seit einem Tag nichts empfangen. Letzte Datei:",
+    "problems.event.bot_off": "Ein Bot ist abgeschaltet. Letzter Bot:",
+    "problems.event.bot_failing": "Ein Bot hat Probleme. Letzter Bot:",
+    "problems.event.channel_full":
+      "Der Upload-Kanal ist voll, und neue Kanäle werden nicht automatisch erstellt. Kanal:",
+    "problems.event.channel_not_selected": "Für Uploads ist kein Kanal ausgewählt.",
+    "problems.event.channel_unavailable":
+      "Telegram hat den Upload-Kanal nicht mehr, oder er ist für dein Konto geschlossen.",
+    "problems.event.channel_unreadable": "Telegram zeigt einen großen Teil dieses Kanals nicht:",
+    "problems.event.login_ending": "Deine Telegram-Anmeldung endet bald.",
+    "problems.event.login_ended": "Deine Telegram-Anmeldung ist beendet.",
+    "problems.event.request": "Der Server konnte eine Anfrage nicht ausführen.",
+    "problems.event.uploadPart": "Ein Teil eines Uploads kam nicht bei Telegram an.",
+    "problems.event.stream": "Ein Download oder eine andere Übertragung brach ab.",
+    "problems.event.flood": "Telegram lässt ein Konto oder einen Bot warten.",
+    "problems.event.telegram": "Telegram hat auf eine Anfrage nicht wie erwartet geantwortet.",
+    "problems.event.botLogin":
+      "Telegram nahm die Anmeldung eines Bots nicht mehr an. Der Server meldet ihn neu an.",
+    "problems.event.botLoginLost":
+      "Telegram beendete die Anmeldung eines Bots, weil dieselbe Anmeldung zweimal gleichzeitig benutzt wurde.",
+    "problems.event.signedOut":
+      "Telegram nimmt die Anmeldung eines Kontos auf diesem Server nicht mehr an.",
+    "problems.event.database":
+      "Die Datenbank hat nicht rechtzeitig geantwortet oder war nicht erreichbar.",
+    "problems.event.defaultApplication":
+      "Der Server benutzt die Beispielanwendung von Telegram, keine eigene.",
+    "problems.event.serverFault":
+      "Ein Fehler im Programm des Servers hat eine Anfrage an Telegram beendet.",
+    "problems.event.preview": "Der Server konnte die Vorschau eines Bildes nicht erstellen.",
+    "problems.event.noPreviews":
+      "Der Server kann keine neuen Vorschauen von Bildern erstellen. Alles andere läuft weiter.",
+    "problems.event.botCheck":
+      "Die Prüfung eines Bots ergab kein klares Ergebnis. Der Bot bleibt, wie er ist.",
+    "problems.event.contentMissing":
+      "Telegram hat einen Teil des Inhalts einer Datei nicht gefunden.",
+    "problems.event.botAnswersLost":
+      "Was Telegram zu einem Bot geantwortet hat, konnte nicht gespeichert werden.",
+    "problems.event.botsNotQueued":
+      "In einem neuen Kanal fehlen Bots, und die Aufgabe, die sie hinzufügt, konnte nicht erstellt werden.",
+    "problems.event.channelNotReady":
+      "Der Server konnte einen neuen Upload-Kanal nicht fertigstellen.",
+    "problems.event.deletionLate":
+      "Der Inhalt einer gelöschten Datei konnte nicht sofort entfernt werden.",
+    "problems.event.downloadCache":
+      "Der Datenträger des Download-Caches ist nicht nutzbar, zum Beispiel weil er voll ist.",
+    "problems.event.other": "Der Server hat ein Problem gemeldet.",
+    "problems.next.task_failed": "Sieh dir den Fehler der Aufgabe an und starte sie dann neu.",
+    "problems.next.task_retrying": "Du musst nichts tun. Nächster Versuch: {date}",
+    "problems.next.import_failed":
+      "Die anderen Quellen des Imports sind nicht betroffen. Behebe den Fehler der Quelle und starte ihre Aufgabe neu: Nur diese Quelle wird gelesen.",
+    "problems.next.files_lost":
+      "Öffne die Seite „Speicher“: Sie nennt die Dateien und sagt, was zu tun ist.",
+    "problems.next.contentMissing":
+      "Öffne die Datei noch einmal an derselben Stelle. Wenn sie läuft, lass sie. Der Server fragt Telegram von selbst noch einmal, und eine wirklich verlorene Datei steht normalerweise innerhalb eines Tages auf der Seite „Speicher“.",
+    "problems.next.upload_failed": "Lade die Datei erneut hoch.",
+    "problems.next.upload_expired":
+      "Lade die Datei erneut hoch. Der Server löscht die schon angekommenen Teile.",
+    "problems.next.upload_idle":
+      "Setze den Upload mit dem Programm fort, das ihn begonnen hat, oder lade die Datei erneut hoch.",
+    "problems.next.bot":
+      "Führe diesen Bot auf der Seite „Bots“ einzeln aus: Die Antwort für jeden Kanal zeigt die Ursache.",
+    "problems.next.new_token":
+      "Sende @BotFather /mybots, wähle den Bot und dann API Token. Füge das neue Token auf der Seite „Bots“ hinzu.",
+    "problems.next.channel_full": "Erstelle oder wähle einen anderen Kanal.",
+    "problems.next.channel_not_selected": "Wähle einen Kanal aus.",
+    "problems.next.channel_unreadable":
+      "Prüfe in Telegram, ob der Kanal noch existiert und dein Konto darin ist. Die Seite „Speicher“ zeigt den betroffenen Kanal.",
+    "problems.next.login_ending": "Melde dich vor dem {date} ab und wieder an.",
+    "problems.next.login_ended": "Melde dich ab und wieder an.",
+    "problems.next.request":
+      "Versuche es erneut. Wenn es wieder passiert, suche die Anfrage-ID im Protokoll des Servers.",
+    "problems.next.uploadPart":
+      "Das Programm, das hochlädt, muss diesen Teil noch einmal senden. rclone macht das von selbst; im Browser setze den Upload fort. Wenn der Zähler steigt und die Datei nicht erscheint, führe die Bots auf der Seite „Bots“ aus: Ihre Antworten zeigen die Ursache.",
+    "problems.next.flood": "Der Server macht nach dem {date} von selbst weiter.",
+    "problems.next.log": "Sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
+    "problems.next.preview":
+      "Das Bild selbst ist unverändert; du kannst es weiterhin öffnen und herunterladen. Es ist beschädigt, oder seine Vorschau braucht zu viel Speicher.",
+    "problems.next.again":
+      "Wenn zu dieser Zeit etwas abgebrochen ist, starte es neu. Wenn es wieder passiert, sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
+    "problems.next.signedOut":
+      "Wenn es dein Konto ist, melde dich ab und wieder an. Bei einem anderen Konto muss das sein Besitzer tun.",
+    "problems.next.defaultApplication":
+      "Telegram beschränkt dieses Beispiel. Lege auf my.telegram.org eine eigene Anwendung an, trage ihre Werte in der Konfiguration des Servers bei telegram.app-id und telegram.app-hash ein und starte den Server neu. Danach kann eine neue Anmeldung nötig sein.",
+    "problems.next.lease":
+      "Der Server versucht es erneut. Antwortet die Datenbank nicht rechtzeitig, schlägt ein Teil eines Uploads fehl, und das hochladende Programm muss ihn neu senden.",
+    "problems.next.botAnswers":
+      "Wenn auf der Seite „Bots“ Antworten fehlen, führe diesen Bot dort einzeln aus.",
+    "problems.next.runBots": "Führe auf der Seite „Bots“ alle Bots aus.",
+    "problems.next.channelNotReady":
+      "Der nächste Upload versucht es erneut. Einen Kanal, den du selbst anlegst, musst du auf der Seite „Kanäle“ noch einmal anlegen.",
+    "problems.next.downloadCache":
+      "Bis dahin werden Dateien direkt aus Telegram gelesen. Schaffe Platz auf diesem Datenträger oder prüfe, ob der Server darauf schreiben darf.",
+    "problems.next.auto":
+      "Der Server macht von selbst weiter. Wenn der Zähler steigt, sieh im Protokoll des Servers zur Zeit dieser Zeile nach.",
+    "problems.next.botLoginLost":
+      "Der Server macht von selbst weiter: Er meldet den Bot mit seinem Token neu an. Wenn das oft geschieht, prüfe, ob nur ein Teldrive-Server diese Datenbank benutzt, und klicke dann nur für diesen Bot auf „Bereitstellen“.",
     "app.tagline": "Cloud-Speicher",
     "title.app": "Teldrive",
     "title.recent": "Zuletzt verwendet",
@@ -5558,6 +7009,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Vorschau erweitern",
     "preview.restore": "Vorschau wiederherstellen",
     "preview.download": "Herunterladen",
+    "player.lost": "Der Inhalt dieses Videos ist in Telegram nicht mehr vorhanden.",
+    "player.format":
+      "Dieser Browser kann das Format dieses Videos nicht abspielen. Lade es herunter, um es in einer anderen App abzuspielen.",
     "preview.zoomOut": "Verkleinern",
     "preview.zoomIn": "Vergrößern",
     "preview.rotate": "Bild drehen",
@@ -5642,12 +7096,36 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.chooseUpload": "Upload-Dateien wählen",
     "files.nameLabel": "Name",
     "files.folderCreated": "Ordner erstellt",
+    "errors.serverResultUnknown":
+      "Auf dem Teldrive-Server ist ein Fehler aufgetreten. Falls du etwas ändern wolltest, prüfe das Ergebnis, bevor du es erneut versuchst.",
+    "errors.unreachable":
+      "Teldrive konnte den Server nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
+    "errors.signInExpired":
+      "Deine Anmeldung ist abgelaufen. Melde dich erneut an, um fortzufahren.",
+    "errors.forbidden": "Du hast keine Berechtigung für diese Aktion.",
+    "errors.notFound": "Das angeforderte Element gibt es nicht mehr.",
+    "errors.tooManyRequests": "Teldrive erhält zu viele Anfragen. Versuche es gleich noch einmal.",
+    "errors.folderFailed": "Dieser Ordner konnte nicht geladen werden",
+    "errors.listFailed": "Diese Liste konnte nicht geladen werden",
+    "errors.pageFailed": "Diese Seite konnte nicht angezeigt werden",
+    "errors.pageFailedHint":
+      "Versuche es erneut. Wenn das nicht hilft, lade die Seite im Browser neu.",
+    "errors.staleShown": "Aktualisieren fehlgeschlagen. Du siehst den zuletzt geladenen Stand.",
+    "files.copyFailed": "Dieses Element wurde nicht kopiert. Du kannst es erneut kopieren.",
+    "files.copyUnfinished":
+      "Der erste Kopiervorgang läuft noch oder wurde unterbrochen. Versuche es in zwei Minuten erneut. Nichts wird doppelt kopiert.",
+    "files.copyTooLarge":
+      "Dieser Ordner enthält zu viele Dateien für einen Kopiervorgang. Kopiere die Unterordner einzeln.",
     "files.folderCreateFailed": "Ordner konnte nicht erstellt werden",
     "files.renamed": "Element umbenannt",
     "files.renameFailed": "Element konnte nicht umbenannt werden",
     "files.trashedOne": "{count} Element in den Papierkorb verschoben",
     "files.trashedMany": "{count} Elemente in den Papierkorb verschoben",
     "files.trashFailed": "Elemente konnten nicht in den Papierkorb verschoben werden",
+    "files.trashTooLarge":
+      "Das sind zu viele Einträge für einen Schritt, und nichts wurde geändert. Verschiebe sie in kleineren Teilen in den Papierkorb, zum Beispiel einen Unterordner nach dem anderen.",
+    "files.restoreTooLarge":
+      "Der Ordner hat zu viele Einträge für einen Schritt und bleibt im Papierkorb. Stelle ihn wieder her, wenn der Server weniger ausgelastet ist, und leere den Papierkorb nicht vorher.",
     "files.unsharedOne": "{count} Element wird nicht mehr geteilt",
     "files.unsharedMany": "{count} Elemente werden nicht mehr geteilt",
     "files.unshareFailed": "Teilen konnte nicht beendet werden",
@@ -5670,6 +7148,17 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "Gelöschte Dateien und Ordner erscheinen hier.",
     "trash.deletedOn": "Gelöscht {date}",
     "trash.restore": "Wiederherstellen",
+    "trash.restoreSelected": "Auswahl wiederherstellen ({count})",
+    "trash.selectAll": "Alle auswählen",
+    "trash.items": "Elemente im Papierkorb",
+    "trash.restoredCount": "Wiederhergestellt: {count}",
+    "trash.notRestored": "Nicht wiederhergestellt: {count}",
+    "trash.reasonName":
+      "Im ursprünglichen Ordner hat ein anderes Element diesen Namen. Benenne es um und stelle dann erneut wieder her.",
+    "trash.reasonFolder": "Der ursprüngliche Ordner ist im Papierkorb oder gelöscht.",
+    "trash.reasonOlder":
+      "Eine ältere Kopie mit demselben Namen. Die zuletzt gelöschte ist zurück; diese lässt sich wiederherstellen, sobald der Name frei ist.",
+    "trash.reasonGone": "Nicht mehr im Papierkorb.",
     "trash.deleteForever": "Endgültig löschen",
     "trash.purgeTitle": "Dieses Element endgültig löschen?",
     "trash.purgeMessage":
@@ -5935,6 +7424,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "manager.dropSkippedMany": "Mindestens {count} abgelegte Dateien konnten nicht gelesen werden.",
     "manager.dropEmpty": "Der abgelegte Ordner enthält keine Dateien.",
     "manager.dropFailed": "Die abgelegten Dateien konnten nicht gelesen werden.",
+    "manager.uploadFailed": "Der Upload konnte nicht starten.",
     "manager.dropHere": "Dateien hierher ziehen, um sie nach {path} hochzuladen",
     "manager.bookmarkedOne": "{count} Element gemerkt",
     "manager.bookmarkedMany": "{count} Elemente gemerkt",
@@ -6068,10 +7558,9 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Defekte Dateien",
     "taskDetail.brokenDesc":
-      "Dateien mit fehlenden Nachrichten in Telegram — lade die Originale erneut hoch, um sie zu reparieren.",
-    "taskDetail.brokenTruncated": "Liste gekürzt; lade die vollständige Liste herunter.",
+      "Telegram hat einen Teil des Inhalts dieser Dateien nicht gefunden, und der Server kann sie nicht reparieren. Öffne eine Datei zuerst an der Stelle, an der sie abbrach: Wenn sie läuft, lass sie, der Server prüft die Liste von selbst noch einmal. Wenn nicht, besorge die Datei erneut dort, woher du sie hattest, lösche sie hier (sie kommt in den Papierkorb) und lade sie dann hoch. Eine Datei verschwindet aus der Liste, sobald sie gelöscht oder ersetzt ist.",
+    "taskDetail.brokenTruncated": "Angezeigt werden die ersten {shown} von {total}.",
     "taskDetail.downloadList": "Liste herunterladen",
-    "taskDetail.unnamed": "Datei ohne Namen",
     "taskDetail.missingOne": "{count} fehlender Teil",
     "taskDetail.missingMany": "{count} fehlende Teile",
     "taskDetail.parent": "Übergeordnet {id}",
@@ -6092,8 +7581,25 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.retryable": "Wartet auf einen weiteren Versuch",
     "taskDetail.sum.running": "Aufgabe läuft gerade",
     "taskDetail.sum.completed": "Aufgabe erfolgreich abgeschlossen",
+    "taskDetail.sum.partial": "Abgeschlossen, aber nicht gelesene Quellen: {failed} von {sources}",
     "taskDetail.sum.discarded": "Aufgabe hat alle Versuche aufgebraucht",
     "taskDetail.sum.cancelled": "Aufgabe wurde abgebrochen",
+    "imports.reason.not_found": "Die Datei gibt es dort nicht.",
+    "imports.reason.refused": "Der Server darf sie nicht lesen.",
+    "imports.reason.unreachable": "Der andere Server hat nicht geantwortet.",
+    "imports.reason.not_asked": "Nicht abgefragt: Die Zeit zum Lesen der Liste war abgelaufen.",
+    "imports.reason.certificate": "Das Zertifikat des anderen Servers ist ungültig.",
+    "imports.reason.private_address":
+      "Die Adresse gehört zu einem privaten Netz. Solche Adressen werden nicht gelesen.",
+    "imports.reason.no_length": "Der andere Server nennt die Größe der Datei nicht.",
+    "imports.reason.changed":
+      "Die Datei hat sich seit dem Start des Imports geändert. Starte einen neuen Import.",
+    "imports.reason.bad_answer": "Die Antwort des anderen Servers ist keine vollständige Datei.",
+    "imports.reason.invalid": "Adresse, Pfad oder Zielname ist nicht verwendbar.",
+    "taskDetail.import.read":
+      "Gelesene Quellen: {read} von {sources}. Dateien in der Warteschlange: {files}.",
+    "taskDetail.import.failed":
+      "Nicht gelesen. Jede hat eine eigene Aufgabe, die es wieder versucht:",
     "taskDetail.delete": "Löschen",
     "storage.title": "Speicher",
     "storage.desc":
@@ -6121,6 +7627,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.distributionDesc": "Gespeicherte Telegram-Teile auf konfigurierten Kanälen.",
     "storage.manage": "Kanäle verwalten",
     "storage.selected": "Ausgewählt",
+    "storage.unreadable": "Nicht lesbar",
     "storage.parts": "{count} Teile · {pct} %",
     "storage.emptyChannels": "Keine Speicherkanäle konfiguriert.",
     "storage.cleanup": "Bereinigungsmöglichkeiten",
@@ -6236,7 +7743,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "Keine Telegram-Bots konfiguriert.",
     "bots.allTitle": "Alle Telegram-Bots bereitstellen?",
     "bots.allMsg":
-      "Verifiziert jeden Bot und repariert seinen Admin-Zugriff auf deine Kanäle mit deinem Konto. Jeder Bot läuft in seiner eigenen Aufgabe, auch nicht angezeigte. Fortschritt unter Aufgaben.",
+      "Verifiziert jeden Bot und repariert seinen Admin-Zugriff auf deine Kanäle mit deinem Konto. Jeder Bot läuft in seiner eigenen Aufgabe. Fortschritt unter Aufgaben.",
     "bots.allConfirm": "Alle Bots bereitstellen",
     "bots.oneTitle": "Telegram-Bot bereitstellen?",
     "bots.oneMsg":
@@ -6251,6 +7758,72 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} Token hatte ungültiges Format",
     "bots.invalidMany": "{count} Token hatten ungültiges Format",
     "bots.addedAt": "Hinzugefügt {date}",
+    "bots.summary": "{working} arbeiten, {stopped} gestoppt",
+    "bots.summaryWaiting": "{working} arbeiten, {waiting} warten, {stopped} gestoppt",
+    "bots.waiting": "Wartet",
+    "bots.waitingUntil": "Wartet bis {date}",
+    "bots.lastUpload": "Letzter erfolgreicher Upload: {date}",
+    "bots.failures": "Fehler seit dem letzten Erfolg: {count}",
+    "bots.retry": "Erneut versuchen",
+    "bots.retryAria": "Bot {name} erneut versuchen",
+    "bots.retryRunning": "Der Bot wird geprüft …",
+    "bots.retryNext": "Noch nicht fertig. Nächster Versuch: {date}",
+    "bots.retryDone": "Fertig. Der Bot arbeitet wieder.",
+    "bots.retryFailed": "Die Prüfung ist fehlgeschlagen.",
+    "bots.reason.token_rejected":
+      "Telegram akzeptiert das Token nicht. Füge den Bot mit einem gültigen Token neu hinzu.",
+    "bots.reason.too_many_admins":
+      "Ein Kanal hat Telegrams Grenze für Admins oder Bots erreicht. Entferne dort einen und versuche es erneut.",
+    "bots.reason.admin_rights_missing":
+      "In einem Kanal fehlen Adminrechte. Dein Konto muss dort Admins hinzufügen dürfen.",
+    "bots.reason.admin_change_too_early":
+      "Telegram lässt eine neue Anmeldung noch keine Admins ändern. Versuche es später erneut.",
+    "bots.reason.channel_unavailable":
+      "Ein Kanal ist privat, gelöscht oder deinem Konto nicht bekannt.",
+    "bots.reason.rate_limited": "Telegram hat den Bot gebeten zu warten.",
+    "bots.reason.signed_out":
+      "Die Telegram-Anmeldung ist nicht mehr gültig. Versuche es erneut; hilft das nicht, melde dich neu bei Teldrive an.",
+    "bots.reason.connection_failed": "Telegram war nicht erreichbar.",
+    "bots.reason.database_failed": "Die Datenbank des Servers hat nicht geantwortet.",
+    "bots.reason.other": "Ein unerwarteter Fehler ist aufgetreten.",
+    "bots.reason.owner_account":
+      "Telegram lehnt dein eigenes Konto ab, nicht den Bot. Prüfe das Konto in Telegram und melde dich dann neu bei Teldrive an.",
+    "bots.reason.account_deleted": "Telegram meldet, dass das Konto gelöscht oder gesperrt wurde.",
+    "bots.reason.groups_blocked": "Eine Einstellung bei BotFather hält den Bot von Kanälen fern.",
+    "bots.reason.removed_from_channel":
+      "Der Bot wurde aus einem Kanal entfernt. Entsperre ihn dort in Telegram und versuche es erneut.",
+    "bots.reason.too_many_channels": "Der Bot ist in zu vielen Kanälen.",
+    "bots.off.not_set_up":
+      "Noch nicht in Gebrauch: Er wurde noch nicht zu allen Kanälen hinzugefügt.",
+    "bots.off.switched_off": "Vom Server ausgeschaltet.",
+    "bots.advice.wait": "Versuche es später: Telegram nimmt vor {date} keine Anfrage an.",
+    "bots.advice.waitOpen":
+      "Versuche es später: Telegram lässt eine neue Anmeldung erst nach 24 bis 48 Stunden Admins ändern.",
+    "bots.advice.new_token":
+      "Erneuere das Token: Sende @BotFather /mybots, wähle den Bot und dann API Token. Füge dieses Token oben hinzu.",
+    "bots.advice.allow_groups":
+      "Erlaube dem Bot Kanäle: Sende @BotFather /setjoingroups, wähle den Bot und dann Enable. Versuche es danach erneut.",
+    "bots.advice.remove": "Entferne diesen Bot: Er wird nicht wieder funktionieren.",
+    "bots.advice.check_channels":
+      "Sieh dir die Kanäle dieses Bots an: Die Liste zeigt, wo er gescheitert ist.",
+    "bots.advice.try_again": "Versuche es noch einmal: Starte diesen Bot erneut.",
+    "bots.channels": "Kanäle",
+    "bots.channelsAria": "Kanäle von Bot {name}",
+    "bots.channelsEmpty": "Keine Kanäle registriert.",
+    "bots.channelsFailed": "Kanäle mit einem Problem: {count}",
+    "bots.channelState.administrator": "Administrator",
+    "bots.channelState.refused": "Abgelehnt",
+    "bots.channelState.not_member": "Kein Mitglied",
+    "bots.channelState.failed": "Keine Antwort",
+    "bots.channelState.untried": "Noch nicht versucht",
+    "bots.checkedAt": "Geprüft am {date}",
+    "bots.lastFinished":
+      "Das ist das Ergebnis der letzten beendeten Prüfung. Eine neue ist noch nicht beendet.",
+    "bots.lastFinishedNext":
+      "Das ist das Ergebnis der letzten beendeten Prüfung. Die nächste beginnt am {date}.",
+    "bots.lastTried": "Letzter Versuch: {date}",
+    "bots.checkDone": "Fertig. Der Bot ist in jedem Kanal Administrator.",
+    "bots.allProgress": "{done} von {total} Bots geprüft",
     "users.updated": "Benutzer aktualisiert",
     "users.updateFailed": "Benutzer konnte nicht aktualisiert werden",
     "users.title": "Benutzer & Rollen",
@@ -6426,7 +7999,130 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "nav.sharedWithMe": "与我共享",
     "nav.storage": "存储",
     "nav.tasks": "任务",
+    "nav.problems": "问题",
     "nav.trash": "回收站",
+    "problems.title": "问题",
+    "problems.desc": "出了什么问题，最新的在前。相同的故障只占一行，并带有计数。",
+    "problems.refresh": "刷新",
+    "problems.loadFailed": "无法加载问题列表",
+    "problems.empty": "一切正常",
+    "problems.emptyDesc":
+      "失败的任务、丢失的文件、停滞的上传、被拒绝的机器人和服务器错误会显示在这里。",
+    "problems.new": "新",
+    "problems.newBadge": "新问题",
+    "problems.count": "次数：{count}",
+    "problems.first": "首次：{date}",
+    "problems.more": "未显示的更早的问题：{count}",
+    "problems.logSince":
+      "服务器只在内存中保留日志消息。此页面包含自服务器于 {date} 启动以来的消息。",
+    "problems.severity.warning": "警告",
+    "problems.severity.error": "错误",
+    "problems.source.task": "任务",
+    "problems.source.file": "文件",
+    "problems.source.upload": "上传",
+    "problems.source.bot": "机器人",
+    "problems.source.channel": "频道",
+    "problems.source.login": "登录",
+    "problems.source.server": "服务器",
+    "problems.id.request": "请求 ID",
+    "problems.id.task": "任务 ID",
+    "problems.id.bot": "机器人 ID",
+    "problems.id.channel": "频道 ID",
+    "problems.id.file": "文件 ID",
+    "problems.id.upload": "上传 ID",
+    "problems.last.file": "最近的文件：",
+    "problems.last.bot": "最近的机器人：",
+    "problems.last.channel": "最近的频道：",
+    "problems.answer.given": "Telegram 的响应：{answer}",
+    "problems.answer.late": "Telegram 未及时响应。",
+    "problems.answer.connection": "与 Telegram 的连接中断。",
+    "problems.open.task": "打开任务",
+    "problems.open.tasks": "打开任务列表",
+    "problems.open.storage": "打开存储",
+    "problems.open.bots": "打开机器人",
+    "problems.open.bot": "打开该机器人",
+    "problems.open.channels": "打开频道",
+    "problems.open.sessions": "打开会话",
+    "problems.event.task_failed": "任务最终失败。",
+    "problems.event.task_retrying": "任务失败，将会重试。",
+    "problems.event.import_failed": "无法读取导入的来源。最近的来源：",
+    "problems.event.import_retrying": "无法读取导入的来源，将会重试。最近的来源：",
+    "problems.event.files_lost": "文件内容已不在 Telegram 中。最近的文件：",
+    "problems.event.upload_failed": "上传最终失败。最近的文件：",
+    "problems.event.upload_expired": "上传未按时完成。最近的文件：",
+    "problems.event.upload_idle": "上传已有一天没有收到数据。最近的文件：",
+    "problems.event.bot_off": "机器人已停用。最近的机器人：",
+    "problems.event.bot_failing": "机器人出现问题。最近的机器人：",
+    "problems.event.channel_full": "上传频道已满，并且不会自动创建新频道。频道：",
+    "problems.event.channel_not_selected": "未选择用于上传的频道。",
+    "problems.event.channel_unavailable": "Telegram 中已没有上传频道，或该频道对您的账号关闭。",
+    "problems.event.channel_unreadable": "Telegram 未显示此频道的大部分内容：",
+    "problems.event.login_ending": "你的 Telegram 登录即将到期。",
+    "problems.event.login_ended": "你的 Telegram 登录已结束。",
+    "problems.event.request": "服务器无法执行请求。",
+    "problems.event.uploadPart": "上传文件的一个分片未能到达 Telegram。",
+    "problems.event.stream": "下载或其他传输中断。",
+    "problems.event.flood": "Telegram 要求某个账号或机器人等待。",
+    "problems.event.telegram": "Telegram 未按预期响应请求。",
+    "problems.event.botLogin": "Telegram 不再接受某个机器人的登录。服务器会重新登录。",
+    "problems.event.botLoginLost":
+      "Telegram 结束了某个机器人的登录，因为同一登录同时被使用了两次。",
+    "problems.event.signedOut": "Telegram 不再接受此服务器上某个账号的登录。",
+    "problems.event.database": "数据库未及时响应或不可用。",
+    "problems.event.defaultApplication": "服务器使用的是 Telegram 的示例应用，而不是自己的应用。",
+    "problems.event.serverFault": "服务器程序中的错误中断了对 Telegram 的请求。",
+    "problems.event.preview": "服务器无法生成某张图片的预览。",
+    "problems.event.noPreviews": "服务器无法生成新的图片预览。其他功能不受影响。",
+    "problems.event.botCheck": "对某个机器人的检查没有得出明确结果。该机器人保持原状。",
+    "problems.event.contentMissing": "Telegram 没有找到某个文件的部分内容。",
+    "problems.event.botAnswersLost": "无法保存 Telegram 对某个机器人的响应。",
+    "problems.event.botsNotQueued": "新频道中缺少机器人，并且无法创建添加它们的任务。",
+    "problems.event.channelNotReady": "服务器无法完成新的上传频道。",
+    "problems.event.deletionLate": "无法立即清除已删除文件的内容。",
+    "problems.event.downloadCache": "下载缓存所在的磁盘无法使用，例如空间已满。",
+    "problems.event.other": "服务器报告了一个问题。",
+    "problems.next.task_failed": "查看任务的错误，然后重新启动任务。",
+    "problems.next.task_retrying": "无需操作。下次尝试：{date}",
+    "problems.next.import_failed":
+      "导入的其他来源不受影响。请修复该来源，然后重新启动它的任务：只会读取该来源。",
+    "problems.next.files_lost": "请打开“存储”页面：那里列出了这些文件并说明该怎么做。",
+    "problems.next.contentMissing":
+      "请从同一位置再次打开该文件。如果可以播放，就保留它。服务器会自行再次询问 Telegram，真正丢失的文件通常会在一天内显示在“存储”页面。",
+    "problems.next.upload_failed": "请重新上传文件。",
+    "problems.next.upload_expired": "请重新上传文件。服务器会删除已收到的部分。",
+    "problems.next.upload_idle": "使用开始上传的程序继续上传，或重新上传文件。",
+    "problems.next.bot": "在“机器人”页面单独运行此机器人：每个频道的响应会显示原因。",
+    "problems.next.new_token":
+      "在 @BotFather 中发送 /mybots，选择该机器人，然后选择 API Token。在“机器人”页面添加新令牌。",
+    "problems.next.channel_full": "创建或选择其他频道。",
+    "problems.next.channel_not_selected": "选择一个频道。",
+    "problems.next.channel_unreadable":
+      "请在 Telegram 中检查该频道是否仍然存在，以及你的账号是否在其中。“存储”页面会显示受影响的频道。",
+    "problems.next.login_ending": "请在 {date} 之前退出并重新登录。",
+    "problems.next.login_ended": "请退出并重新登录。",
+    "problems.next.request": "请重试。如果再次发生，请在服务器日志中查找请求 ID。",
+    "problems.next.uploadPart":
+      "执行上传的程序必须重新发送此分片。rclone 会自动重发；在浏览器中请继续上传。如果计数增加而文件仍未出现，请在“机器人”页面运行机器人：它们的响应会显示原因。",
+    "problems.next.flood": "服务器会在 {date} 之后自动继续。",
+    "problems.next.log": "请查看服务器日志中此行时间的内容。",
+    "problems.next.preview":
+      "图片本身没有改变，仍然可以打开和下载。图片已损坏，或者生成预览需要过多内存。",
+    "problems.next.again":
+      "如果此时有操作中断，请重新开始。如果再次发生，请查看服务器日志中此行时间的内容。",
+    "problems.next.signedOut":
+      "如果是你的账号，请退出并重新登录。如果是其他账号，需由其所有者操作。",
+    "problems.next.defaultApplication":
+      "Telegram 会限制此示例应用。请在 my.telegram.org 创建自己的应用，在服务器配置中将 telegram.app-id 和 telegram.app-hash 设为其值，然后重启服务器。之后可能需要重新登录。",
+    "problems.next.lease":
+      "服务器会重试。如果数据库未及时响应，上传的某个分块会失败，上传程序需要重新发送该分块。",
+    "problems.next.botAnswers": "如果“机器人”页面缺少响应，请在那里单独运行该机器人。",
+    "problems.next.runBots": "请在“机器人”页面运行所有机器人。",
+    "problems.next.channelNotReady": "下一次上传会重试。你自己创建的频道需要在“频道”页面再试一次。",
+    "problems.next.downloadCache":
+      "在此之前将直接从 Telegram 读取文件。请释放该磁盘的空间，或检查服务器是否有写入权限。",
+    "problems.next.auto": "服务器会自动继续。如果计数增加，请查看服务器日志中此行时间的内容。",
+    "problems.next.botLoginLost":
+      "服务器会自动继续：用机器人的令牌重新登录。如果经常发生，请确认只有一个 Teldrive 服务器在使用此数据库，然后只对该机器人点击“预配”。",
     "app.tagline": "云盘",
     "title.app": "Teldrive",
     "title.recent": "最近",
@@ -6619,6 +8315,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "展开预览",
     "preview.restore": "还原预览",
     "preview.download": "下载",
+    "player.lost": "此视频的内容在 Telegram 中已不存在。",
+    "player.format": "此浏览器无法播放该视频的格式。请下载后用其他应用播放。",
     "preview.zoomOut": "缩小",
     "preview.zoomIn": "放大",
     "preview.rotate": "旋转图片",
@@ -6701,12 +8399,30 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.chooseUpload": "选择要上传的文件",
     "files.nameLabel": "名称",
     "files.folderCreated": "文件夹已创建",
+    "errors.serverResultUnknown": "Teldrive 服务器出错。如果您正在进行更改，请先检查结果再重试。",
+    "errors.unreachable": "Teldrive 无法连接到服务器。请检查网络连接后重试。",
+    "errors.signInExpired": "登录已过期。请重新登录以继续。",
+    "errors.forbidden": "您没有执行此操作的权限。",
+    "errors.notFound": "请求的项目已不存在。",
+    "errors.tooManyRequests": "Teldrive 收到的请求过多。请稍后重试。",
+    "errors.folderFailed": "无法加载此文件夹",
+    "errors.listFailed": "无法加载此列表",
+    "errors.pageFailed": "无法显示此页面",
+    "errors.pageFailedHint": "请重试。如果仍然无效，请在浏览器中重新加载页面。",
+    "errors.staleShown": "无法刷新。当前显示的是上次加载的内容。",
+    "files.copyFailed": "此项目未被复制。您可以再次复制。",
+    "files.copyUnfinished": "第一次复制仍在进行或已中断。请在两分钟后重试。不会重复复制。",
+    "files.copyTooLarge": "此文件夹中的文件过多，无法一次复制。请逐个复制其子文件夹。",
     "files.folderCreateFailed": "无法创建文件夹",
     "files.renamed": "项目已重命名",
     "files.renameFailed": "无法重命名项目",
     "files.trashedOne": "{count} 个项目已移入回收站",
     "files.trashedMany": "{count} 个项目已移入回收站",
     "files.trashFailed": "无法将项目移入回收站",
+    "files.trashTooLarge":
+      "条目过多，无法一次完成，未做任何更改。请分批移至回收站，例如逐个处理子文件夹。",
+    "files.restoreTooLarge":
+      "该文件夹的条目过多，无法一次恢复，仍在回收站中。请在服务器较空闲时恢复，在此之前不要清空回收站。",
     "files.unsharedOne": "{count} 个项目已取消共享",
     "files.unsharedMany": "{count} 个项目已取消共享",
     "files.unshareFailed": "无法取消共享",
@@ -6728,6 +8444,15 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "trash.emptyHint": "已删除的文件和文件夹会显示在这里。",
     "trash.deletedOn": "删除于 {date}",
     "trash.restore": "恢复",
+    "trash.restoreSelected": "恢复所选（{count}）",
+    "trash.selectAll": "全选",
+    "trash.items": "回收站中的项目",
+    "trash.restoredCount": "已恢复：{count}",
+    "trash.notRestored": "未恢复：{count}",
+    "trash.reasonName": "原文件夹中已有同名项目。请先重命名该项目，然后再次恢复。",
+    "trash.reasonFolder": "原文件夹在回收站中或已被删除。",
+    "trash.reasonOlder": "同名的较旧副本。最后删除的那个已恢复；名称空出后可以恢复此副本。",
+    "trash.reasonGone": "已不在回收站中。",
     "trash.deleteForever": "永久删除",
     "trash.purgeTitle": "永久删除此项目？",
     "trash.purgeMessage": "这将删除文件记录，并将其 Telegram 数据安排物理清理。此操作无法撤销。",
@@ -6988,6 +8713,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "manager.dropSkippedMany": "至少有 {count} 个拖放项无法读取。",
     "manager.dropEmpty": "拖放的文件夹中没有文件。",
     "manager.dropFailed": "无法读取拖放的文件。",
+    "manager.uploadFailed": "上传无法开始。",
     "manager.dropHere": "拖放文件以上传到 {path}",
     "manager.bookmarkedOne": "已收藏 {count} 个项目",
     "manager.bookmarkedMany": "已收藏 {count} 个项目",
@@ -7117,10 +8843,10 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.attemptWord": "第 {n} 次",
     "taskDetail.trace": "堆栈",
     "taskDetail.broken": "损坏的文件",
-    "taskDetail.brokenDesc": "Telegram 中缺少消息的文件——重新上传原始文件以修复。",
-    "taskDetail.brokenTruncated": "列表已被截断；下载以查看完整列表。",
+    "taskDetail.brokenDesc":
+      "Telegram 没有找到这些文件的部分内容，服务器无法修复。请先从中断的位置打开文件：如果可以播放，就保留它，服务器会自行再次检查此列表。如果不能播放，请从原来的来源重新获取该文件，在此处删除它（会移到回收站），然后重新上传。文件被删除或替换后即从此列表中消失。",
+    "taskDetail.brokenTruncated": "显示前 {shown} 个，共 {total} 个。",
     "taskDetail.downloadList": "下载列表",
-    "taskDetail.unnamed": "未命名文件",
     "taskDetail.missingOne": "{count} 个缺失分片",
     "taskDetail.missingMany": "{count} 个缺失分片",
     "taskDetail.parent": "父任务 {id}",
@@ -7141,8 +8867,21 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.sum.retryable": "等待下一次重试",
     "taskDetail.sum.running": "任务正在运行",
     "taskDetail.sum.completed": "任务已成功完成",
+    "taskDetail.sum.partial": "已完成，但有 {failed} 个来源无法读取（共 {sources} 个）",
     "taskDetail.sum.discarded": "任务已用尽重试次数",
     "taskDetail.sum.cancelled": "任务已被取消",
+    "imports.reason.not_found": "该位置没有此文件。",
+    "imports.reason.refused": "服务器无权读取。",
+    "imports.reason.unreachable": "对方服务器没有响应。",
+    "imports.reason.not_asked": "未请求：读取列表的时间已用完。",
+    "imports.reason.certificate": "对方服务器的证书无效。",
+    "imports.reason.private_address": "该地址属于专用网络，不会读取此类地址。",
+    "imports.reason.no_length": "对方服务器没有提供文件大小。",
+    "imports.reason.changed": "导入开始后文件已更改。请开始新的导入。",
+    "imports.reason.bad_answer": "对方服务器返回的不是完整文件。",
+    "imports.reason.invalid": "地址、路径或目标名称无法使用。",
+    "taskDetail.import.read": "已读取来源：{read} / {sources}。已排队文件：{files}。",
+    "taskDetail.import.failed": "未读取。每个来源都有自己的任务来重试：",
     "taskDetail.delete": "删除",
     "storage.title": "存储",
     "storage.desc": "基于 Telegram 的存储用量、增长、分布、清理和近期动态。",
@@ -7169,6 +8908,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.distributionDesc": "已配置频道中存储的 Telegram 分片。",
     "storage.manage": "管理频道",
     "storage.selected": "已选择",
+    "storage.unreadable": "无法读取",
     "storage.parts": "{count} 个分片 · {pct}%",
     "storage.emptyChannels": "尚未配置存储频道。",
     "storage.cleanup": "清理机会",
@@ -7280,7 +9020,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.empty": "尚未配置 Telegram 机器人。",
     "bots.allTitle": "预配所有 Telegram 机器人？",
     "bots.allMsg":
-      "使用您的登录账户验证每个已配置的机器人，并修复其对已注册 Telegram 频道的管理权限。每个机器人都在自己的后台任务中运行，包括未在此页显示的机器人。在任务中跟踪进度。",
+      "使用您的登录账户验证每个已配置的机器人，并修复其对已注册 Telegram 频道的管理权限。每个机器人都在自己的后台任务中运行。在任务中跟踪进度。",
     "bots.allConfirm": "预配所有机器人",
     "bots.oneTitle": "预配 Telegram 机器人？",
     "bots.oneMsg":
@@ -7294,6 +9034,63 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "bots.invalidOne": "{count} 个令牌格式无效",
     "bots.invalidMany": "{count} 个令牌格式无效",
     "bots.addedAt": "添加于 {date}",
+    "bots.summary": "{working} 个正常，{stopped} 个已停止",
+    "bots.summaryWaiting": "{working} 个正常，{waiting} 个等待中，{stopped} 个已停止",
+    "bots.waiting": "等待中",
+    "bots.waitingUntil": "等待至 {date}",
+    "bots.lastUpload": "上次成功上传：{date}",
+    "bots.failures": "上次成功后的失败次数：{count}",
+    "bots.retry": "重试",
+    "bots.retryAria": "重试机器人 {name}",
+    "bots.retryRunning": "正在检查机器人…",
+    "bots.retryNext": "尚未完成。下次尝试：{date}",
+    "bots.retryDone": "已完成。机器人已恢复工作。",
+    "bots.retryFailed": "检查失败。",
+    "bots.reason.token_rejected": "Telegram 不接受该令牌。请使用有效令牌重新添加机器人。",
+    "bots.reason.too_many_admins":
+      "某个频道已达到 Telegram 的管理员或机器人数量上限。请移除一个后重试。",
+    "bots.reason.admin_rights_missing":
+      "某个频道缺少管理员权限。您的账号必须能够在该频道添加管理员。",
+    "bots.reason.admin_change_too_early": "Telegram 暂不允许新登录的会话更改管理员。请稍后重试。",
+    "bots.reason.channel_unavailable": "某个频道是私有的、已被删除或您的账号无法识别。",
+    "bots.reason.rate_limited": "Telegram 要求该机器人等待。",
+    "bots.reason.signed_out": "Telegram 登录已失效。请重试；如果仍然失败，请重新登录 Teldrive。",
+    "bots.reason.connection_failed": "无法连接到 Telegram。",
+    "bots.reason.database_failed": "服务器的数据库没有响应。",
+    "bots.reason.other": "发生意外错误。",
+    "bots.reason.owner_account":
+      "Telegram 拒绝的是您自己的账号，而不是机器人。请在 Telegram 中检查账号，然后重新登录 Teldrive。",
+    "bots.reason.account_deleted": "Telegram 表示该账号已被删除或封禁。",
+    "bots.reason.groups_blocked": "BotFather 中的一项设置禁止该机器人加入频道。",
+    "bots.reason.removed_from_channel":
+      "机器人已被移出某个频道。请在 Telegram 中解除封禁，然后重试。",
+    "bots.reason.too_many_channels": "机器人加入的频道过多。",
+    "bots.off.not_set_up": "尚未使用：它还没有加入所有频道。",
+    "bots.off.switched_off": "已被服务器停用。",
+    "bots.advice.wait": "请稍后重试：Telegram 在 {date} 之前不接受请求。",
+    "bots.advice.waitOpen": "请稍后重试：Telegram 要求新登录等待 24 到 48 小时后才能更改管理员。",
+    "bots.advice.new_token":
+      "更新令牌：在 @BotFather 中发送 /mybots，选择该机器人，然后选择 API Token，并在上方添加该令牌。",
+    "bots.advice.allow_groups":
+      "允许机器人加入频道：在 @BotFather 中发送 /setjoingroups，选择该机器人，然后选择 Enable，之后重试。",
+    "bots.advice.remove": "请移除此机器人：它不会再恢复工作。",
+    "bots.advice.check_channels": "请查看此机器人的频道：列表会显示失败的位置。",
+    "bots.advice.try_again": "请重试：再次运行此机器人。",
+    "bots.channels": "频道",
+    "bots.channelsAria": "机器人 {name} 的频道",
+    "bots.channelsEmpty": "没有已注册的频道。",
+    "bots.channelsFailed": "有问题的频道：{count}",
+    "bots.channelState.administrator": "管理员",
+    "bots.channelState.refused": "被拒绝",
+    "bots.channelState.not_member": "不是成员",
+    "bots.channelState.failed": "没有答复",
+    "bots.channelState.untried": "尚未尝试",
+    "bots.checkedAt": "检查于 {date}",
+    "bots.lastFinished": "这是上次已完成检查的结果。新的检查尚未完成。",
+    "bots.lastFinishedNext": "这是上次已完成检查的结果。下次检查将于 {date} 开始。",
+    "bots.lastTried": "上次尝试：{date}",
+    "bots.checkDone": "完成。该机器人在每个频道中都是管理员。",
+    "bots.allProgress": "已检查 {done}/{total} 个机器人",
     "users.updated": "用户已更新",
     "users.updateFailed": "无法更新用户",
     "users.title": "用户与角色",

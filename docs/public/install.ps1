@@ -10,16 +10,17 @@ $arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitect
   default { throw "Unsupported architecture." }
 }
 if (!$Version) {
-  $release = Invoke-RestMethod "https://api.github.com/repos/tgdrive/teldrive/releases/latest"
+  $release = Invoke-RestMethod "https://api.github.com/repos/ViktorsBaikers/teldrive-enchanced/releases/latest"
   if ($release.draft -or $release.prerelease) { throw "No stable published release found." }
   $Version = $release.tag_name
 }
-if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or $Version -match '^[01]\.') { throw "A stable Teldrive 2.x or newer release is required." }
+$Version = $Version -replace '^v', ''
+if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw "The version must look like 1.0.0." }
 $work = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 New-Item -ItemType Directory $work | Out-Null
 try {
   $asset = "teldrive-$Version-windows-$arch.zip"
-  $base = "https://github.com/tgdrive/teldrive/releases/download/$Version"
+  $base = "https://github.com/ViktorsBaikers/teldrive-enchanced/releases/download/v$Version"
   $archive = Join-Path $work $asset
   Invoke-WebRequest "$base/$asset" -OutFile $archive
   Invoke-WebRequest "$base/teldrive_checksums.txt" -OutFile "$work\checksums"

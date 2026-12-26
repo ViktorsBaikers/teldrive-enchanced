@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	varccache "github.com/tgdrive/varc/cache"
 
+	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -38,11 +41,18 @@ type PartSizeBatchBackfiller interface {
 	UpdatePartSizesMany(context.Context, uuid.UUID, map[int32][2]int64) error
 }
 
+type LostPartRecorder interface {
+	MarkPartLost(ctx context.Context, channelID, messageID int64, lost bool) error
+}
+
 type Downloader struct {
 	catalog FileCatalog
 	storage telegramstore.Storage
 	keys    KeyProvider
 	cache   *varccache.Cache
+	headers cache.Cacher
+	// cachePause is the time in nanoseconds until which reads pass the cache by.
+	cachePause atomic.Int64
 }
 
 func NewDownloader(catalog FileCatalog, storage telegramstore.Storage, keys KeyProvider) *Downloader {
@@ -52,6 +62,12 @@ func NewDownloader(catalog FileCatalog, storage telegramstore.Storage, keys KeyP
 // WithCache configures an application-owned sparse read cache before serving requests.
 func (d *Downloader) WithCache(cache *varccache.Cache) *Downloader {
 	d.cache = cache
+	return d
+}
+
+// WithHeaderCache keeps the headers of encrypted parts, so a later seek needs no header range.
+func (d *Downloader) WithHeaderCache(headers cache.Cacher) *Downloader {
+	d.headers = headers
 	return d
 }
 
@@ -163,6 +179,11 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 		}
 	}
 
+	messages := make(map[int64][]int64)
+	for _, part := range parts {
+		messages[part.ChannelID] = append(messages[part.ChannelID], part.MessageID)
+	}
+
 	keepSession = true
 	return &Download{
 		Reader: &downloadReader{
@@ -172,12 +193,62 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 			userID:       request.UserID,
 			file:         file,
 			parts:        segments,
+			messages:     messages,
 			length:       length,
 			key:          encryptionKey,
+			headers:      d.headers,
 		}, File: file,
 		Offset: request.Offset, Length: length, TotalSize: file.Size.Int64,
 		ContentType: contentType, ETag: etag,
 	}, nil
+}
+
+// StoredPartError names the stored part that could not be read.
+type StoredPartError struct {
+	UserID    int64
+	ChannelID int64
+	MessageID int64
+	err       error
+}
+
+func (e *StoredPartError) Error() string { return e.err.Error() }
+func (e *StoredPartError) Unwrap() error { return e.err }
+
+var errPartUnanswered = errors.New("Telegram did not say whether the message exists")
+
+// RecordLostPart marks a part that a read did not find, after the owner's account has asked
+// Telegram for it once more: a single answer to one bot is no proof, and neither is no answer.
+// It takes an older mark back if the message is there.
+func (d *Downloader) RecordLostPart(ctx context.Context, part *StoredPartError) error {
+	recorder, ok := d.catalog.(LostPartRecorder)
+	lister, listerOK := d.storage.(telegramstore.DocumentMessageLister)
+	if !ok || !listerOK {
+		return nil
+	}
+	exist, err := lister.DocumentsExist(ctx, part.UserID, part.ChannelID, []int64{part.MessageID})
+	if err != nil {
+		return err
+	}
+	exists, answered := exist[part.MessageID]
+	if !answered {
+		return errPartUnanswered
+	}
+	return recorder.MarkPartLost(ctx, part.ChannelID, part.MessageID, !exists)
+}
+
+// partReader names the part in the error of a read: the Telegram reader looks its message up only then.
+type partReader struct {
+	io.ReadCloser
+	userID int64
+	part   *sqlcgen.FilePart
+}
+
+func (r partReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) {
+		err = &StoredPartError{r.userID, r.part.ChannelID, r.part.MessageID, fmt.Errorf("read Telegram part %d (message %d): %w", r.part.PartNo, r.part.MessageID, err)}
+	}
+	return n, err
 }
 
 func (d *Downloader) resolveMissingPartSizes(ctx context.Context, session telegramstore.DownloadSession, userID int64, fileID uuid.UUID, file *sqlcgen.File, parts []*sqlcgen.FilePart) error {
@@ -192,7 +263,7 @@ func (d *Downloader) resolveMissingPartSizes(ctx context.Context, session telegr
 			UserID: userID, ChannelID: part.ChannelID, MessageID: part.MessageID,
 		})
 		if err != nil {
-			return fmt.Errorf("resolve Telegram part %d (message %d) metadata: %w", part.PartNo, part.MessageID, err)
+			return &StoredPartError{userID, part.ChannelID, part.MessageID, fmt.Errorf("resolve Telegram part %d (message %d) metadata: %w", part.PartNo, part.MessageID, err)}
 		}
 		plainSize := stored.Size
 		if file.Encryption {
@@ -265,13 +336,17 @@ type downloadReader struct {
 	userID       int64
 	file         *sqlcgen.File
 	parts        []downloadSegment
+	messages     map[int64][]int64 // of the whole file, by channel
 	length       int64
 	key          string
+	headers      cache.Cacher
 
-	mu     sync.Mutex
-	pos    int64
-	closed bool
-	reader io.ReadCloser
+	mu       sync.Mutex
+	pos      int64
+	closed   bool
+	reader   io.ReadCloser
+	cipherMu sync.Mutex
+	ciphers  map[string]*contentcrypto.Cipher
 }
 
 func (r *downloadReader) Read(p []byte) (int, error) {
@@ -285,6 +360,10 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 	}
 	read := 0
 	for read < len(p) && r.pos < r.length {
+		if err := r.ctx.Err(); err != nil {
+			return read, err
+		}
+		opened := false
 		if r.reader == nil {
 			segment, segmentStart, err := r.segmentAt(r.pos)
 			if err != nil {
@@ -293,8 +372,9 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 			segmentOffset := r.pos - segmentStart
 			r.reader, err = r.openPartReader(segment, segment.offset+segmentOffset, segment.length-segmentOffset)
 			if err != nil {
-				return read, err
+				return read, r.endErr(err)
 			}
+			opened = true
 		}
 		n, err := r.reader.Read(p[read:])
 		read += n
@@ -302,10 +382,14 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 		if errors.Is(err, io.EOF) {
 			_ = r.reader.Close()
 			r.reader = nil
+			// A range opened here that ends before r.length without a byte would be reopened for ever.
+			if opened && n == 0 {
+				return read, r.endErr(io.ErrUnexpectedEOF)
+			}
 			continue
 		}
 		if err != nil {
-			return read, err
+			return read, r.endErr(err)
 		}
 		if n == 0 {
 			return read, io.ErrNoProgress
@@ -315,6 +399,19 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	return read, nil
+}
+
+// endErr prefers the request's own end over its symptoms, such as a cut encrypted block that
+// fails authentication. An inner context that ends while the request is alive keeps its error.
+func (r *downloadReader) endErr(err error) error {
+	if ctxErr := r.ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	// varc compares with == and would take a bare io.ErrUnexpectedEOF for a clean end, then reopen for ever.
+	if err == io.ErrUnexpectedEOF {
+		return fmt.Errorf("stored part ended early: %w", err)
+	}
+	return err
 }
 
 func (r *downloadReader) ReadAt(p []byte, off int64) (int, error) {
@@ -340,6 +437,9 @@ func (r *downloadReader) ReadAt(p []byte, off int64) (int, error) {
 
 	read := 0
 	for read < want {
+		if err := r.ctx.Err(); err != nil {
+			return read, err
+		}
 		segment, segmentStart, err := r.segmentAt(off + int64(read))
 		if err != nil {
 			return read, err
@@ -349,7 +449,7 @@ func (r *downloadReader) ReadAt(p []byte, off int64) (int, error) {
 		n, err := r.readSegmentAt(p[read:read+int(span)], segment, segmentOffset)
 		read += n
 		if err != nil {
-			return read, err
+			return read, r.endErr(err)
 		}
 		if n != int(span) {
 			return read, io.ErrUnexpectedEOF
@@ -436,6 +536,23 @@ func (r *downloadReader) readSegmentAt(p []byte, segment downloadSegment, off in
 	return n, err
 }
 
+func (r *downloadReader) partCipher(salt string) (*contentcrypto.Cipher, error) {
+	r.cipherMu.Lock()
+	defer r.cipherMu.Unlock()
+	if cipher := r.ciphers[salt]; cipher != nil {
+		return cipher, nil
+	}
+	cipher, err := contentcrypto.NewCipher(r.key, salt)
+	if err != nil {
+		return nil, err
+	}
+	if r.ciphers == nil {
+		r.ciphers = make(map[string]*contentcrypto.Cipher)
+	}
+	r.ciphers[salt] = cipher
+	return cipher, nil
+}
+
 func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, span int64) (io.ReadCloser, error) {
 	var reader io.ReadCloser
 	var err error
@@ -443,25 +560,50 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 		if !segment.part.Salt.Valid || segment.part.Salt.String == "" {
 			return nil, ErrCorruptPartLayout
 		}
-		cipher, cipherErr := contentcrypto.NewCipher(r.key, segment.part.Salt.String)
+		cipher, cipherErr := r.partCipher(segment.part.Salt.String)
 		if cipherErr != nil {
 			return nil, fmt.Errorf("create part cipher: %w", cipherErr)
 		}
-		reader, err = cipher.DecryptDataSeek(r.ctx, func(openCtx context.Context, offset, limit int64) (io.ReadCloser, error) {
-			return r.session.OpenRange(openCtx, telegramstore.RangeRequest{
-				UserID: r.userID, ChannelID: segment.part.ChannelID, MessageID: segment.part.MessageID,
-				Offset: offset, Length: limit,
-			})
-		}, partOffset, span)
+		reader, err = r.openEncryptedPart(cipher, segment.part, partOffset, span)
 	} else {
 		reader, err = r.session.OpenRange(r.ctx, telegramstore.RangeRequest{
 			UserID: r.userID, ChannelID: segment.part.ChannelID, MessageID: segment.part.MessageID,
-			Offset: partOffset, Length: span,
+			Offset: partOffset, Length: span, Siblings: r.messages[segment.part.ChannelID],
 		})
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open Telegram part %d (message %d): %w", segment.part.PartNo, segment.part.MessageID, err)
+		return nil, &StoredPartError{r.userID, segment.part.ChannelID, segment.part.MessageID, fmt.Errorf("open Telegram part %d (message %d): %w", segment.part.PartNo, segment.part.MessageID, err)}
 	}
+	return partReader{reader, r.userID, segment.part}, nil
+}
+
+// openEncryptedPart reads the header of a part once and keeps it for later seeks. A wrong header
+// cannot give wrong plaintext, only a failed authentication, so it is then read again.
+func (r *downloadReader) openEncryptedPart(cipher *contentcrypto.Cipher, part *sqlcgen.FilePart, partOffset, span int64) (io.ReadCloser, error) {
+	open := func(ctx context.Context, offset, limit int64) (io.ReadCloser, error) {
+		return r.session.OpenRange(ctx, telegramstore.RangeRequest{
+			UserID: r.userID, ChannelID: part.ChannelID, MessageID: part.MessageID,
+			Offset: offset, Length: limit, Siblings: r.messages[part.ChannelID],
+		})
+	}
+	var header [contentcrypto.FileHeaderSize]byte
+	if r.headers == nil {
+		return cipher.DecryptDataSeekHeader(r.ctx, open, partOffset, span, &header, false)
+	}
+	headerKey := cache.Key("crypto", "header", part.ChannelID, part.MessageID, part.Salt.String)
+	// A read from the start gets the header in its data range.
+	if partOffset > 0 && r.headers.Get(r.ctx, headerKey, &header) == nil {
+		reader, err := cipher.DecryptDataSeekHeader(r.ctx, open, partOffset, span, &header, true)
+		if !errors.Is(err, contentcrypto.ErrorEncryptedBadMagic) && !errors.Is(err, contentcrypto.ErrorAuthentication) {
+			return reader, err
+		}
+		_ = r.headers.Delete(r.ctx, headerKey)
+	}
+	reader, err := cipher.DecryptDataSeekHeader(r.ctx, open, partOffset, span, &header, false)
+	if err != nil {
+		return nil, err
+	}
+	_ = r.headers.Set(r.ctx, headerKey, &header, 4*time.Hour)
 	return reader, nil
 }
 

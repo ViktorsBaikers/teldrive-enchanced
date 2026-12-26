@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { installApiGuard } from "./fixtures/api-guard";
 import { installPreferencesApi } from "./fixtures/preferences";
 
 const now = "2026-07-22T12:00:00Z";
@@ -33,7 +34,7 @@ const activeFiles = [
   },
 ];
 
-async function installApi(page: Page) {
+async function installApi(page: Page, escaped: string[]) {
   let uploaded = false;
   let jobState = "running";
   await page.route("**/api/v1/**", async (route) => {
@@ -145,6 +146,12 @@ async function installApi(page: Page) {
     if (path === `/v1/files/${fileId}/content/fixture.txt` && method === "GET") {
       return route.fulfill({ contentType: "text/plain", body: "fixture preview" });
     }
+    if (path === "/v1/storage/broken-files" && method === "GET") {
+      return route.fulfill({ json: { total: 0, items: [] } });
+    }
+    if (path === "/v1/problems" && method === "GET") {
+      return route.fulfill({ json: { total: 0, items: [], checkedAt: now, logSince: now } });
+    }
     if (path === "/v1/storage/stats" && method === "GET") {
       return route.fulfill({
         json: {
@@ -182,7 +189,7 @@ async function installApi(page: Page) {
               channelId: 1002,
               name: "Archive Channel",
               selected: false,
-              health: "healthy",
+              health: "degraded",
               lastCheckedAt: now,
               partCount: 48219,
               storedBytes: 765041049,
@@ -398,7 +405,8 @@ async function installApi(page: Page) {
           modTime: now,
           encryption: false,
           conflictPolicy: "rename",
-          partSize: 16,
+          partSize: 16 * 1024 * 1024,
+          requiresCompletionManifest: true,
           state: "open",
           expiresAt: now,
           createdAt: now,
@@ -409,6 +417,7 @@ async function installApi(page: Page) {
       return route.fulfill({ json: { items: [] } });
     }
     if (path === "/v1/uploads/66666666-6666-4666-8666-666666666666/parts/1" && method === "PUT") {
+      expect(request.postDataBuffer()).toEqual(Buffer.from("hello world!"));
       return route.fulfill({
         status: 201,
         json: {
@@ -422,6 +431,8 @@ async function installApi(page: Page) {
       });
     }
     if (path === "/v1/uploads/66666666-6666-4666-8666-666666666666/complete" && method === "POST") {
+      expect(request.headers()["content-type"]).toContain("application/json");
+      expect(request.postDataJSON()).toEqual({ size: 12 });
       uploaded = true;
       return route.fulfill({
         status: 201,
@@ -445,7 +456,8 @@ async function installApi(page: Page) {
                   modTime: now,
                   encryption: false,
                   conflictPolicy: "rename",
-                  partSize: 16,
+                  partSize: 16 * 1024 * 1024,
+                  requiresCompletionManifest: true,
                   state: "completed",
                   expiresAt: now,
                   createdAt: now,
@@ -471,6 +483,7 @@ async function installApi(page: Page) {
         json: method === "DELETE" ? undefined : activeFiles[1],
       });
     }
+    escaped.push(`${method} ${url.pathname}`);
     return route.fulfill({
       status: 404,
       json: { error: { code: "not_found", message: `Unhandled fixture ${method} ${path}` } },
@@ -486,10 +499,25 @@ function collectRuntimeErrors(page: Page) {
     if (message.type() === "error")
       errors.push(`console: ${message.text()} (${message.location().url})`);
   });
+  page.on("requestfailed", (request) => {
+    const errorText = request.failure()?.errorText;
+    if (errorText !== "net::ERR_ABORTED")
+      errors.push(`requestfailed: ${request.url()} (${errorText})`);
+  });
+  page.on("response", (response) => {
+    if (response.status() >= 400) errors.push(`response: ${response.status()} ${response.url()}`);
+  });
   return errors;
 }
 
-test.beforeEach(async ({ page }) => installApi(page));
+let apiGuard: { escaped: string[] };
+
+test.beforeEach(async ({ context, page }) => {
+  apiGuard = await installApiGuard(context);
+  await installApi(page, apiGuard.escaped);
+});
+
+test.afterEach(() => expect(apiGuard.escaped, "API requests no fixture handled").toEqual([]));
 
 test("files renders, selects, previews, and exposes actions", async ({ page, isMobile }) => {
   test.skip(
@@ -503,8 +531,14 @@ test("files renders, selects, previews, and exposes actions", async ({ page, isM
   await file.click();
   await expect(file).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: "Download", exact: true })).toBeVisible();
+  const content = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith("/content/fixture.txt") &&
+      response.status() === 200,
+  );
   await file.dblclick();
   await expect(page.getByRole("heading", { name: "fixture.txt" })).toBeVisible();
+  await content;
   await expect(page.getByText("fixture preview")).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -617,14 +651,18 @@ test("grid image previews stay bounded and stable while scrolling and switching 
   });
   await expect(grid.getByText("photo-199.png", { exact: true })).toBeVisible();
   // Every recycled image must still point at its own row's file.
-  for (const row of await grid.getByRole("row").all()) {
-    const name = (await row.getAttribute("aria-label")) ?? (await row.innerText());
-    const image = row.locator("img");
-    if (await image.count()) {
-      const source = await image.getAttribute("src");
-      const photo = name.match(/photo-(\d+)\.png/);
-      if (photo) expect(source).toContain(files[Number(photo[1])].id);
-    }
+  // One DOM snapshot: per-row reads race the virtualizer re-binding rows by index.
+  const rendered = await grid
+    .getByRole("row")
+    .evaluateAll((rows) =>
+      rows.map((row) => [
+        row.getAttribute("aria-label") ?? row.textContent ?? "",
+        row.querySelector("img")?.getAttribute("src"),
+      ]),
+    );
+  for (const [name, source] of rendered) {
+    const photo = name?.match(/photo-(\d+)\.png/);
+    if (photo && source !== undefined) expect(source).toContain(files[Number(photo[1])].id);
   }
   await page.getByRole("button", { name: "List view", exact: true }).click();
   await expect(grid.locator("img")).toHaveCount(0);
@@ -795,6 +833,92 @@ test("storage dashboard shows usage, distribution, cleanup, and activity", async
   await expect(page.getByText("Maintenance jobs", { exact: true })).toHaveCount(0);
 });
 
+test("broken files are flagged in the sidebar and listed on the storage page", async ({
+  page,
+  isMobile,
+}) => {
+  await page.goto("/files");
+  if (isMobile) await page.getByRole("button", { name: "Open navigation" }).click();
+  await expect(page.getByRole("link", { name: "Storage", exact: true })).toBeVisible();
+  await page.route("**/v1/storage/broken-files", (route) =>
+    route.fulfill({
+      json: {
+        total: 1200,
+        items: [
+          {
+            fileId,
+            parentId: "77777777-7777-4777-8777-777777777777",
+            parentPath: "/Films",
+            name: "lost film.mkv",
+            size: 2048,
+            missingParts: 2,
+          },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  if (isMobile) await page.getByRole("button", { name: "Open navigation" }).click();
+  await page.getByRole("link", { name: "Storage Broken files: 1200", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Broken files", exact: true })).toBeVisible();
+  await expect(page.getByText("Showing the first 1 of 1,200.")).toBeVisible();
+  await expect(page.getByText("2 missing parts", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "lost film.mkv /Films", exact: true }).click();
+  await expect(page).toHaveURL(/\/files\?.*parentId=77777777-7777-4777-8777-777777777777/);
+});
+
+test("a broken file says what to do and shows its whole name, also on a phone", async ({
+  page,
+}) => {
+  await page.route("**/v1/storage/broken-files", (route) =>
+    route.fulfill({
+      json: {
+        total: 1,
+        items: [
+          {
+            fileId,
+            parentPath: "/TV/The Crimson City/Season 06",
+            name: "The Crimson City - S06E03 - The Long Way Home [WEBDL-1080p].mkv",
+            size: 2048,
+            missingParts: 1,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/storage");
+  await expect(
+    page.getByText(
+      /Open a file first, .* if it plays, leave it, .* If it does not, get the file again/,
+    ),
+  ).toBeVisible();
+  const name = page.getByRole("link", { name: /S06E03/ });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((link) => link.scrollWidth <= link.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+});
+
+test("storage page stays usable without the list of broken files", async ({ page }) => {
+  await page.route("**/v1/storage/broken-files", (route) =>
+    route.fulfill({
+      status: 500,
+      json: { error: { code: "internal_error", message: "list failed" } },
+    }),
+  );
+  await page.goto("/storage");
+  await expect(page.getByRole("group", { name: "Chart date range", exact: true })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Broken files: " })).toBeVisible({
+    timeout: 10_000,
+  });
+});
+
+test("storage page names a channel that Telegram does not show completely", async ({ page }) => {
+  await page.goto("/storage");
+  await expect(page.getByText("Not readable", { exact: true })).toHaveCount(1);
+});
+
 test("storage chart defaults to 60 days and supports 7, 30, and 90 days", async ({ page }) => {
   await page.goto("/storage");
   const ranges = page.getByRole("group", { name: "Chart date range", exact: true });
@@ -812,7 +936,7 @@ test("storage chart defaults to 60 days and supports 7, 30, and 90 days", async 
     await expect(chart.getByRole("button").last()).toHaveAttribute("aria-label", /54\.5.*added/);
     await chart.getByRole("button").first().focus();
     await expect(chart.getByRole("button").first()).toHaveAttribute("aria-pressed", "true");
-    await expect(chart.locator("text").first()).toHaveText("0 byte");
+    await expect(chart.locator("text").first()).toHaveText("0 B");
   }
 });
 
@@ -892,6 +1016,58 @@ test("task detail is the exact detail surface", async ({ page }) => {
   await expect(page.getByText("Arguments", { exact: true })).toBeVisible();
   await expect(page.getByText("Output", { exact: true })).toBeVisible();
   await expect(page.getByText("Attempts", { exact: true })).toBeVisible();
+});
+
+test("an import tells how many sources were read and which ones were not", async ({ page }) => {
+  const job = {
+    id: "43",
+    type: "teldrive_upload_batch",
+    status: "completed",
+    queue: "uploads",
+    attempt: 1,
+    maxAttempts: 3,
+    priority: 1,
+    tags: [],
+    args: {},
+    errors: [],
+    attemptedBy: [],
+    createdAt: "2026-07-22T12:00:00Z",
+    scheduledAt: "2026-07-22T12:00:00Z",
+    output: {
+      sources: 10,
+      read: 8,
+      files: 8,
+      failed: [
+        { source: 3, name: "gone.mkv", reason: "not_found", jobId: "44" },
+        { source: 10, name: "late.mkv", reason: "not_asked", jobId: "45" },
+      ],
+    },
+  };
+  const warning = page.locator(".chip--warning", { hasText: "Completed" });
+  await page.route("**/api/v1/jobs/43", (route) => route.fulfill({ json: job }));
+  await page.goto("/tasks/43");
+  await expect(page.getByText("Completed, but 2 of 10 sources could not be read")).toBeVisible();
+  await expect(page.getByText("Task completed successfully")).toHaveCount(0);
+  await expect(page.getByText("Sources read: 8 of 10. Files queued: 8.")).toBeVisible();
+  const failed = page.getByRole("listitem").filter({ hasText: "3. gone.mkv" });
+  await expect(failed).toContainText("The file does not exist there.");
+  await expect(failed.getByRole("link")).toHaveAttribute("href", "/tasks/44");
+  await expect(page.getByRole("listitem").filter({ hasText: "10. late.mkv" })).toContainText(
+    "Not asked: the time for reading the list was used up.",
+  );
+  await expect(warning).toHaveCount(1);
+
+  await page.route(/\/api\/v1\/jobs(\?|$)/, (route) =>
+    route.fulfill({ json: { tasks: [job], meta: {} } }),
+  );
+  await page.goto("/tasks?status=completed");
+  await expect(page.getByText("Completed, but 2 of 10 sources could not be read")).toBeVisible();
+  await expect(warning).toHaveCount(1);
+
+  job.status = "available";
+  await page.goto("/tasks/43");
+  await expect(page.getByText("Sources read: 8 of 10. Files queued: 8.")).toBeVisible();
+  await expect(page.getByText(/^Completed, but/)).toHaveCount(0);
 });
 
 test("periodic jobs appears in settings with the editor", async ({ page }) => {

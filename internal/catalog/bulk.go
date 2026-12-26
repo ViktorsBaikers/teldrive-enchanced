@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 )
 
 const maxBulkFiles = 500
@@ -40,7 +41,7 @@ func normalizeBulkIDs(ids []uuid.UUID) ([]uuid.UUID, error) {
 
 // BulkTrash moves every requested root and all of its descendants to trash in
 // one transaction. It returns every affected entry, including descendants.
-func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUID) ([]*sqlcgen.File, error) {
+func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUID) (_ []*sqlcgen.File, err error) {
 	if userID <= 0 {
 		return nil, ErrInvalidOwner
 	}
@@ -53,15 +54,44 @@ func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUI
 		return nil, fmt.Errorf("begin bulk trash: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// Every revoked share below the roots has an event beside theirs. This transaction-local
+	// lane keeps the gate wait and absolute budget but lifts only the row cap.
+	// SET LOCAL ends with the transaction, so the pool never inherits it.
+	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		return nil, fmt.Errorf("select bulk event lane: %w", err)
+	}
 	queries := s.queries.WithTx(tx)
 	fileIDs := pgUUIDs(ids)
+	begun := time.Now()
+	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
+		return nil, err
+	}
+	waited := time.Since(begun)
+	if s.lifecycle == nil {
+		return nil, ErrLifecycleUnavailable
+	}
 
-	roots, err := queries.LockActiveFiles(ctx, sqlcgen.LockActiveFilesParams{UserID: userID, FileIds: fileIDs})
+	roots, err := queries.ListActiveFilesForLifecycle(ctx, sqlcgen.ListActiveFilesForLifecycleParams{UserID: userID, FileIds: fileIDs})
 	if err != nil {
-		return nil, fmt.Errorf("lock bulk trash roots: %w", err)
+		return nil, fmt.Errorf("load bulk trash roots: %w", err)
 	}
 	if len(roots) != len(ids) {
 		return nil, ErrNotFound
+	}
+	subtree, err := queries.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: userID, RootIds: fileIDs})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { blameSize(&err, ErrTrashTooLarge, len(subtree), waited) }()
+	subtreeIDs := make([]uuid.UUID, len(subtree))
+	for i, id := range subtree {
+		subtreeIDs[i] = uuid.UUID(id.Bytes)
+	}
+	if err = s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, subtreeIDs); err != nil {
+		return nil, err
+	}
+	if err = queries.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: subtree}); err != nil {
+		return nil, err
 	}
 	items, err := queries.TrashFileSubtrees(ctx, sqlcgen.TrashFileSubtreesParams{UserID: userID, FileIds: fileIDs})
 	if err != nil {
@@ -72,11 +102,70 @@ func (s *Service) BulkTrash(ctx context.Context, userID int64, rawIDs []uuid.UUI
 	}); err != nil {
 		return nil, fmt.Errorf("revoke bulk trashed shares: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := s.CommitFiles(ctx, tx, userID, StableIDs(items)...); err != nil {
 		return nil, fmt.Errorf("commit bulk trash: %w", err)
 	}
-	s.InvalidateFiles(ctx, userID, StableIDs(items)...)
 	return items, nil
+}
+
+// RestoreResult says for one entry why it stayed in the trash: ErrConflict, ErrParentUnavailable
+// or ErrNotFound. Err is nil when the entry is active.
+type RestoreResult struct {
+	FileID      uuid.UUID
+	Err         error
+	OlderCopies []*sqlcgen.File // see RestoreSubtree
+}
+
+// BulkRestore restores each entry in its own transaction, so that a refused entry does not stop the
+// others and a large selection does not share one event budget. Another error ends the request.
+// Of entries with one name in one folder, the one deleted last is restored.
+func (s *Service) BulkRestore(ctx context.Context, userID int64, rawIDs []uuid.UUID) ([]RestoreResult, error) {
+	ids, err := normalizeBulkIDs(rawIDs)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]RestoreResult, len(ids))
+	pending := make([]int, len(ids))
+	for i, id := range ids {
+		results[i].FileID, pending[i] = id, i
+	}
+	rows, err := s.queries.ListPurgeCandidates(ctx, sqlcgen.ListPurgeCandidatesParams{UserID: userID, FileIds: pgUUIDs(ids)})
+	if err != nil {
+		return nil, fmt.Errorf("load deletion times: %w", err)
+	}
+	deletedAt := make(map[uuid.UUID]time.Time, len(rows))
+	for _, row := range rows {
+		deletedAt[row.ID.Bytes] = row.DeletedAt.Time
+	}
+	slices.SortStableFunc(pending, func(a, b int) int { return deletedAt[ids[b]].Compare(deletedAt[ids[a]]) })
+	for len(pending) > 0 {
+		var waiting []int // their folder may be restored after them
+		for _, i := range pending {
+			_, olderCopies, err := s.RestoreSubtree(ctx, userID, ids[i])
+			if errors.Is(err, ErrNotFound) {
+				// Restored before, with its folder or by a request whose answer was lost.
+				file, getErr := s.getFile(ctx, userID, ids[i])
+				if getErr != nil && !errors.Is(getErr, ErrNotFound) {
+					return nil, getErr
+				}
+				if file != nil && file.Status == sqlcgen.FileStatusActive {
+					err = nil
+				}
+			}
+			switch {
+			case errors.Is(err, ErrParentUnavailable):
+				waiting = append(waiting, i)
+			case err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrConflict):
+				return nil, err
+			}
+			results[i].Err, results[i].OlderCopies = err, olderCopies
+		}
+		if len(waiting) == len(pending) {
+			break
+		}
+		pending = waiting
+	}
+	return results, nil
 }
 
 // MoveWithPolicy moves one entry using the same conflict rules as bulk move.
@@ -114,32 +203,37 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 		return nil, fmt.Errorf("begin bulk move: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// Moving rows and replacing subtrees can emit more than the default event
+	// row cap; keep the gate and budget but lift only the row cap.
+	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		return nil, fmt.Errorf("select bulk event lane: %w", err)
+	}
 	queries := s.queries.WithTx(tx)
 
-	if parentID != nil {
-		if _, err := queries.LockActiveFolder(ctx, sqlcgen.LockActiveFolderParams{
-			FolderID: dbtypes.UUID(*parentID), UserID: userID,
-		}); errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrInvalidParent
-		} else if err != nil {
-			return nil, fmt.Errorf("lock bulk move destination: %w", err)
-		}
+	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
+		return nil, err
 	}
-	if err := queries.AcquireAdvisoryTransactionLock(ctx, catalogDestinationLockID(userID, parentID)); err != nil {
-		return nil, fmt.Errorf("lock bulk move namespace: %w", err)
+	if err := checkActiveParent(ctx, queries, userID, parentID); err != nil {
+		return nil, err
 	}
-
-	lockedRows, err := queries.LockActiveFiles(ctx, sqlcgen.LockActiveFilesParams{
-		UserID: userID, FileIds: pgUUIDs(ids),
-	})
+	lockedRows, err := queries.ListActiveFilesForLifecycle(ctx, sqlcgen.ListActiveFilesForLifecycleParams{UserID: userID, FileIds: pgUUIDs(ids)})
 	if err != nil {
-		return nil, fmt.Errorf("lock bulk move files: %w", err)
+		return nil, err
 	}
 	locked := make(map[uuid.UUID]*sqlcgen.File, len(ids))
+	var parents []uuid.UUID // of the moved entries, each once
 	for _, file := range lockedRows {
 		id, ok := fileUUID(file)
 		if !ok {
 			return nil, ErrNotFound
+		}
+		if file.ParentID.Valid {
+			if parent := uuid.UUID(file.ParentID.Bytes); !slices.Contains(parents, parent) {
+				if err := checkActiveParent(ctx, queries, userID, &parent); err != nil {
+					return nil, err
+				}
+				parents = append(parents, parent)
+			}
 		}
 		locked[id] = file
 	}
@@ -172,7 +266,7 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 	if policy == "replace" || policy == "skip" {
 		// Moving both an ancestor and its descendant is ambiguous during a merge.
 		// Reject the whole request rather than potentially processing either twice.
-		for _, id := range ids {
+		for _, id := range parents {
 			ancestors, err := queries.ListFileAncestorIDs(ctx, sqlcgen.ListFileAncestorIDsParams{
 				FileID: dbtypes.UUID(id), UserID: userID,
 			})
@@ -181,29 +275,48 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 			}
 			for _, ancestor := range ancestors {
 				ancestorID, ok := dbtypes.GoogleUUID(ancestor)
-				if _, selected := requested[ancestorID]; ok && selected && ancestorID != id {
+				if _, selected := requested[ancestorID]; ok && selected {
 					return nil, ErrConflict
 				}
 			}
 		}
 		var invalidated []uuid.UUID
+		// Retiring merge entries must terminalize uploads, imports and copies that target their subtrees.
+		retire := func(ids []uuid.UUID) error {
+			if s.lifecycle == nil {
+				return ErrLifecycleUnavailable
+			}
+			subtree, err := queries.ListLifecycleSubtreeIDs(ctx, sqlcgen.ListLifecycleSubtreeIDsParams{UserID: userID, RootIds: pgUUIDs(ids)})
+			if err != nil {
+				return err
+			}
+			subtreeIDs := make([]uuid.UUID, len(subtree))
+			for i, row := range subtree {
+				subtreeIDs[i] = uuid.UUID(row.Bytes)
+			}
+			if err := s.lifecycle.TerminalizeDestinationsTx(ctx, tx, userID, subtreeIDs); err != nil {
+				return err
+			}
+			if err := queries.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: subtree}); err != nil {
+				return err
+			}
+			return trashMergeEntries(ctx, queries, userID, ids)
+		}
 		destinations := make(map[uuid.UUID]map[string]uuid.UUID)
-		result := make([]*sqlcgen.File, 0, len(ids))
-		for _, id := range ids {
-			file := locked[id]
-			if expectedGeneration != nil && file.Generation != *expectedGeneration {
+		sources := make([]*sqlcgen.File, len(ids))
+		for i, id := range ids {
+			sources[i] = locked[id]
+			if expectedGeneration != nil && sources[i].Generation != *expectedGeneration {
 				return nil, ErrPrecondition
 			}
-			moved, err := moveAndMerge(ctx, queries, userID, file, parentID, policy, requested, destinations, &invalidated, 0)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, moved)
 		}
-		if err := tx.Commit(ctx); err != nil {
+		result, err := moveAndMerge(ctx, queries, userID, sources, parentID, policy, requested, destinations, &invalidated, retire, 0)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.CommitFiles(ctx, tx, userID, invalidated...); err != nil {
 			return nil, classifyWriteError("commit merged move", err)
 		}
-		s.InvalidateFiles(ctx, userID, invalidated...)
 		return result, nil
 	}
 
@@ -251,6 +364,16 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 	}
 
 	invalidated := make([]uuid.UUID, 0)
+	catalogIDs := append(pgUUIDs(ids), pgUUIDs(invalidated)...)
+	if parentID != nil {
+		catalogIDs = append(catalogIDs, dbtypes.UUID(*parentID))
+	}
+	if err = queries.LockCatalogRowsForLifecycle(ctx, sqlcgen.LockCatalogRowsForLifecycleParams{UserID: userID, FileIds: catalogIDs}); err != nil {
+		return nil, err
+	}
+	if err = queries.AcquireAdvisoryTransactionLock(ctx, catalogDestinationLockID(userID, parentID)); err != nil {
+		return nil, err
+	}
 
 	updatedRows, err := queries.MoveFilesWithNames(ctx, sqlcgen.MoveFilesWithNamesParams{
 		ParentID: dbtypes.OptionalUUID(parentID), UserID: userID,
@@ -280,15 +403,14 @@ func (s *Service) bulkMove(ctx context.Context, userID int64, rawIDs []uuid.UUID
 		}
 		result = append(result, file)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, classifyWriteError("commit bulk move", err)
-	}
 	for _, file := range result {
 		if id, ok := fileUUID(file); ok {
 			invalidated = append(invalidated, id)
 		}
 	}
-	s.InvalidateFiles(ctx, userID, invalidated...)
+	if err := s.CommitFiles(ctx, tx, userID, invalidated...); err != nil {
+		return nil, classifyWriteError("commit bulk move", err)
+	}
 	return result, nil
 }
 

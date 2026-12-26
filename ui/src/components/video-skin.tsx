@@ -48,7 +48,7 @@ import {
   VolumeOffIcon,
 } from "@videojs/react/icons";
 import { usePlayer } from "@videojs/react/video";
-import { type CSSProperties, type ReactNode, useEffect } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import type { CaptionPreferences } from "@/api/types";
 import { useAppLocale } from "@/lib/locale";
 import type { EmbeddedTracks, TracksSnapshot } from "@/lib/media/embedded-tracks";
@@ -56,6 +56,69 @@ import { I18n } from "@/lib/media/i18n";
 import { savePlaybackPreferences } from "@/lib/media/preferences";
 import { PlayerAudioMenu } from "./player-audio-menu";
 import { PlayerSubtitleMenu } from "./player-subtitle-menu";
+
+/** Reads the first and the last byte: the index of a video can stand at either end. */
+async function probe(src: string, signal: AbortSignal): Promise<"readable" | "lost" | undefined> {
+  for (const range of ["bytes=0-0", "bytes=-1"]) {
+    const response = await fetch(src, { headers: { Range: range }, cache: "no-store", signal });
+    if (response.status === 410) {
+      const body = await response.json();
+      return body?.error?.code === "content_unavailable" ? "lost" : undefined;
+    }
+    await response.body?.cancel();
+    if (!response.ok) return undefined;
+  }
+  return "readable";
+}
+
+/**
+ * Looks for the cause of a failure, because the player reports a failed request like an unknown
+ * format. If the file can be read it is loaded once more, and only a second failure is final.
+ */
+function usePlaybackFailure(src: string, enabled: boolean, video: HTMLVideoElement | null) {
+  const error = usePlayer((state) => state.error);
+  const reloaded = useRef(false);
+  const playing = useRef(false);
+  const [checked, setChecked] = useState<{ error: unknown; cause?: "lost" | "format" }>();
+  useEffect(() => {
+    if (!video) return;
+    const note = () => {
+      playing.current = !video.paused;
+    };
+    // The player pauses the video in its own listener, so this one has to come first.
+    video.addEventListener("error", note, true);
+    return () => video.removeEventListener("error", note, true);
+  }, [video]);
+  useEffect(() => {
+    if (!error || !enabled) return;
+    const abort = new AbortController();
+    void probe(src, AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]))
+      .catch(() => undefined)
+      .then((answer) => {
+        if (abort.signal.aborted) return;
+        // Audio tracks of the file play from a stream of our own, which has its own fallback.
+        const direct = video !== null && !video.currentSrc.startsWith("blob:");
+        if (answer === "readable" && direct && !reloaded.current) {
+          reloaded.current = true;
+          const position = video.currentTime;
+          if (position > 0 || playing.current) video.autoplay = playing.current;
+          // load() sets the speed back to the default, which would be stored as the user's choice.
+          video.defaultPlaybackRate = video.playbackRate;
+          video.load();
+          if (position > 0) video.currentTime = position;
+          return;
+        }
+        const unplayable =
+          (error.code === MediaError.MEDIA_ERR_DECODE ||
+            error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) &&
+          !error.message?.includes("PIPELINE_ERROR_READ");
+        const format = answer === "readable" && direct && unplayable;
+        setChecked({ error, cause: answer === "lost" ? "lost" : format ? "format" : undefined });
+      });
+    return () => abort.abort();
+  }, [error, src, enabled, video]);
+  return { cause: checked?.cause, checking: enabled && !!error && checked?.error !== error };
+}
 
 // The default Video.js skin markup/classes, composed from public components so
 // the settings menu can include file subtitles and demuxed audio without a patch.
@@ -65,14 +128,22 @@ export function VideoSkin({
   snapshot,
   captionSettings,
   video,
+  src,
+  downloadUrl,
+  title,
 }: {
   children: ReactNode;
   controller?: EmbeddedTracks;
   snapshot?: TracksSnapshot;
   captionSettings: CaptionPreferences;
   video: HTMLVideoElement | null;
+  src: string;
+  /** Not set on a public share, where each request counts as one of its downloads. */
+  downloadUrl?: string;
+  title: string;
 }) {
-  const { locale } = useAppLocale();
+  const { locale, t } = useAppLocale();
+  const failure = usePlaybackFailure(src, downloadUrl !== undefined, video);
   const labels = new I18n(locale).getPlayerLabels();
   const paused = usePlayer((state) => state.paused);
   const style = {
@@ -103,37 +174,61 @@ export function VideoSkin({
   // Apply timing and vertical position to the browser's own cues. No parallel
   // caption renderer or stylesheet is involved.
   useEffect(() => {
-    if (!video) return;
-    const originals = new WeakMap<TextTrackCue, { start: number; end: number }>();
+    if (!video || (captionSettings.delay === 0 && captionSettings.position === 0)) return;
+    const originals = new WeakMap<
+      TextTrackCue,
+      { start: number; end: number; line?: VTTCue["line"]; snapToLines?: boolean }
+    >();
+    const captionTracks = () =>
+      Array.from(video.textTracks).filter(
+        (track) => track.kind === "captions" || track.kind === "subtitles",
+      );
     const apply = () => {
-      for (const track of video.textTracks) {
+      for (const track of captionTracks()) {
         for (const cue of track.cues ?? []) {
           let original = originals.get(cue);
           if (!original) {
             original = { start: cue.startTime, end: cue.endTime };
+            if (cue instanceof VTTCue) {
+              original.line = cue.line;
+              original.snapToLines = cue.snapToLines;
+            }
             originals.set(cue, original);
           }
-          cue.startTime = original.start + captionSettings.delay;
-          cue.endTime = original.end + captionSettings.delay;
-          if (cue instanceof VTTCue) {
-            cue.snapToLines = false;
-            cue.line = Math.max(0, Math.min(100, 90 - captionSettings.position));
+          const start = original.start + captionSettings.delay;
+          const end = original.end + captionSettings.delay;
+          if (cue.startTime !== start) cue.startTime = start;
+          if (cue.endTime !== end) cue.endTime = end;
+          if (captionSettings.position !== 0 && cue instanceof VTTCue) {
+            if (cue.snapToLines) cue.snapToLines = false;
+            const line = Math.max(0, Math.min(100, 90 - captionSettings.position));
+            if (cue.line !== line) cue.line = line;
           }
         }
       }
     };
     apply();
     video.textTracks.addEventListener("change", apply);
-    video.addEventListener("timeupdate", apply);
+    video.textTracks.addEventListener("addtrack", apply);
+    video.addEventListener("loadedmetadata", apply);
+    video.addEventListener("teldrive:subtitle-cues-change", apply);
     return () => {
       video.textTracks.removeEventListener("change", apply);
-      video.removeEventListener("timeupdate", apply);
-      for (const track of video.textTracks)
+      video.textTracks.removeEventListener("addtrack", apply);
+      video.removeEventListener("loadedmetadata", apply);
+      video.removeEventListener("teldrive:subtitle-cues-change", apply);
+      for (const track of captionTracks())
         for (const cue of track.cues ?? []) {
           const original = originals.get(cue);
           if (original) {
-            cue.startTime = original.start;
-            cue.endTime = original.end;
+            if (cue.startTime !== original.start) cue.startTime = original.start;
+            if (cue.endTime !== original.end) cue.endTime = original.end;
+            if (cue instanceof VTTCue) {
+              if (original.line !== undefined && cue.line !== original.line)
+                cue.line = original.line;
+              if (original.snapToLines !== undefined && cue.snapToLines !== original.snapToLines)
+                cue.snapToLines = original.snapToLines;
+            }
           }
         }
     };
@@ -153,18 +248,35 @@ export function VideoSkin({
       <BufferingIndicator className="media-buffering-indicator">
         <SpinnerIcon className="media-buffering-indicator-spinner-icon" />
       </BufferingIndicator>
-      <ErrorDialog.Root>
-        <ErrorDialog.Backdrop className="media-dialog-backdrop" />
-        <ErrorDialog.Popup className="media-dialog-popup">
-          <div className="media-dialog-content">
-            <ErrorDialog.Title className="media-dialog-title" />
-            <ErrorDialog.Description className="media-dialog-description" />
-          </div>
-          <div className="media-dialog-actions">
-            <ErrorDialog.Close className="media-button media-dialog-close" />
-          </div>
-        </ErrorDialog.Popup>
-      </ErrorDialog.Root>
+      {!failure.checking && (
+        <ErrorDialog.Root>
+          <ErrorDialog.Backdrop className="media-dialog-backdrop" />
+          <ErrorDialog.Popup className="media-dialog-popup">
+            <div className="media-dialog-content">
+              <ErrorDialog.Title className="media-dialog-title" />
+              <ErrorDialog.Description className="media-dialog-description">
+                {failure.cause === "lost"
+                  ? t("player.lost")
+                  : failure.cause === "format"
+                    ? t("player.format")
+                    : undefined}
+              </ErrorDialog.Description>
+            </div>
+            <div className="media-dialog-actions">
+              {failure.cause === "format" && (
+                <a
+                  href={downloadUrl}
+                  download={title}
+                  className="media-button media-dialog-close no-underline"
+                >
+                  {t("preview.download")}
+                </a>
+              )}
+              <ErrorDialog.Close className="media-button media-dialog-close" />
+            </div>
+          </ErrorDialog.Popup>
+        </ErrorDialog.Root>
+      )}
       <Title className="media-title" />
       <Controls.Root>
         <BufferingIndicator className="video-controls-center-buffering">
@@ -304,6 +416,7 @@ export function VideoSkin({
                     </PlaybackRateRadioGroup.Root>
                   </Menu.Root>
                   <PlayerSubtitleMenu
+                    video={video}
                     unsupported={snapshot?.subtitles.filter((track) => !track.supported)}
                   />
                 </Menu.Content>

@@ -33,6 +33,8 @@ jobs:
 
 At least one instance must keep workers enabled.
 
+Keep the clocks of all instances synchronized, for example with NTP. A worker process that has not reported for five minutes counts as dead, and another one starts its running jobs again. The two processes compare their own clocks, so a difference of more than about four minutes makes a live process look dead and its jobs run twice.
+
 ```text
 load balancer ──► API 1 (workers off)
               ├► API 2 (workers off)
@@ -83,7 +85,7 @@ For a new content key:
 
 ## Upgrades
 
-Back up PostgreSQL before migrations. Avoid prolonged mixed-version deployments unless the release explicitly supports them.
+Back up PostgreSQL before migrations. Stop all instances of the old version before the first instance of the new one starts; a rolling upgrade is not supported.
 
 See [Upgrading](/deployment/upgrading).
 

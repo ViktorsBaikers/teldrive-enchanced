@@ -6,7 +6,7 @@ description: Minimum production hardening for Teldrive.
 ## Pin the image
 
 ```yaml
-image: ghcr.io/tgdrive/teldrive:X.Y.Z
+image: ghcr.io/viktorsbaikers/teldrive-enchanced:X.Y.Z
 ```
 
 ## HTTPS and proxy
@@ -45,14 +45,13 @@ Keep recovery keys separate from PostgreSQL backups.
 - restrict network access;
 - monitor connection limits.
 
+Connect TelDrive to PostgreSQL directly or through a session-mode pooler. Channel rollover holds a session advisory lock while it creates the Telegram channel, so that two TelDrive replicas do not both create one. Transaction-mode poolers (PgBouncer `pool_mode=transaction`, PgDog in transaction mode) do not keep session locks, so replicas behind them can create duplicate channels. A single TelDrive process is still serialized by its in-process lock.
+
 See [Backup and restore](/deployment/backup-and-restore).
 
 ## Telegram rate limiting
 
-```yaml
-telegram:
-  rate-limit: true
-```
+Teldrive waits when Telegram answers with a flood wait. A limit of its own is off by default; see [Performance tuning](/advanced/performance#telegram-rate-limiting).
 
 Tune concurrency only after measuring throughput and Telegram errors.
 
@@ -67,6 +66,23 @@ logging:
 Console output is always enabled. For systemd or containers, collect it with the journal or your container logging driver.
 
 To also append logs to a file, add `logging.log-file`. See [File logging](/operations/troubleshooting#file-logging) for permissions, container mounts, and rotation limitations.
+
+At `info` one event makes one line, and successful routine requests make none:
+
+| Line | Meaning |
+| --- | --- |
+| `http.request` | A finished request. A failed one is `WARN` or `ERROR` and names its `code`, `error_kind` and, for an upload part, the `reason`. Successful content reads and health checks appear only if the first byte took 5 seconds or more. |
+| `api.content_unavailable` | Telegram did not find a part of the content of this file. Written once per file and 10 minutes; `repeated` counts the failed reads since the last line. See [Troubleshooting](/operations/troubleshooting#a-film-does-not-play-and-the-log-says-content_unavailable). |
+| `api.stream_failed` | A download ended early. `backend_error` and `idle_timeout` are failed reads from Telegram, `server_shutdown` is a restart of Teldrive. A player that skips or closes the file (`client_cancel`) has this line only at `debug`. |
+| `telegram.flood_wait` | Telegram told an account to wait. Written once per wait, with the first `wait_seconds`. |
+| `job.failed` | One attempt of a background job failed. `job_kind`, `job_id` and `queue` find it in **Tasks**. `WARN` means that it is tried again, `ERROR` that `attempt` reached `max_attempts`. A crash in a job is `job.panicked`. |
+| `telegram.media_only_failed` | The connections for file content failed or stalled; `method` is `upload.getFile` for downloads and `upload.saveBigFilePart` for uploads. These requests use the regular connections until the next attempt, and `telegram.media_only_restored` tells that they work again. |
+
+Failures are named by `error_kind`, `error_types`, `sqlstate` and `telegram_error`. The full text of a PostgreSQL error is left out because it can name the host and the user.
+
+Lines such as `producer: Error fetching jobs` come from River, the job queue. They have the same `error_kind` and `sqlstate`. At `debug` River's lines hold the full text of the error, which can name the database host and user, a file or a channel: read such a log before you share it.
+
+At `debug` every request has a line. Metrics (`metrics.enabled`) count all of them at any level.
 
 Monitor CPU, memory, PostgreSQL connections, transfer throughput, Telegram errors, and failed jobs.
 

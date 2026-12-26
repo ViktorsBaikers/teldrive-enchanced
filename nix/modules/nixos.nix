@@ -68,6 +68,8 @@ in
           StateDirectory = "teldrive";
           WorkingDirectory = "/var/lib/teldrive";
           Restart = "on-failure";
+          # A picture decoder that takes the last memory is ended by the kernel; the server goes on.
+          OOMPolicy = "continue";
         }
         // lib.optionalAttrs (cfg.environmentFile != null) {
           EnvironmentFile = cfg.environmentFile;

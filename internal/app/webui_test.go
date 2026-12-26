@@ -1,15 +1,19 @@
 package app
 
 import (
+	"compress/gzip"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	embeddedui "github.com/tgdrive/teldrive/v2/ui"
 )
 
 func TestWebUIHandlerServesAssetsAndHistoryFallback(t *testing.T) {
@@ -95,6 +99,64 @@ func TestRouteApplicationKeepsAPIAndSPASeparate(t *testing.T) {
 		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, requestPath, nil))
 		if got := strings.TrimSpace(response.Body.String()); got != want {
 			t.Fatalf("GET %s = %q, want %q", requestPath, got, want)
+		}
+	}
+}
+
+func TestWebUIIsCompressedAndNothingElse(t *testing.T) {
+	t.Parallel()
+	page, err := newWebUIHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	routeApplication(router, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, "film bytes")
+	}), page)
+	get := func(path, byteRange string) (*http.Response, string) {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+		if byteRange != "" {
+			request.Header.Set("Range", byteRange)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		var body io.Reader = response.Body
+		if response.Header().Get("Content-Encoding") == "gzip" {
+			if body, err = gzip.NewReader(body); err != nil {
+				t.Fatalf("GET %s: %v", path, err)
+			}
+		}
+		content, err := io.ReadAll(body)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		return response.Result(), string(content)
+	}
+	index, err := embeddedui.StaticFS.ReadFile("dist/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	response, content := get("/files", "")
+	if response.Header.Get("Content-Encoding") != "gzip" || response.Header.Get("Vary") != "Accept-Encoding" || response.Header.Get("Content-Length") != "" || content != string(index) {
+		t.Errorf("page = %v %q", response.Header, content)
+	}
+	response, content = get("/files", "bytes=1-4")
+	if response.StatusCode != http.StatusPartialContent || response.Header.Get("Content-Encoding") != "" || content != string(index[1:5]) {
+		t.Errorf("range of the page = %d %v %q", response.StatusCode, response.Header, content)
+	}
+	request := httptest.NewRequest(http.MethodHead, "/files", nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	head := httptest.NewRecorder()
+	router.ServeHTTP(head, request)
+	if got := head.Header(); got.Get("Content-Encoding") != "" || got.Get("Content-Length") != strconv.Itoa(len(index)) || head.Body.Len() != 0 {
+		t.Errorf("HEAD of the page = %v", got)
+	}
+	for _, path := range []string{"/api/v1/files/1/content", "/v1/files/1/content", "/v1/events", "/health/ready"} {
+		if response, content := get(path, ""); response.Header.Get("Content-Encoding") != "" || content != "film bytes" {
+			t.Errorf("GET %s = %v %q", path, response.Header, content)
 		}
 	}
 }

@@ -18,12 +18,12 @@
     "read-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
-      description = "Maximum time to read an entire request; zero disables it for streaming uploads (Default: 1h) [validate: gte=0]";
+      description = "Maximum time to read an entire request; on upload-part and content routes, the maximum idle time between two reads; keep at or above telegram.flood-wait-max-wait; zero disables it (Default: 1h) [validate: gte=0]";
     };
     "write-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
-      description = "Maximum response write duration; zero disables it for streaming (Default: 1h) [validate: gte=0]";
+      description = "Maximum response write duration; on content and upload-part routes, the maximum idle time between two writes; keep at or above telegram.flood-wait-max-wait; zero disables it (Default: 1h) [validate: gte=0]";
     };
     "idle-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
@@ -82,6 +82,11 @@
       default = null;
       description = "PostgreSQL pool health-check interval (Default: 30s) [validate: gt=0]";
     };
+    "ping-timeout" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.str);
+      default = null;
+      description = "Timeout for PostgreSQL connection liveness pings; zero disables a separate timeout (Default: 5s) [validate: gte=0]";
+    };
     "connect-timeout" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
@@ -107,12 +112,12 @@
     "app-id" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
       default = null;
-      description = "Telegram application ID (Default: 2496) [validate: required_if=Backend remote,omitempty,gt=0]";
+      description = "Telegram application ID; register your own application for this installation (Default: 2496) [validate: required_if=Backend remote,omitempty,gt=0]";
     };
     "app-hash" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
-      description = "Telegram application hash (Default: 8da85b0d5bfe62527e5b244c209159c3) [validate: required_if=Backend remote]";
+      description = "Telegram application hash; register your own application for this installation (Default: 8da85b0d5bfe62527e5b244c209159c3) [validate: required_if=Backend remote]";
     };
     "device-model" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
@@ -159,10 +164,20 @@
       default = null;
       description = "Maximum Telegram transport retry attempts (Default: 10) [validate: gte=0]";
     };
+    "flood-wait-max-wait" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.str);
+      default = null;
+      description = "Maximum single Telegram flood-wait sleep; zero waits up to the operation deadline (Default: 5m) [validate: gte=0]";
+    };
+    "flood-wait-max-retries" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.int);
+      default = null;
+      description = "Maximum Telegram flood-wait retries per request; zero retries indefinitely (Default: 5) [validate: gte=0]";
+    };
     "rate-limit" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);
       default = null;
-      description = "Enable Telegram API request rate limiting per Telegram account (user or bot) (Default: true)";
+      description = "Enable Telegram API request rate limiting per Telegram account (user or bot) (Default: false)";
     };
     "rate-interval" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
@@ -219,7 +234,7 @@
     "download-client-pool" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);
       default = null;
-      description = "Keep authenticated Telegram download clients warm between HTTP requests (Default: false)";
+      description = "Keep authenticated Telegram download clients warm between HTTP requests (Default: true)";
     };
     "download-read-buffers" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
@@ -230,6 +245,26 @@
       type = lib.types.nullOr (lib.types.int);
       default = null;
       description = "Concurrent Telegram chunk fetches per download stream (Default: 4) [validate: min=1,max=32]";
+    };
+    "download-stream-bots" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.int);
+      default = null;
+      description = "Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while Telegram makes the others wait with a flood wait, or when its last account fails; 1 keeps every stream on one account; applies only with download-client-pool (Default: 4) [validate: min=1,max=32]";
+    };
+    "download-media-only" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.bool);
+      default = null;
+      description = "Read file content, and upload the parts of Telegram documents, over the media-only addresses of a Telegram data center, which are not limited in speed like the regular ones; a data center without them, or whose media-only addresses do not work, is used over the regular ones; needs more than one connection per bot, and for reads download-client-pool (Default: true)";
+    };
+    "download-pool-connections" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.int);
+      default = null;
+      description = "Maximum Telegram connections per DC of each warm download client, opened on demand; zero uses download-read-parallel; with a value from 2 up to below download-read-parallel, reads wait for a free connection and that wait counts against the attempt timeout; 1 is not safe against cancelled reads from another DC; applies only with download-client-pool (Default: 0) [validate: min=0,max=32]";
+    };
+    "download-client-idle-timeout" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.str);
+      default = null;
+      description = "Idle time after which a warm Telegram download client is closed; applies only with download-client-pool (Default: 5m) [validate: gt=0]";
     };
     "randomize-part-names" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);
@@ -354,6 +389,11 @@
       default = null;
       description = "Lifetime of browser event stream tickets (Default: 2m) [validate: gt=0]";
     };
+    "retention" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.str);
+      default = null;
+      description = "Maximum age of replayable user events retained in PostgreSQL (Default: 168h) [validate: gt=0]";
+    };
     "cleanup-interval" = lib.mkOption {
       type = lib.types.nullOr (lib.types.str);
       default = null;
@@ -414,7 +454,7 @@
       "size" = lib.mkOption {
         type = lib.types.nullOr (lib.types.str);
         default = null;
-        description = "Global Ristretto memory cache size (e.g., 5MB, 10MB) (Default: 5MB) [validate: gt=0]";
+        description = "Size of the global memory cache (e.g., 5MB, 10MB) (Default: 10MB) [validate: gt=0]";
       };
     };
     "disk" = {
@@ -500,6 +540,13 @@
         default = null;
         description = "Maximum age of a cached resized image (Default: 168h) [validate: gt=0]";
       };
+    };
+  };
+  "metrics" = {
+    "enabled" = lib.mkOption {
+      type = lib.types.nullOr (lib.types.bool);
+      default = null;
+      description = "Expose Prometheus metrics at /metrics on the HTTP server; metrics are unauthenticated, protect the listener (Default: false)";
     };
   };
 }

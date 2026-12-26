@@ -102,3 +102,27 @@ func TestSyncDeduplicatesSortsAndUpdatesChannels(t *testing.T) {
 		t.Fatalf("blank channel name error = %v", err)
 	}
 }
+
+func TestSyncAcceptsDiscoveryAboveEventCap(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedChannelOwner(t, db.Pool, 1001)
+	remote := make([]channels.RemoteChannel, 600)
+	for index := range remote {
+		remote[index] = channels.RemoteChannel{ID: int64(20_000 + index), Name: fmt.Sprintf("channel-%03d", index)}
+	}
+	rows, err := channels.NewService(db.Pool, nil, channels.Config{}).Sync(ctx, 1001, remote)
+	if err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	if len(rows) != len(remote) {
+		t.Fatalf("synced channels = %d, want %d", len(rows), len(remote))
+	}
+	var events int
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM user_events WHERE user_id = 1001 AND resource_type = 'channel'").Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if events != len(remote) {
+		t.Fatalf("channel events = %d, want %d", events, len(remote))
+	}
+}

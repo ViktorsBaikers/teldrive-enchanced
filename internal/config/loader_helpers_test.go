@@ -1,7 +1,10 @@
 package config
 
 import (
+	"encoding/base64"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,5 +115,27 @@ func TestLoaderProviderAndKeyHelpers(t *testing.T) {
 	}
 	if !isNestedStruct(reflect.TypeFor[struct{ Value string }]()) || isNestedStruct(reflect.TypeFor[time.Duration]()) || isNestedStruct(reflect.TypeFor[size.Size]()) {
 		t.Fatal("isNestedStruct() classification is incorrect")
+	}
+}
+
+func TestLoaderTakesListsFromFlags(t *testing.T) {
+	loader := newLoader(func(key string) (string, bool) {
+		value, ok := map[string]string{
+			"TELDRIVE_DATABASE_URL": "postgres://localhost/test", "TELDRIVE_SECURITY_SIGNING_KEY": strings.Repeat("k", 32),
+			"TELDRIVE_SECURITY_DATA_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		}[key]
+		return value, ok
+	}, func() (string, error) { return "", nil })
+	flags := pflag.NewFlagSet("run", pflag.ContinueOnError)
+	loader.RegisterFlags(flags)
+	if err := flags.Parse([]string{"--http-trusted-proxies", "192.0.2.1,192.0.2.2", "--security-allowed-users", "alice", "--security-allowed-users", "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loader.Load(flags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.HTTP.TrustedProxies, []string{"192.0.2.1", "192.0.2.2"}) || !slices.Equal(cfg.Security.AllowedUsers, []string{"alice", "bob"}) {
+		t.Fatalf("lists = %q, %q", cfg.HTTP.TrustedProxies, cfg.Security.AllowedUsers)
 	}
 }

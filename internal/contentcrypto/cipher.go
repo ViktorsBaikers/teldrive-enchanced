@@ -6,6 +6,7 @@ import (
 	"crypto/aes"
 	gocipher "crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 
 	"golang.org/x/crypto/nacl/secretbox"
 	"golang.org/x/crypto/scrypt"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -21,6 +23,7 @@ const (
 	fileMagicSize       = len(fileMagic)
 	fileNonceSize       = 24
 	fileHeaderSize      = fileMagicSize + fileNonceSize
+	FileHeaderSize      = fileHeaderSize
 	blockHeaderSize     = secretbox.Overhead
 	blockDataSize       = 64 * 1024
 	blockSize           = blockHeaderSize + blockDataSize
@@ -65,6 +68,73 @@ type Cipher struct {
 	cryptoRand io.Reader
 }
 
+const maxCachedKeys = 256
+
+type derivedKey struct {
+	dataKey   [32]byte
+	nameKey   [32]byte
+	nameTweak [nameCipherBlockSize]byte
+}
+
+var scryptKey = scrypt.Key
+
+var (
+	derivedKeyCacheMu sync.Mutex
+	derivedKeyCache   = make(map[[32]byte]derivedKey, maxCachedKeys)
+	derivedKeyOrder   = make([][32]byte, 0, maxCachedKeys)
+	derivedKeyFlight  singleflight.Group
+)
+
+func cachedKey(cacheID [32]byte) (derivedKey, bool) {
+	derivedKeyCacheMu.Lock()
+	defer derivedKeyCacheMu.Unlock()
+	cached, ok := derivedKeyCache[cacheID]
+	return cached, ok
+}
+
+// deriveKey takes no context, so a cancelled caller cannot fail the callers that share its derivation.
+func deriveKey(password, salt string) (derivedKey, error) {
+	cacheID := sha256.Sum256([]byte(password + "\x00" + salt))
+	if cached, ok := cachedKey(cacheID); ok {
+		return cached, nil
+	}
+	derived, err, _ := derivedKeyFlight.Do(string(cacheID[:]), func() (any, error) {
+		// A flight that ended after the check above has filled the cache.
+		if cached, ok := cachedKey(cacheID); ok {
+			return cached, nil
+		}
+		return deriveAndCacheKey(cacheID, password, salt)
+	})
+	if err != nil {
+		return derivedKey{}, err
+	}
+	return derived.(derivedKey), nil
+}
+
+func deriveAndCacheKey(cacheID [32]byte, password, salt string) (derivedKey, error) {
+	const keySize = len(Cipher{}.dataKey) + len(Cipher{}.nameKey) + len(Cipher{}.nameTweak)
+	raw, err := scryptKey([]byte(password), []byte(salt), 16384, 8, 1, keySize)
+	if err != nil {
+		return derivedKey{}, err
+	}
+	var derived derivedKey
+	copy(derived.dataKey[:], raw)
+	copy(derived.nameKey[:], raw[len(derived.dataKey):])
+	copy(derived.nameTweak[:], raw[len(derived.dataKey)+len(derived.nameKey):])
+
+	derivedKeyCacheMu.Lock()
+	if _, exists := derivedKeyCache[cacheID]; !exists {
+		if len(derivedKeyOrder) >= maxCachedKeys {
+			delete(derivedKeyCache, derivedKeyOrder[0])
+			derivedKeyOrder = derivedKeyOrder[1:]
+		}
+		derivedKeyCache[cacheID] = derived
+		derivedKeyOrder = append(derivedKeyOrder, cacheID)
+	}
+	derivedKeyCacheMu.Unlock()
+	return derived, nil
+}
+
 func NewCipher(password, salt string) (*Cipher, error) {
 	return NewCipherWithRand(password, salt, rand.Reader)
 }
@@ -90,16 +160,13 @@ func NewCipherWithRand(password, salt string, random io.Reader) (*Cipher, error)
 }
 
 func (c *Cipher) Key(password, salt string) (err error) {
-	const keySize = len(c.dataKey) + len(c.nameKey) + len(c.nameTweak)
-	saltBytes := []byte(salt)
-	key, err := scrypt.Key([]byte(password), saltBytes, 16384, 8, 1, keySize)
+	derived, err := deriveKey(password, salt)
 	if err != nil {
 		return err
 	}
-
-	copy(c.dataKey[:], key)
-	copy(c.nameKey[:], key[len(c.dataKey):])
-	copy(c.nameTweak[:], key[len(c.dataKey)+len(c.nameKey):])
+	c.dataKey = derived.dataKey
+	c.nameKey = derived.nameKey
+	c.nameTweak = derived.nameTweak
 
 	c.block, err = aes.NewCipher(c.nameKey[:])
 	return err
@@ -288,9 +355,23 @@ func (c *Cipher) newDecrypter(rc io.ReadCloser) (*decrypter, error) {
 
 	err = fh.nonce.fromBuf(readBuf[fileMagicSize:])
 	if err != nil {
-		return nil, err
+		return nil, fh.finishAndClose(err)
 	}
 	fh.initialNonce = fh.nonce
+	return fh, nil
+}
+
+func (c *Cipher) newDecrypterKnownHeader(ctx context.Context, open OpenRangeSeek, offset, limit int64, header *[FileHeaderSize]byte) (*decrypter, error) {
+	if !bytes.Equal(header[:fileMagicSize], fileMagicBytes) {
+		return nil, ErrorEncryptedBadMagic
+	}
+	fh := &decrypter{c: c, buf: c.getBlock(), readBuf: c.getBlock(), open: open, ctx: ctx}
+	copy(fh.initialNonce[:], header[fileMagicSize:])
+	// RangeSeek authenticates the first block, so a stale header fails here and not in a later Read.
+	if _, err := fh.RangeSeek(ctx, offset, io.SeekStart, limit); err != nil {
+		fh.Close()
+		return nil, err
+	}
 	return fh, nil
 }
 
@@ -354,6 +435,10 @@ func (fh *decrypter) fillBuffer() (err error) {
 	if !ok {
 		for i := range (*fh.buf)[:n] {
 			(*fh.buf)[i] = 0
+		}
+		// A cut block cannot authenticate; the read error is the cause.
+		if n < len(readBuf) && err != nil && err != io.EOF {
+			return err
 		}
 		return ErrorAuthentication
 	}
@@ -446,7 +531,11 @@ func (fh *decrypter) RangeSeek(ctx context.Context, offset int64, whence int, li
 		return 0, fh.finish(fmt.Errorf("couldn't reopen file with offset and limit: %w", err))
 	}
 
+	previous := fh.rc
 	fh.rc = rc
+	if previous != nil {
+		_ = previous.Close()
+	}
 
 	err = fh.fillBuffer()
 	if err != nil {
@@ -532,6 +621,26 @@ func (c *Cipher) DecryptDataSeek(ctx context.Context, open OpenRangeSeek, offset
 	if err != nil {
 		return nil, err
 	}
+	return out, nil
+}
+
+// DecryptDataSeekHeader is DecryptDataSeek for a caller that keeps the header of the file. With
+// known it uses *header and opens only the data range; without, it reads the header and fills *header.
+// A header of other content fails with ErrorEncryptedBadMagic or ErrorAuthentication.
+func (c *Cipher) DecryptDataSeekHeader(ctx context.Context, open OpenRangeSeek, offset, limit int64, header *[FileHeaderSize]byte, known bool) (io.ReadCloser, error) {
+	if known {
+		out, err := c.newDecrypterKnownHeader(ctx, open, offset, limit, header)
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	out, err := c.newDecrypterSeek(ctx, open, offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	copy(header[:], fileMagicBytes)
+	copy(header[fileMagicSize:], out.initialNonce[:])
 	return out, nil
 }
 

@@ -49,7 +49,7 @@ func TestBotHealthDisablesOnlyPermanentFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			botID := int64(index + 100)
-			verifier := &fakeVerifier{identity: Identity{ID: botID}, err: fmt.Errorf("wrapped: %w", tc.err)}
+			verifier := &fakeVerifier{identity: Identity{ID: botID, Username: "renamed_bot"}, err: fmt.Errorf("wrapped: %w", tc.err)}
 			if tc.err == nil {
 				verifier.err = nil
 			}
@@ -73,6 +73,9 @@ func TestBotHealthDisablesOnlyPermanentFailures(t *testing.T) {
 			row, err := svc.Get(ctx, 1001, botID)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if wantName := map[bool]string{true: "renamed_bot", false: "test_bot"}[tc.err == nil]; row.Username.String != wantName {
+				t.Fatalf("username = %q, want %q", row.Username.String, wantName)
 			}
 			if row.Enabled == tc.disable {
 				t.Fatalf("enabled = %v", row.Enabled)

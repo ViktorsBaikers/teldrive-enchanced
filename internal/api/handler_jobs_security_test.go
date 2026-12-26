@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
+	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
 )
 
@@ -73,5 +76,27 @@ func TestHasAdminRole(t *testing.T) {
 				t.Fatalf("HasAdminRole() = %t, want %t", got, test.want)
 			}
 		})
+	}
+}
+
+func TestMapJobErrorOfARemovedJob(t *testing.T) {
+	var problem *Problem
+	if err := mapJobError(jobs.ErrJobReportOnly); !errors.As(err, &problem) || problem.Status != http.StatusConflict || problem.Code != "job_report_only" {
+		t.Fatalf("mapJobError() = %+v, want 409 job_report_only", err)
+	}
+}
+
+func TestJobMessageTellsMissedSources(t *testing.T) {
+	missed := `{"sources":10,"read":8,"files":8,"failed":[{"source":3},{"source":4}]}`
+	for _, test := range []struct{ state, output, want string }{
+		{"completed", missed, "completed, 2 of 10 sources failed"},
+		{"completed", `{"sources":10,"read":10,"files":10}`, ""},
+		{"completed", "", ""},
+		{"available", missed, ""}, // tried again: the output is the one of the run before
+	} {
+		response := jobResponse(jobs.Job{ID: 1, Kind: jobs.UploadBatchKind, State: test.state, Output: json.RawMessage(test.output)})
+		if got := response.Message.Or(""); got != test.want {
+			t.Errorf("%+v: message %q", test, got)
+		}
 	}
 }

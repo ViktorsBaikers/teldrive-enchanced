@@ -79,3 +79,26 @@ func (h *Handler) GetStorageStats(ctx context.Context) (gen.GetStorageStatsRes, 
 	}
 	return &response, nil
 }
+
+func (h *Handler) ListBrokenFiles(ctx context.Context) (gen.ListBrokenFilesRes, error) {
+	userID, err := UserIDFromContext(ctx)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	if h.Catalog == nil {
+		return nil, mapServiceError(ErrOperationUnavailable)
+	}
+	files, total, err := h.Catalog.BrokenFiles(ctx, userID)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	response := gen.BrokenFileList{Total: total, Items: make([]gen.BrokenFile, 0, len(files))}
+	for _, file := range files {
+		item := gen.BrokenFile{FileId: gen.UUID(file.ID), ParentPath: file.ParentPath, Name: file.Name, Size: file.Size, MissingParts: file.MissingParts}
+		if file.ParentID != nil {
+			item.ParentId = gen.NewOptUUID(gen.UUID(*file.ParentID))
+		}
+		response.Items = append(response.Items, item)
+	}
+	return &response, nil
+}

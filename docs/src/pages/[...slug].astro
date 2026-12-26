@@ -28,7 +28,7 @@ const image = getPageImageUrl(docsPage).url;
 const tree = getPageTree();
 const neighbours = findNeighbour(tree, docsPage.url);
 const sourceFile = slugs.length > 0 ? `${slugs.join("/")}.mdx` : "index.mdx";
-const editUrl = `https://github.com/tgdrive/teldrive/edit/v2/docs/content/docs/${sourceFile}`;
+const editUrl = `https://github.com/ViktorsBaikers/teldrive-enchanced/edit/main/docs/content/docs/${sourceFile}`;
 
 const toc: TOCItemType[] = headings.map((heading) => ({
   depth: heading.depth,

@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 )
 
 type StorageDashboard struct {
@@ -132,6 +136,78 @@ func (s *Service) StorageDashboard(ctx context.Context, userID int64) (StorageDa
 		result.Activity = append(result.Activity, item)
 	}
 	return result, nil
+}
+
+// maxBrokenFiles bounds the list of a lost channel; its total stays exact.
+const maxBrokenFiles = 1000
+
+type BrokenFile struct {
+	ID           uuid.UUID
+	ParentID     *uuid.UUID
+	ParentPath   string
+	Name         string
+	Size         int64
+	MissingParts int64
+}
+
+// BrokenFiles returns the first active files of the user with parts that are gone from Telegram,
+// and how many there are.
+func (s *Service) BrokenFiles(ctx context.Context, userID int64) ([]BrokenFile, int64, error) {
+	if userID <= 0 {
+		return nil, 0, ErrInvalidOwner
+	}
+	rows, err := s.queries.ListBrokenFiles(ctx, sqlcgen.ListBrokenFilesParams{UserID: userID, FileLimit: maxBrokenFiles})
+	if err != nil {
+		return nil, 0, fmt.Errorf("list broken files: %w", err)
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID.Bytes
+	}
+	paths, err := s.ParentPaths(ctx, userID, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	files := make([]BrokenFile, 0, len(rows))
+	for i, row := range rows {
+		total = row.Total
+		file := BrokenFile{ID: ids[i], ParentPath: paths[ids[i]], Name: row.Name, Size: row.Size.Int64, MissingParts: row.MissingParts}
+		if parent, ok := dbtypes.GoogleUUID(row.ParentID); ok {
+			file.ParentID = &parent
+		}
+		files = append(files, file)
+	}
+	return files, total, nil
+}
+
+// LostFiles sums up the list of BrokenFiles.
+func (s *Service) LostFiles(ctx context.Context, userID int64) (*sqlcgen.SummarizeLostFilesRow, error) {
+	row, err := s.queries.SummarizeLostFiles(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("sum up lost files: %w", err)
+	}
+	return row, nil
+}
+
+// ProblemNames names those of the uploads, files, bots and channels that belong to the user.
+func (s *Service) ProblemNames(ctx context.Context, userID int64, uploads, files []pgtype.UUID, bots, channels []int64) ([]*sqlcgen.ListProblemNamesRow, error) {
+	rows, err := s.queries.ListProblemNames(ctx, sqlcgen.ListProblemNamesParams{
+		UserID: userID, Uploads: uploads, Files: files, Bots: bots, Channels: channels,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("name what problems concern: %w", err)
+	}
+	return rows, nil
+}
+
+// MarkPartLost records what Telegram answered about the message of a part. Its file is on the list of
+// BrokenFiles after two losses at least an hour apart.
+func (s *Service) MarkPartLost(ctx context.Context, channelID, messageID int64, lost bool) error {
+	if err := s.queries.SetPartsLost(ctx, sqlcgen.SetPartsLostParams{Lost: lost, ChannelID: channelID, MessageIds: []int64{messageID}}); err != nil {
+		return fmt.Errorf("mark lost part: %w", err)
+	}
+	return nil
 }
 
 func storageActivityLabel(eventType string, payload []byte) string {

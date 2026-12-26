@@ -101,13 +101,14 @@ type Access struct {
 }
 
 type PublicListInput struct {
-	Token     string
-	Password  string
-	Path      string
-	Search    string
-	AfterName string
-	AfterID   *uuid.UUID
-	Limit     int32
+	Token       string
+	Password    string
+	Path        string
+	Search      string
+	AfterName   string
+	AfterID     *uuid.UUID
+	AfterFolder *bool
+	Limit       int32
 }
 
 type Service struct {
@@ -146,6 +147,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Created, error) 
 	in.Permission = normalizePermission(in.Permission)
 	if in.OwnerID <= 0 || in.FileID == uuid.Nil || !validPermission(in.Permission) || (in.ExpiresAt != nil && !in.ExpiresAt.After(s.now())) || (in.MaxDownloads != nil && *in.MaxDownloads <= 0) {
 		return nil, ErrInvalidInput
+	}
+	if err := dbtypes.CheckDate(in.ExpiresAt); err != nil {
+		return nil, err
 	}
 	file, err := s.catalog.Get(ctx, in.OwnerID, in.FileID)
 	if err != nil {
@@ -212,6 +216,9 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (*sqlcgen.FileShar
 		(in.ExpiresAt != nil && in.ClearExpiresAt) ||
 		(in.MaxDownloads != nil && in.ClearMaxDownloads) {
 		return nil, ErrInvalidInput
+	}
+	if err := dbtypes.CheckDate(in.ExpiresAt); err != nil {
+		return nil, err
 	}
 	if in.Password == nil && !in.ClearPassword && in.ExpiresAt == nil && !in.ClearExpiresAt && in.MaxDownloads == nil && !in.ClearMaxDownloads && in.Permission == nil {
 		return nil, ErrInvalidInput
@@ -283,7 +290,7 @@ func (s *Service) ListPublicFiles(ctx context.Context, in PublicListInput) ([]*s
 	}
 	return s.catalog.List(ctx, catalog.ListInput{
 		UserID: resolved.Share.OwnerID, ParentID: parentID, Status: sqlcgen.FileStatusActive,
-		Search: in.Search, AfterName: in.AfterName, AfterID: in.AfterID, Limit: in.Limit,
+		Search: in.Search, AfterName: in.AfterName, AfterID: in.AfterID, AfterFolder: in.AfterFolder, Limit: in.Limit,
 	})
 }
 
@@ -425,6 +432,9 @@ func (s *Service) CreateGrant(ctx context.Context, in GrantCreateInput) (*sqlcge
 	if in.OwnerID <= 0 || in.GranteeID <= 0 || in.OwnerID == in.GranteeID || in.FileID == uuid.Nil || !validPermission(in.Permission) || (in.ExpiresAt != nil && !in.ExpiresAt.After(s.now())) {
 		return nil, ErrInvalidInput
 	}
+	if err := dbtypes.CheckDate(in.ExpiresAt); err != nil {
+		return nil, err
+	}
 	if _, err := s.catalog.Get(ctx, in.OwnerID, in.FileID); err != nil {
 		return nil, err
 	}
@@ -462,6 +472,9 @@ func (s *Service) ListGrants(ctx context.Context, ownerID int64, fileID uuid.UUI
 func (s *Service) UpdateGrant(ctx context.Context, in GrantUpdateInput) (*sqlcgen.FileAccessGrant, error) {
 	if in.OwnerID <= 0 || in.GrantID == uuid.Nil || (in.Permission == nil && in.ExpiresAt == nil && !in.ClearExpiresAt) || (in.Permission != nil && !validPermission(*in.Permission)) || (in.ExpiresAt != nil && (!in.ExpiresAt.After(s.now()) || in.ClearExpiresAt)) {
 		return nil, ErrInvalidInput
+	}
+	if err := dbtypes.CheckDate(in.ExpiresAt); err != nil {
+		return nil, err
 	}
 	row, err := s.queries.UpdateFileAccessGrant(ctx, sqlcgen.UpdateFileAccessGrantParams{
 		Permission: optionalPermission(in.Permission), ExpiresAt: dbtypes.OptionalTime(in.ExpiresAt), ClearExpiresAt: in.ClearExpiresAt,

@@ -35,6 +35,15 @@ func (c *Counter) Count(name string) int {
 	return c.counts[name]
 }
 
+// Take returns the counts since the last Take and resets them.
+func (c *Counter) Take() map[string]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	counts := c.counts
+	c.counts = nil
+	return counts
+}
+
 func queryName(sql string) string {
 	const prefix = "-- name: "
 	if !strings.HasPrefix(sql, prefix) {

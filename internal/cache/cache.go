@@ -1,15 +1,16 @@
 package cache
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/dgraph-io/ristretto/v2"
 	"github.com/vmihailenco/msgpack/v5"
 )
 
@@ -22,64 +23,96 @@ type Cacher interface {
 	Delete(ctx context.Context, keys ...string) error
 }
 
+// entryOverhead is about what the list and the map need for an entry.
+const entryOverhead = 192
+
+type entry struct {
+	key     string
+	data    []byte
+	expires time.Time // zero: never
+}
+
+func (e *entry) cost() int { return len(e.key) + len(e.data) + entryOverhead }
+
+// MemoryCache drops the entries that were not used for the longest time. A cache that prefers
+// what is used often refuses the parts of a new film after a scan of the library.
 type MemoryCache struct {
-	cache  *ristretto.Cache[string, []byte]
-	prefix string
+	mu      sync.Mutex
+	size    int
+	used    int
+	order   *list.List // of *entry, the last used in front
+	entries map[string]*list.Element
 }
 
-// NewMemoryCache creates a Ristretto-backed memory cache.
-// size is the maximum cache cost in bytes, e.g. 5*1024*1024 for 5MB.
+// NewMemoryCache creates a memory cache of at most size bytes.
 func NewMemoryCache(size int) *MemoryCache {
-	numCounters := max(int64(size/1024)*10, 10_000)
-	c, err := ristretto.NewCache(&ristretto.Config[string, []byte]{
-		NumCounters: numCounters,
-		MaxCost:     int64(size),
-		BufferItems: 64,
-	})
-	if err != nil {
-		panic(fmt.Sprintf("create memory cache: %v", err))
-	}
-	return &MemoryCache{cache: c, prefix: "teldrive:"}
-}
-
-// NewCache is compatibility helper from v1.8.3. Now only memory is supported.
-func NewCache(_ context.Context, maxSize int) Cacher {
-	return NewMemoryCache(maxSize)
+	return &MemoryCache{size: size, order: list.New(), entries: make(map[string]*list.Element)}
 }
 
 func (m *MemoryCache) Get(_ context.Context, key string, value any) error {
-	key = m.prefix + key
-	data, ok := m.cache.Get(key)
+	data, ok := m.data(key)
 	if !ok {
 		return ErrNotFound
 	}
 	return msgpack.Unmarshal(data, value)
 }
 
+func (m *MemoryCache) data(key string) ([]byte, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	element, ok := m.entries[key]
+	if !ok {
+		return nil, false
+	}
+	found := element.Value.(*entry)
+	if !found.expires.IsZero() && !time.Now().Before(found.expires) {
+		m.remove(element)
+		return nil, false
+	}
+	m.order.MoveToFront(element)
+	return found.data, true
+}
+
 func (m *MemoryCache) Set(_ context.Context, key string, value any, expiration time.Duration) error {
-	key = m.prefix + key
 	data, err := msgpack.Marshal(value)
 	if err != nil {
 		return err
 	}
-	cost := int64(len(key) + len(data))
-	if m.cache.SetWithTTL(key, data, cost, expiration) {
-		m.cache.Wait()
+	added := &entry{key: key, data: data}
+	if expiration > 0 {
+		added.expires = time.Now().Add(expiration)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if old, ok := m.entries[key]; ok {
+		m.remove(old)
+	}
+	if added.cost() > m.size {
+		return nil
+	}
+	m.entries[key] = m.order.PushFront(added)
+	m.used += added.cost()
+	for m.used > m.size {
+		m.remove(m.order.Back())
 	}
 	return nil
+}
+
+func (m *MemoryCache) remove(element *list.Element) {
+	removed := m.order.Remove(element).(*entry)
+	delete(m.entries, removed.key)
+	m.used -= removed.cost()
 }
 
 func (m *MemoryCache) Delete(_ context.Context, keys ...string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, key := range keys {
-		m.cache.Del(m.prefix + key)
+		if element, ok := m.entries[key]; ok {
+			m.remove(element)
+		}
 	}
 	return nil
-}
-
-func (m *MemoryCache) Close() {
-	if m != nil && m.cache != nil {
-		m.cache.Close()
-	}
 }
 
 // Fetch is generic read-through helper: try cache, on miss call fn and cache result.
@@ -98,12 +131,6 @@ func Fetch[T any](ctx context.Context, c Cacher, key string, expiration time.Dur
 	}
 	_ = c.Set(ctx, key, &value, expiration)
 	return value, nil
-}
-
-func FetchArg[T any, A any](ctx context.Context, c Cacher, key string, expiration time.Duration, fn func(a A) (T, error), a A) (T, error) {
-	return Fetch(ctx, c, key, expiration, func() (T, error) {
-		return fn(a)
-	})
 }
 
 // Key builds a colon-joined cache key from arbitrary args, sorted for maps.

@@ -3,6 +3,8 @@ title: Upgrading
 description: Upgrade Teldrive with a database backup, validation, smoke tests, and rollback path.
 ---
 
+This fork counts its own versions, starting with 1.0.0, which contains TelDrive 2.0.20 of `tgdrive/teldrive`. Versions 2.0.x on this page are upstream versions, and all of them are older than 1.0.0 of the fork.
+
 Startup can run Teldrive, River, and RiverPro migrations. Back up PostgreSQL before the new version initializes.
 
 ## Before upgrading
@@ -22,22 +24,67 @@ every hour, for up to 48 hours.
 
 ### Upgrade checklist
 
+Follow this order. The backup comes last, so that nothing is missing from it if you have to roll back.
+
 1. Read release notes.
-2. Record the current version.
-3. Back up PostgreSQL.
-4. Verify you still have `security.data-key` and content-encryption keys.
-5. Keep the previous image/binary available.
+2. Record the current version, and keep its image/binary available.
+3. Verify you still have `security.data-key` and content-encryption keys.
+4. Remove unknown keys from the configuration file. Versions up to 2.0.19 ignored a misspelled or obsolete key; now `run` and `check` refuse to start with `unknown configuration key "..."`. The [configuration reference](/configuration/reference) lists the valid keys. Environment variables are not checked.
+5. Turn off everything that updates or starts Teldrive by itself, such as Watchtower, until the upgrade is verified. It could start one version while the other still runs. Also turn off the backup timer and every other job that removes snapshots: `sudo systemctl disable --now teldrive-backup.timer`. `systemctl is-active teldrive-backup.service` must then print `inactive` or `failed`; if it prints `activating`, wait until the running backup is done.
+6. Open **Tasks** and let running and queued imports finish, or cancel them, whatever version you come from. The new version cannot continue imports of 2.0.19 or earlier; they fail with `upload not found`, also after **Retry**. The source files are not touched. Start cancelled and failed imports again after the upgrade.
+7. Finish or abort open uploads whose part size is not a multiple of 16 MiB. This version cannot continue them; abort such an upload and start it again.
+8. Stop all uploads and let rclone send its files, as described in [Before a backup that you want to restore](/deployment/backup-and-restore#before-a-backup-that-you-want-to-restore). Write nothing to the mounts until the upgrade is verified.
+9. Stop every instance of the old version completely. PostgreSQL keeps running.
+10. Back up PostgreSQL and keep the dump as a file as well, as described [below](#the-backup-before-the-upgrade).
+
+**Two versions must never run on the same database, not even with workers off.** Stop the old version before you start anything of the new one, including `check`. The purge of 2.0.19 and earlier can delete the Telegram messages of a file that the new version has just restored, and no setting of the new version prevents that. For a rollback it is the other way round: stop the new version completely before the old one starts.
 
 Use a pinned release tag:
 
 ```yaml
-image: ghcr.io/tgdrive/teldrive:X.Y.Z
+image: ghcr.io/viktorsbaikers/teldrive-enchanced:X.Y.Z
 ```
+
+### The backup before the upgrade
+
+A rollback needs exactly the backup that you make now. The [backup service](/deployment/backup-and-restore#systemd-service) keeps only the last snapshot of a day, and after a week it removes most of the daily ones. If it ran again later on this day, it would replace this snapshot with one of the migrated database. This is why the timer stays off, and why you also keep a file outside the backup repository.
+
+Make the snapshot:
+
+```bash
+sudo systemctl start teldrive-backup.service
+systemctl show -p Result teldrive-backup.service
+```
+
+The second command must print `Result=success`. Then open a root shell with the backup environment loaded, as shown in [Verify backups](/deployment/backup-and-restore#verify-backups), and find the ID of the new snapshot:
+
+```bash
+restic snapshots --tag teldrive-postgres
+```
+
+Write the ID down and put it in place of `SNAPSHOT-ID`:
+
+```bash
+umask 077
+restic dump SNAPSHOT-ID teldrive-postgres.sql > /root/teldrive-before-upgrade.sql
+grep 'database cluster dump complete' /root/teldrive-before-upgrade.sql
+```
+
+The last command must print a line; otherwise the file is incomplete. The file is unencrypted and may contain credentials, so keep it private. If you do not use the backup service, make this file with `pg_dumpall --clean --if-exists`.
+
+Turn the timer on again after the [smoke test](#smoke-test), when you no longer expect a rollback:
+
+```bash
+sudo systemctl enable --now teldrive-backup.timer
+```
+
+There is no daily backup until then, so do not wait longer than needed. From then on the snapshot can disappear; a later rollback needs the file. Remove the file when you are sure that you will not go back.
 
 ## Compose
 
 ```bash
 docker compose pull teldrive
+docker compose stop teldrive
 docker compose run --rm teldrive check
 docker compose up -d teldrive
 docker compose logs --tail=250 teldrive
@@ -54,7 +101,7 @@ Keep old and new binaries side by side:
 /usr/local/lib/teldrive/teldrive-X.Y.Z
 ```
 
-Validate before switching:
+Stop the old version, then validate the new one before you start it:
 
 ```bash
 /usr/local/lib/teldrive/teldrive-X.Y.Z check --config /etc/teldrive/config.toml
@@ -70,15 +117,22 @@ Verify:
 - tasks;
 - shares, rclone, and bots if used.
 
+When everything works, turn the [backup timer](#the-backup-before-the-upgrade) and your automatic updates on again.
+
 ## Rollback
 
-An older binary may not work against a newer migrated schema. A full rollback may require:
+An older binary may not work against a newer migrated schema, and passing `teldrive check` or listing the root folder does not prove that uploads, trash and bulk operations work. Never migrate the schema down by hand.
 
-1. stop the new version;
-2. restore the pre-upgrade PostgreSQL backup;
-3. restore the previous binary/image and matching configuration;
-4. run `teldrive check` before serving traffic.
+**Restoring the pre-upgrade backup loses every upload made after it.** The files are missing from the restored catalog, but their Telegram messages still exist. Versions up to 2.0.19 run an *Orphaned Telegram-part cleanup* that deletes every older document the database does not know, so with workers on these uploads become unrecoverable. Set `jobs.run-workers: false` before you start the older version ([how to do this with Compose](/deployment/backup-and-restore#turn-the-workers-off)), and keep it off until nothing uploaded after the backup is needed any more. Imports, purges and other background tasks do not run in the meantime.
 
-For multi-instance deployments, coordinate the rollout and avoid unsupported mixed-version operation.
+For a full rollback follow the steps of [Restore](/deployment/backup-and-restore#restore), with these differences:
+
+1. Steps 1 to 4: do them while the new version still runs. Do not wait for rclone to send its files. In step 2 choose the snapshot whose ID you wrote down before the upgrade. If it no longer exists, use the file `/root/teldrive-before-upgrade.sql`: in step 5 copy it to `/root/teldrive-restore/teldrive-postgres.sql` in place of the `restic dump` command. Do not use another snapshot. Step 3 saves every file uploaded since then, and step 4 stops the mounts and the new version. Stop every instance.
+2. Before step 5, put the previous image or binary and its configuration back, with `jobs.run-workers: false`. From here on nothing may start the new version.
+3. Steps 5 to 9: restore the database and start the previous version. Versions up to 2.0.19 have no `diagnose-content` command; leave it out. Also verify an upload.
+4. Step 10: turn the workers on only when all files saved in step 3 are complete on the other disk, then upload them again.
+5. Turn an automatic updater on again only after you have pinned the previous version. Otherwise it installs the new one again.
+
+For multi-instance deployments, stop all instances of one version before the first instance of the other starts. A rolling upgrade is not supported.
 
 See [Backup and restore](/deployment/backup-and-restore).

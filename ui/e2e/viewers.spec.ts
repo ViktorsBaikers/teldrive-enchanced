@@ -201,6 +201,7 @@ test("PDF defaults to fit page and remembers explicit zoom across reopening and 
   await dialog.getByRole("button", { name: "Next PDF page", exact: true }).click();
   await expect(input).toHaveValue("2");
   await dialog.getByRole("button", { name: "Close PDF reader", exact: true }).click();
+  await expect(dialog).toBeHidden();
   await openFile(page, "reader-sample.pdf");
   await expect(first.locator("canvas").first()).toBeVisible();
   await expect(zoom).toHaveText("125%");
@@ -213,6 +214,7 @@ test("PDF defaults to fit page and remembers explicit zoom across reopening and 
   await page.getByRole("menuitem", { name: "Fit page", exact: true }).click();
   await expect.poll(fits).toBe(true);
   await dialog.getByRole("button", { name: "Close PDF reader", exact: true }).click();
+  await expect(dialog).toBeHidden();
   await openFile(page, "reader-sample.pdf");
   await expect(first.locator("canvas").first()).toBeVisible();
   await expect.poll(fits).toBe(true);
@@ -793,6 +795,160 @@ for (const [extension, mime] of [
   });
 }
 
+const clipOf = (name: string) =>
+  readFileSync(new URL(`./fixtures/viewers/${name}`, import.meta.url));
+const lost = { status: 410, json: { error: { code: "content_unavailable", message: "gone" } } };
+const failed = {
+  status: 502,
+  json: { error: { code: "telegram_read_failed", message: "failed" } },
+};
+const cannotPlay = "This browser cannot play the format of this video.";
+const gone = "The content of this video is no longer available in Telegram.";
+// `tail` answers each request that starts in the last 2 KB, where index-at-end.mp4 has its index.
+for (const { name, clip, first, tail, text } of [
+  { name: "HEVC, which this browser does not know", clip: clipOf("hevc.mp4"), text: cannotPlay },
+  { name: "a file that is no video", clip: Buffer.alloc(5000, "RIFF----AVI "), text: cannotPlay },
+  { name: "content that is gone", clip: clipOf("sample.webm"), first: [lost, lost], text: gone },
+  { name: "a lost index at the end", clip: clipOf("index-at-end.mp4"), tail: lost, text: gone },
+  { name: "an index that cannot be read now", clip: clipOf("index-at-end.mp4"), tail: failed },
+  { name: "a server that fails", clip: clipOf("sample.webm"), first: Array(9).fill(failed) },
+  { name: "one failed request", clip: clipOf("index-at-end.mp4"), first: [failed], text: "plays" },
+]) {
+  test(`the player names the cause: ${name}`, async ({ page }) => {
+    const film = file(pdfId, "holiday.mp4", "video/mp4", clip.length);
+    await installViewerApi(page, []);
+    await page.route("**/api/v1/files?**", (route) => route.fulfill({ json: { items: [film] } }));
+    const answers = [...(first ?? [])];
+    await page.route(`**/files/${pdfId}/content/**`, (route) => {
+      const answer = answers.shift();
+      if (answer) return route.fulfill(answer);
+      const [, from, to] = /bytes=(\d*)-(\d*)/.exec(route.request().headers().range) ?? [];
+      const start = from ? Number(from) : clip.length - Number(to);
+      const index = clip.length - 2000;
+      if (tail && start >= index) return route.fulfill(tail);
+      const end = Math.min(from && to ? Number(to) + 1 : clip.length, tail ? index : clip.length);
+      return route.fulfill({
+        status: 206,
+        contentType: "video/mp4",
+        headers: {
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes ${start}-${end - 1}/${clip.length}`,
+        },
+        body: clip.subarray(start, end),
+      });
+    });
+    await page.goto("/files?view=list");
+    await openFile(page, film.name);
+    const failure = page.getByRole("alertdialog");
+    if (text === "plays") {
+      const time = () => page.locator("video").evaluate((el: HTMLVideoElement) => el.currentTime);
+      await expect.poll(time, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect(failure).toHaveCount(0);
+      return;
+    }
+    await expect(failure).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(500);
+    if (text) await expect(failure).toContainText(text);
+    else await expect(failure).not.toContainText(/browser cannot play|no longer available/);
+    const link = failure.getByRole("link", { name: "Download", exact: true });
+    await expect(link).toHaveCount(text === cannotPlay ? 1 : 0);
+    if (text === cannotPlay) {
+      await expect(link).toHaveAttribute("download", film.name);
+      await expect(link).toHaveAttribute("href", /download=1/);
+    }
+    await failure.getByRole("button", { name: "OK" }).click();
+    await expect(failure).toBeHidden();
+  });
+}
+
+/** Silence. The browser reads in blocks of 32 KB, so the small samples have no middle. */
+function makeWav(seconds: number) {
+  const rate = 48_000;
+  const wav = Buffer.alloc(44 + seconds * rate * 4);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(2, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 4, 28);
+  wav.writeUInt16LE(4, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  return wav;
+}
+
+for (const watching of [true, false]) {
+  test(`a film that fails in the middle ${watching ? "plays on" : "stays paused"} at its place and speed`, async ({
+    page,
+  }) => {
+    const clip = makeWav(6);
+    const half = Math.floor(clip.length / 2);
+    const film = file(pdfId, "holiday.webm", "video/webm", clip.length);
+    await installViewerApi(page, []);
+    await page.route("**/api/v1/files?**", (route) => route.fulfill({ json: { items: [film] } }));
+    let fail = () => {};
+    const broken = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    let failures = 0;
+    await page.route(`**/files/${pdfId}/content/**`, async (route) => {
+      const [, from, to] = /bytes=(\d*)-(\d*)/.exec(route.request().headers().range) ?? [];
+      const start = from ? Number(from) : clip.length - Number(to);
+      if (start >= half && from && failures === 0) {
+        failures++;
+        await broken;
+        return route.fulfill(failed);
+      }
+      const end = from && to ? Number(to) + 1 : failures === 0 ? half : clip.length;
+      return route.fulfill({
+        status: 206,
+        contentType: "video/webm",
+        headers: {
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes ${start}-${end - 1}/${clip.length}`,
+        },
+        body: clip.subarray(start, end),
+      });
+    });
+    await page.goto("/files?view=list");
+    await openFile(page, film.name);
+    const video = page.locator("video");
+    const read = (key: "currentTime" | "playbackRate" | "paused") =>
+      video.evaluate((el: HTMLVideoElement, name) => el[name], key);
+    // The browser starts by itself only when it expects no pause, and half of the film is held back.
+    await video.evaluate((el: HTMLVideoElement) => void el.play());
+    // Two seconds are read ahead. Paused before that reaches the middle, the film would not fail.
+    await expect.poll(() => read("currentTime")).toBeGreaterThan(1.5);
+    await video.evaluate((el: HTMLVideoElement, paused) => {
+      el.playbackRate = 1.5;
+      if (paused) el.pause();
+      el.addEventListener("error", () => {
+        el.dataset.failedAt = String(el.currentTime);
+      });
+      el.addEventListener("seeked", () => {
+        el.dataset.loadedAt = String(el.currentTime);
+      });
+    }, !watching);
+    fail();
+    await expect(video).toHaveAttribute("data-loaded-at", /./, { timeout: 15_000 });
+    const failedAt = Number(await video.getAttribute("data-failed-at"));
+    expect(failedAt).toBeGreaterThan(1.5);
+    expect(Number(await video.getAttribute("data-loaded-at"))).toBeCloseTo(failedAt, 1);
+    if (watching) await expect.poll(() => read("currentTime")).toBeGreaterThan(5.9);
+    else {
+      await page.waitForTimeout(1000);
+      expect(await read("paused")).toBe(true);
+    }
+    expect(await read("playbackRate")).toBe(1.5);
+    const stored = await page.evaluate(() => localStorage.getItem("teldrive-media-preferences"));
+    expect(JSON.parse(stored ?? "{}").rate).toBe(1.5);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  });
+}
+
 test("the mouse cursor hides together with the video controls and returns on movement", async ({
   page,
 }, testInfo) => {
@@ -903,7 +1059,9 @@ test("caption settings save on the account and control the player instead of bro
   page,
 }) => {
   await installViewerApi(page, []);
-  const preferences = await installPreferencesApi(page);
+  const preferences = await installPreferencesApi(page, {
+    captions: { delay: -0.25, position: 5 },
+  });
   const videoId = "73333333-3333-4333-8333-333333333333";
   const clip = readFileSync(new URL("./fixtures/viewers/sample.webm", import.meta.url));
   await page.route("**/api/v1/files?**", (route) =>
@@ -964,18 +1122,54 @@ test("caption settings save on the account and control the player instead of bro
         ),
     )
     .toContain("Account caption style");
+  const cueTiming = () =>
+    player.locator("video").evaluate((video: HTMLVideoElement) => {
+      const cue = [...video.textTracks].find((track) => track.label === "test")?.cues?.[0] as
+        | VTTCue
+        | undefined;
+      return (
+        cue && { start: cue.startTime, end: cue.endTime, line: cue.line, snap: cue.snapToLines }
+      );
+    });
+  await expect.poll(cueTiming).toEqual({ start: -0.25, end: 29.75, line: 85, snap: false });
+  await player.locator("video").evaluate((video: HTMLVideoElement) => {
+    const metadata = video.addTextTrack("metadata");
+    metadata.addCue(new VTTCue(2, 3, "not a caption"));
+    metadata.mode = "hidden";
+    for (let i = 0; i < 10; i++) video.dispatchEvent(new Event("timeupdate"));
+  });
+  expect(await cueTiming()).toEqual({ start: -0.25, end: 29.75, line: 85, snap: false });
   await expect
     .poll(() =>
-      player.evaluate((el) =>
-        (el as HTMLElement).style.getPropertyValue("--player-caption-font"),
-      ),
+      player.locator("video").evaluate((video: HTMLVideoElement) => {
+        const cue = [...video.textTracks].find((track) => track.kind === "metadata")?.cues?.[0];
+        return cue && { start: cue.startTime, end: cue.endTime };
+      }),
+    )
+    .toEqual({ start: 2, end: 3 });
+  await player.locator("video").evaluate((video: HTMLVideoElement) => {
+    const track = [...video.textTracks].find((track) => track.label === "test");
+    track?.addCue(new VTTCue(5, 6, "Later cue"));
+    video.dispatchEvent(new Event("teldrive:subtitle-cues-change"));
+  });
+  await expect
+    .poll(() =>
+      player.locator("video").evaluate((video: HTMLVideoElement) => {
+        const cue = [...video.textTracks]
+          .flatMap((track) => [...(track.cues ?? [])])
+          .find((cue) => (cue as VTTCue).text === "Later cue") as VTTCue | undefined;
+        return cue && { start: cue.startTime, end: cue.endTime, line: cue.line };
+      }),
+    )
+    .toEqual({ start: 4.75, end: 5.75, line: 85 });
+  await expect
+    .poll(() =>
+      player.evaluate((el) => (el as HTMLElement).style.getPropertyValue("--player-caption-font")),
     )
     .toBe("Georgia, Cambria, serif");
   await expect
     .poll(() =>
-      player.evaluate((el) =>
-        (el as HTMLElement).style.getPropertyValue("--player-caption-size"),
-      ),
+      player.evaluate((el) => (el as HTMLElement).style.getPropertyValue("--player-caption-size")),
     )
     .toBe("1.25em");
 });
@@ -1108,6 +1302,7 @@ test("document content cache follows settings despite HTTP no-store, revalidates
   expect(downloads).toBe(1);
   expect(conditionals).toEqual([undefined, '"v1"']);
   await dialog.getByRole("button", { name: "Close PDF reader", exact: true }).click();
+  await expect(dialog).toBeHidden();
   // The file list deliberately still has its old generation. Server validation wins.
   etag = '"v2"';
   body = Buffer.from(pdf.toString().replace("TelDrive PDF Reader", "NewDrive PDF Reader"));
@@ -1164,6 +1359,7 @@ test("document cache never serves cached bytes after access is revoked", async (
   await page.goto("/files?view=list");
   const dialog = await openPreparedPdf(page);
   await dialog.getByRole("button", { name: "Close PDF reader", exact: true }).click();
+  await expect(dialog).toBeHidden();
   denied = true;
   await openFile(page, "reader-sample.pdf");
   await expect(page.getByRole("alert")).toContainText("HTTP 403");
@@ -1240,6 +1436,7 @@ test("document cache settings clear stored content and disabling stops caching",
   await page.goto("/files?view=list");
   dialog = await openPreparedPdf(page);
   await dialog.getByRole("button", { name: "Close PDF reader", exact: true }).click();
+  await expect(dialog).toBeHidden();
   await openPreparedPdf(page);
   expect(downloads).toBe(3);
   expect(await cachedDocuments(page)).toHaveLength(0);
@@ -1333,6 +1530,7 @@ test("document content without an ETag is not persisted", async ({ page }) => {
   for (let i = 0; i < 2; i++) {
     const dialog = await openPreparedPdf(page);
     await dialog.getByRole("button", { name: "Close PDF reader", exact: true }).click();
+    await expect(dialog).toBeHidden();
   }
   expect(conditionals).toEqual([undefined, undefined]);
   expect(await cachedDocuments(page)).toHaveLength(0);
@@ -1414,6 +1612,7 @@ test("public-share PDF content never enters the signed-in document cache", async
       timeout: 45_000,
     });
     await dialog.getByRole("button", { name: "Close PDF reader", exact: true }).click();
+    await expect(dialog).toBeHidden();
   }
   expect(downloads).toBe(2);
   expect(await cachedDocuments(page)).toHaveLength(0);

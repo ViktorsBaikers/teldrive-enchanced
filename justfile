@@ -9,7 +9,12 @@ default_commit := `git rev-parse --short HEAD 2>/dev/null || echo unknown`
 default_build_date := `date -u +%Y-%m-%dT%H:%M:%SZ`
 commit := env_var_or_default("COMMIT", default_commit)
 build_date := env_var_or_default("BUILD_DATE", default_build_date)
-ldflags := "-s -w -X main.version=" + version + " -X main.commit=" + commit + " -X main.date=" + build_date
+snapshot := env_var_or_default("SNAPSHOT", "unknown")
+dirty := env_var_or_default("DIRTY", "unknown")
+ldflags := "-s -w -X main.version=" + version + " -X main.commit=" + commit + " -X main.date=" + build_date + " -X main.snapshot=" + snapshot + " -X main.dirty=" + dirty
+
+# Without this tag the linker keeps every exported method: the program is 31 MB larger.
+go_tags := "validator_novalidatefn"
 
 _default:
     @just --list
@@ -27,7 +32,7 @@ format:
 lint:
     bun run --cwd typespec lint
     bun run --cwd {{ui_dir}} lint
-    go vet ./...
+    go vet -tags '{{go_tags}}' ./...
 
 # TypeSpec is the source of truth for the HTTP contract.
 generate-openapi:
@@ -46,7 +51,7 @@ generate-api: generate-openapi
 
 # Generate the typed PostgreSQL query layer.
 generate-db:
-    sqlc generate
+    go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0 generate
     go run ./internal/tools/patchsqlc
 
 generate-ui: generate-openapi
@@ -60,11 +65,11 @@ generate: generate-api generate-db generate-ui docs-generate nix-generate
     go mod tidy
 
 # Vite generates routeTree.gen.ts, which typechecking needs on a clean checkout.
-ui-check: generate-ui
+ui-check *test_args: generate-ui
     bun run --cwd {{ui_dir}} build
     bun run --cwd {{ui_dir}} lint
     bun run --cwd {{ui_dir}} typecheck
-    bun run --cwd {{ui_dir}} test
+    bun run --cwd {{ui_dir}} test {{test_args}}
 
 # Run the fully static Astro + Fumadocs documentation site.
 docs-dev: docs-generate
@@ -76,7 +81,7 @@ docs-build: docs-generate
 build: generate-ui
     VERSION="{{version}}" bun run --cwd {{ui_dir}} build
     mkdir -p bin
-    CGO_ENABLED=0 go build -trimpath -ldflags '{{ldflags}}' -o {{binary}} ./cmd/teldrive
+    CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags '{{go_tags}}' -ldflags '{{ldflags}}' -o {{binary}} ./cmd/teldrive
 
 # Regenerate the Nix module options from the Go config structs.
 nix-generate:
@@ -108,9 +113,9 @@ update-flake-hashes:
     vendor_hash=$(nix hash path --sri vendor)
     rm -rf vendor
     trap - EXIT
-    sed -i "s|vendorHash = \"[^\"]*\";|vendorHash = \"${vendor_hash}\";|" flake.nix
+    sed -i "s|vendorHash = \"[^\"]*\";|vendorHash = \"${vendor_hash}\";|" nix/package.nix
     echo "  vendorHash = ${vendor_hash}"
-    echo "done — flake.nix pinned (nixpkgs toolchains)"
+    echo "done — nix/package.nix pinned (nixpkgs toolchains)"
 
 dev:
     #!/usr/bin/env bash
@@ -139,7 +144,7 @@ dev:
     trap 'cleanup; exit 143' TERM
     trap cleanup EXIT
 
-    go run ./cmd/teldrive run &
+    go run -tags '{{go_tags}}' ./cmd/teldrive run &
     backend_pid=$!
 
 
@@ -155,21 +160,21 @@ dev:
     exit "$status"
 
 image:
-    podman build --build-arg VERSION={{version}} --build-arg COMMIT={{commit}} --build-arg BUILD_DATE={{build_date}} -t teldrive-backend:{{version}} .
+    podman build --build-arg VERSION={{version}} --build-arg COMMIT={{commit}} --build-arg BUILD_DATE={{build_date}} --build-arg SNAPSHOT={{snapshot}} --build-arg DIRTY={{dirty}} --build-arg SOURCE_DATE_EPOCH={{env_var_or_default("SOURCE_DATE_EPOCH", "0")}} --build-arg DISTROLESS_DIGEST={{env_var_or_default("DISTROLESS_DIGEST", "unknown")}} -t teldrive-backend:{{version}} .
 
 test-unit:
-    go test ./...
+    go test -tags '{{go_tags}}' ./...
 
 # Apply all pending database migrations without starting the server.
 [positional-arguments]
 migrate-up *args:
-    go run ./cmd/teldrive migrate up "$@"
+    go run -tags '{{go_tags}}' ./cmd/teldrive migrate up "$@"
 
 # Undo one application migration. Stop the server first; rollback can delete data.
 # Server startup reapplies pending migrations. River migrations are not downgraded.
 [positional-arguments]
 migrate-down *args:
-    go run ./cmd/teldrive migrate down "$@"
+    go run -tags '{{go_tags}}' ./cmd/teldrive migrate down "$@"
 
 # Preview a stable SemVer release; pass --tag or --push to opt into mutation.
 release version *args:
@@ -179,11 +184,12 @@ release version *args:
 update-bin version="":
     go run ./internal/tools/updatebin {{quote(version)}}
 
+# The PostgreSQL tests need the approval that only the CI workflow gives; see CONTRIBUTING.md.
 test-integration:
-    ./scripts/test-postgres.sh go test -tags=integration ./...
+    ./scripts/test-postgres.sh go test -tags 'integration,{{go_tags}}' ./...
 
 test-race:
-    ./scripts/test-postgres.sh go test -race -tags=integration ./...
+    ./scripts/test-postgres.sh go test -race -tags 'integration,{{go_tags}}' ./...
 
 check: generate lint test-unit test-integration
     bun run --cwd {{ui_dir}} build

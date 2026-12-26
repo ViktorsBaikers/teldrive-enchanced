@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
+	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
@@ -79,6 +81,41 @@ func (h *Handler) BulkTrashFiles(ctx context.Context, req *gen.FileBulkTrashRequ
 		return nil, mapServiceError(err)
 	}
 	return &gen.FileBulkResult{Items: items}, nil
+}
+
+func (h *Handler) BulkRestoreFiles(ctx context.Context, req *gen.FileBulkRestoreRequest, params gen.BulkRestoreFilesParams) (gen.BulkRestoreFilesRes, error) {
+	userID, err := UserIDFromContext(ctx)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	if h.Catalog == nil || req == nil {
+		return nil, mapServiceError(ErrOperationUnavailable)
+	}
+	fileIDs := make([]uuid.UUID, 0, len(req.FileIds))
+	for _, value := range req.FileIds {
+		fileIDs = append(fileIDs, googleUUID(value))
+	}
+	restored, err := h.Catalog.BulkRestore(ctx, userID, fileIDs)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	results := make([]gen.FileRestoreResult, len(restored))
+	for i, entry := range restored {
+		status := gen.FileRestoreStatusRestored
+		switch {
+		case errors.Is(entry.Err, catalog.ErrConflict):
+			status = gen.FileRestoreStatusNameConflict
+		case errors.Is(entry.Err, catalog.ErrParentUnavailable):
+			status = gen.FileRestoreStatusParentUnavailable
+		case entry.Err != nil:
+			status = gen.FileRestoreStatusNotFound
+		}
+		results[i] = gen.FileRestoreResult{FileId: apiUUID(entry.FileID), Status: status}
+		if results[i].OlderCopies, err = fileEntries(entry.OlderCopies); err != nil {
+			return nil, mapServiceError(err)
+		}
+	}
+	return &gen.FileBulkRestoreResult{Results: results}, nil
 }
 
 func (h *Handler) resolveAuthenticatedFileAccessMany(ctx context.Context, fileIDs []uuid.UUID, requireEdit bool) (int64, []*shares.Access, error) {
@@ -206,7 +243,7 @@ func (h *Handler) ListPublicShareFiles(ctx context.Context, params gen.ListPubli
 		Search: params.Search.Or(""), Limit: limit,
 	}
 	if cursor.ID != uuid.Nil {
-		input.AfterID, input.AfterName = &cursor.ID, cursor.Name
+		input.AfterID, input.AfterName, input.AfterFolder = &cursor.ID, cursor.Name, cursor.Folder
 	}
 	files, err := h.Shares.ListPublicFiles(ctx, input)
 	if err != nil {
@@ -220,7 +257,7 @@ func (h *Handler) ListPublicShareFiles(ctx context.Context, params gen.ListPubli
 	if len(files) == int(limit) && len(files) > 0 {
 		last := files[len(files)-1]
 		lastID, _ := dbtypes.GoogleUUID(last.ID)
-		response.NextCursor = encodeCursor(fileCursor{Name: last.Name, Sort: "name", Order: "asc", Value: last.Name, ID: lastID})
+		response.NextCursor = encodeCursor(fileCursor{Name: last.Name, Sort: "name", Order: "asc", Value: last.Name, ID: lastID, Folder: new(last.Kind == sqlcgen.FileKindFolder)})
 	}
 	return &response, nil
 }

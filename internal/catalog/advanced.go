@@ -61,6 +61,28 @@ func (s *Service) ResolveFolderPath(ctx context.Context, userID int64, rootID *u
 	return current, nil
 }
 
+// GetActiveChild returns the active child of parentID (nil: drive root) whose
+// name equals name byte for byte, or nil when there is none.
+func (s *Service) GetActiveChild(ctx context.Context, userID int64, parentID *uuid.UUID, name string) (*sqlcgen.File, error) {
+	if userID <= 0 {
+		return nil, ErrInvalidOwner
+	}
+	var file *sqlcgen.File
+	var err error
+	if parentID == nil {
+		file, err = s.queries.GetActiveRootChild(ctx, sqlcgen.GetActiveRootChildParams{UserID: userID, Name: name})
+	} else {
+		file, err = s.queries.GetActiveChildByParent(ctx, sqlcgen.GetActiveChildByParentParams{UserID: userID, ParentID: dbtypes.UUID(*parentID), Name: name})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get active child: %w", err)
+	}
+	return file, nil
+}
+
 // EnsureFolderPath resolves a slash-separated folder path and creates missing folders.
 func (s *Service) EnsureFolderPath(ctx context.Context, userID int64, rootID *uuid.UUID, rawPath string) (*uuid.UUID, error) {
 	if userID <= 0 {
@@ -153,7 +175,7 @@ func (s *Service) listAdvanced(ctx context.Context, in ListInput) ([]*sqlcgen.Fi
 	if categories == nil {
 		categories = []string{}
 	}
-	var afterName *string
+	afterName := &in.AfterName // the place of a folder, in every order
 	var afterUpdatedAt *time.Time
 	var afterSize *int64
 	if in.AfterID != nil && in.Sort != "id" {
@@ -179,11 +201,11 @@ func (s *Service) listAdvanced(ctx context.Context, in ListInput) ([]*sqlcgen.Fi
 		}
 	}
 
-	files, err := s.queries.ListFilesAdvanced(ctx, sqlcgen.ListFilesAdvancedParams{
+	files, err := s.listQueries(in.Status).ListFilesAdvanced(ctx, sqlcgen.ListFilesAdvancedParams{
 		UserID: in.UserID, Scope: in.Scope, ScopeFolder: dbtypes.OptionalUUID(in.ScopeFolderID), ParentID: dbtypes.OptionalUUID(in.ParentID), Status: in.Status,
 		Kind: kind, Search: dbtypes.OptionalText(search), SearchType: in.SearchType,
 		Categories: categories, UpdatedAfter: dbtypes.OptionalTime(in.UpdatedAfter),
-		UpdatedBefore: dbtypes.OptionalTime(in.UpdatedBefore), AfterID: dbtypes.OptionalUUID(in.AfterID),
+		UpdatedBefore: dbtypes.OptionalTime(in.UpdatedBefore), AfterID: dbtypes.OptionalUUID(in.AfterID), AfterFolder: dbtypes.OptionalBool(in.AfterFolder),
 		SortBy: in.Sort, AfterName: dbtypes.OptionalText(afterName), SortOrder: in.Order,
 		AfterUpdatedAt: dbtypes.OptionalTime(afterUpdatedAt), AfterSize: dbtypes.OptionalInt8(afterSize),
 		PageSize: in.Limit, Bookmarked: in.Bookmarked, Encrypted: dbtypes.OptionalBool(in.Encrypted),

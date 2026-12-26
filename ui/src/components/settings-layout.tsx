@@ -74,7 +74,7 @@ export function SettingsRow({
   align = "center",
 }: {
   label: string;
-  description?: string;
+  description?: ReactNode;
   children: ReactNode;
   align?: "center" | "start";
 }) {

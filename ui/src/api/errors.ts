@@ -1,3 +1,5 @@
+import { type AppLocale, isAppLocale, translate } from "@/lib/locales";
+
 export type ApiErrorDetails = Record<string, unknown>;
 
 export class ApiError extends Error {
@@ -96,19 +98,45 @@ export function invalidResponse(
   return new ApiError({ status: 200, code: "invalid_response", message });
 }
 
+// LocaleProvider mirrors the chosen language there; callers outside React have no other source.
+function currentLocale(): AppLocale {
+  const language = typeof document === "undefined" ? undefined : document.documentElement.lang;
+  return isAppLocale(language) ? language : "en";
+}
+
 export function userMessage(error: unknown): string {
   const normalized = normalizeApiError(error);
+  switch (normalized.code) {
+    case "copy_failed":
+      return translate(currentLocale(), "files.copyFailed");
+    case "trash_too_large":
+      return translate(currentLocale(), "files.trashTooLarge");
+    case "restore_too_large":
+      return translate(currentLocale(), "files.restoreTooLarge");
+    case "content_unavailable":
+      return "The content of this file is no longer available in Telegram.";
+    case "upload_expired":
+      return "This upload has expired. Add the file again to start over.";
+    case "share_expired":
+      return "This share has expired or reached its download limit.";
+    case "login_expired":
+      return "This sign-in attempt has expired. Start again.";
+    case "telegram_login_lost":
+      return translate(currentLocale(), "errors.signInExpired");
+    case "request_too_large":
+      return "The request is larger than the server allows.";
+  }
   switch (normalized.status) {
     case 0:
-      return "Teldrive could not reach the server. Check your connection and try again.";
+      return translate(currentLocale(), "errors.unreachable");
     case 400:
       return normalized.message || "The request was not valid.";
     case 401:
-      return "Your sign-in has expired. Sign in again to continue.";
+      return translate(currentLocale(), "errors.signInExpired");
     case 403:
-      return "You do not have permission to perform this action.";
+      return translate(currentLocale(), "errors.forbidden");
     case 404:
-      return "The requested item no longer exists.";
+      return translate(currentLocale(), "errors.notFound");
     case 409:
       return normalized.message || "That change conflicts with an existing item.";
     case 410:
@@ -122,10 +150,10 @@ export function userMessage(error: unknown): string {
     case 422:
       return normalized.message || "Some values need to be corrected.";
     case 429:
-      return "Teldrive is receiving too many requests. Try again shortly.";
+      return translate(currentLocale(), "errors.tooManyRequests");
     default:
       return normalized.status >= 500
-        ? "Teldrive encountered a server error. Your data was not changed."
+        ? translate(currentLocale(), "errors.serverResultUnknown")
         : normalized.message;
   }
 }

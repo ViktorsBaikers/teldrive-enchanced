@@ -43,7 +43,7 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"cache.images.max-size"} flag={"--cache-images-max-size"} env={"TELDRIVE_CACHE_IMAGES_MAX_SIZE"} defaultValue={"512MB"} description={"Maximum disk cache size for resized images"} />
 
-<ConfigOption name={"cache.memory.size"} flag={"--cache-memory-size"} env={"TELDRIVE_CACHE_MEMORY_SIZE"} defaultValue={"5MB"} description={"Global Ristretto memory cache size (e.g., 5MB, 10MB)"} />
+<ConfigOption name={"cache.memory.size"} flag={"--cache-memory-size"} env={"TELDRIVE_CACHE_MEMORY_SIZE"} defaultValue={"10MB"} description={"Size of the global memory cache (e.g., 5MB, 10MB)"} />
 
 ## Database
 
@@ -62,6 +62,8 @@ Defaults are runtime values, not production recommendations.
 <ConfigOption name={"database.max-connections"} flag={"--database-max-connections"} env={"TELDRIVE_DATABASE_MAX_CONNECTIONS"} defaultValue={"25"} description={"Maximum PostgreSQL connections"} />
 
 <ConfigOption name={"database.min-connections"} flag={"--database-min-connections"} env={"TELDRIVE_DATABASE_MIN_CONNECTIONS"} defaultValue={"2"} description={"Minimum PostgreSQL connections"} />
+
+<ConfigOption name={"database.ping-timeout"} flag={"--database-ping-timeout"} env={"TELDRIVE_DATABASE_PING_TIMEOUT"} defaultValue={"5s"} description={"Timeout for PostgreSQL connection liveness pings; zero disables a separate timeout"} />
 
 <ConfigOption name={"database.schema"} flag={"--database-schema"} env={"TELDRIVE_DATABASE_SCHEMA"} defaultValue={"teldrive"} description={"PostgreSQL schema for all TelDrive and River tables"} />
 
@@ -91,6 +93,8 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"events.reconnect-min"} flag={"--events-reconnect-min"} env={"TELDRIVE_EVENTS_RECONNECT_MIN"} defaultValue={"100ms"} description={"Minimum PostgreSQL listener reconnect delay"} />
 
+<ConfigOption name={"events.retention"} flag={"--events-retention"} env={"TELDRIVE_EVENTS_RETENTION"} defaultValue={"168h0m0s"} description={"Maximum age of replayable user events retained in PostgreSQL"} />
+
 <ConfigOption name={"events.ticket-ttl"} flag={"--events-ticket-ttl"} env={"TELDRIVE_EVENTS_TICKET_TTL"} defaultValue={"2m0s"} description={"Lifetime of browser event stream tickets"} />
 
 <ConfigOption name={"events.write-timeout"} flag={"--events-write-timeout"} env={"TELDRIVE_EVENTS_WRITE_TIMEOUT"} defaultValue={"10s"} description={"Maximum duration for one SSE write and flush"} />
@@ -103,13 +107,13 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"http.read-header-timeout"} flag={"--http-read-header-timeout"} env={"TELDRIVE_HTTP_READ_HEADER_TIMEOUT"} defaultValue={"10s"} description={"Maximum time to read request headers"} />
 
-<ConfigOption name={"http.read-timeout"} flag={"--http-read-timeout"} env={"TELDRIVE_HTTP_READ_TIMEOUT"} defaultValue={"1h0m0s"} description={"Maximum time to read an entire request; zero disables it for streaming uploads"} />
+<ConfigOption name={"http.read-timeout"} flag={"--http-read-timeout"} env={"TELDRIVE_HTTP_READ_TIMEOUT"} defaultValue={"1h0m0s"} description={"Maximum time to read an entire request; on upload-part and content routes, the maximum idle time between two reads; keep at or above telegram.flood-wait-max-wait; zero disables it"} />
 
 <ConfigOption name={"http.shutdown-timeout"} flag={"--http-shutdown-timeout"} env={"TELDRIVE_HTTP_SHUTDOWN_TIMEOUT"} defaultValue={"10s"} description={"Graceful shutdown timeout"} />
 
 <ConfigOption name={"http.trusted-proxies"} flag={"--http-trusted-proxies"} env={"TELDRIVE_HTTP_TRUSTED_PROXIES"} defaultValue={""} description={"Proxy IP addresses or CIDRs trusted to set forwarding headers"} />
 
-<ConfigOption name={"http.write-timeout"} flag={"--http-write-timeout"} env={"TELDRIVE_HTTP_WRITE_TIMEOUT"} defaultValue={"1h0m0s"} description={"Maximum response write duration; zero disables it for streaming"} />
+<ConfigOption name={"http.write-timeout"} flag={"--http-write-timeout"} env={"TELDRIVE_HTTP_WRITE_TIMEOUT"} defaultValue={"1h0m0s"} description={"Maximum response write duration; on content and upload-part routes, the maximum idle time between two writes; keep at or above telegram.flood-wait-max-wait; zero disables it"} />
 
 ## Jobs
 
@@ -122,6 +126,10 @@ Defaults are runtime values, not production recommendations.
 <ConfigOption name={"logging.log-format"} flag={"--logging-log-format"} env={"TELDRIVE_LOGGING_LOG_FORMAT"} defaultValue={"text"} description={"Log format: json or text"} />
 
 <ConfigOption name={"logging.log-level"} flag={"--logging-log-level"} env={"TELDRIVE_LOGGING_LOG_LEVEL"} defaultValue={"info"} description={"Log level: debug, info, warn, or error"} />
+
+## Metrics
+
+<ConfigOption name={"metrics.enabled"} flag={"--metrics-enabled"} env={"TELDRIVE_METRICS_ENABLED"} defaultValue={"false"} description={"Expose Prometheus metrics at /metrics on the HTTP server; metrics are unauthenticated, protect the listener"} />
 
 ## Security
 
@@ -143,9 +151,9 @@ Defaults are runtime values, not production recommendations.
 
 ## Telegram
 
-<ConfigOption name={"telegram.app-hash"} flag={"--telegram-app-hash"} env={"TELDRIVE_TELEGRAM_APP_HASH"} defaultValue={"8da85b0d5bfe62527e5b244c209159c3"} description={"Telegram application hash"} />
+<ConfigOption name={"telegram.app-hash"} flag={"--telegram-app-hash"} env={"TELDRIVE_TELEGRAM_APP_HASH"} defaultValue={"8da85b0d5bfe62527e5b244c209159c3"} description={"Telegram application hash; register your own application for this installation"} />
 
-<ConfigOption name={"telegram.app-id"} flag={"--telegram-app-id"} env={"TELDRIVE_TELEGRAM_APP_ID"} defaultValue={"2496"} description={"Telegram application ID"} />
+<ConfigOption name={"telegram.app-id"} flag={"--telegram-app-id"} env={"TELDRIVE_TELEGRAM_APP_ID"} defaultValue={"2496"} description={"Telegram application ID; register your own application for this installation"} />
 
 <ConfigOption name={"telegram.app-version"} flag={"--telegram-app-version"} env={"TELDRIVE_TELEGRAM_APP_VERSION"} defaultValue={"6.1.4 K"} description={"Telegram client application version"} />
 
@@ -167,11 +175,23 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"telegram.download-bots"} flag={"--telegram-download-bots"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_BOTS"} defaultValue={"0"} description={"Maximum enabled bots used for download rotation; zero uses the authenticated user"} />
 
-<ConfigOption name={"telegram.download-client-pool"} flag={"--telegram-download-client-pool"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_CLIENT_POOL"} defaultValue={"false"} description={"Keep authenticated Telegram download clients warm between HTTP requests"} />
+<ConfigOption name={"telegram.download-client-idle-timeout"} flag={"--telegram-download-client-idle-timeout"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_CLIENT_IDLE_TIMEOUT"} defaultValue={"5m0s"} description={"Idle time after which a warm Telegram download client is closed; applies only with download-client-pool"} />
+
+<ConfigOption name={"telegram.download-client-pool"} flag={"--telegram-download-client-pool"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_CLIENT_POOL"} defaultValue={"true"} description={"Keep authenticated Telegram download clients warm between HTTP requests"} />
+
+<ConfigOption name={"telegram.download-media-only"} flag={"--telegram-download-media-only"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_MEDIA_ONLY"} defaultValue={"true"} description={"Read file content, and upload the parts of Telegram documents, over the media-only addresses of a Telegram data center, which are not limited in speed like the regular ones; a data center without them, or whose media-only addresses do not work, is used over the regular ones; needs more than one connection per bot, and for reads download-client-pool"} />
+
+<ConfigOption name={"telegram.download-pool-connections"} flag={"--telegram-download-pool-connections"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_POOL_CONNECTIONS"} defaultValue={"0"} description={"Maximum Telegram connections per DC of each warm download client, opened on demand; zero uses download-read-parallel; with a value from 2 up to below download-read-parallel, reads wait for a free connection and that wait counts against the attempt timeout; 1 is not safe against cancelled reads from another DC; applies only with download-client-pool"} />
 
 <ConfigOption name={"telegram.download-read-buffers"} flag={"--telegram-download-read-buffers"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_READ_BUFFERS"} defaultValue={"32"} description={"Number of prefetched Telegram download chunks buffered in memory per stream"} />
 
 <ConfigOption name={"telegram.download-read-parallel"} flag={"--telegram-download-read-parallel"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_READ_PARALLEL"} defaultValue={"4"} description={"Concurrent Telegram chunk fetches per download stream"} />
+
+<ConfigOption name={"telegram.download-stream-bots"} flag={"--telegram-download-stream-bots"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_STREAM_BOTS"} defaultValue={"4"} description={"Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while Telegram makes the others wait with a flood wait, or when its last account fails; 1 keeps every stream on one account; applies only with download-client-pool"} />
+
+<ConfigOption name={"telegram.flood-wait-max-retries"} flag={"--telegram-flood-wait-max-retries"} env={"TELDRIVE_TELEGRAM_FLOOD_WAIT_MAX_RETRIES"} defaultValue={"5"} description={"Maximum Telegram flood-wait retries per request; zero retries indefinitely"} />
+
+<ConfigOption name={"telegram.flood-wait-max-wait"} flag={"--telegram-flood-wait-max-wait"} env={"TELDRIVE_TELEGRAM_FLOOD_WAIT_MAX_WAIT"} defaultValue={"5m0s"} description={"Maximum single Telegram flood-wait sleep; zero waits up to the operation deadline"} />
 
 <ConfigOption name={"telegram.language-code"} flag={"--telegram-language-code"} env={"TELDRIVE_TELEGRAM_LANGUAGE_CODE"} defaultValue={"en"} description={"Telegram client language code"} />
 
@@ -197,7 +217,7 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"telegram.rate-interval"} flag={"--telegram-rate-interval"} env={"TELDRIVE_TELEGRAM_RATE_INTERVAL"} defaultValue={"50ms"} description={"Minimum interval between Telegram API requests per Telegram account"} />
 
-<ConfigOption name={"telegram.rate-limit"} flag={"--telegram-rate-limit"} env={"TELDRIVE_TELEGRAM_RATE_LIMIT"} defaultValue={"true"} description={"Enable Telegram API request rate limiting per Telegram account (user or bot)"} />
+<ConfigOption name={"telegram.rate-limit"} flag={"--telegram-rate-limit"} env={"TELDRIVE_TELEGRAM_RATE_LIMIT"} defaultValue={"false"} description={"Enable Telegram API request rate limiting per Telegram account (user or bot)"} />
 
 <ConfigOption name={"telegram.reconnect-timeout"} flag={"--telegram-reconnect-timeout"} env={"TELDRIVE_TELEGRAM_RECONNECT_TIMEOUT"} defaultValue={"5m0s"} description={"Maximum Telegram reconnect backoff duration"} />
 

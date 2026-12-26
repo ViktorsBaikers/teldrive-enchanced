@@ -201,7 +201,7 @@ test("bots can be provisioned together after migration", async ({ page }) => {
   await page.goto("/settings/bots");
   await expect(page.getByRole("button", { name: "Provision all bots", exact: true })).toBeEnabled();
   await expect(page.getByText("Enabled", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Provision bot 777", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Provision bot 777", exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "Provision all bots", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
   expect(provisionRequests).toBe(0);
@@ -232,13 +232,15 @@ test("bulk bot provisioning replaces single actions and can retry queue errors",
     }
     if (url.pathname === "/api/v1/bots") {
       return route.fulfill({
-        json: {
-          items: [
-            { id: 777, enabled: true, createdAt: "2026-07-22T12:00:00Z" },
-            { id: 778, enabled: false, createdAt: "2026-07-22T12:00:00Z" },
-          ],
-          nextCursor: "more-bots",
-        },
+        json: url.searchParams.has("cursor")
+          ? { items: [{ id: 779, enabled: true, createdAt: "2026-07-22T12:00:00Z" }] }
+          : {
+              items: [
+                { id: 777, enabled: true, createdAt: "2026-07-22T12:00:00Z" },
+                { id: 778, enabled: false, createdAt: "2026-07-22T12:00:00Z" },
+              ],
+              nextCursor: "more-bots",
+            },
       });
     }
     if (url.pathname === "/api/v1/bots/provision") {
@@ -268,7 +270,7 @@ test("bulk bot provisioning replaces single actions and can retry queue errors",
     .getByRole("button", { name: "Provision all bots", exact: true })
     .click();
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("including bots not shown on this page");
+  await expect(dialog).toContainText("Verify every configured bot");
   expect(bulkRequests).toBe(0);
   await dialog.getByRole("button", { name: "Provision all bots", exact: true }).click();
   await expect(
@@ -365,15 +367,12 @@ test("settings navigation separates appearance, reader and player controls", asy
 
   await navigate("Reader");
   await expect(page).toHaveURL(/\/settings\/reader$/);
-  const brightness = page.getByRole("slider", { name: "PDF page brightness", exact: true });
-  await expect(brightness).toBeVisible();
+  await expect(
+    page.getByRole("slider", { name: "PDF page brightness", exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("switch", { name: "Keep documents in this browser", exact: true }),
   ).toBeVisible();
-  await brightness.focus();
-  await brightness.press("Home");
-  await page.reload();
-  await expect(brightness).toHaveValue("50");
   await expect(
     page.getByRole("switch", { name: "Read tracks from the file", exact: true }),
   ).toHaveCount(0);
@@ -383,7 +382,6 @@ test("settings navigation separates appearance, reader and player controls", asy
   await expect(
     page.getByRole("switch", { name: "Read tracks from the file", exact: true }),
   ).toBeVisible();
-  await expect(brightness).toHaveCount(0);
   await navigate("Appearance");
   await expect(page).toHaveURL(/\/settings\/appearance$/);
   await expect(page.getByRole("button", { name: "Light", exact: true })).toBeVisible();
@@ -539,10 +537,11 @@ test("users search is debounced and stays usable while results load", async ({ p
   });
 
   await installPreferencesApi(page);
+  // Before the page loads: a paused clock cannot clear the debounce timer that the page starts with.
+  await page.clock.install();
   await page.goto("/settings/users");
   await expect(page.getByText("Instance Owner", { exact: true })).toBeVisible();
   expect(searches).toEqual([null]);
-  await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 1_000));
 
   const input = page.getByRole("textbox", { name: "Search users" });

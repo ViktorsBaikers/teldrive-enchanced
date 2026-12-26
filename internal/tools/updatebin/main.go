@@ -30,7 +30,7 @@ func run() error {
 	if len(os.Args) == 2 && os.Args[1] != "" {
 		version = strings.TrimPrefix(os.Args[1], "v")
 	} else {
-		latest, err := latestVersion(client, "https://api.github.com/repos/tgdrive/teldrive/releases/latest")
+		latest, err := latestVersion(client, "https://api.github.com/repos/ViktorsBaikers/teldrive-enchanced/releases/latest")
 		if err != nil {
 			return err
 		}
@@ -46,13 +46,10 @@ func run() error {
 	if len(status) != 0 {
 		return fmt.Errorf("commit existing changes before updating release pins")
 	}
-	if strings.HasPrefix(version, "0.") || strings.HasPrefix(version, "1.") {
-		return fmt.Errorf("release %s predates the v2 binary package; publish 2.0.0 first", version)
-	}
 	fmt.Printf("Updating binary package to %s\n", version)
 	hashes := map[string]string{}
 	for _, arch := range []string{"amd64", "arm64"} {
-		url := fmt.Sprintf("https://github.com/tgdrive/teldrive/releases/download/%s/teldrive-%s-linux-%s.tar.gz", version, version, arch)
+		url := fmt.Sprintf("https://github.com/ViktorsBaikers/teldrive-enchanced/releases/download/v%s/teldrive-%s-linux-%s.tar.gz", version, version, arch)
 		response, err := client.Get(url)
 		if err != nil {
 			return err

@@ -4,12 +4,51 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/knadh/koanf/v2"
 	"github.com/spf13/pflag"
 )
+
+func TestSampleConfigsCoverSchemaAndParse(t *testing.T) {
+	t.Parallel()
+	known, _ := knownConfigKeys(reflect.TypeFor[Config](), "", make(map[string]struct{}), make(map[string]struct{}))
+	for _, name := range []string{"config.sample.toml", "config.sample.yaml"} {
+		path := filepath.Join("..", "..", name)
+		parser, err := parserForPath(path)
+		if err != nil {
+			t.Fatalf("%s parser: %v", name, err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		parsed, err := parser.Unmarshal(raw)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		k := koanf.New(".")
+		if err := k.Load(staticProvider{values: parsed}, nil); err != nil {
+			t.Fatalf("load %s: %v", name, err)
+		}
+		keys := k.Keys()
+		if err := rejectUnknownConfigKeys(keys); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		present := make(map[string]struct{}, len(keys))
+		for _, key := range keys {
+			present[key] = struct{}{}
+		}
+		for key := range known {
+			if _, ok := present[key]; !ok {
+				t.Errorf("%s missing configuration key %q", name, key)
+			}
+		}
+	}
+}
 
 func TestDefaultIncludesLegacyPublicTelegramClientIdentity(t *testing.T) {
 	t.Parallel()
@@ -36,14 +75,14 @@ func TestDefaultIncludesLegacyPublicTelegramClientIdentity(t *testing.T) {
 	if cfg.Telegram.DownloadBots != 0 {
 		t.Fatalf("Telegram DownloadBots = %d, want authenticated-user fallback", cfg.Telegram.DownloadBots)
 	}
-	if cfg.Telegram.DownloadClientPool || cfg.Telegram.DownloadReadBuffers != 32 || cfg.Telegram.DownloadReadParallel != 4 {
+	if !cfg.Telegram.DownloadClientPool || cfg.Telegram.DownloadReadBuffers != 32 || cfg.Telegram.DownloadReadParallel != 4 {
 		t.Fatalf("Telegram download defaults = %#v", cfg.Telegram)
 	}
 	if cfg.Telegram.ClientLogging {
 		t.Fatal("Telegram ClientLogging = true, want false")
 	}
-	if cfg.Telegram.RateInterval != 50*time.Millisecond || cfg.Telegram.RateBurst != 10 {
-		t.Fatalf("Telegram rate defaults = interval %s, burst %d", cfg.Telegram.RateInterval, cfg.Telegram.RateBurst)
+	if cfg.Telegram.RateLimit || cfg.Telegram.RateInterval != 50*time.Millisecond || cfg.Telegram.RateBurst != 10 {
+		t.Fatalf("Telegram rate defaults = enabled %t, interval %s, burst %d", cfg.Telegram.RateLimit, cfg.Telegram.RateInterval, cfg.Telegram.RateBurst)
 	}
 	if cfg.Uploads.SessionTTL != 7*24*time.Hour {
 		t.Fatalf("Uploads SessionTTL = %s, want 168h", cfg.Uploads.SessionTTL)
@@ -57,8 +96,8 @@ func TestDefaultIncludesLegacyPublicTelegramClientIdentity(t *testing.T) {
 	if !cfg.Jobs.RunWorkers {
 		t.Fatal("Jobs RunWorkers = false, want true")
 	}
-	if cfg.Cache.Memory.Size.String() != "5MB" {
-		t.Fatalf("memory cache default = %s, want 5MB", cfg.Cache.Memory.Size)
+	if cfg.Cache.Memory.Size.String() != "10MB" {
+		t.Fatalf("memory cache default = %s, want 10MB", cfg.Cache.Memory.Size)
 	}
 }
 
@@ -236,6 +275,47 @@ func TestValidateAllowsMoreThan32DownloadBots(t *testing.T) {
 	}
 }
 
+func TestTelegramPoolOptionsValidate(t *testing.T) {
+	t.Parallel()
+	if cfg := Default(); cfg.Telegram.DownloadPoolConnections != 0 || cfg.Telegram.DownloadClientIdleTimeout != 5*time.Minute || cfg.Telegram.DownloadStreamBots != 4 || !cfg.Telegram.DownloadMediaOnly {
+		t.Fatalf("pool defaults = %d connections, %s idle, %d stream bots, media-only %t", cfg.Telegram.DownloadPoolConnections, cfg.Telegram.DownloadClientIdleTimeout, cfg.Telegram.DownloadStreamBots, cfg.Telegram.DownloadMediaOnly)
+	}
+	for _, test := range []struct {
+		connections int
+		idle        time.Duration
+		problem     string
+	}{
+		{0, 5 * time.Minute, ""},
+		{32, time.Second, ""},
+		{-1, 5 * time.Minute, "download-pool-connections"},
+		{33, 5 * time.Minute, "download-pool-connections"},
+		{0, 0, "download-client-idle-timeout"},
+		{0, -time.Second, "download-client-idle-timeout"},
+	} {
+		cfg := validTestConfig()
+		cfg.Telegram.DownloadPoolConnections = test.connections
+		cfg.Telegram.DownloadClientIdleTimeout = test.idle
+		err := cfg.Validate()
+		if test.problem == "" && err != nil {
+			t.Errorf("connections %d, idle %s rejected: %v", test.connections, test.idle, err)
+		}
+		if test.problem != "" && (!errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), test.problem)) {
+			t.Errorf("connections %d, idle %s: error = %v, want %s problem", test.connections, test.idle, err, test.problem)
+		}
+	}
+}
+
+func TestDownloadStreamBotsValidate(t *testing.T) {
+	t.Parallel()
+	for bots, valid := range map[int]bool{0: false, 1: true, 32: true, 33: false} {
+		cfg := validTestConfig()
+		cfg.Telegram.DownloadStreamBots = bots
+		if err := cfg.Validate(); valid != (err == nil) || !valid && !strings.Contains(err.Error(), "download-stream-bots") {
+			t.Errorf("%d stream bots: error = %v, want valid %t", bots, err, valid)
+		}
+	}
+}
+
 func TestParseEncryptionKeysRejectsDuplicates(t *testing.T) {
 	t.Parallel()
 	if _, err := parseEncryptionKeys("1:first,1:second"); !errors.Is(err, ErrInvalid) {
@@ -385,6 +465,100 @@ security:
 	}
 	if cfg.Database.URL != "postgres://file/teldrive" || cfg.Telegram.AppHash != "from-file" {
 		t.Fatalf("config file values not loaded: %#v", cfg)
+	}
+}
+
+func TestLoaderRejectsUnknownConfigKeys(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	contents := `
+telegram:
+  upload-threads: 4
+  upload-threadz: 4
+`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := newLoader(func(string) (string, bool) { return "", false }, func() (string, error) { return "", nil })
+	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	loader.RegisterFlags(flags)
+	if err := flags.Parse([]string{"--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loader.Load(flags); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "upload-threadz") {
+		t.Fatalf("Load() error = %v, want unknown key rejection", err)
+	}
+}
+
+func TestLoaderAcceptsNormalizedConfigKeyAliases(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	contents := `
+database:
+  url: "postgres://example/teldrive"
+telegram:
+  app_id: 123
+  app_hash: "hash"
+  upload_threads: 4
+security:
+  signing_key: "0123456789abcdef0123456789abcdef"
+  data_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+logging:
+  log_level: debug
+`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := newLoader(func(string) (string, bool) { return "", false }, func() (string, error) { return "", nil })
+	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	loader.RegisterFlags(flags)
+	if err := flags.Parse([]string{"--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loader.Load(flags)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Telegram.AppID != 123 || cfg.Telegram.AppHash != "hash" || cfg.Telegram.UploadThreads != 4 || cfg.Logging.LogLevel != "debug" {
+		t.Fatalf("loaded normalized config = %+v", cfg)
+	}
+}
+
+func TestLoaderAcceptsEncryptionKeyMapTable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	contents := `
+[database]
+url = "postgres://example/teldrive"
+[telegram]
+app-id = 123
+app-hash = "hash"
+[security]
+signing-key = "0123456789abcdef0123456789abcdef"
+data-key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+[encryption]
+active-key-version = 1
+[encryption.keys]
+1 = "secret-one"
+`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := newLoader(func(string) (string, bool) { return "", false }, func() (string, error) { return "", nil })
+	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	loader.RegisterFlags(flags)
+	if err := flags.Parse([]string{"--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loader.Load(flags)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Encryption.Keys[1] != "secret-one" {
+		t.Fatalf("encryption keys = %#v", cfg.Encryption.Keys)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"strconv"
@@ -365,6 +366,9 @@ func mapJobError(err error) error {
 	if errors.Is(err, river.ErrNotFound) {
 		return problem(http.StatusNotFound, "not_found", "job was not found", err)
 	}
+	if errors.Is(err, jobs.ErrJobReportOnly) {
+		return problem(http.StatusConflict, "job_report_only", "the job itself is already removed; only its report is left", err)
+	}
 	if errors.Is(err, rivertype.ErrJobRunning) {
 		return problem(http.StatusConflict, "job_running", "running jobs cannot be deleted", err)
 	}
@@ -403,6 +407,11 @@ func jobResponse(item jobs.Job) gen.Job {
 		response.Message = gen.NewOptString(value)
 	} else if item.LastError != "" {
 		response.Message = gen.NewOptString(item.LastError)
+	}
+	// The status alone does not tell that sources of an import are missing.
+	var batch jobs.UploadBatchOutput
+	if item.Kind == jobs.UploadBatchKind && item.State == "completed" && json.Unmarshal(item.Output, &batch) == nil && len(batch.Failed) > 0 {
+		response.Message = gen.NewOptString(fmt.Sprintf("completed, %d of %d sources failed", len(batch.Failed), batch.Sources))
 	}
 	if len(item.Output) > 0 {
 		var values map[string]json.RawMessage

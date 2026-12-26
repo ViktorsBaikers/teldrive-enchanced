@@ -67,6 +67,7 @@ func (m *sessionRenewer) middleware(next http.Handler) http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"error": map[string]any{
@@ -314,9 +315,10 @@ func isSameOriginBrowserRequest(r *http.Request) bool {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))) {
-	case "same-origin", "same-site", "none":
+	case "same-origin":
 		return true
-	case "cross-site":
+	case "":
+	default:
 		return false
 	}
 	origin := strings.TrimSpace(r.Header.Get("Origin"))

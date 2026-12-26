@@ -447,7 +447,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description List broadcast channels where the authenticated user can add administrators. Groups are excluded. */
+        /** @description List manageable broadcast channels, excluding known closing/deleted physical channels. Discovery is only a hint. */
         get: operations["discoverChannels"];
         put?: never;
         post?: never;
@@ -466,7 +466,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Register only chosen manageable broadcast channels, without deleting existing channels. */
+        /** @description Register chosen manageable channels atomically. A blocked physical ID rejects the entire set with 409/conflict. */
         post: operations["syncChannels"];
         delete?: never;
         options?: never;
@@ -500,6 +500,12 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /**
+         * @description Explicitly delete an owned channel only when all owners' selections, references
+         *     and nondeleted remote-write receipts, including inflight reservations, permit it.
+         *     Failed or ambiguous deletion leaves the physical channel closed to new writes.
+         *     Admission/selection/deletion refusal uses ordinary 409/conflict, not parent loss.
+         */
         delete: operations["deleteChannel"];
         options?: never;
         head?: never;
@@ -533,6 +539,23 @@ export interface paths {
         put?: never;
         /** @description Re-verify all saved bots, with one independent task per bot. */
         post: operations["provisionBots"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bots/{botId}/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the last run found out about each registered channel. Reads the database only. */
+        get: operations["listBotChannels"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -686,7 +709,22 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Copy a file or folder to another destination. */
+        /**
+         * @description Copy a file or folder with actor-scoped stable request admission.
+         *     The same Idempotency-Key and original request return the current authorized
+         *     result with the existing 201/FileEntry/ETag/Location response, without another copy.
+         *     Changed requests or inflight operations return ordinary 409/conflict after authorization.
+         *     The key of a copy that has finally failed returns 503/copy_failed, or 409/copy_conflict if it
+         *     ended in a conflict. Nothing was created. Both codes are final for this key: a new try needs
+         *     a new key.
+         *     Destination loss returns 409/upload_parent_unavailable with message
+         *     "upload destination folder is unavailable"; restore cannot revive that attempt.
+         *     Current result access, not former source or destination access, governs completed replay.
+         *     A folder with more than 8000 entries and file parts, counting the entries that it
+         *     replaces and the parts of unfinished uploads in them, returns 422/copy_too_large before anything is copied. A retry cannot succeed.
+         *     With conflictPolicy=replace, a copy that would replace its source, a part of it, a folder
+         *     that contains it or an entry of another kind returns 409/conflict. A retry cannot succeed.
+         */
         post: operations["copyFile"];
         delete?: never;
         options?: never;
@@ -703,7 +741,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Restore a trashed file or folder. */
+        /**
+         * @description Restore a trashed file or folder with its content. Of several entries with one name in a
+         *     folder, the one deleted last is restored; the others stay in the trash as olderCopies.
+         */
         post: operations["restoreFile"];
         delete?: never;
         options?: never;
@@ -721,7 +762,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Permanently delete a trashed file or folder from the catalog. */
+        /** @description Queue permanent deletion of a trashed file or folder. Physical completion requires proven ownership and confirmed cleanup. */
         delete: operations["purgeFile"];
         options?: never;
         head?: never;
@@ -834,6 +875,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/files/bulk/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Restore multiple trashed files or folders. Each entry is restored on its own: an entry that
+         *     cannot be restored stays in the trash, with the reason in its result, and does not stop the
+         *     others. After an error answer some entries may be restored; the request can be repeated.
+         *     Of several entries with one name in one folder, the one deleted last is restored.
+         */
+        post: operations["bulkRestoreFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/files/statistics/categories": {
         parameters: {
             query?: never;
@@ -894,7 +957,15 @@ export interface paths {
         /** @description List resumable upload sessions owned by the authenticated user. */
         get: operations["listUploads"];
         put?: never;
-        /** @description Create a durable upload session. */
+        /**
+         * @description Create a durable upload session scoped by the current actor and Idempotency-Key.
+         *     Matching requests return the same session; changed requests return 409/conflict
+         *     only after current authorization. A key never grants access.
+         *     Authorized terminal attempts return 409/upload_parent_unavailable with message
+         *     "upload destination folder is unavailable"; restoring a folder cannot reopen them.
+         *     Unpublished legacy sessions whose original destination cannot be established
+         *     also refuse resume and require a genuinely new attempt, without deleting bytes.
+         */
         post: operations["createUpload"];
         delete?: never;
         options?: never;
@@ -919,6 +990,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/uploads/guarded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Return the current recovery incarnation to authorized guarded clients.
+         *     The empty object proves only discovery; it grants no upload capability.
+         */
+        get: operations["discoverGuardedUpload"];
+        put?: never;
+        /**
+         * @description Create an owner-only guarded upload from an immutable destination intent.
+         *     The required incarnation must match the current one; a mismatch returns
+         *     412/upload_recovery_changed before allocation. A slot mismatch returns
+         *     412/upload_destination_changed. A same-key changed DTO returns 409/conflict,
+         *     and terminal destination loss returns 409/upload_parent_unavailable.
+         *     Semantically malformed guards return 422; undecodable JSON returns 400.
+         */
+        post: operations["createGuardedUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/guarded/{uploadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Inspect a guarded attempt under the current recovery incarnation.
+         *     Returns the guarded-only session extension and `X-TelDrive-Upload-Guard: 1`
+         *     only after a current guard or exact result check succeeds. An incarnation
+         *     mismatch returns 412/upload_recovery_changed; a changed destination returns
+         *     412/upload_destination_changed. Terminal destination loss returns
+         *     409/upload_parent_unavailable, and expiry returns 410.
+         */
+        get: operations["getGuardedUpload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/guarded/{uploadId}/parts/{partNo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * @description Upload one guarded part. The `(uploadId, partNo)` pair is the idempotency key.
+         *     The incarnation and admitted destination are rechecked before any body is read;
+         *     refusal consumes no part body, allocates nothing and publishes nothing.
+         *     Completed-part retries verify the exact body before returning stored metadata.
+         *     A mismatched incarnation returns 412/upload_recovery_changed and a changed slot
+         *     returns 412/upload_destination_changed. Terminal destination loss returns
+         *     409/upload_parent_unavailable without relocation.
+         */
+        put: operations["putGuardedUploadPart"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/guarded/{uploadId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Atomically publish a guarded upload after validating the exact size and
+         *     BLAKE3 plaintext tree digest against every stored part. The required
+         *     incarnation and frozen destination are rechecked under the commit guard;
+         *     a mismatch returns 412/upload_recovery_changed or 412/upload_destination_changed
+         *     without publication. A same-key changed request returns 409/conflict, terminal
+         *     destination loss returns 409/upload_parent_unavailable, and expiry returns 410.
+         *     Success returns the extended FileEntry with the current commit-time location.
+         */
+        post: operations["completeGuardedUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/uploads/imports": {
         parameters: {
             query?: never;
@@ -928,7 +1101,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Queue local paths, recursive folders, and HTTP URLs for server-side upload. */
+        /**
+         * @description Queue server-side imports only after durable destination admission.
+         *     Concrete existing ancestor identities are pinned before source access;
+         *     destination loss permanently fences that admitted batch, even after restore.
+         *     Authorized parent loss returns 409/upload_parent_unavailable with message
+         *     "upload destination folder is unavailable". Generic jobs cannot bypass admission.
+         */
         post: operations["createUploadImport"];
         delete?: never;
         options?: never;
@@ -943,7 +1122,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Inspect an upload for resume and conflict handling. */
+        /** @description Inspect an authorized attempt. Terminal destination loss returns 409/upload_parent_unavailable. */
         get: operations["getUpload"];
         put?: never;
         post?: never;
@@ -981,7 +1160,13 @@ export interface paths {
         get?: never;
         /**
          * @description Upload one part. The `(uploadId, partNo)` pair is the idempotency key.
-         *     An exact retry returns the existing stored part; conflicting size/checksum returns 409.
+         *     Every retry consumes the exact body and verifies equality before returning stored metadata.
+         *     Nonfinal parts use the negotiated aligned size; only the final part may be shorter.
+         *     Completed-part retries recheck access to the actual current result after body verification.
+         *     Closing/deleted storage channels return ordinary 409/conflict, not parent loss.
+         *     A channel that Telegram refuses to the account of its owner too returns 409/channel_unavailable:
+         *     no repetition helps until another channel is selected.
+         *     Terminal destination loss returns 409/upload_parent_unavailable without relocation.
          */
         put: operations["putUploadPart"];
         post?: never;
@@ -1001,8 +1186,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * @description Validate all parts and transactionally publish the file. A successful response
-         *     guarantees immediate read-after-write visibility.
+         * @description Validate the current-attempt size/hash against every stored part and atomically publish.
+         *     The body is optional: without it the size comes from the session or its stored parts.
+         *     Contradictory completed replays fail; agreeing replays return the original file.
+         *     Current result access remains required, including after moves, revocation, trash or purge.
+         *     Terminal destination loss returns 409/upload_parent_unavailable with message
+         *     "upload destination folder is unavailable", even after restore or restart.
+         *     Secondary cleanup failure never changes that primary response.
          */
         post: operations["completeUpload"];
         delete?: never;
@@ -1262,6 +1452,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * @description Create using the immutable public-share scope and Idempotency-Key.
+         *     Replay always rechecks password, permission and the original destination or
+         *     actual current completed result before exposing an outcome or mismatch.
+         *     Authorized terminal loss returns 409/upload_parent_unavailable with message
+         *     "upload destination folder is unavailable"; restore never reopens the attempt.
+         */
         post: operations["createPublicShareUpload"];
         delete?: never;
         options?: never;
@@ -1277,6 +1474,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description Exact-body replay rechecks current result access after verification; terminal destination loss returns 409/upload_parent_unavailable. */
         put: operations["putPublicShareUploadPart"];
         post?: never;
         delete?: never;
@@ -1294,6 +1492,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Publish with the optional size/hash manifest; without a body the size comes from the session or its stored parts. Current result access remains required on replay; terminal loss returns 409/upload_parent_unavailable. */
         post: operations["completePublicShareUpload"];
         delete?: never;
         options?: never;
@@ -1590,6 +1789,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/storage/broken-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List the authenticated user's files whose content is gone from Telegram. */
+        get: operations["listBrokenFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description What went wrong with the files, uploads, tasks, bots, channels and the login of the user.
+         *     Lines of the server log that concern no single user go to administrators only.
+         */
+        get: operations["listProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1690,7 +1926,7 @@ export interface components {
             concurrency: number;
             /**
              * Format: int64
-             * @description Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB.
+             * @description Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB.
              */
             preferredPartSize: number;
         };
@@ -1777,7 +2013,7 @@ export interface components {
             concurrency?: number;
             /**
              * Format: int64
-             * @description Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB.
+             * @description Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB.
              */
             preferredPartSize?: number;
         };
@@ -1914,13 +2150,74 @@ export interface components {
             /** @default true */
             selected: boolean;
         };
+        /**
+         * @description Why a bot is off. Only the server switches bots on and off.
+         * @enum {string}
+         */
+        BotOffReason: "not_set_up" | "switched_off";
+        /**
+         * @description Why a bot failed last. The stored error text can name accounts and channels and is not returned.
+         * @enum {string}
+         */
+        BotFailureReason: "token_rejected" | "account_deleted" | "owner_account" | "groups_blocked" | "removed_from_channel" | "too_many_channels" | "too_many_admins" | "admin_rights_missing" | "admin_change_too_early" | "channel_unavailable" | "rate_limited" | "signed_out" | "connection_failed" | "database_failed" | "other";
+        /**
+         * @description What the answer in lastFailureReason proves about the next step. A known reason without a proof
+         *     has no advice.
+         * @enum {string}
+         */
+        BotAdvice: "wait" | "new_token" | "allow_groups" | "remove" | "check_channels" | "try_again";
         BotSummary: {
             /** Format: int64 */
             id: number;
             username?: string;
             enabled: boolean;
+            /** @description Set for a bot that is off. */
+            offReason?: components["schemas"]["BotOffReason"];
             /** Format: date-time */
             createdAt: string;
+            /**
+             * Format: int32
+             * @description Failures since the last success.
+             */
+            consecutiveFailures: number;
+            lastFailureReason?: components["schemas"]["BotFailureReason"];
+            /** @description Telegram's name for the last failure, such as FLOOD_WAIT. */
+            telegramError?: string;
+            /** @description Provisioning task that ended with this failure. Not set for a failure of a transfer. */
+            failedJobId?: string;
+            advice?: components["schemas"]["BotAdvice"];
+            /**
+             * Format: date-time
+             * @description End of the wait that Telegram asked for, if it named one.
+             */
+            adviceUntil?: string;
+            /**
+             * Format: date-time
+             * @description Last time the server tried to add the bot to channels.
+             */
+            lastTriedAt?: string;
+            /**
+             * Format: int32
+             * @description Channels in which the last try failed.
+             */
+            failedChannels: number;
+            /** @description Provisioning task that is not finished. The other fields tell the last finished answer. */
+            openJobId?: string;
+            /**
+             * Format: date-time
+             * @description Next try of that task, if it waits for one.
+             */
+            nextTryAt?: string;
+            /**
+             * Format: date-time
+             * @description The bot takes no transfers before this time. Can be in the past.
+             */
+            retryAfter?: string;
+            /**
+             * Format: date-time
+             * @description Last successful upload with this bot.
+             */
+            lastUsedAt?: string;
         };
         BotCreateResponse: {
             bots: components["schemas"]["BotSummary"][];
@@ -1936,6 +2233,23 @@ export interface components {
         };
         BotBulkProvisionResponse: {
             jobIds: string[];
+        };
+        /** @enum {string} */
+        BotChannelState: "administrator" | "refused" | "not_member" | "failed" | "untried";
+        /** @description The result of the last try for one channel. */
+        BotChannel: {
+            /** Format: int64 */
+            channelId: number;
+            channelName: string;
+            state: components["schemas"]["BotChannelState"];
+            reason?: components["schemas"]["BotFailureReason"];
+            /** @description Telegram's name for the refusal, such as ADMINS_TOO_MUCH. */
+            telegramError?: string;
+            /** Format: date-time */
+            checkedAt?: string;
+        };
+        BotChannelList: {
+            items: components["schemas"]["BotChannel"][];
         };
         BotProvisionResponse: {
             jobId: string;
@@ -1965,6 +2279,10 @@ export interface components {
             algorithm: components["schemas"]["HashAlgorithm"];
             value: components["schemas"]["Checksum"];
         };
+        /** @description Canonical stored-name segments from the pinned root to the parent; `[]` at root. */
+        GuardedFileEntry: {
+            parentSegments?: string[];
+        } & components["schemas"]["FileEntry"];
         FileEntry: {
             id: components["schemas"]["Uuid"];
             parentId?: components["schemas"]["Uuid"];
@@ -1986,6 +2304,11 @@ export interface components {
             updatedAt: string;
             /** @description Location path, included for drive and recursive listings. */
             parentPath?: string;
+            /**
+             * @description Included only in the answer to a restore: entries of the restored folders that stay in the
+             *     trash, because one with the same name was deleted after them and is back.
+             */
+            olderCopies?: components["schemas"]["FileEntry"][];
         };
         BookmarkFilesRequest: {
             fileIds: components["schemas"]["Uuid"][];
@@ -2054,6 +2377,21 @@ export interface components {
         FileBulkTrashRequest: {
             fileIds: components["schemas"]["Uuid"][];
         };
+        /** @enum {string} */
+        FileRestoreStatus: "restored" | "name_conflict" | "parent_unavailable" | "not_found";
+        FileRestoreResult: {
+            fileId: components["schemas"]["Uuid"];
+            status: components["schemas"]["FileRestoreStatus"];
+            /** @description Entries of the restored folder that stay in the trash, as in FileEntry. */
+            olderCopies?: components["schemas"]["FileEntry"][];
+        };
+        FileBulkRestoreResult: {
+            /** @description One result for each requested entry. */
+            results: components["schemas"]["FileRestoreResult"][];
+        };
+        FileBulkRestoreRequest: {
+            fileIds: components["schemas"]["Uuid"][];
+        };
         FileCategoryStatistics: {
             category: components["schemas"]["FileCategory"];
             /** Format: int64 */
@@ -2085,6 +2423,20 @@ export interface components {
         };
         /** @enum {string} */
         UploadState: "open" | "completing" | "completed" | "aborted" | "expired";
+        /** @description Immutable publication receipt for a reauthorized exact guarded result. */
+        GuardedCompletedReceipt: {
+            admissionKey: string;
+            uploadId: components["schemas"]["Uuid"];
+            /** Format: int64 */
+            size: number;
+            hash: components["schemas"]["FileHash"];
+            result: components["schemas"]["GuardedFileEntry"];
+        };
+        /** @description Guarded-only extension of the existing session DTO. */
+        GuardedUploadSession: {
+            /** @description Present only for a reauthorized exact result in the current incarnation. */
+            completedReceipt?: components["schemas"]["GuardedCompletedReceipt"];
+        } & components["schemas"]["UploadSession"];
         UploadSession: {
             id: components["schemas"]["Uuid"];
             parentId?: components["schemas"]["Uuid"];
@@ -2099,6 +2451,11 @@ export interface components {
             conflictPolicy: components["schemas"]["NameConflictPolicy"];
             /** Format: int64 */
             partSize: number;
+            /**
+             * @description Requires current-attempt completion proof and exact-body part replay.
+             * @enum {boolean}
+             */
+            requiresCompletionManifest: true;
             state: components["schemas"]["UploadState"];
             /** Format: date-time */
             expiresAt: string;
@@ -2115,6 +2472,79 @@ export interface components {
             uploadedBytes: number;
             /** Format: int64 */
             completedFiles: number;
+        };
+        /** @description Authorized guarded discovery response; the body is intentionally empty. */
+        GuardedUploadDiscovery: Record<string, never>;
+        /** @description Empty-slot intent: the admitted destination must stay empty through commit. */
+        GuardedSlotAbsent: {
+            /** @enum {string} */
+            kind: "absent";
+        };
+        /** @description Occupied-slot intent: exactly this file identity and generation are replaced. */
+        GuardedSlotVersion: {
+            /** @enum {string} */
+            kind: "version";
+            fileId: components["schemas"]["Uuid"];
+            /** @description Positive canonical int64 decimal file generation. */
+            generation: string;
+        };
+        GuardedSlotExpectation: components["schemas"]["GuardedSlotAbsent"] | components["schemas"]["GuardedSlotVersion"];
+        /**
+         * @description Immutable destination intent for a guarded upload.
+         *     A null mountRoot or parentId explicitly means the account root; omissions are invalid.
+         *     The leaf is the guarded create `name` and is never a path or rename request.
+         */
+        GuardedUploadDestination: {
+            mountRoot: (string & components["schemas"]["Uuid"]) | null;
+            parentId: (string & components["schemas"]["Uuid"]) | null;
+            expected: components["schemas"]["GuardedSlotExpectation"];
+        };
+        /**
+         * @description Guarded create body. The destination owns the parent slot, so the legacy
+         *     `parentId` and derived `conflictPolicy` are not accepted here.
+         */
+        GuardedUploadCreateRequest: {
+            destination: components["schemas"]["GuardedUploadDestination"];
+            name: string;
+            /**
+             * Format: int64
+             * @description Expected size in bytes, or -1 when the size is unknown until completion.
+             */
+            size: number;
+            mimeType?: string;
+            /** Format: date-time */
+            modTime: string;
+            hash?: components["schemas"]["FileHash"];
+            /** @default false */
+            encryption: boolean;
+            /**
+             * Format: int64
+             * @description Optional preferred part size, rounded upward to a 16 MiB multiple.
+             */
+            preferredPartSize?: number;
+        };
+        /** @enum {string} */
+        UploadPartState: "reserved" | "uploading" | "stored" | "failed";
+        UploadPart: {
+            uploadId: components["schemas"]["Uuid"];
+            /** Format: int32 */
+            partNo: number;
+            state: components["schemas"]["UploadPartState"];
+            /** Format: int64 */
+            plainSize: number;
+            /** Format: int64 */
+            storedSize?: number;
+            checksum?: components["schemas"]["Checksum"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description Guarded completion always carries the exact plaintext size and BLAKE3 tree digest. */
+        GuardedUploadCompleteRequest: {
+            /** Format: int64 */
+            size: number;
+            hash: components["schemas"]["FileHash"];
         };
         /** @enum {string} */
         JobState: "available" | "cancelled" | "completed" | "discarded" | "pending" | "retryable" | "running" | "scheduled";
@@ -2183,6 +2613,7 @@ export interface components {
             maxSize?: string;
             /**
              * Format: int32
+             * @description Parts of one local file sent at the same time. HTTP sources are read once and sent part by part.
              * @default 4
              */
             partConcurrency: number;
@@ -2213,26 +2644,15 @@ export interface components {
             conflictPolicy: components["schemas"]["NameConflictPolicy"];
             /**
              * Format: int64
-             * @description Optional preferred part size. The server may choose a different value.
+             * @description Optional preferred part size, rounded upward to a 16 MiB multiple.
              */
             preferredPartSize?: number;
         };
-        /** @enum {string} */
-        UploadPartState: "reserved" | "uploading" | "stored" | "failed";
-        UploadPart: {
-            uploadId: components["schemas"]["Uuid"];
-            /** Format: int32 */
-            partNo: number;
-            state: components["schemas"]["UploadPartState"];
+        /** @description Current-attempt plaintext EOF and optional whole-source tree hash. */
+        UploadCompleteRequest: {
             /** Format: int64 */
-            plainSize: number;
-            /** Format: int64 */
-            storedSize?: number;
-            checksum?: components["schemas"]["Checksum"];
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
+            size: number;
+            hash?: components["schemas"]["FileHash"];
         };
         /** @enum {string} */
         SharePermission: "read" | "edit";
@@ -2524,6 +2944,102 @@ export interface components {
             cleanup: components["schemas"]["StorageCleanupStatistics"];
             activity: components["schemas"]["StorageActivity"][];
         };
+        BrokenFile: {
+            fileId: components["schemas"]["Uuid"];
+            parentId?: components["schemas"]["Uuid"];
+            parentPath: string;
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: int64
+             * @description Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan cleanup finds all.
+             */
+            missingParts: number;
+        };
+        BrokenFileList: {
+            /**
+             * Format: int64
+             * @description All broken files; items holds the first 1000.
+             */
+            total: number;
+            items: components["schemas"]["BrokenFile"][];
+        };
+        /** @enum {string} */
+        ProblemSource: "task" | "file" | "upload" | "bot" | "channel" | "login" | "server";
+        /** @enum {string} */
+        ProblemSeverity: "warning" | "error";
+        /** @description All occurrences of one fault. The other fields are those of the last occurrence. */
+        Problem: {
+            /** @description The same fault keeps its ID. */
+            id: string;
+            source: components["schemas"]["ProblemSource"];
+            severity: components["schemas"]["ProblemSeverity"];
+            /** @description Stable name of what happened, for the server log the name of the event. */
+            event: string;
+            /** Format: int64 */
+            count: number;
+            /** Format: date-time */
+            firstAt: string;
+            /** Format: date-time */
+            lastAt: string;
+            /** @description Name of the file, upload, bot or channel, for the server log only if it belongs to the user. */
+            subject?: string;
+            /** @description Stable name of the cause. */
+            reason?: string;
+            /** @description Error code of the API. */
+            code?: string;
+            /** @description Telegram's name for the error, such as FLOOD_WAIT. */
+            telegramError?: string;
+            /**
+             * Format: int32
+             * @description HTTP status of the answer of the server.
+             */
+            status?: number;
+            /** @description Error code of PostgreSQL, such as 42P01. */
+            sqlState?: string;
+            /** @description API operation that failed. */
+            operation?: string;
+            /** @description Kind of the task or of the Telegram request, or the step at which a part of an upload failed. */
+            kind?: string;
+            advice?: components["schemas"]["BotAdvice"];
+            /**
+             * Format: date-time
+             * @description End of a wait or of a login, or the next try of a task.
+             */
+            until?: string;
+            /** @description Task that runs a bot again. The other fields tell the last finished answer. */
+            openJobId?: string;
+            /**
+             * Format: date-time
+             * @description Next try of that task, if it waits for one.
+             */
+            nextTryAt?: string;
+            requestId?: string;
+            jobId?: string;
+            /** Format: int64 */
+            botId?: number;
+            /** Format: int64 */
+            channelId?: number;
+            fileId?: components["schemas"]["Uuid"];
+            uploadId?: components["schemas"]["Uuid"];
+        };
+        ProblemList: {
+            /** @description Newest first. */
+            items: components["schemas"]["Problem"][];
+            /**
+             * Format: int32
+             * @description All problems, also those beyond the limit.
+             */
+            total: number;
+            /** Format: date-time */
+            checkedAt: string;
+            /**
+             * Format: date-time
+             * @description Problems of the server log are known from this time on: the start of the server.
+             */
+            logSince: string;
+        };
     };
     responses: never;
     parameters: {
@@ -2538,6 +3054,8 @@ export interface components {
         "FileListQuery.parentId": components["schemas"]["Uuid"];
         /** @description Resolve the listing root relative to the user's drive root. */
         "FileListQuery.path": string;
+        /** @description Exact, case-sensitive file name in the listed folder, at most 255 bytes in UTF-8. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+        "FileListQuery.name": string;
         "FileListQuery.kind": components["schemas"]["FileKind"];
         "FileListQuery.status": components["schemas"]["FileStatus"];
         /** @description File-name search. Text search is case-insensitive; regex uses PostgreSQL-compatible regular expressions. */
@@ -2555,6 +3073,8 @@ export interface components {
         OptionalIfMatchHeader: components["schemas"]["ETag"];
         "FileContentRequestOptions.range": string;
         "FileContentRequestOptions.ifNoneMatch": components["schemas"]["ETag"];
+        /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+        "FileContentRequestOptions.ifRange": string;
         /** @description Force a browser download instead of inline display. */
         "FileContentRequestOptions.download": "1";
         /** @description Alias for download=1. */
@@ -2565,6 +3085,8 @@ export interface components {
         "ImageResizeOptions.w": number;
         /** @description Fit an image within this height in pixels (1–2048). */
         "ImageResizeOptions.h": number;
+        /** @description Current recovery incarnation; a mismatch returns 412/upload_recovery_changed. */
+        RecoveryIncarnationHeader: components["schemas"]["Uuid"];
         "UploadPartHeaders.contentLength": number;
         /** @description BLAKE3 checksum of the plaintext part. */
         "UploadPartHeaders.checksum": components["schemas"]["Checksum"];
@@ -2669,6 +3191,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2817,6 +3348,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2898,6 +3438,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2970,6 +3519,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3013,6 +3571,15 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3094,6 +3661,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3159,6 +3735,15 @@ export interface operations {
             };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3241,6 +3826,15 @@ export interface operations {
             };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3476,6 +4070,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3645,6 +4248,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3773,6 +4385,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3981,6 +4602,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4074,6 +4704,24 @@ export interface operations {
             };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4276,6 +4924,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4336,6 +4993,46 @@ export interface operations {
             };
             /** @description Client error */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listBotChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                botId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotChannelList"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4498,6 +5195,8 @@ export interface operations {
                 after?: number;
                 /** @description Optional comma-separated event types to include. */
                 types?: string[];
+                /** @description Selects the strict ordered stream when set to "ordered"; absent keeps legacy. */
+                mode?: string;
             };
             header?: {
                 /** @description Resume after the last successfully processed event. */
@@ -4512,6 +5211,10 @@ export interface operations {
             200: {
                 headers: {
                     "Cache-Control": "no-cache, no-transform";
+                    /** @description Present only on confirmed ordered streams. */
+                    "X-TelDrive-Events"?: "ordered";
+                    /** @description Advertised ordered-stream heartbeat in positive decimal milliseconds. */
+                    "X-TelDrive-Heartbeat-Ms"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4565,6 +5268,8 @@ export interface operations {
                 parentId?: components["parameters"]["FileListQuery.parentId"];
                 /** @description Resolve the listing root relative to the user's drive root. */
                 path?: components["parameters"]["FileListQuery.path"];
+                /** @description Exact, case-sensitive file name in the listed folder, at most 255 bytes in UTF-8. Requires scope=folder and parentId or path; returns at most one active item and no cursor. */
+                name?: components["parameters"]["FileListQuery.name"];
                 kind?: components["parameters"]["FileListQuery.kind"];
                 status?: components["parameters"]["FileListQuery.status"];
                 /** @description File-name search. Text search is case-insensitive; regex uses PostgreSQL-compatible regular expressions. */
@@ -4666,6 +5371,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4698,6 +5412,15 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4793,6 +5516,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Client error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     updateFile: {
@@ -4851,6 +5583,15 @@ export interface operations {
             };
             /** @description Precondition failed. */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4935,6 +5676,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4983,6 +5733,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The server cannot find the requested resource. */
             404: {
                 headers: {
@@ -5002,7 +5761,25 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5056,6 +5833,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5156,6 +5942,8 @@ export interface operations {
             header?: {
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 fileId: components["schemas"]["Uuid"];
@@ -5336,6 +6124,8 @@ export interface operations {
             header?: {
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 fileId: components["schemas"]["Uuid"];
@@ -5587,6 +6377,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5679,6 +6478,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5734,6 +6542,69 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bulkRestoreFiles: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Stable UUID generated by the caller for safe request retries. */
+                "Idempotency-Key": components["parameters"]["IdempotencyHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileBulkRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileBulkRestoreResult"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5865,6 +6736,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5945,8 +6825,26 @@ export interface operations {
                     "application/json": components["schemas"]["UploadSession"];
                 };
             };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6041,6 +6939,506 @@ export interface operations {
             };
         };
     };
+    discoverGuardedUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    "X-TelDrive-Recovery-Incarnation": components["schemas"]["Uuid"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardedUploadDiscovery"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createGuardedUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Stable UUID generated by the caller for safe request retries. */
+                "Idempotency-Key": components["parameters"]["IdempotencyHeader"];
+                /** @description Current recovery incarnation; a mismatch returns 412/upload_recovery_changed. */
+                "X-TelDrive-Recovery-Incarnation": components["parameters"]["RecoveryIncarnationHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardedUploadCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadSession"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Precondition failed. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getGuardedUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Current recovery incarnation; a mismatch returns 412/upload_recovery_changed. */
+                "X-TelDrive-Recovery-Incarnation": components["parameters"]["RecoveryIncarnationHeader"];
+            };
+            path: {
+                uploadId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    "X-TelDrive-Recovery-Incarnation": components["schemas"]["Uuid"];
+                    /** @description Emitted only after a current guard or exact result check succeeded. */
+                    "X-TelDrive-Upload-Guard": "1";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardedUploadSession"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Precondition failed. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putGuardedUploadPart: {
+        parameters: {
+            query?: {
+                /** @description Store the part in this owned channel instead of the selected channel. */
+                channelId?: number;
+            };
+            header: {
+                "Content-Length": components["parameters"]["UploadPartHeaders.contentLength"];
+                /** @description BLAKE3 checksum of the plaintext part. */
+                "X-Part-Checksum"?: components["parameters"]["UploadPartHeaders.checksum"];
+                /** @description Current recovery incarnation; a mismatch returns 412/upload_recovery_changed. */
+                "X-TelDrive-Recovery-Incarnation": components["parameters"]["RecoveryIncarnationHeader"];
+            };
+            path: {
+                uploadId: components["schemas"]["Uuid"];
+                partNo: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadPart"];
+                };
+            };
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadPart"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Precondition failed. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    completeGuardedUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Stable UUID generated by the caller for safe request retries. */
+                "Idempotency-Key": components["parameters"]["IdempotencyHeader"];
+                /** @description Current recovery incarnation; a mismatch returns 412/upload_recovery_changed. */
+                "X-TelDrive-Recovery-Incarnation": components["parameters"]["RecoveryIncarnationHeader"];
+            };
+            path: {
+                uploadId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardedUploadCompleteRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    Etag: components["schemas"]["ETag"];
+                    Location: components["schemas"]["Uri"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardedFileEntry"];
+                };
+            };
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    Etag: components["schemas"]["ETag"];
+                    Location: components["schemas"]["Uri"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardedFileEntry"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Precondition failed. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     createUploadImport: {
         parameters: {
             query?: never;
@@ -6074,6 +7472,42 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6130,6 +7564,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The server cannot find the requested resource. */
             404: {
                 headers: {
@@ -6139,8 +7582,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6232,6 +7693,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The server cannot find the requested resource. */
             404: {
                 headers: {
@@ -6241,8 +7711,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6308,6 +7796,15 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6392,7 +7889,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UploadCompleteRequest"];
+            };
+        };
         responses: {
             /** @description The request has succeeded. */
             200: {
@@ -6416,8 +7917,26 @@ export interface operations {
                     "application/json": components["schemas"]["FileEntry"];
                 };
             };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6445,6 +7964,15 @@ export interface operations {
             };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6564,6 +8092,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6647,6 +8184,15 @@ export interface operations {
             };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6757,6 +8303,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6840,6 +8395,15 @@ export interface operations {
             };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7126,6 +8690,8 @@ export interface operations {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 token: string;
@@ -7318,6 +8884,8 @@ export interface operations {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 token: string;
@@ -7508,6 +9076,8 @@ export interface operations {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 token: string;
@@ -7698,6 +9268,8 @@ export interface operations {
                 "X-Share-Password"?: components["parameters"]["SharePasswordHeader"];
                 Range?: components["parameters"]["FileContentRequestOptions.range"];
                 "If-None-Match"?: components["parameters"]["FileContentRequestOptions.ifNoneMatch"];
+                /** @description Serve Range only while this equals the current strong ETag; otherwise answer 200 with the full body. */
+                "If-Range"?: components["parameters"]["FileContentRequestOptions.ifRange"];
             };
             path: {
                 token: string;
@@ -7937,6 +9509,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7988,6 +9569,15 @@ export interface operations {
             };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8080,6 +9670,15 @@ export interface operations {
                 };
             };
             /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8116,6 +9715,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadSession"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Access is unauthorized. */
@@ -8156,6 +9764,15 @@ export interface operations {
             };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8302,7 +9919,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UploadCompleteRequest"];
+            };
+        };
         responses: {
             /** @description The request has succeeded. */
             200: {
@@ -8324,6 +9945,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileEntry"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Access is unauthorized. */
@@ -8364,6 +9994,15 @@ export interface operations {
             };
             /** @description Client error */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8423,6 +10062,15 @@ export interface operations {
             };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8527,6 +10175,15 @@ export interface operations {
             };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8964,8 +10621,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The request conflicts with the current state of the server. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9031,6 +10706,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     updatePeriodicJob: {
@@ -9075,8 +10759,35 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9113,8 +10824,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9202,8 +10931,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9242,8 +10989,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The server cannot find the requested resource. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9269,6 +11034,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageDashboard"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listBrokenFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokenFileList"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listProblems: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemList"];
                 };
             };
             /** @description Access is unauthorized. */

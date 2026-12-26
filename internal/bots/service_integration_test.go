@@ -5,12 +5,15 @@ package bots
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 	"github.com/tgdrive/teldrive/v2/internal/testutil/querytrace"
@@ -134,4 +137,37 @@ type fakeVerifier struct {
 func (f *fakeVerifier) Verify(context.Context, string) (Identity, error) {
 	f.calls++
 	return f.identity, f.err
+}
+
+func TestExportedTokensCanBeImportedAgain(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secureblob.NewWithKey(bytes.Repeat([]byte{2}, 32), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewService(db.Pool, cipher, &fakeVerifier{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := make([]string, 48)
+	for index := range tokens {
+		tokens[index] = fmt.Sprintf("%d:secret-token", 10_000+index)
+	}
+	for range 2 { // the second time with what the export gave
+		if rows, err := service.InsertPending(ctx, 1001, tokens); err != nil || len(rows) != 48 {
+			t.Fatalf("import = %d bots, %v", len(rows), err)
+		}
+		exported, err := ExportTokens(ctx, sqlcgen.New(db.Pool), cipher, 0)
+		if err != nil || !slices.Equal(exported, tokens) {
+			t.Fatalf("export = %d tokens, %v", len(exported), err)
+		}
+		if _, err := db.Pool.Exec(ctx, "DELETE FROM bots"); err != nil {
+			t.Fatal(err)
+		}
+		tokens = exported
+	}
 }

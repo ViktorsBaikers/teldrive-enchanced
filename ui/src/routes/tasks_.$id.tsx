@@ -11,13 +11,14 @@ import PlayIcon from "~icons/gravity-ui/circle-play";
 import PlusIcon from "~icons/gravity-ui/plus";
 import XIcon from "~icons/gravity-ui/xmark";
 import RefreshIcon from "~icons/gravity-ui/arrows-rotate-right";
-import { TaskStatusChip, taskStatusLabel } from "../components/task-status-chip";
+import { missedSourcesText, TaskStatusChip, taskStatusLabel } from "../components/task-status-chip";
 import type { components } from "@/api/schema";
 import { $api as api, fetchClient } from "@/api/client";
 import { queryClient } from "@/api/query-client";
 import { invalidateTaskQueries } from "@/api/tasks";
+import { downloadJsonFile } from "@/lib/download-json";
 import { useAppLocale } from "@/lib/locale";
-import { useDateTimeFormatter, useFormatBytes } from "@/lib/format";
+import { useDateTimeFormatter } from "@/lib/format";
 
 type TaskOut = components["schemas"]["Job"];
 type TaskAttemptError = components["schemas"]["JobAttemptError"];
@@ -106,8 +107,8 @@ function TaskDetailPage() {
     void invalidateTaskQueries(qc, id);
   };
 
+  const missed = missedSourcesText(t, task);
   const errors = [...(task.errors ?? [])].sort((a, b) => (b.attempt ?? 0) - (a.attempt ?? 0));
-  const brokenFiles = extractBrokenFiles(task.output);
 
   return (
     <div className="mx-auto flex max-w-[1500px] flex-col gap-5">
@@ -170,7 +171,7 @@ function TaskDetailPage() {
           <div className="border-border p-5 lg:border-r sm:p-6">
             <div className="grid gap-x-8 gap-y-5 sm:grid-cols-3">
               <Fact label={t("taskDetail.state")} value={taskStatusLabel(t, task.status)}>
-                <TaskStatusChip status={task.status} />
+                <TaskStatusChip status={task.status} partial={!!missed} />
               </Fact>
               <Fact
                 label={t("taskDetail.attempt")}
@@ -193,8 +194,9 @@ function TaskDetailPage() {
                 {t("taskDetail.currentStatus")}
               </div>
               <div className="mt-2 text-base font-semibold">
-                {task.message || statusSummary(t, task.status)}
+                {missed || task.message || statusSummary(t, task.status)}
               </div>
+              <ImportResult output={task.output} />
             </div>
           </div>
 
@@ -221,10 +223,6 @@ function TaskDetailPage() {
         />
       </div>
 
-      {brokenFiles.length > 0 && (
-        <BrokenFilesCard files={brokenFiles} truncated={isOutputTruncated(task.output)} />
-      )}
-
       <Card className="overflow-hidden p-0">
         <div className="flex items-center justify-between border-border border-b px-5 py-4">
           <div>
@@ -241,6 +239,47 @@ function TaskDetailPage() {
           ))}
         </div>
       </Card>
+    </div>
+  );
+}
+
+type ImportOutput = {
+  sources: number;
+  read: number;
+  files: number;
+  failed?: { source: number; name: string; reason: string; jobId?: string }[];
+};
+
+function ImportResult({ output }: { output: TaskOut["output"] }) {
+  const { t } = useAppLocale();
+  if (typeof output?.sources !== "number") return null;
+  const { sources, read, files, failed = [] } = output as ImportOutput;
+  return (
+    <div className="mt-3 space-y-2 text-sm">
+      <p>{t("taskDetail.import.read", { read, sources, files })}</p>
+      {failed.length > 0 ? (
+        <>
+          <p>{t("taskDetail.import.failed")}</p>
+          <ul className="max-h-72 space-y-1 overflow-auto">
+            {failed.map((item) => (
+              <li key={item.source} className="break-words">
+                {item.jobId ? (
+                  <Link
+                    to="/tasks/$id"
+                    params={{ id: item.jobId }}
+                    className="text-accent underline"
+                  >
+                    {item.source}. {item.name}
+                  </Link>
+                ) : (
+                  `${item.source}. ${item.name}`
+                )}{" "}
+                <span className="text-muted">{t(`imports.reason.${item.reason}`)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -482,90 +521,6 @@ function JsonPanel({
       )}
     </Card>
   );
-}
-
-type BrokenFileEntry = {
-  fileId?: unknown;
-  name?: unknown;
-  size?: unknown;
-  channelId?: unknown;
-  missingMessageIds?: unknown;
-};
-
-function extractBrokenFiles(output: unknown): BrokenFileEntry[] {
-  if (!output || typeof output !== "object" || Array.isArray(output)) return [];
-  const list = (output as Record<string, unknown>).brokenFiles;
-  if (!Array.isArray(list)) return [];
-  return list.filter(
-    (item): item is BrokenFileEntry => !!item && typeof item === "object" && !Array.isArray(item),
-  );
-}
-
-function isOutputTruncated(output: unknown): boolean {
-  if (!output || typeof output !== "object" || Array.isArray(output)) return false;
-  return (output as Record<string, unknown>).brokenTruncated === true;
-}
-
-function missingPartCount(entry: BrokenFileEntry): number {
-  return Array.isArray(entry.missingMessageIds) ? entry.missingMessageIds.length : 0;
-}
-
-function BrokenFilesCard({ files, truncated }: { files: BrokenFileEntry[]; truncated: boolean }) {
-  const { t } = useAppLocale();
-  const formatBytes = useFormatBytes();
-  const formatPartSize = (value: unknown) =>
-    typeof value !== "number" || !Number.isFinite(value) || value < 0 ? "—" : formatBytes(value);
-  return (
-    <Card className="overflow-hidden p-0">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-border border-b px-5 py-3.5">
-        <div>
-          <h2 className="text-sm font-semibold">{t("taskDetail.broken")}</h2>
-          <p className="mt-0.5 text-xs text-muted">
-            {t("taskDetail.brokenDesc")}
-            {truncated ? ` ${t("taskDetail.brokenTruncated")}` : ""}
-          </p>
-        </div>
-        <Button
-          size="sm"
-          variant="tertiary"
-          onPress={() => downloadJsonFile("broken-files.json", files)}
-        >
-          <DownloadIcon className="size-3.5" /> {t("taskDetail.downloadList")}
-        </Button>
-      </div>
-      <div className="divide-y divide-border">
-        {files.map((file, index) => (
-          <div
-            key={typeof file.fileId === "string" ? file.fileId : index}
-            className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3"
-          >
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">
-              {typeof file.name === "string" && file.name ? file.name : t("taskDetail.unnamed")}
-            </span>
-            <span className="text-xs text-muted">{formatPartSize(file.size)}</span>
-            <span className="text-xs text-muted">
-              {t(
-                missingPartCount(file) === 1 ? "taskDetail.missingOne" : "taskDetail.missingMany",
-                { count: missingPartCount(file) },
-              )}
-            </span>
-          </div>
-        ))}
-      </div>
-    </Card>
-  );
-}
-
-function downloadJsonFile(filename: string, value: unknown) {
-  const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
 }
 
 function sortJsonKeys(value: unknown): unknown {

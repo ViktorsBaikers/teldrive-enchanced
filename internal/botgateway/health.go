@@ -10,8 +10,8 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
-// SessionVerifier retains fresh-token verification for adding/provisioning bots,
-// while routine health checks use the same session handling as file transfers.
+// SessionVerifier retains fresh-token verification for adding bots, while provisioning
+// and routine health checks use the same session handling as file transfers.
 type SessionVerifier struct {
 	*GotdVerifier
 	runner *UploadAwareRunner
@@ -33,7 +33,7 @@ func NewSessionVerifier(factory *telegramstore.Factory, runner *UploadAwareRunne
 
 func (v *SessionVerifier) VerifyHealth(ctx context.Context, bot *sqlcgen.Bot) (bots.Identity, error) {
 	var identity bots.Identity
-	err := v.runner.runBot(ctx, bot.UserID, bot, 1, true, func(ctx context.Context, api *tg.Client) error {
+	err := v.runner.runBot(ctx, bot.UserID, bot, 1, true, true, func(ctx context.Context, api *tg.Client) error {
 		users, err := api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUserSelf{}})
 		if err != nil {
 			return err

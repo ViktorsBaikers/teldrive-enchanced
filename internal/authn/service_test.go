@@ -8,9 +8,24 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
 )
+
+func TestRolesForUserPreservesDatabaseErrors(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://user:pass@127.0.0.1:1/db?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	s := &Service{queries: sqlcgen.New(pool), now: time.Now}
+	if _, err := s.rolesForUser(context.Background(), 1); err == nil || errors.Is(err, ErrInvalidCredential) {
+		t.Fatalf("rolesForUser() error = %v, want preserved database error", err)
+	}
+}
 
 func TestServiceValidationAndHelpers(t *testing.T) {
 	t.Parallel()
@@ -36,6 +51,10 @@ func TestServiceValidationAndHelpers(t *testing.T) {
 	}
 	if _, err := s.VerifyPassword(ctx, uuid.New(), ""); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("VerifyPassword(empty) error = %v", err)
+	}
+	late := time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := s.CreateAPIKey(ctx, 1, "key", &late); !errors.Is(err, dbtypes.ErrDate) {
+		t.Fatalf("CreateAPIKey(year 10000) error = %v", err)
 	}
 	if _, err := s.Refresh(ctx, " "); !errors.Is(err, ErrInvalidCredential) {
 		t.Fatalf("Refresh(empty) error = %v", err)

@@ -8,10 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/gotd/td/bin"
+	"github.com/gotd/td/rpc"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 var transientTelegramErrors = []string{
@@ -33,6 +37,52 @@ func isRetryableRPC(input bin.Encoder) bool {
 	}
 }
 
+// saveAnswerLimit is how long one saved file part may wait for its answer. gotd
+// waits without end while the server answers pings. A pong passes the part on the
+// same connection, and without any gotd closes it after 109 s at the latest, so a
+// slow link does not reach the limit.
+const saveAnswerLimit = 2 * time.Minute
+
+func isFilePartSave(input bin.Encoder) bool {
+	switch input.(type) {
+	case *tg.UploadSaveFilePartRequest, *tg.UploadSaveBigFilePartRequest:
+		return true
+	}
+	return false
+}
+
+// isLostFileTransfer reports that the connection ended after Telegram had
+// acknowledged a request which may be applied twice: it reads bytes, or stores a
+// file part under its own number.
+func isLostFileTransfer(input bin.Encoder, err error) bool {
+	_, read := input.(*tg.UploadGetFileRequest)
+	return (read || isFilePartSave(input)) && errors.Is(err, rpc.ErrResultLost)
+}
+
+var errSaveUnanswered = fmt.Errorf("no answer of Telegram within %s: %w", saveAnswerLimit, context.DeadlineExceeded)
+
+type saveTimerKey struct{}
+
+// limitSaves ends a file part save that waits for saveAnswerLimit for its answer.
+// It must stay inside the rate limiter, and cancelSafePool stops the timer while a
+// call waits for a connection: a queue says nothing about Telegram.
+var limitSaves = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFunc {
+	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		if !isFilePartSave(input) {
+			return next.Invoke(ctx, input, output)
+		}
+		limited, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		timer := time.AfterFunc(saveAnswerLimit, func() { cancel(errSaveUnanswered) })
+		defer timer.Stop()
+		err := next.Invoke(context.WithValue(limited, saveTimerKey{}, timer), input, output)
+		if err != nil && context.Cause(limited) == errSaveUnanswered {
+			return errSaveUnanswered
+		}
+		return err
+	}
+})
+
 var transientTelegramMessages = []string{
 	"timeout",
 	"timedout",
@@ -45,6 +95,30 @@ var transientTelegramMessages = []string{
 }
 
 type retryMiddleware struct{ max int }
+
+// The durable lifecycle policy, not either retry loop, owns destructive replay.
+type receiptRetryBypass struct{ retry telegram.Middleware }
+
+func (m receiptRetryBypass) Handle(next tg.Invoker) telegram.InvokeFunc {
+	retrying := m.retry.Handle(next)
+	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		if isLifecycleRPC(input) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return next.Invoke(ctx, input, output)
+		}
+		return retrying(ctx, input, output)
+	}
+}
+
+func isLifecycleRPC(input bin.Encoder) bool {
+	switch input.(type) {
+	case *tg.ChannelsDeleteMessagesRequest, *tg.ChannelsDeleteChannelRequest:
+		return true
+	}
+	return false
+}
 
 func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
@@ -60,8 +134,8 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 			if ctx.Err() != nil {
 				return deadlineWithCause(ctx.Err(), last)
 			}
-			if !isTransientTelegramError(err) {
-				return err
+			if !errors.Is(err, errSaveUnanswered) && !isLostFileTransfer(input, err) && !isTransientTelegramError(err) {
+				return deadlineWithCause(err, last)
 			}
 			// A transient failure can arrive after Telegram already applied
 			// the request. Retrying an RPC without an idempotency token would
@@ -71,16 +145,18 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 			}
 			last = err
 			clientID, _ := ClientID(ctx)
+			log := slog.Default()
+			if id := middleware.GetReqID(ctx); id != "" {
+				log = log.With("request_id", id)
+			}
 			if attempt >= m.max {
-				slog.WarnContext(ctx, "telegram.rpc_retry_exhausted",
-					"client_id", clientID,
-					"attempts", attempt,
-					"error", err,
-				)
+				log.LogAttrs(ctx, slog.LevelWarn, "telegram.rpc_retry_exhausted", append([]slog.Attr{
+					slog.Int64("client_id", clientID), slog.Int("attempts", attempt),
+				}, logging.ErrorAttrs(err)...)...)
 				return err
 			}
 			delay := telegramRetryDelay(attempt)
-			slog.DebugContext(ctx, "telegram.rpc_retry",
+			log.DebugContext(ctx, "telegram.rpc_retry",
 				"client_id", clientID,
 				"attempt", attempt+1,
 				"delay", delay,

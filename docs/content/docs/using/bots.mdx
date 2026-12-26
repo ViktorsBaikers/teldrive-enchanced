@@ -13,8 +13,69 @@ Bots are optional. Add them only when you need additional Telegram clients for t
 
 Verification and channel invitations run as background jobs. Check **Tasks** if a bot stays disabled. Recently signed-in Telegram accounts may need to wait before granting admin permissions.
 
+A registered channel that no longer exists does not keep a bot off that another channel accepts: after four attempts, about 100 seconds, the bot is on. The page goes on naming that channel, and **Provision** tries it again.
+
+Teldrive switches off a bot when Telegram rejects its token, or when Telegram refuses it in a new storage channel. The log then has one `telegram.bot_disabled` line with the bot, the reason and, for a refusal, the channel. After a refusal a background job tries that channel again for about four hours; a deleted bot is left alone. After that, use the button of the bot.
+
+## Check one bot
+
+The page lists stopped bots first, then bots with a problem, then the others, newest first. A bot that gets well keeps its place until you open the page again.
+
+Every bot has its own button: **Provision** for a bot that works, **Retry** for one that is off. A run checks the bot with its saved session and makes it an administrator in each registered channel. It signs the bot in with its token only if there is no session or Telegram no longer accepts it. It looks up a bot by its name only if your account does not know it from a channel yet, because Telegram limits logins and lookups of names strictly.
+
+A failed run is repeated for about four hours. It asks only the channels that have not taken the bot yet, and after the fourth attempt no longer one that does not exist, unless the bot has no other. A flood wait of Telegram does not count as an attempt: the run goes on when it is over.
+
+The page shows the end of the run by itself; opening it costs no request to Telegram.
+
+A bot that the server switched off is on again after a successful run. Only the server switches bots off: when Telegram rejects the token, or when a new storage channel refuses the bot. To stop using a bot, delete it.
+
+**Channels** lists the last answer for each channel:
+
+| State | Meaning |
+| --- | --- |
+| Administrator | Telegram accepted the bot. |
+| Refused | Telegram refused the bot. The reason and Telegram's error code are next to it. |
+| Not a member | The bot was removed from the channel. |
+| No answer | Telegram said nothing about the bot, for example because of a flood wait or no connection. |
+| Not tried yet | No run has tried the channel since the server keeps the answers. |
+
+Reason, error code, and advice always come from the same answer: the last finished one. While a new run is not finished, that answer stays and the page says so.
+
+The page gives an advice only if the error code proves it:
+
+| Advice | Error code |
+| --- | --- |
+| Try again later | `FLOOD_WAIT`, `FRESH_CHANGE_ADMINS_FORBIDDEN` |
+| Renew the token at BotFather | `ACCESS_TOKEN_INVALID`, `ACCESS_TOKEN_EXPIRED` |
+| Allow the bot in channels at BotFather | `BOT_GROUPS_BLOCKED` |
+| Remove the bot | `INPUT_USER_DEACTIVATED`; `USER_DEACTIVATED` and `USER_DEACTIVATED_BAN` only if the bot itself got them |
+
+`USER_DEACTIVATED` in answer to a request of your own account is about that account, not about the bot. The page then says so: check the account in Telegram and sign in to TelDrive again.
+
+If the reason is not known, the page shows Telegram's error code. Without a code, it links to the task of the run, which names the kind of the error. The advice is then only to look at the channels or to try again.
+
+For every other code read the reason: often a channel or your own account is the cause, not the bot.
+
 ## Download rotation
 
 Downloads use the authenticated user by default. Enable bot rotation only after provisioning succeeds. See [Telegram settings](/configuration/telegram) for bot counts, rotation backends, and warm clients.
+
+## Move the bots to another installation
+
+The page never shows a stored token. `teldrive bots export` prints all of them, also those of disabled bots, one per line:
+
+```bash
+umask 077
+docker compose run --rm -T teldrive bots export > bots.txt
+```
+
+Paste the content of the file into **Settings → Telegram bots** of the other installation. The page takes up to 200 tokens at once. Then delete the file.
+
+- The command needs the database and the `security.data-key` of the old installation. It only reads, starts no workers and does not connect to Telegram, so Teldrive may keep running.
+- It refuses to print to a terminal unless you add `--show`. Without `-T`, Docker makes one.
+- Do not leave out `> bots.txt`: with `-T` the command cannot see your terminal and prints the tokens on the screen. Docker also passes the output to its log driver. `--rm` deletes the log of the default driver, but with `journald`, `syslog` or a remote driver the tokens stay there, also with `> bots.txt`.
+- If more than one user has bots, name the owner with `--user <Telegram user ID>`.
+
+Do not use the same bots in two installations at the same time.
 
 BotFather tokens are credentials: do not publish or commit them. For tuning, see [Performance](/advanced/performance).

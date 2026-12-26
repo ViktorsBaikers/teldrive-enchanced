@@ -5,9 +5,9 @@ description: Configure rclone's native Teldrive backend with an API key.
 
 ## 1. Install rclone from the Teldrive fork
 
-The `teldrive` backend only exists in the [tgdrive/rclone fork](https://github.com/tgdrive/rclone) — stock rclone from your package manager or rclone.io does not include it and will fail with `unknown backend "teldrive"`.
+The `teldrive` backend only exists in the [ViktorsBaikers/rclone-enchanced fork](https://github.com/ViktorsBaikers/rclone-enchanced) — stock rclone from your package manager or rclone.io does not include it and will fail with `unknown backend "teldrive"`.
 
-Download the latest release for your OS/architecture from [tgdrive/rclone releases](https://github.com/tgdrive/rclone/releases):
+Download the latest release for your OS/architecture from [ViktorsBaikers/rclone-enchanced releases](https://github.com/ViktorsBaikers/rclone-enchanced/releases):
 
 - **Debian/Ubuntu:** install the `.deb` with `sudo dpkg -i rclone-*.deb`.
 - **Other Linux/macOS/Windows:** extract the `.zip` and place the `rclone` binary on your `PATH`.
@@ -72,7 +72,7 @@ Revoke exposed/retired keys from **Settings → API keys**.
 | Upload concurrency | `upload_concurrency` | `RCLONE_TELDRIVE_UPLOAD_CONCURRENCY` | `4` |
 | Teldrive encryption | `encrypt_files` | `RCLONE_TELDRIVE_ENCRYPT_FILES` | `false` |
 | BLAKE3 hashing | `hash_enabled` | `RCLONE_TELDRIVE_HASH_ENABLED` | `true` |
-| Page size | `page_size` | `RCLONE_TELDRIVE_PAGE_SIZE` | `200` |
+| Page size | `page_size` | `RCLONE_TELDRIVE_PAGE_SIZE` | `2000` |
 | Public-link password | `link_password` | `RCLONE_TELDRIVE_LINK_PASSWORD` | — |
 
 Check your installed version:

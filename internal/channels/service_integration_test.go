@@ -5,15 +5,18 @@ package channels_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
+	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
-	"github.com/tgdrive/teldrive/v2/internal/testutil/querytrace"
 )
 
 func TestResolveSelectedAndExplicitChannels(t *testing.T) {
@@ -86,34 +89,60 @@ func TestConcurrentRolloverCreatesOneChannel(t *testing.T) {
 	}
 }
 
-// Transaction-pooling proxies release session advisory locks when they check a
-// server connection back in, so rollover must use a transaction-scoped lock.
-func TestRolloverUsesTransactionScopedAdvisoryLock(t *testing.T) {
+// Replicas have separate in-process gates, so only the session advisory lock
+// serializes their rollovers. This holds on a direct PostgreSQL connection;
+// transaction-mode poolers do not keep session locks (see deployment docs).
+func TestConcurrentReplicaRolloverCreatesOneChannel(t *testing.T) {
 	db := testpostgres.New(t)
 	seedChannelOwner(t, db.Pool, 1001)
-	ctx := context.Background()
-	tracer := &querytrace.Counter{}
-	config, err := pgxpool.ParseConfig(db.URL)
-	if err != nil {
-		t.Fatal(err)
+	insertChannel(t, db.Pool, 1001, 9001, true)
+	insertStoredPart(t, db.Pool, 1001, 9001, 1)
+	creator := &fakeCreator{nextID: 9100, delay: 50 * time.Millisecond}
+	const replicas = 4
+	services := make([]*channels.Service, replicas)
+	for i := range services {
+		pool, err := pgxpool.New(context.Background(), db.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		services[i] = channels.NewService(pool, creator, channels.Config{PartLimit: 1, AutoCreate: true, NamePrefix: "rollover"})
 	}
-	config.ConnConfig.Tracer = tracer
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatal(err)
+	results := make(chan int64, replicas*3)
+	errs := make(chan error, replicas*3)
+	var wg sync.WaitGroup
+	for _, svc := range services {
+		for range 3 {
+			wg.Go(func() {
+				id, err := svc.Resolve(context.Background(), 1001, 0)
+				if err != nil {
+					errs <- err
+					return
+				}
+				results <- id
+			})
+		}
 	}
-	t.Cleanup(pool.Close)
-
-	creator := &fakeCreator{nextID: 9100}
-	svc := channels.NewService(pool, creator, channels.Config{PartLimit: 1, AutoCreate: true})
-	if _, err := svc.Resolve(ctx, 1001, 0); err != nil {
+	wg.Wait()
+	close(results)
+	close(errs)
+	for err := range errs {
 		t.Fatalf("Resolve() error = %v", err)
 	}
-	if got := tracer.Count("AcquireAdvisoryTransactionLock"); got != 1 {
-		t.Fatalf("AcquireAdvisoryTransactionLock queries = %d, want 1", got)
+	for id := range results {
+		if id != 9101 {
+			t.Fatalf("resolved channel = %d, want 9101", id)
+		}
 	}
-	if got := tracer.Count("AcquireAdvisoryLock"); got != 0 {
-		t.Fatalf("AcquireAdvisoryLock queries = %d, want 0", got)
+	if creator.createCalls() != 1 {
+		t.Fatalf("created %d channels, want 1", creator.createCalls())
+	}
+	var channelCount int
+	if err := db.Pool.QueryRow(context.Background(), "SELECT count(*) FROM channels WHERE user_id = $1", 1001).Scan(&channelCount); err != nil {
+		t.Fatal(err)
+	}
+	if channelCount != 2 {
+		t.Fatalf("channel rows = %d, want 2", channelCount)
 	}
 }
 
@@ -159,6 +188,67 @@ func TestResolveManyAllocatesAcrossChannelCapacity(t *testing.T) {
 	}
 }
 
+// A finished upload is in both part tables until its session is cleaned up, and a part that is still
+// being sent has no message yet. Neither may change when the next channel starts.
+func TestChannelCapacityCountsEachStoredMessageOnce(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedChannelOwner(t, db.Pool, 1001)
+	insertChannel(t, db.Pool, 1001, 9001, true)
+	insertChannel(t, db.Pool, 2002, 9002, true)
+	insertStoredPart(t, db.Pool, 1001, 9001, 1)
+	insertStoredPart(t, db.Pool, 1001, 9001, 2)
+	insertStoredPart(t, db.Pool, 2002, 9002, 3)
+	uploadID := uuid.New()
+	if _, err := db.Pool.Exec(ctx, `
+INSERT INTO upload_sessions (id, user_id, name, expected_size, mod_time, state, expires_at, part_size, conflict_policy)
+VALUES ($1, 1001, 'upload.bin', 4, now(), 'open', now() + interval '1 hour', 1048576, 'rename')`, uploadID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+INSERT INTO upload_parts (upload_id, part_no, channel_id, message_id, plain_size, stored_size, state)
+VALUES ($1, 1, 9001, 2, 1, 1, 'stored'), ($1, 2, 9001, 3, 1, 1, 'stored'), ($1, 3, 9001, NULL, 1, NULL, 'reserved')`, uploadID); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := sqlcgen.New(db.Pool).CountChannelStoredMessages(ctx, 9001); err != nil || count != 3 {
+		t.Fatalf("stored messages = %d, %v, want 3", count, err)
+	}
+	creator := &fakeCreator{nextID: 9100}
+	svc := channels.NewService(db.Pool, creator, channels.Config{PartLimit: 4, AutoCreate: true})
+	if resolved, err := svc.ResolveMany(ctx, 1001, 2); err != nil || !slices.Equal(resolved, []int64{9001, 9101}) {
+		t.Fatalf("ResolveMany() = %v, %v, want one part in 9001 and one in 9101", resolved, err)
+	}
+}
+
+// Near the limit a count is dear, and an open page asks every minute. An upload must count each time.
+func TestUploadsBlockedKeepsTheCountForAWhile(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedChannelOwner(t, db.Pool, 1001)
+	insertChannel(t, db.Pool, 1001, 9001, true)
+	insertChannel(t, db.Pool, 1001, 9002, false)
+	insertStoredPart(t, db.Pool, 1001, 9002, 1)
+	svc := channels.NewService(db.Pool, &fakeCreator{}, channels.Config{PartLimit: 1})
+	memory := cache.NewMemoryCache(1 << 20)
+	svc.SetCache(memory)
+	if _, blocked, err := svc.UploadsBlocked(ctx, 1001); blocked != nil || err != nil {
+		t.Fatalf("an empty channel: %v, %v", blocked, err)
+	}
+	insertStoredPart(t, db.Pool, 1001, 9001, 2)
+	if _, blocked, err := svc.UploadsBlocked(ctx, 1001); blocked != nil || err != nil {
+		t.Errorf("the page counted again: %v, %v", blocked, err)
+	}
+	if _, err := svc.Resolve(ctx, 1001, 0); !errors.Is(err, channels.ErrAutoCreateOff) {
+		t.Errorf("an upload got an old count: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE channels SET selected = false; UPDATE channels SET selected = true WHERE channel_id = 9002"); err != nil {
+		t.Fatal(err)
+	}
+	if _, blocked, err := svc.UploadsBlocked(ctx, 1001); !errors.Is(blocked, channels.ErrAutoCreateOff) || err != nil {
+		t.Errorf("another channel got the count of the first: %v, %v", blocked, err)
+	}
+}
+
 func TestRolloverCompensatesDatabaseFailure(t *testing.T) {
 	db := testpostgres.New(t)
 	seedChannelOwner(t, db.Pool, 1001)
@@ -171,8 +261,16 @@ func TestRolloverCompensatesDatabaseFailure(t *testing.T) {
 	if _, err := svc.Resolve(context.Background(), 1001, 0); err == nil {
 		t.Fatal("expected database conflict")
 	}
-	if creator.deleteCalls() != 1 {
-		t.Fatalf("compensating deletes = %d, want 1", creator.deleteCalls())
+	if creator.deleteCalls() != 0 {
+		t.Fatalf("automatic deletes = %d, want 0", creator.deleteCalls())
+	}
+	var selected int64
+	if err := db.Pool.QueryRow(context.Background(), "SELECT channel_id FROM channels WHERE user_id=1001 AND selected").Scan(&selected); err != nil || selected != 9001 {
+		t.Fatalf("existing selection changed: %d, %v", selected, err)
+	}
+	var retained bool
+	if err := db.Pool.QueryRow(context.Background(), "SELECT EXISTS(SELECT 1 FROM channels WHERE user_id=1001 AND channel_id=9999)").Scan(&retained); err != nil || !retained {
+		t.Fatalf("conflicting existing registration lost: %v", err)
 	}
 }
 
@@ -200,7 +298,7 @@ func insertStoredPart(t testing.TB, pool *pgxpool.Pool, userID, channelID, messa
 	fileID := uuid.New()
 	if _, err := pool.Exec(context.Background(), `
 INSERT INTO files (id, user_id, name, kind, mime_type, size, encryption, status, mod_time)
-VALUES ($1, $2, 'file.bin', 'file', 'application/octet-stream', 1, false, 'active', now())`, fileID, userID); err != nil {
+VALUES ($1, $2, $1::uuid::text || '.bin', 'file', 'application/octet-stream', 1, false, 'active', now())`, fileID, userID); err != nil {
 		t.Fatalf("insert file: %v", err)
 	}
 	if _, err := pool.Exec(context.Background(), `
@@ -216,9 +314,11 @@ type fakeCreator struct {
 	fixedID int64
 	creates int
 	deletes int
+	delay   time.Duration
 }
 
 func (f *fakeCreator) Create(_ context.Context, _ int64, name string) (channels.RemoteChannel, error) {
+	time.Sleep(f.delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.creates++

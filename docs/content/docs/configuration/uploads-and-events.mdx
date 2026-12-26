@@ -28,6 +28,146 @@ environment:
 
 Only expose directories Teldrive is allowed to read.
 
+An API request body may have at most 1 MiB, except the bytes of an upload part. A larger one is
+refused with `413` and the code `request_too_large`. Split an import with a very long list of
+sources or exclusions into several requests.
+
+### Completion and resume compatibility
+
+Upgrade the service, every worker, browser assets, and custom rclone together. Upload sessions
+advertise `requiresCompletionManifest: true`. Updated clients refuse sessions without this
+capability; older clients that send an empty completion body are incompatible.
+
+Both owner and public-share completion endpoints require JSON containing `size`, the exact
+nonnegative plaintext byte count. An optional `hash` uses the existing BLAKE3 file-hash format.
+Completion checks the manifest against the stored parts before publishing the file. Repeating
+the same manifest after a successful completion returns the same file; a different manifest conflicts.
+The caller must still have access to the current completed file. Moving a result out of a
+shared folder does not let former folder editors replay completion to read its new metadata.
+
+Chunk geometry must align to 16 MiB blocks. Resume requires immutable checksums for stored
+parts and comparison with the current source bytes. Metadata equality alone does not prove
+that a source is unchanged. Legacy unaligned sessions and stored parts without usable proof
+cannot be safely resumed; with hashing disabled that check is not possible (see below).
+
+Session responses preserve fractional RFC3339 `modTime` values. Resume identity compares
+source and stored timestamps at PostgreSQL's microsecond precision, not whole seconds.
+This metadata check never replaces current-byte verification.
+
+The tree hash is BLAKE3 over the ordered 16 MiB block digests. An empty file has no block
+digests, so its root is BLAKE3 of an empty digest sequence.
+
+Disabling `hashing-enabled` does not authorize an unverified replay. Clients that require
+part checksums, including the updated rclone backend, fail closed when proof is unavailable.
+The server refuses a stored part without a checksum when it is sent again. The browser and an
+interrupted import job therefore keep such parts and send only the missing ones, without comparing
+bytes. The import job compares the size, the modification time if there is one, and for HTTP the
+`ETag` (without one, `Last-Modified`) with what it saw when the import was queued, and stops if
+they differ. A change that keeps the size and the modification time of a local file is not noticed.
+Neither is a change of an HTTP source without an `ETag` that keeps the size and `Last-Modified`.
+If an HTTP source sends neither header, or a weak `ETag`, nothing proves that it is unchanged: if
+parts are still missing, the interrupted job stops and asks for a new import, which sends the file
+from the beginning. The same happens when `hashing-enabled` was changed between two attempts, because
+a file cannot be completed from parts with and without checksums. With `hashing-enabled` off, a
+source that sends a new strong `ETag` or a new `Last-Modified` with every response cannot be
+imported, because it always counts as changed. Enable hashing for such a source.
+
+An import continues only its own interrupted upload, never the open upload of a browser, of rclone or
+of another import. It is refused if the size of the source is no longer the one that was seen when the
+import was queued. Start a new import then.
+
+A failed import job is tried again by itself, up to five times. Use **Retry** on it, or cancel it
+before you start a new import of the same file: otherwise both send the file, and the one that
+finishes last replaces the other's result, including its share links.
+
+HTTP imports consume one full response for MIME detection, part replay, and publication.
+With hashing enabled, queued metadata, matching validators, or matching destination metadata
+cannot replace current-byte verification. Local imports also compare actual source bytes before skipping a file.
+Deferred local jobs recheck the current allowed-root policy and use root-anchored opens
+for transfer and skip verification. A queued path replaced by an escaping symlink is rejected.
+A matching plaintext destination cannot satisfy an explicitly encrypted import or required
+encryption policy; the import replaces it with encrypted content instead.
+
+### What the browser keeps
+
+The upload list keeps a file that you chose only while the page is open. **Pause** and **Retry** go on with
+it. After a reload or a crash of the browser you have to choose the file again, and it is sent from the
+beginning. On a public share page the chosen file stays selected after a
+failure, so that you can start the upload again.
+
+## Folders that go away during an upload
+
+When the destination folder, or a folder above it, is deleted, moved to the trash or replaced, the uploads
+and copies into it end. Nothing of them appears in the folder, and restoring the folder does not bring them
+back: start the upload or the copy again. An upload that was finished before stays in the folder and goes
+to the trash with it.
+
+An import keeps the choices that were valid when it was queued: encryption, part size, and what to do with
+an existing file. A later change of the settings applies to new imports. The import stops if its
+destination folder is gone, if its key is no longer available, if encryption has become mandatory, or if
+its source is no longer below `local-import-roots`.
+
+An upload with the error `upload_destination_unknown` comes from an old version that did not record its
+folder. It cannot be completed, and its file is uploaded from the start in a new upload. A mount does that
+by itself for a file that still waits in its cache. In the browser, start the upload again.
+
+## Copying folders
+
+A folder is copied completely or not at all. The server counts the entries and the file parts of the
+folder, and what the copy would replace. Above 8,000 it refuses the copy before it sends anything to
+Telegram; copy the subfolders one at a time instead.
+
+For your own client: send an `Idempotency-Key`, and keep it when you repeat a request without knowing how
+the first one ended.
+
+| Answer | Meaning | What to do |
+|---|---|---|
+| `422 copy_too_large` | More than 8,000 entries and parts | Copy the subfolders one at a time |
+| `409 conflict` | The first request with this key is still running. After a restart of the server this lasts up to two minutes | Repeat with the same key |
+| `503 copy_failed`, `409 copy_conflict` | The copy ended and created nothing | Start again with a new key |
+| Any other `5xx`, or no answer | Unknown | Repeat with the same key |
+
+## What Teldrive deletes in Telegram
+
+Teldrive deletes a message only if it recorded that it sent the message itself, and only when no file and
+no open upload uses it. Messages of other people or programs in the same channel stay.
+
+A message gets at most four tries. After a flood wait, a timeout or a shutdown the try does not count and is
+repeated after 5 seconds. After a refusal the server waits 5 seconds, then 30 seconds, then 3 minutes. If
+all four are refused, the job fails in **Tasks**. When the cause is gone, for example the missing right to
+delete messages, an administrator can retry the job. The user who owns the files gets `409` for such a retry.
+
+The schedule `receipt_cleanup_sweep` looks every 12 hours for messages that are still to be deleted. It is
+part of the server: it cannot be changed, paused or deleted (`409`).
+
+## Schedules
+
+Only administrators and owners change the other schedules. The priority goes from 1 (first) to 4, and there
+can be at most 10,000 schedules. **Reset** brings all defaults back.
+
+## Channels
+
+**A new channel is kept**, even if something fails after Telegram has created it, for example the invitation
+of a bot. The server uses it the next time it needs a channel, until it is restarted. Bots that are not
+known to be members of a new channel are switched off. The server tries once more to add them and then
+switches them on again; **Provision** does the same. See [Bots](/using/bots).
+
+**Deleting a channel** deletes everything in it, also messages that Teldrive did not send. The server refuses
+it while any user has the channel selected or still has a file or an upload in it. It closes the channel for new files first
+and then asks Telegram once:
+
+- If Telegram does not confirm, the channel stays closed and is not deleted by itself later. Delete it again.
+- `channel_deleting` means that a deletion is under way. If the channel is still listed after two minutes, delete it again.
+- If Telegram answers that the channel no longer exists, it leaves only your list. Telegram says the same to
+  someone who only lost access, so other users keep it on their lists until they delete it too.
+
+## Upgrades and older versions
+
+Never run two versions with the same database, not even with `run-workers: false` for one of them: the old one can delete
+messages that the new one needs. Do not go back to an older version without the database backup from before the
+upgrade. [Upgrading](/deployment/upgrading) has the steps. Do not delete the cache of an rclone mount that still
+has files to send.
+
 ## Workers
 
 See [Jobs and queues](/operations/jobs-and-queues) for worker settings. At least one process sharing the database must run workers.
@@ -49,7 +189,34 @@ events:
   reconnect-max: 30s
 ```
 
-The UI uses Server-Sent Events. Reverse proxies must allow long-lived, unbuffered responses.
+Clients such as the rclone backend follow changes over Server-Sent Events. Reverse proxies must allow long-lived, unbuffered responses.
+
+The UI does not use them. It loads a list again after a change of its own, and when you come back to its browser tab: if the list is older than 15 seconds for each 100 loaded entries, and no dialog or menu is open.
+
+### Events of folders
+
+An event of a folder stands for everything below it. The entries below get no event of their own:
+
+| Change | Event of the folder | What a client drops |
+| --- | --- | --- |
+| Moved to the Trash | `file.trashed` | The folder with everything below it, and the list of its parent |
+| Restored | `file.restored` | The same. Below the folder everything can have changed since |
+| Purged, or **Empty trash** | `file.deletion_pending` | Nothing new: the folder left the lists when it went to the Trash |
+| Removed by the worker | `file.purged` | Nothing new |
+| Moved or renamed | `file.updated` with `before` and `after` | The folder with everything below it, at both places, and the lists of both parents |
+
+An entry below a folder has an event only if the event of the folder does not cover it:
+
+- `file.restored`, if it was in the Trash before its folder was, and comes back with it;
+- `file.deletion_pending`, if it is purged alone while its folder is still in the Trash.
+
+Every share that ends with a trashed folder still has its own `share.revoked`.
+
+Without `mode=ordered`, an event carries only the new place, and released clients drop only two lists for it: that of the folder and that of its parent. This stream therefore sends more: in front of `file.trashed` and `file.restored` of a folder one event of the same type for each folder below it, in front of `file.updated` of a folder with a new parent or name the same, and in front of `file.updated` of an entry with a new parent one for the old place. These events have no `id`. It also has a `file.purged` for each folder below a removed one, because a client that was away can learn of them only there.
+
+Without `mode=ordered`, events arrive in the order of their commit and their ids can go down. Resume with the id of the last event that you processed, not with the highest one.
+
+An open stream of the browser ends when its user is disabled or deleted. Signing out or revoking the user's sessions and API keys does not end it; it only prevents a new one.
 
 `max-connections-per-user` is per API instance. `retention` controls how long replayable events remain in PostgreSQL.
 

@@ -46,7 +46,7 @@ When enabled, the server silently encrypts new uploads even if a client omits th
 This server policy is independent of the web UI's per-account encryption preference:
 the preference and toggle are unchanged, but cannot override the server policy.
 Existing files are not re-encrypted, and existing browser/API upload sessions keep their original encryption mode.
-Background imports only resume sessions matching the effective encryption mode.
+A background import resumes only its own interrupted upload.
 
 ## Rotate
 

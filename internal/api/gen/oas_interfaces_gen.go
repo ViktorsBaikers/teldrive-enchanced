@@ -21,6 +21,10 @@ type BulkMoveFilesRes interface {
 	bulkMoveFilesRes()
 }
 
+type BulkRestoreFilesRes interface {
+	bulkRestoreFilesRes()
+}
+
 type BulkTrashFilesRes interface {
 	bulkTrashFilesRes()
 }
@@ -31,6 +35,10 @@ type CancelJobRes interface {
 
 type CleanTrashRes interface {
 	cleanTrashRes()
+}
+
+type CompleteGuardedUploadRes interface {
+	completeGuardedUploadRes()
 }
 
 type CompletePublicShareUploadRes interface {
@@ -79,6 +87,10 @@ type CreateFileAccessGrantRes interface {
 
 type CreateFolderRes interface {
 	createFolderRes()
+}
+
+type CreateGuardedUploadRes interface {
+	createGuardedUploadRes()
 }
 
 type CreateJobRes interface {
@@ -133,6 +145,10 @@ type DiscoverChannelsRes interface {
 	discoverChannelsRes()
 }
 
+type DiscoverGuardedUploadRes interface {
+	discoverGuardedUploadRes()
+}
+
 type DownloadFileLegacyRes interface {
 	downloadFileLegacyRes()
 }
@@ -175,6 +191,10 @@ type GetFileRes interface {
 
 type GetFileViewStateRes interface {
 	getFileViewStateRes()
+}
+
+type GetGuardedUploadRes interface {
+	getGuardedUploadRes()
 }
 
 type GetJobRes interface {
@@ -249,8 +269,16 @@ type ListApiKeysRes interface {
 	listApiKeysRes()
 }
 
+type ListBotChannelsRes interface {
+	listBotChannelsRes()
+}
+
 type ListBotsRes interface {
 	listBotsRes()
+}
+
+type ListBrokenFilesRes interface {
+	listBrokenFilesRes()
 }
 
 type ListChannelsRes interface {
@@ -279,6 +307,10 @@ type ListJobsRes interface {
 
 type ListPeriodicJobsRes interface {
 	listPeriodicJobsRes()
+}
+
+type ListProblemsRes interface {
+	listProblemsRes()
 }
 
 type ListPublicShareFilesRes interface {
@@ -343,6 +375,10 @@ type PurgeJobsRes interface {
 
 type PutFileViewStateRes interface {
 	putFileViewStateRes()
+}
+
+type PutGuardedUploadPartRes interface {
+	putGuardedUploadPartRes()
 }
 
 type PutPublicShareUploadPartRes interface {

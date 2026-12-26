@@ -6,7 +6,7 @@ description: Run Teldrive with Docker or Podman.
 Official images:
 
 ```text
-ghcr.io/tgdrive/teldrive:<tag>
+ghcr.io/viktorsbaikers/teldrive-enchanced:<tag>
 ```
 
 Use [Quick start](/getting-started/quick-start) for PostgreSQL + Teldrive Compose.
@@ -22,7 +22,7 @@ docker run --rm \
   -e TELDRIVE_DATABASE_URL='postgres://teldrive:password@db.example:5432/teldrive?sslmode=require' \
   -e TELDRIVE_SECURITY_SIGNING_KEY='YOUR_SIGNING_KEY' \
   -e TELDRIVE_SECURITY_DATA_KEY='YOUR_DATA_KEY' \
-  ghcr.io/tgdrive/teldrive:2
+  ghcr.io/viktorsbaikers/teldrive-enchanced:1
 ```
 
 Podman uses the same settings with `podman run`.
@@ -68,14 +68,16 @@ No `--config` flag is needed for this path. `TELDRIVE_*` environment variables o
 ## Pin releases
 
 ```yaml
-image: ghcr.io/tgdrive/teldrive:X.Y.Z
+image: ghcr.io/viktorsbaikers/teldrive-enchanced:X.Y.Z
 ```
 
-Release images have three tags:
+This fork counts its own versions, starting with 1.0.0. Release images have three tags:
 
-- An exact version, such as `:2.0.6`, for controlled upgrades and rollbacks.
-- A major version, such as `:2`, to follow updates within that major version.
+- An exact version, such as `:1.0.0`, for controlled upgrades and rollbacks.
+- A major version, such as `:1`, to follow updates within that major version.
 - `:latest` to follow the newest release, including future major versions.
+
+The tag `:main` is the current state of the branch `main`, before a release.
 
 Use an exact version in production to avoid unexpected upgrades.
 

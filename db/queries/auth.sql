@@ -88,14 +88,6 @@ INSERT INTO /* TEMPLATE: schema */telegram_login_flows (
 )
 RETURNING *;
 
--- name: GetTelegramLoginFlowForUpdate :one
-SELECT *
-FROM /* TEMPLATE: schema */telegram_login_flows
-WHERE id = sqlc.arg(id)
-  AND completed_at IS NULL
-  AND expires_at > now()
-FOR UPDATE;
-
 -- name: UpdateTelegramLoginFlowState :one
 UPDATE /* TEMPLATE: schema */telegram_login_flows
 SET telegram_state_ciphertext = sqlc.arg(telegram_state_ciphertext),
@@ -111,10 +103,6 @@ SET completed_at = now()
 WHERE id = sqlc.arg(id)
   AND completed_at IS NULL
 RETURNING *;
-
--- name: DeleteExpiredTelegramLoginFlows :execrows
-DELETE FROM /* TEMPLATE: schema */telegram_login_flows
-WHERE expires_at <= now();
 
 -- name: CreateSession :one
 INSERT INTO /* TEMPLATE: schema */sessions (
@@ -171,6 +159,8 @@ WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 -- name: CreateAPIKey :one
+-- The row lock makes a concurrent disable wait for this key and revoke it, or this
+-- insert wait for the disable and find no enabled user.
 INSERT INTO /* TEMPLATE: schema */api_keys (
     id,
     user_id,
@@ -178,14 +168,18 @@ INSERT INTO /* TEMPLATE: schema */api_keys (
     key_prefix,
     secret_hash,
     expires_at
-) VALUES (
-    sqlc.arg(id),
-    sqlc.arg(user_id),
-    sqlc.arg(name),
-    sqlc.arg(key_prefix),
-    sqlc.arg(secret_hash),
-    sqlc.narg(expires_at)
 )
+SELECT
+    sqlc.arg(id)::uuid,
+    users.user_id,
+    sqlc.arg(name)::text,
+    sqlc.arg(key_prefix)::text,
+    sqlc.arg(secret_hash)::bytea,
+    sqlc.narg(expires_at)::timestamptz
+FROM /* TEMPLATE: schema */users AS users
+WHERE users.user_id = sqlc.arg(user_id)
+  AND users.disabled_at IS NULL
+FOR SHARE
 RETURNING *;
 
 -- name: ListAPIKeys :many
@@ -209,6 +203,14 @@ FROM /* TEMPLATE: schema */api_keys
 WHERE secret_hash = sqlc.arg(secret_hash)
   AND revoked_at IS NULL
   AND (expires_at IS NULL OR expires_at > now());
+
+-- name: GetActiveAPIKeyWithUser :one
+SELECT api_keys.id, api_keys.user_id, users.role, users.disabled_at
+FROM /* TEMPLATE: schema */api_keys
+JOIN /* TEMPLATE: schema */users ON users.user_id = api_keys.user_id
+WHERE api_keys.secret_hash = sqlc.arg(secret_hash)
+  AND api_keys.revoked_at IS NULL
+  AND (api_keys.expires_at IS NULL OR api_keys.expires_at > now());
 
 -- name: TouchAPIKey :exec
 UPDATE /* TEMPLATE: schema */api_keys
@@ -236,6 +238,15 @@ WHERE id = sqlc.arg(session_id)
   AND user_id = sqlc.arg(user_id)
   AND revoked_at IS NULL
   AND expires_at > now();
+
+-- name: GetActiveSessionWithUser :one
+SELECT sessions.id, users.role, users.disabled_at
+FROM /* TEMPLATE: schema */sessions
+JOIN /* TEMPLATE: schema */users ON users.user_id = sessions.user_id
+WHERE sessions.id = sqlc.arg(session_id)
+  AND sessions.user_id = sqlc.arg(user_id)
+  AND sessions.revoked_at IS NULL
+  AND sessions.expires_at > now();
 
 -- name: GetLatestActiveSessionForUser :one
 SELECT *

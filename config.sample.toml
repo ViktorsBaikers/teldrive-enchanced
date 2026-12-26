@@ -17,11 +17,13 @@ min-connections = 2
 max-connection-idle = "5m"
 max-connection-life = "30m"
 health-check-interval = "30s"
+ping-timeout = "5s"
 connect-timeout = "10s"
 auto-migrate-legacy = true
 
 [telegram]
 # Use "filesystem" for local/offline testing. Remote mode requires app-id/app-hash.
+# Register your own application at https://my.telegram.org; do not use these sample credentials in production.
 backend = "remote"
 local-root = "./var/local-telegram"
 app-id = 2496
@@ -35,16 +37,30 @@ language-pack = "webk"
 dial-timeout = "10s"
 reconnect-timeout = "5m"
 max-retries = 10
-rate-limit = true
+flood-wait-max-wait = "5m"
+flood-wait-max-retries = 5
+rate-limit = false
 rate-interval = "50ms"
 rate-burst = 10
 proxy = ""
+client-logging = false
+ntp = false
+ntp-server = "pool.ntp.org"
 upload-threads = 8
 download-bots = 0
-# Keep this disabled to preserve request-scoped Telegram clients.
-download-client-pool = false
+# false connects a new Telegram client for each read.
+download-client-pool = true
 download-read-buffers = 32
 download-read-parallel = 4
+# The four options below need download-client-pool.
+# Accounts one stream may use when Telegram makes it wait; 1 keeps it on one.
+download-stream-bots = 4
+# Telegram limits the speed of file content over the regular addresses of a data center.
+# This needs more than one connection per bot. Uploads use it without download-client-pool too.
+download-media-only = true
+# Zero uses download-read-parallel.
+download-pool-connections = 0
+download-client-idle-timeout = "5m"
 randomize-part-names = true
 auto-channel-create = true
 bot-rotation-backend = "memory"
@@ -64,6 +80,7 @@ keys = ""
 signing-key = ""
 data-key = ""
 issuer = "teldrive-v2"
+public-file-content = false
 # Empty permits every Telegram username. Usernames are case-insensitive and may include @.
 allowed-users = []
 access-token-ttl = "15m"
@@ -72,12 +89,38 @@ login-flow-ttl = "10m"
 
 [uploads]
 session-ttl = "168h"
+encryption-required = false
 # Disable to skip automatic BLAKE3 hashing during uploads. Client-supplied checksums still require verification.
 hashing-enabled = true
 local-import-roots = []
 
+[jobs]
+run-workers = true
+
 [cache.memory]
-size = "5MB"
+size = "10MB"
+
+[cache.disk]
+# Private varc disk cache directory; empty disables caching; use a separate directory per Teldrive process.
+directory = ""
+max-size = "10GB"
+min-free-space = "1GB"
+max-age = "24h"
+poll-interval = "1m"
+shard-depth = 1
+chunk-size = "64MB"
+chunk-size-limit = "1GB"
+chunk-streams = 0
+read-ahead = "0B"
+buffer-size = "16MB"
+handle-caching = "5s"
+retries = 10
+
+[cache.images]
+# Private disk cache for resized images; empty disables persistence. Use a separate directory per Teldrive process.
+directory = "~/.teldrive/cache/images"
+max-size = "512MB"
+max-age = "168h"
 
 
 [events]
@@ -93,6 +136,11 @@ ping-interval = "5s"
 reconnect-min = "100ms"
 reconnect-max = "30s"
 
+[metrics]
+# Prometheus metrics at /metrics on the HTTP server; unauthenticated, protect the listener.
+enabled = false
+
 [logging]
+log-file = ""
 log-level = "info"
 log-format = "json"

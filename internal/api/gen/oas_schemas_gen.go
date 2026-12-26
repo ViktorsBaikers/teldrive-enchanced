@@ -13,6 +13,10 @@ import (
 	"github.com/google/uuid"
 )
 
+type AbortPublicShareUploadConflict ErrorEnvelope
+
+func (*AbortPublicShareUploadConflict) abortPublicShareUploadRes() {}
+
 type AbortPublicShareUploadForbidden ErrorEnvelope
 
 func (*AbortPublicShareUploadForbidden) abortPublicShareUploadRes() {}
@@ -532,6 +536,10 @@ func (s *BookmarkFilesRequest) SetFileIds(val []UUID) {
 	s.FileIds = val
 }
 
+type BookmarkFilesRequestEntityTooLarge ErrorEnvelope
+
+func (*BookmarkFilesRequestEntityTooLarge) bookmarkFilesRes() {}
+
 type BookmarkFilesUnauthorized ErrorEnvelope
 
 func (*BookmarkFilesUnauthorized) bookmarkFilesRes() {}
@@ -539,6 +547,78 @@ func (*BookmarkFilesUnauthorized) bookmarkFilesRes() {}
 type BookmarkFilesUnprocessableEntity ErrorEnvelope
 
 func (*BookmarkFilesUnprocessableEntity) bookmarkFilesRes() {}
+
+// What the answer in lastFailureReason proves about the next step. A known reason without a proof has
+// no advice.
+// Ref: #/components/schemas/BotAdvice
+type BotAdvice string
+
+const (
+	BotAdviceWait          BotAdvice = "wait"
+	BotAdviceNewToken      BotAdvice = "new_token"
+	BotAdviceAllowGroups   BotAdvice = "allow_groups"
+	BotAdviceRemove        BotAdvice = "remove"
+	BotAdviceCheckChannels BotAdvice = "check_channels"
+	BotAdviceTryAgain      BotAdvice = "try_again"
+)
+
+// AllValues returns all BotAdvice values.
+func (BotAdvice) AllValues() []BotAdvice {
+	return []BotAdvice{
+		BotAdviceWait,
+		BotAdviceNewToken,
+		BotAdviceAllowGroups,
+		BotAdviceRemove,
+		BotAdviceCheckChannels,
+		BotAdviceTryAgain,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s BotAdvice) MarshalText() ([]byte, error) {
+	switch s {
+	case BotAdviceWait:
+		return []byte(s), nil
+	case BotAdviceNewToken:
+		return []byte(s), nil
+	case BotAdviceAllowGroups:
+		return []byte(s), nil
+	case BotAdviceRemove:
+		return []byte(s), nil
+	case BotAdviceCheckChannels:
+		return []byte(s), nil
+	case BotAdviceTryAgain:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *BotAdvice) UnmarshalText(data []byte) error {
+	switch BotAdvice(data) {
+	case BotAdviceWait:
+		*s = BotAdviceWait
+		return nil
+	case BotAdviceNewToken:
+		*s = BotAdviceNewToken
+		return nil
+	case BotAdviceAllowGroups:
+		*s = BotAdviceAllowGroups
+		return nil
+	case BotAdviceRemove:
+		*s = BotAdviceRemove
+		return nil
+	case BotAdviceCheckChannels:
+		*s = BotAdviceCheckChannels
+		return nil
+	case BotAdviceTryAgain:
+		*s = BotAdviceTryAgain
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/BotBulkProvisionResponse
 type BotBulkProvisionResponse struct {
@@ -556,6 +636,158 @@ func (s *BotBulkProvisionResponse) SetJobIds(val []string) {
 }
 
 func (*BotBulkProvisionResponse) provisionBotsRes() {}
+
+// The result of the last try for one channel.
+// Ref: #/components/schemas/BotChannel
+type BotChannel struct {
+	ChannelId   int64               `json:"channelId"`
+	ChannelName string              `json:"channelName"`
+	State       BotChannelState     `json:"state"`
+	Reason      OptBotFailureReason `json:"reason"`
+	// Telegram's name for the refusal, such as ADMINS_TOO_MUCH.
+	TelegramError OptString   `json:"telegramError"`
+	CheckedAt     OptDateTime `json:"checkedAt"`
+}
+
+// GetChannelId returns the value of ChannelId.
+func (s *BotChannel) GetChannelId() int64 {
+	return s.ChannelId
+}
+
+// GetChannelName returns the value of ChannelName.
+func (s *BotChannel) GetChannelName() string {
+	return s.ChannelName
+}
+
+// GetState returns the value of State.
+func (s *BotChannel) GetState() BotChannelState {
+	return s.State
+}
+
+// GetReason returns the value of Reason.
+func (s *BotChannel) GetReason() OptBotFailureReason {
+	return s.Reason
+}
+
+// GetTelegramError returns the value of TelegramError.
+func (s *BotChannel) GetTelegramError() OptString {
+	return s.TelegramError
+}
+
+// GetCheckedAt returns the value of CheckedAt.
+func (s *BotChannel) GetCheckedAt() OptDateTime {
+	return s.CheckedAt
+}
+
+// SetChannelId sets the value of ChannelId.
+func (s *BotChannel) SetChannelId(val int64) {
+	s.ChannelId = val
+}
+
+// SetChannelName sets the value of ChannelName.
+func (s *BotChannel) SetChannelName(val string) {
+	s.ChannelName = val
+}
+
+// SetState sets the value of State.
+func (s *BotChannel) SetState(val BotChannelState) {
+	s.State = val
+}
+
+// SetReason sets the value of Reason.
+func (s *BotChannel) SetReason(val OptBotFailureReason) {
+	s.Reason = val
+}
+
+// SetTelegramError sets the value of TelegramError.
+func (s *BotChannel) SetTelegramError(val OptString) {
+	s.TelegramError = val
+}
+
+// SetCheckedAt sets the value of CheckedAt.
+func (s *BotChannel) SetCheckedAt(val OptDateTime) {
+	s.CheckedAt = val
+}
+
+// Ref: #/components/schemas/BotChannelList
+type BotChannelList struct {
+	Items []BotChannel `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *BotChannelList) GetItems() []BotChannel {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *BotChannelList) SetItems(val []BotChannel) {
+	s.Items = val
+}
+
+func (*BotChannelList) listBotChannelsRes() {}
+
+// Ref: #/components/schemas/BotChannelState
+type BotChannelState string
+
+const (
+	BotChannelStateAdministrator BotChannelState = "administrator"
+	BotChannelStateRefused       BotChannelState = "refused"
+	BotChannelStateNotMember     BotChannelState = "not_member"
+	BotChannelStateFailed        BotChannelState = "failed"
+	BotChannelStateUntried       BotChannelState = "untried"
+)
+
+// AllValues returns all BotChannelState values.
+func (BotChannelState) AllValues() []BotChannelState {
+	return []BotChannelState{
+		BotChannelStateAdministrator,
+		BotChannelStateRefused,
+		BotChannelStateNotMember,
+		BotChannelStateFailed,
+		BotChannelStateUntried,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s BotChannelState) MarshalText() ([]byte, error) {
+	switch s {
+	case BotChannelStateAdministrator:
+		return []byte(s), nil
+	case BotChannelStateRefused:
+		return []byte(s), nil
+	case BotChannelStateNotMember:
+		return []byte(s), nil
+	case BotChannelStateFailed:
+		return []byte(s), nil
+	case BotChannelStateUntried:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *BotChannelState) UnmarshalText(data []byte) error {
+	switch BotChannelState(data) {
+	case BotChannelStateAdministrator:
+		*s = BotChannelStateAdministrator
+		return nil
+	case BotChannelStateRefused:
+		*s = BotChannelStateRefused
+		return nil
+	case BotChannelStateNotMember:
+		*s = BotChannelStateNotMember
+		return nil
+	case BotChannelStateFailed:
+		*s = BotChannelStateFailed
+		return nil
+	case BotChannelStateUntried:
+		*s = BotChannelStateUntried
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/BotCreateRequest
 type BotCreateRequest struct {
@@ -625,6 +857,183 @@ func (s *BotCreateResponse) SetJobIds(val []string) {
 
 func (*BotCreateResponse) createBotsRes() {}
 
+// Why a bot failed last. The stored error text can name accounts and channels and is not returned.
+// Ref: #/components/schemas/BotFailureReason
+type BotFailureReason string
+
+const (
+	BotFailureReasonTokenRejected       BotFailureReason = "token_rejected"
+	BotFailureReasonAccountDeleted      BotFailureReason = "account_deleted"
+	BotFailureReasonOwnerAccount        BotFailureReason = "owner_account"
+	BotFailureReasonGroupsBlocked       BotFailureReason = "groups_blocked"
+	BotFailureReasonRemovedFromChannel  BotFailureReason = "removed_from_channel"
+	BotFailureReasonTooManyChannels     BotFailureReason = "too_many_channels"
+	BotFailureReasonTooManyAdmins       BotFailureReason = "too_many_admins"
+	BotFailureReasonAdminRightsMissing  BotFailureReason = "admin_rights_missing"
+	BotFailureReasonAdminChangeTooEarly BotFailureReason = "admin_change_too_early"
+	BotFailureReasonChannelUnavailable  BotFailureReason = "channel_unavailable"
+	BotFailureReasonRateLimited         BotFailureReason = "rate_limited"
+	BotFailureReasonSignedOut           BotFailureReason = "signed_out"
+	BotFailureReasonConnectionFailed    BotFailureReason = "connection_failed"
+	BotFailureReasonDatabaseFailed      BotFailureReason = "database_failed"
+	BotFailureReasonOther               BotFailureReason = "other"
+)
+
+// AllValues returns all BotFailureReason values.
+func (BotFailureReason) AllValues() []BotFailureReason {
+	return []BotFailureReason{
+		BotFailureReasonTokenRejected,
+		BotFailureReasonAccountDeleted,
+		BotFailureReasonOwnerAccount,
+		BotFailureReasonGroupsBlocked,
+		BotFailureReasonRemovedFromChannel,
+		BotFailureReasonTooManyChannels,
+		BotFailureReasonTooManyAdmins,
+		BotFailureReasonAdminRightsMissing,
+		BotFailureReasonAdminChangeTooEarly,
+		BotFailureReasonChannelUnavailable,
+		BotFailureReasonRateLimited,
+		BotFailureReasonSignedOut,
+		BotFailureReasonConnectionFailed,
+		BotFailureReasonDatabaseFailed,
+		BotFailureReasonOther,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s BotFailureReason) MarshalText() ([]byte, error) {
+	switch s {
+	case BotFailureReasonTokenRejected:
+		return []byte(s), nil
+	case BotFailureReasonAccountDeleted:
+		return []byte(s), nil
+	case BotFailureReasonOwnerAccount:
+		return []byte(s), nil
+	case BotFailureReasonGroupsBlocked:
+		return []byte(s), nil
+	case BotFailureReasonRemovedFromChannel:
+		return []byte(s), nil
+	case BotFailureReasonTooManyChannels:
+		return []byte(s), nil
+	case BotFailureReasonTooManyAdmins:
+		return []byte(s), nil
+	case BotFailureReasonAdminRightsMissing:
+		return []byte(s), nil
+	case BotFailureReasonAdminChangeTooEarly:
+		return []byte(s), nil
+	case BotFailureReasonChannelUnavailable:
+		return []byte(s), nil
+	case BotFailureReasonRateLimited:
+		return []byte(s), nil
+	case BotFailureReasonSignedOut:
+		return []byte(s), nil
+	case BotFailureReasonConnectionFailed:
+		return []byte(s), nil
+	case BotFailureReasonDatabaseFailed:
+		return []byte(s), nil
+	case BotFailureReasonOther:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *BotFailureReason) UnmarshalText(data []byte) error {
+	switch BotFailureReason(data) {
+	case BotFailureReasonTokenRejected:
+		*s = BotFailureReasonTokenRejected
+		return nil
+	case BotFailureReasonAccountDeleted:
+		*s = BotFailureReasonAccountDeleted
+		return nil
+	case BotFailureReasonOwnerAccount:
+		*s = BotFailureReasonOwnerAccount
+		return nil
+	case BotFailureReasonGroupsBlocked:
+		*s = BotFailureReasonGroupsBlocked
+		return nil
+	case BotFailureReasonRemovedFromChannel:
+		*s = BotFailureReasonRemovedFromChannel
+		return nil
+	case BotFailureReasonTooManyChannels:
+		*s = BotFailureReasonTooManyChannels
+		return nil
+	case BotFailureReasonTooManyAdmins:
+		*s = BotFailureReasonTooManyAdmins
+		return nil
+	case BotFailureReasonAdminRightsMissing:
+		*s = BotFailureReasonAdminRightsMissing
+		return nil
+	case BotFailureReasonAdminChangeTooEarly:
+		*s = BotFailureReasonAdminChangeTooEarly
+		return nil
+	case BotFailureReasonChannelUnavailable:
+		*s = BotFailureReasonChannelUnavailable
+		return nil
+	case BotFailureReasonRateLimited:
+		*s = BotFailureReasonRateLimited
+		return nil
+	case BotFailureReasonSignedOut:
+		*s = BotFailureReasonSignedOut
+		return nil
+	case BotFailureReasonConnectionFailed:
+		*s = BotFailureReasonConnectionFailed
+		return nil
+	case BotFailureReasonDatabaseFailed:
+		*s = BotFailureReasonDatabaseFailed
+		return nil
+	case BotFailureReasonOther:
+		*s = BotFailureReasonOther
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Why a bot is off. Only the server switches bots on and off.
+// Ref: #/components/schemas/BotOffReason
+type BotOffReason string
+
+const (
+	BotOffReasonNotSetUp    BotOffReason = "not_set_up"
+	BotOffReasonSwitchedOff BotOffReason = "switched_off"
+)
+
+// AllValues returns all BotOffReason values.
+func (BotOffReason) AllValues() []BotOffReason {
+	return []BotOffReason{
+		BotOffReasonNotSetUp,
+		BotOffReasonSwitchedOff,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s BotOffReason) MarshalText() ([]byte, error) {
+	switch s {
+	case BotOffReasonNotSetUp:
+		return []byte(s), nil
+	case BotOffReasonSwitchedOff:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *BotOffReason) UnmarshalText(data []byte) error {
+	switch BotOffReason(data) {
+	case BotOffReasonNotSetUp:
+		*s = BotOffReasonNotSetUp
+		return nil
+	case BotOffReasonSwitchedOff:
+		*s = BotOffReasonSwitchedOff
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/BotProvisionResponse
 type BotProvisionResponse struct {
 	JobId string `json:"jobId"`
@@ -644,10 +1053,34 @@ func (*BotProvisionResponse) provisionBotRes() {}
 
 // Ref: #/components/schemas/BotSummary
 type BotSummary struct {
-	ID        int64     `json:"id"`
-	Username  OptString `json:"username"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID       int64     `json:"id"`
+	Username OptString `json:"username"`
+	Enabled  bool      `json:"enabled"`
+	// Set for a bot that is off.
+	OffReason OptBotOffReason `json:"offReason"`
+	CreatedAt time.Time       `json:"createdAt"`
+	// Failures since the last success.
+	ConsecutiveFailures int32               `json:"consecutiveFailures"`
+	LastFailureReason   OptBotFailureReason `json:"lastFailureReason"`
+	// Telegram's name for the last failure, such as FLOOD_WAIT.
+	TelegramError OptString `json:"telegramError"`
+	// Provisioning task that ended with this failure. Not set for a failure of a transfer.
+	FailedJobId OptString    `json:"failedJobId"`
+	Advice      OptBotAdvice `json:"advice"`
+	// End of the wait that Telegram asked for, if it named one.
+	AdviceUntil OptDateTime `json:"adviceUntil"`
+	// Last time the server tried to add the bot to channels.
+	LastTriedAt OptDateTime `json:"lastTriedAt"`
+	// Channels in which the last try failed.
+	FailedChannels int32 `json:"failedChannels"`
+	// Provisioning task that is not finished. The other fields tell the last finished answer.
+	OpenJobId OptString `json:"openJobId"`
+	// Next try of that task, if it waits for one.
+	NextTryAt OptDateTime `json:"nextTryAt"`
+	// The bot takes no transfers before this time. Can be in the past.
+	RetryAfter OptDateTime `json:"retryAfter"`
+	// Last successful upload with this bot.
+	LastUsedAt OptDateTime `json:"lastUsedAt"`
 }
 
 // GetID returns the value of ID.
@@ -665,9 +1098,74 @@ func (s *BotSummary) GetEnabled() bool {
 	return s.Enabled
 }
 
+// GetOffReason returns the value of OffReason.
+func (s *BotSummary) GetOffReason() OptBotOffReason {
+	return s.OffReason
+}
+
 // GetCreatedAt returns the value of CreatedAt.
 func (s *BotSummary) GetCreatedAt() time.Time {
 	return s.CreatedAt
+}
+
+// GetConsecutiveFailures returns the value of ConsecutiveFailures.
+func (s *BotSummary) GetConsecutiveFailures() int32 {
+	return s.ConsecutiveFailures
+}
+
+// GetLastFailureReason returns the value of LastFailureReason.
+func (s *BotSummary) GetLastFailureReason() OptBotFailureReason {
+	return s.LastFailureReason
+}
+
+// GetTelegramError returns the value of TelegramError.
+func (s *BotSummary) GetTelegramError() OptString {
+	return s.TelegramError
+}
+
+// GetFailedJobId returns the value of FailedJobId.
+func (s *BotSummary) GetFailedJobId() OptString {
+	return s.FailedJobId
+}
+
+// GetAdvice returns the value of Advice.
+func (s *BotSummary) GetAdvice() OptBotAdvice {
+	return s.Advice
+}
+
+// GetAdviceUntil returns the value of AdviceUntil.
+func (s *BotSummary) GetAdviceUntil() OptDateTime {
+	return s.AdviceUntil
+}
+
+// GetLastTriedAt returns the value of LastTriedAt.
+func (s *BotSummary) GetLastTriedAt() OptDateTime {
+	return s.LastTriedAt
+}
+
+// GetFailedChannels returns the value of FailedChannels.
+func (s *BotSummary) GetFailedChannels() int32 {
+	return s.FailedChannels
+}
+
+// GetOpenJobId returns the value of OpenJobId.
+func (s *BotSummary) GetOpenJobId() OptString {
+	return s.OpenJobId
+}
+
+// GetNextTryAt returns the value of NextTryAt.
+func (s *BotSummary) GetNextTryAt() OptDateTime {
+	return s.NextTryAt
+}
+
+// GetRetryAfter returns the value of RetryAfter.
+func (s *BotSummary) GetRetryAfter() OptDateTime {
+	return s.RetryAfter
+}
+
+// GetLastUsedAt returns the value of LastUsedAt.
+func (s *BotSummary) GetLastUsedAt() OptDateTime {
+	return s.LastUsedAt
 }
 
 // SetID sets the value of ID.
@@ -685,10 +1183,176 @@ func (s *BotSummary) SetEnabled(val bool) {
 	s.Enabled = val
 }
 
+// SetOffReason sets the value of OffReason.
+func (s *BotSummary) SetOffReason(val OptBotOffReason) {
+	s.OffReason = val
+}
+
 // SetCreatedAt sets the value of CreatedAt.
 func (s *BotSummary) SetCreatedAt(val time.Time) {
 	s.CreatedAt = val
 }
+
+// SetConsecutiveFailures sets the value of ConsecutiveFailures.
+func (s *BotSummary) SetConsecutiveFailures(val int32) {
+	s.ConsecutiveFailures = val
+}
+
+// SetLastFailureReason sets the value of LastFailureReason.
+func (s *BotSummary) SetLastFailureReason(val OptBotFailureReason) {
+	s.LastFailureReason = val
+}
+
+// SetTelegramError sets the value of TelegramError.
+func (s *BotSummary) SetTelegramError(val OptString) {
+	s.TelegramError = val
+}
+
+// SetFailedJobId sets the value of FailedJobId.
+func (s *BotSummary) SetFailedJobId(val OptString) {
+	s.FailedJobId = val
+}
+
+// SetAdvice sets the value of Advice.
+func (s *BotSummary) SetAdvice(val OptBotAdvice) {
+	s.Advice = val
+}
+
+// SetAdviceUntil sets the value of AdviceUntil.
+func (s *BotSummary) SetAdviceUntil(val OptDateTime) {
+	s.AdviceUntil = val
+}
+
+// SetLastTriedAt sets the value of LastTriedAt.
+func (s *BotSummary) SetLastTriedAt(val OptDateTime) {
+	s.LastTriedAt = val
+}
+
+// SetFailedChannels sets the value of FailedChannels.
+func (s *BotSummary) SetFailedChannels(val int32) {
+	s.FailedChannels = val
+}
+
+// SetOpenJobId sets the value of OpenJobId.
+func (s *BotSummary) SetOpenJobId(val OptString) {
+	s.OpenJobId = val
+}
+
+// SetNextTryAt sets the value of NextTryAt.
+func (s *BotSummary) SetNextTryAt(val OptDateTime) {
+	s.NextTryAt = val
+}
+
+// SetRetryAfter sets the value of RetryAfter.
+func (s *BotSummary) SetRetryAfter(val OptDateTime) {
+	s.RetryAfter = val
+}
+
+// SetLastUsedAt sets the value of LastUsedAt.
+func (s *BotSummary) SetLastUsedAt(val OptDateTime) {
+	s.LastUsedAt = val
+}
+
+// Ref: #/components/schemas/BrokenFile
+type BrokenFile struct {
+	FileId     UUID    `json:"fileId"`
+	ParentId   OptUUID `json:"parentId"`
+	ParentPath string  `json:"parentPath"`
+	Name       string  `json:"name"`
+	Size       int64   `json:"size"`
+	// Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan
+	// cleanup finds all.
+	MissingParts int64 `json:"missingParts"`
+}
+
+// GetFileId returns the value of FileId.
+func (s *BrokenFile) GetFileId() UUID {
+	return s.FileId
+}
+
+// GetParentId returns the value of ParentId.
+func (s *BrokenFile) GetParentId() OptUUID {
+	return s.ParentId
+}
+
+// GetParentPath returns the value of ParentPath.
+func (s *BrokenFile) GetParentPath() string {
+	return s.ParentPath
+}
+
+// GetName returns the value of Name.
+func (s *BrokenFile) GetName() string {
+	return s.Name
+}
+
+// GetSize returns the value of Size.
+func (s *BrokenFile) GetSize() int64 {
+	return s.Size
+}
+
+// GetMissingParts returns the value of MissingParts.
+func (s *BrokenFile) GetMissingParts() int64 {
+	return s.MissingParts
+}
+
+// SetFileId sets the value of FileId.
+func (s *BrokenFile) SetFileId(val UUID) {
+	s.FileId = val
+}
+
+// SetParentId sets the value of ParentId.
+func (s *BrokenFile) SetParentId(val OptUUID) {
+	s.ParentId = val
+}
+
+// SetParentPath sets the value of ParentPath.
+func (s *BrokenFile) SetParentPath(val string) {
+	s.ParentPath = val
+}
+
+// SetName sets the value of Name.
+func (s *BrokenFile) SetName(val string) {
+	s.Name = val
+}
+
+// SetSize sets the value of Size.
+func (s *BrokenFile) SetSize(val int64) {
+	s.Size = val
+}
+
+// SetMissingParts sets the value of MissingParts.
+func (s *BrokenFile) SetMissingParts(val int64) {
+	s.MissingParts = val
+}
+
+// Ref: #/components/schemas/BrokenFileList
+type BrokenFileList struct {
+	// All broken files; items holds the first 1000.
+	Total int64        `json:"total"`
+	Items []BrokenFile `json:"items"`
+}
+
+// GetTotal returns the value of Total.
+func (s *BrokenFileList) GetTotal() int64 {
+	return s.Total
+}
+
+// GetItems returns the value of Items.
+func (s *BrokenFileList) GetItems() []BrokenFile {
+	return s.Items
+}
+
+// SetTotal sets the value of Total.
+func (s *BrokenFileList) SetTotal(val int64) {
+	s.Total = val
+}
+
+// SetItems sets the value of Items.
+func (s *BrokenFileList) SetItems(val []BrokenFile) {
+	s.Items = val
+}
+
+func (*BrokenFileList) listBrokenFilesRes() {}
 
 type BulkMoveFilesConflict ErrorEnvelope
 
@@ -698,6 +1362,10 @@ type BulkMoveFilesNotFound ErrorEnvelope
 
 func (*BulkMoveFilesNotFound) bulkMoveFilesRes() {}
 
+type BulkMoveFilesRequestEntityTooLarge ErrorEnvelope
+
+func (*BulkMoveFilesRequestEntityTooLarge) bulkMoveFilesRes() {}
+
 type BulkMoveFilesUnauthorized ErrorEnvelope
 
 func (*BulkMoveFilesUnauthorized) bulkMoveFilesRes() {}
@@ -706,6 +1374,18 @@ type BulkMoveFilesUnprocessableEntity ErrorEnvelope
 
 func (*BulkMoveFilesUnprocessableEntity) bulkMoveFilesRes() {}
 
+type BulkRestoreFilesRequestEntityTooLarge ErrorEnvelope
+
+func (*BulkRestoreFilesRequestEntityTooLarge) bulkRestoreFilesRes() {}
+
+type BulkRestoreFilesUnauthorized ErrorEnvelope
+
+func (*BulkRestoreFilesUnauthorized) bulkRestoreFilesRes() {}
+
+type BulkRestoreFilesUnprocessableEntity ErrorEnvelope
+
+func (*BulkRestoreFilesUnprocessableEntity) bulkRestoreFilesRes() {}
+
 type BulkTrashFilesConflict ErrorEnvelope
 
 func (*BulkTrashFilesConflict) bulkTrashFilesRes() {}
@@ -713,6 +1393,10 @@ func (*BulkTrashFilesConflict) bulkTrashFilesRes() {}
 type BulkTrashFilesNotFound ErrorEnvelope
 
 func (*BulkTrashFilesNotFound) bulkTrashFilesRes() {}
+
+type BulkTrashFilesRequestEntityTooLarge ErrorEnvelope
+
+func (*BulkTrashFilesRequestEntityTooLarge) bulkTrashFilesRes() {}
 
 type BulkTrashFilesUnauthorized ErrorEnvelope
 
@@ -1463,6 +2147,54 @@ type CleanTrashNoContent struct{}
 
 func (*CleanTrashNoContent) cleanTrashRes() {}
 
+type CompleteGuardedUploadBadRequest ErrorEnvelope
+
+func (*CompleteGuardedUploadBadRequest) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadConflict ErrorEnvelope
+
+func (*CompleteGuardedUploadConflict) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadCreated GuardedFileEntryHeaders
+
+func (*CompleteGuardedUploadCreated) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadForbidden ErrorEnvelope
+
+func (*CompleteGuardedUploadForbidden) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadGone ErrorEnvelope
+
+func (*CompleteGuardedUploadGone) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadNotFound ErrorEnvelope
+
+func (*CompleteGuardedUploadNotFound) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadOK GuardedFileEntryHeaders
+
+func (*CompleteGuardedUploadOK) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadPreconditionFailed ErrorEnvelope
+
+func (*CompleteGuardedUploadPreconditionFailed) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadRequestEntityTooLarge ErrorEnvelope
+
+func (*CompleteGuardedUploadRequestEntityTooLarge) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadUnauthorized ErrorEnvelope
+
+func (*CompleteGuardedUploadUnauthorized) completeGuardedUploadRes() {}
+
+type CompleteGuardedUploadUnprocessableEntity ErrorEnvelope
+
+func (*CompleteGuardedUploadUnprocessableEntity) completeGuardedUploadRes() {}
+
+type CompletePublicShareUploadBadRequest ErrorEnvelope
+
+func (*CompletePublicShareUploadBadRequest) completePublicShareUploadRes() {}
+
 type CompletePublicShareUploadConflict ErrorEnvelope
 
 func (*CompletePublicShareUploadConflict) completePublicShareUploadRes() {}
@@ -1487,6 +2219,10 @@ type CompletePublicShareUploadOK CopyFileCreatedHeaders
 
 func (*CompletePublicShareUploadOK) completePublicShareUploadRes() {}
 
+type CompletePublicShareUploadRequestEntityTooLarge ErrorEnvelope
+
+func (*CompletePublicShareUploadRequestEntityTooLarge) completePublicShareUploadRes() {}
+
 type CompletePublicShareUploadUnauthorized ErrorEnvelope
 
 func (*CompletePublicShareUploadUnauthorized) completePublicShareUploadRes() {}
@@ -1495,6 +2231,10 @@ type CompletePublicShareUploadUnprocessableEntity ErrorEnvelope
 
 func (*CompletePublicShareUploadUnprocessableEntity) completePublicShareUploadRes() {}
 
+type CompleteUploadBadRequest ErrorEnvelope
+
+func (*CompleteUploadBadRequest) completeUploadRes() {}
+
 type CompleteUploadConflict ErrorEnvelope
 
 func (*CompleteUploadConflict) completeUploadRes() {}
@@ -1502,6 +2242,10 @@ func (*CompleteUploadConflict) completeUploadRes() {}
 type CompleteUploadCreated CopyFileCreatedHeaders
 
 func (*CompleteUploadCreated) completeUploadRes() {}
+
+type CompleteUploadForbidden ErrorEnvelope
+
+func (*CompleteUploadForbidden) completeUploadRes() {}
 
 type CompleteUploadGone ErrorEnvelope
 
@@ -1514,6 +2258,10 @@ func (*CompleteUploadNotFound) completeUploadRes() {}
 type CompleteUploadOK CopyFileCreatedHeaders
 
 func (*CompleteUploadOK) completeUploadRes() {}
+
+type CompleteUploadRequestEntityTooLarge ErrorEnvelope
+
+func (*CompleteUploadRequestEntityTooLarge) completeUploadRes() {}
 
 type CompleteUploadUnauthorized ErrorEnvelope
 
@@ -1626,6 +2374,10 @@ type CookieTelegramLoginVerifyCodeGone ErrorEnvelope
 
 func (*CookieTelegramLoginVerifyCodeGone) cookieTelegramLoginVerifyCodeRes() {}
 
+type CookieTelegramLoginVerifyCodeRequestEntityTooLarge ErrorEnvelope
+
+func (*CookieTelegramLoginVerifyCodeRequestEntityTooLarge) cookieTelegramLoginVerifyCodeRes() {}
+
 type CookieTelegramLoginVerifyCodeTooManyRequests ErrorEnvelope
 
 func (*CookieTelegramLoginVerifyCodeTooManyRequests) cookieTelegramLoginVerifyCodeRes() {}
@@ -1646,6 +2398,11 @@ type CookieTelegramLoginVerifyPasswordGone ErrorEnvelope
 
 func (*CookieTelegramLoginVerifyPasswordGone) cookieTelegramLoginVerifyPasswordRes() {}
 
+type CookieTelegramLoginVerifyPasswordRequestEntityTooLarge ErrorEnvelope
+
+func (*CookieTelegramLoginVerifyPasswordRequestEntityTooLarge) cookieTelegramLoginVerifyPasswordRes() {
+}
+
 type CookieTelegramLoginVerifyPasswordTooManyRequests ErrorEnvelope
 
 func (*CookieTelegramLoginVerifyPasswordTooManyRequests) cookieTelegramLoginVerifyPasswordRes() {}
@@ -1665,6 +2422,10 @@ func (*CookieTelegramQRLoginPollBadRequest) cookieTelegramQRLoginPollRes() {}
 type CookieTelegramQRLoginPollGone ErrorEnvelope
 
 func (*CookieTelegramQRLoginPollGone) cookieTelegramQRLoginPollRes() {}
+
+type CookieTelegramQRLoginPollRequestEntityTooLarge ErrorEnvelope
+
+func (*CookieTelegramQRLoginPollRequestEntityTooLarge) cookieTelegramQRLoginPollRes() {}
 
 type CookieTelegramQRLoginPollTooManyRequests ErrorEnvelope
 
@@ -1722,9 +2483,21 @@ func (s *CopyFileCreatedHeaders) SetResponse(val FileEntry) {
 func (*CopyFileCreatedHeaders) copyFileRes()     {}
 func (*CopyFileCreatedHeaders) createFolderRes() {}
 
+type CopyFileForbidden ErrorEnvelope
+
+func (*CopyFileForbidden) copyFileRes() {}
+
 type CopyFileNotFound ErrorEnvelope
 
 func (*CopyFileNotFound) copyFileRes() {}
+
+type CopyFileRequestEntityTooLarge ErrorEnvelope
+
+func (*CopyFileRequestEntityTooLarge) copyFileRes() {}
+
+type CopyFileServiceUnavailable ErrorEnvelope
+
+func (*CopyFileServiceUnavailable) copyFileRes() {}
 
 type CopyFileUnauthorized ErrorEnvelope
 
@@ -1738,6 +2511,10 @@ type CreateApiKeyConflict ErrorEnvelope
 
 func (*CreateApiKeyConflict) createApiKeyRes() {}
 
+type CreateApiKeyRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateApiKeyRequestEntityTooLarge) createApiKeyRes() {}
+
 type CreateApiKeyUnauthorized ErrorEnvelope
 
 func (*CreateApiKeyUnauthorized) createApiKeyRes() {}
@@ -1749,6 +2526,10 @@ func (*CreateApiKeyUnprocessableEntity) createApiKeyRes() {}
 type CreateBotsBadRequest ErrorEnvelope
 
 func (*CreateBotsBadRequest) createBotsRes() {}
+
+type CreateBotsRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateBotsRequestEntityTooLarge) createBotsRes() {}
 
 type CreateBotsTooManyRequests ErrorEnvelope
 
@@ -1765,6 +2546,10 @@ func (*CreateBotsUnprocessableEntity) createBotsRes() {}
 type CreateChannelConflict ErrorEnvelope
 
 func (*CreateChannelConflict) createChannelRes() {}
+
+type CreateChannelRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateChannelRequestEntityTooLarge) createChannelRes() {}
 
 type CreateChannelTooManyRequests ErrorEnvelope
 
@@ -1794,6 +2579,10 @@ type CreateFileAccessGrantNotFound ErrorEnvelope
 
 func (*CreateFileAccessGrantNotFound) createFileAccessGrantRes() {}
 
+type CreateFileAccessGrantRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateFileAccessGrantRequestEntityTooLarge) createFileAccessGrantRes() {}
+
 type CreateFileAccessGrantUnauthorized ErrorEnvelope
 
 func (*CreateFileAccessGrantUnauthorized) createFileAccessGrantRes() {}
@@ -1810,6 +2599,10 @@ type CreateFolderNotFound ErrorEnvelope
 
 func (*CreateFolderNotFound) createFolderRes() {}
 
+type CreateFolderRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateFolderRequestEntityTooLarge) createFolderRes() {}
+
 type CreateFolderUnauthorized ErrorEnvelope
 
 func (*CreateFolderUnauthorized) createFolderRes() {}
@@ -1818,6 +2611,42 @@ type CreateFolderUnprocessableEntity ErrorEnvelope
 
 func (*CreateFolderUnprocessableEntity) createFolderRes() {}
 
+type CreateGuardedUploadBadRequest ErrorEnvelope
+
+func (*CreateGuardedUploadBadRequest) createGuardedUploadRes() {}
+
+type CreateGuardedUploadConflict ErrorEnvelope
+
+func (*CreateGuardedUploadConflict) createGuardedUploadRes() {}
+
+type CreateGuardedUploadForbidden ErrorEnvelope
+
+func (*CreateGuardedUploadForbidden) createGuardedUploadRes() {}
+
+type CreateGuardedUploadNotFound ErrorEnvelope
+
+func (*CreateGuardedUploadNotFound) createGuardedUploadRes() {}
+
+type CreateGuardedUploadPreconditionFailed ErrorEnvelope
+
+func (*CreateGuardedUploadPreconditionFailed) createGuardedUploadRes() {}
+
+type CreateGuardedUploadRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateGuardedUploadRequestEntityTooLarge) createGuardedUploadRes() {}
+
+type CreateGuardedUploadTooManyRequests ErrorEnvelope
+
+func (*CreateGuardedUploadTooManyRequests) createGuardedUploadRes() {}
+
+type CreateGuardedUploadUnauthorized ErrorEnvelope
+
+func (*CreateGuardedUploadUnauthorized) createGuardedUploadRes() {}
+
+type CreateGuardedUploadUnprocessableEntity ErrorEnvelope
+
+func (*CreateGuardedUploadUnprocessableEntity) createGuardedUploadRes() {}
+
 type CreateJobBadRequest ErrorEnvelope
 
 func (*CreateJobBadRequest) createJobRes() {}
@@ -1825,6 +2654,10 @@ func (*CreateJobBadRequest) createJobRes() {}
 type CreateJobConflict ErrorEnvelope
 
 func (*CreateJobConflict) createJobRes() {}
+
+type CreateJobRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateJobRequestEntityTooLarge) createJobRes() {}
 
 type CreateJobUnauthorized ErrorEnvelope
 
@@ -1837,6 +2670,14 @@ func (*CreatePeriodicJobBadRequest) createPeriodicJobRes() {}
 type CreatePeriodicJobConflict ErrorEnvelope
 
 func (*CreatePeriodicJobConflict) createPeriodicJobRes() {}
+
+type CreatePeriodicJobForbidden ErrorEnvelope
+
+func (*CreatePeriodicJobForbidden) createPeriodicJobRes() {}
+
+type CreatePeriodicJobRequestEntityTooLarge ErrorEnvelope
+
+func (*CreatePeriodicJobRequestEntityTooLarge) createPeriodicJobRes() {}
 
 type CreatePeriodicJobUnauthorized ErrorEnvelope
 
@@ -1854,6 +2695,10 @@ type CreatePublicShareFolderNotFound ErrorEnvelope
 
 func (*CreatePublicShareFolderNotFound) createPublicShareFolderRes() {}
 
+type CreatePublicShareFolderRequestEntityTooLarge ErrorEnvelope
+
+func (*CreatePublicShareFolderRequestEntityTooLarge) createPublicShareFolderRes() {}
+
 type CreatePublicShareFolderUnauthorized ErrorEnvelope
 
 func (*CreatePublicShareFolderUnauthorized) createPublicShareFolderRes() {}
@@ -1861,6 +2706,10 @@ func (*CreatePublicShareFolderUnauthorized) createPublicShareFolderRes() {}
 type CreatePublicShareFolderUnprocessableEntity ErrorEnvelope
 
 func (*CreatePublicShareFolderUnprocessableEntity) createPublicShareFolderRes() {}
+
+type CreatePublicShareUploadBadRequest ErrorEnvelope
+
+func (*CreatePublicShareUploadBadRequest) createPublicShareUploadRes() {}
 
 type CreatePublicShareUploadConflict ErrorEnvelope
 
@@ -1878,6 +2727,10 @@ type CreatePublicShareUploadNotFound ErrorEnvelope
 
 func (*CreatePublicShareUploadNotFound) createPublicShareUploadRes() {}
 
+type CreatePublicShareUploadRequestEntityTooLarge ErrorEnvelope
+
+func (*CreatePublicShareUploadRequestEntityTooLarge) createPublicShareUploadRes() {}
+
 type CreatePublicShareUploadUnauthorized ErrorEnvelope
 
 func (*CreatePublicShareUploadUnauthorized) createPublicShareUploadRes() {}
@@ -1894,6 +2747,10 @@ type CreateShareNotFound ErrorEnvelope
 
 func (*CreateShareNotFound) createShareRes() {}
 
+type CreateShareRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateShareRequestEntityTooLarge) createShareRes() {}
+
 type CreateShareUnauthorized ErrorEnvelope
 
 func (*CreateShareUnauthorized) createShareRes() {}
@@ -1902,13 +2759,37 @@ type CreateShareUnprocessableEntity ErrorEnvelope
 
 func (*CreateShareUnprocessableEntity) createShareRes() {}
 
+type CreateUploadBadRequest ErrorEnvelope
+
+func (*CreateUploadBadRequest) createUploadRes() {}
+
 type CreateUploadConflict ErrorEnvelope
 
 func (*CreateUploadConflict) createUploadRes() {}
 
+type CreateUploadForbidden ErrorEnvelope
+
+func (*CreateUploadForbidden) createUploadRes() {}
+
 type CreateUploadImportBadRequest ErrorEnvelope
 
 func (*CreateUploadImportBadRequest) createUploadImportRes() {}
+
+type CreateUploadImportConflict ErrorEnvelope
+
+func (*CreateUploadImportConflict) createUploadImportRes() {}
+
+type CreateUploadImportForbidden ErrorEnvelope
+
+func (*CreateUploadImportForbidden) createUploadImportRes() {}
+
+type CreateUploadImportNotFound ErrorEnvelope
+
+func (*CreateUploadImportNotFound) createUploadImportRes() {}
+
+type CreateUploadImportRequestEntityTooLarge ErrorEnvelope
+
+func (*CreateUploadImportRequestEntityTooLarge) createUploadImportRes() {}
 
 type CreateUploadImportServiceUnavailable ErrorEnvelope
 
@@ -1999,6 +2880,14 @@ func (*DeleteJobNotFound) deleteJobRes() {}
 type DeleteJobUnauthorized ErrorEnvelope
 
 func (*DeleteJobUnauthorized) deleteJobRes() {}
+
+type DeletePeriodicJobConflict ErrorEnvelope
+
+func (*DeletePeriodicJobConflict) deletePeriodicJobRes() {}
+
+type DeletePeriodicJobForbidden ErrorEnvelope
+
+func (*DeletePeriodicJobForbidden) deletePeriodicJobRes() {}
 
 // DeletePeriodicJobNoContent is response for DeletePeriodicJob operation.
 type DeletePeriodicJobNoContent struct{}
@@ -3740,6 +4629,7 @@ func (s *ErrorEnvelope) SetError(val ErrorDetail) {
 
 func (*ErrorEnvelope) cleanTrashRes()                {}
 func (*ErrorEnvelope) deleteFileViewStateRes()       {}
+func (*ErrorEnvelope) discoverGuardedUploadRes()     {}
 func (*ErrorEnvelope) getCurrentUserRes()            {}
 func (*ErrorEnvelope) getDriveStatisticsRes()        {}
 func (*ErrorEnvelope) getFileCategoryStatisticsRes() {}
@@ -3750,16 +4640,16 @@ func (*ErrorEnvelope) getUserPreferencesRes()        {}
 func (*ErrorEnvelope) healthReadyRes()               {}
 func (*ErrorEnvelope) listApiKeysRes()               {}
 func (*ErrorEnvelope) listBotsRes()                  {}
+func (*ErrorEnvelope) listBrokenFilesRes()           {}
 func (*ErrorEnvelope) listChannelsRes()              {}
 func (*ErrorEnvelope) listJobQueuesRes()             {}
 func (*ErrorEnvelope) listPeriodicJobsRes()          {}
+func (*ErrorEnvelope) listProblemsRes()              {}
 func (*ErrorEnvelope) listSessionsRes()              {}
 func (*ErrorEnvelope) listSharedRes()                {}
 func (*ErrorEnvelope) listSharedWithMeRes()          {}
 func (*ErrorEnvelope) logoutCookieSessionRes()       {}
 func (*ErrorEnvelope) logoutSessionRes()             {}
-func (*ErrorEnvelope) removeFileBookmarksRes()       {}
-func (*ErrorEnvelope) resetPeriodicJobsRes()         {}
 
 // Ref: #/components/schemas/EventStreamTicket
 type EventStreamTicket struct {
@@ -4326,6 +5216,39 @@ func (s *FileBulkMoveRequestConflictPolicy) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/FileBulkRestoreRequest
+type FileBulkRestoreRequest struct {
+	FileIds []UUID `json:"fileIds"`
+}
+
+// GetFileIds returns the value of FileIds.
+func (s *FileBulkRestoreRequest) GetFileIds() []UUID {
+	return s.FileIds
+}
+
+// SetFileIds sets the value of FileIds.
+func (s *FileBulkRestoreRequest) SetFileIds(val []UUID) {
+	s.FileIds = val
+}
+
+// Ref: #/components/schemas/FileBulkRestoreResult
+type FileBulkRestoreResult struct {
+	// One result for each requested entry.
+	Results []FileRestoreResult `json:"results"`
+}
+
+// GetResults returns the value of Results.
+func (s *FileBulkRestoreResult) GetResults() []FileRestoreResult {
+	return s.Results
+}
+
+// SetResults sets the value of Results.
+func (s *FileBulkRestoreResult) SetResults(val []FileRestoreResult) {
+	s.Results = val
+}
+
+func (*FileBulkRestoreResult) bulkRestoreFilesRes() {}
+
 // Ref: #/components/schemas/FileBulkResult
 type FileBulkResult struct {
 	Items []FileEntry `json:"items"`
@@ -4637,6 +5560,9 @@ type FileEntry struct {
 	UpdatedAt  time.Time   `json:"updatedAt"`
 	// Location path, included for drive and recursive listings.
 	ParentPath OptString `json:"parentPath"`
+	// Included only in the answer to a restore: entries of the restored folders that stay in the trash,
+	// because one with the same name was deleted after them and is back.
+	OlderCopies []FileEntry `json:"olderCopies"`
 }
 
 // GetID returns the value of ID.
@@ -4709,6 +5635,11 @@ func (s *FileEntry) GetParentPath() OptString {
 	return s.ParentPath
 }
 
+// GetOlderCopies returns the value of OlderCopies.
+func (s *FileEntry) GetOlderCopies() []FileEntry {
+	return s.OlderCopies
+}
+
 // SetID sets the value of ID.
 func (s *FileEntry) SetID(val UUID) {
 	s.ID = val
@@ -4777,6 +5708,11 @@ func (s *FileEntry) SetUpdatedAt(val time.Time) {
 // SetParentPath sets the value of ParentPath.
 func (s *FileEntry) SetParentPath(val OptString) {
 	s.ParentPath = val
+}
+
+// SetOlderCopies sets the value of OlderCopies.
+func (s *FileEntry) SetOlderCopies(val []FileEntry) {
+	s.OlderCopies = val
 }
 
 func (*FileEntry) createPublicShareFolderRes() {}
@@ -5201,6 +6137,100 @@ func (s *FileMoveRequestConflictPolicy) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/FileRestoreResult
+type FileRestoreResult struct {
+	FileId UUID              `json:"fileId"`
+	Status FileRestoreStatus `json:"status"`
+	// Entries of the restored folder that stay in the trash, as in FileEntry.
+	OlderCopies []FileEntry `json:"olderCopies"`
+}
+
+// GetFileId returns the value of FileId.
+func (s *FileRestoreResult) GetFileId() UUID {
+	return s.FileId
+}
+
+// GetStatus returns the value of Status.
+func (s *FileRestoreResult) GetStatus() FileRestoreStatus {
+	return s.Status
+}
+
+// GetOlderCopies returns the value of OlderCopies.
+func (s *FileRestoreResult) GetOlderCopies() []FileEntry {
+	return s.OlderCopies
+}
+
+// SetFileId sets the value of FileId.
+func (s *FileRestoreResult) SetFileId(val UUID) {
+	s.FileId = val
+}
+
+// SetStatus sets the value of Status.
+func (s *FileRestoreResult) SetStatus(val FileRestoreStatus) {
+	s.Status = val
+}
+
+// SetOlderCopies sets the value of OlderCopies.
+func (s *FileRestoreResult) SetOlderCopies(val []FileEntry) {
+	s.OlderCopies = val
+}
+
+// Ref: #/components/schemas/FileRestoreStatus
+type FileRestoreStatus string
+
+const (
+	FileRestoreStatusRestored          FileRestoreStatus = "restored"
+	FileRestoreStatusNameConflict      FileRestoreStatus = "name_conflict"
+	FileRestoreStatusParentUnavailable FileRestoreStatus = "parent_unavailable"
+	FileRestoreStatusNotFound          FileRestoreStatus = "not_found"
+)
+
+// AllValues returns all FileRestoreStatus values.
+func (FileRestoreStatus) AllValues() []FileRestoreStatus {
+	return []FileRestoreStatus{
+		FileRestoreStatusRestored,
+		FileRestoreStatusNameConflict,
+		FileRestoreStatusParentUnavailable,
+		FileRestoreStatusNotFound,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s FileRestoreStatus) MarshalText() ([]byte, error) {
+	switch s {
+	case FileRestoreStatusRestored:
+		return []byte(s), nil
+	case FileRestoreStatusNameConflict:
+		return []byte(s), nil
+	case FileRestoreStatusParentUnavailable:
+		return []byte(s), nil
+	case FileRestoreStatusNotFound:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *FileRestoreStatus) UnmarshalText(data []byte) error {
+	switch FileRestoreStatus(data) {
+	case FileRestoreStatusRestored:
+		*s = FileRestoreStatusRestored
+		return nil
+	case FileRestoreStatusNameConflict:
+		*s = FileRestoreStatusNameConflict
+		return nil
+	case FileRestoreStatusParentUnavailable:
+		*s = FileRestoreStatusParentUnavailable
+		return nil
+	case FileRestoreStatusNotFound:
+		*s = FileRestoreStatusNotFound
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/FileStatus
 type FileStatus string
 
@@ -5585,6 +6615,68 @@ type GetFileViewStateUnauthorized ErrorEnvelope
 
 func (*GetFileViewStateUnauthorized) getFileViewStateRes() {}
 
+type GetGuardedUploadConflict ErrorEnvelope
+
+func (*GetGuardedUploadConflict) getGuardedUploadRes() {}
+
+type GetGuardedUploadForbidden ErrorEnvelope
+
+func (*GetGuardedUploadForbidden) getGuardedUploadRes() {}
+
+type GetGuardedUploadGone ErrorEnvelope
+
+func (*GetGuardedUploadGone) getGuardedUploadRes() {}
+
+type GetGuardedUploadNotFound ErrorEnvelope
+
+func (*GetGuardedUploadNotFound) getGuardedUploadRes() {}
+
+type GetGuardedUploadOKXTelDriveUploadGuard string
+
+const (
+	GetGuardedUploadOKXTelDriveUploadGuard1 GetGuardedUploadOKXTelDriveUploadGuard = "1"
+)
+
+// AllValues returns all GetGuardedUploadOKXTelDriveUploadGuard values.
+func (GetGuardedUploadOKXTelDriveUploadGuard) AllValues() []GetGuardedUploadOKXTelDriveUploadGuard {
+	return []GetGuardedUploadOKXTelDriveUploadGuard{
+		GetGuardedUploadOKXTelDriveUploadGuard1,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s GetGuardedUploadOKXTelDriveUploadGuard) MarshalText() ([]byte, error) {
+	switch s {
+	case GetGuardedUploadOKXTelDriveUploadGuard1:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *GetGuardedUploadOKXTelDriveUploadGuard) UnmarshalText(data []byte) error {
+	switch GetGuardedUploadOKXTelDriveUploadGuard(data) {
+	case GetGuardedUploadOKXTelDriveUploadGuard1:
+		*s = GetGuardedUploadOKXTelDriveUploadGuard1
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type GetGuardedUploadPreconditionFailed ErrorEnvelope
+
+func (*GetGuardedUploadPreconditionFailed) getGuardedUploadRes() {}
+
+type GetGuardedUploadUnauthorized ErrorEnvelope
+
+func (*GetGuardedUploadUnauthorized) getGuardedUploadRes() {}
+
+type GetGuardedUploadUnprocessableEntity ErrorEnvelope
+
+func (*GetGuardedUploadUnprocessableEntity) getGuardedUploadRes() {}
+
 type GetJobNotFound ErrorEnvelope
 
 func (*GetJobNotFound) getJobRes() {}
@@ -5697,6 +6789,14 @@ type GetPublicShareUnauthorized ErrorEnvelope
 
 func (*GetPublicShareUnauthorized) getPublicShareRes() {}
 
+type GetUploadConflict ErrorEnvelope
+
+func (*GetUploadConflict) getUploadRes() {}
+
+type GetUploadForbidden ErrorEnvelope
+
+func (*GetUploadForbidden) getUploadRes() {}
+
 type GetUploadGone ErrorEnvelope
 
 func (*GetUploadGone) getUploadRes() {}
@@ -5720,6 +6820,926 @@ func (*GetUploadStatisticsUnprocessableEntity) getUploadStatisticsRes() {}
 type GetUploadUnauthorized ErrorEnvelope
 
 func (*GetUploadUnauthorized) getUploadRes() {}
+
+type GetUploadUnprocessableEntity ErrorEnvelope
+
+func (*GetUploadUnprocessableEntity) getUploadRes() {}
+
+// Immutable publication receipt for a reauthorized exact guarded result.
+// Ref: #/components/schemas/GuardedCompletedReceipt
+type GuardedCompletedReceipt struct {
+	AdmissionKey string           `json:"admissionKey"`
+	UploadId     UUID             `json:"uploadId"`
+	Size         int64            `json:"size"`
+	Hash         FileHash         `json:"hash"`
+	Result       GuardedFileEntry `json:"result"`
+}
+
+// GetAdmissionKey returns the value of AdmissionKey.
+func (s *GuardedCompletedReceipt) GetAdmissionKey() string {
+	return s.AdmissionKey
+}
+
+// GetUploadId returns the value of UploadId.
+func (s *GuardedCompletedReceipt) GetUploadId() UUID {
+	return s.UploadId
+}
+
+// GetSize returns the value of Size.
+func (s *GuardedCompletedReceipt) GetSize() int64 {
+	return s.Size
+}
+
+// GetHash returns the value of Hash.
+func (s *GuardedCompletedReceipt) GetHash() FileHash {
+	return s.Hash
+}
+
+// GetResult returns the value of Result.
+func (s *GuardedCompletedReceipt) GetResult() GuardedFileEntry {
+	return s.Result
+}
+
+// SetAdmissionKey sets the value of AdmissionKey.
+func (s *GuardedCompletedReceipt) SetAdmissionKey(val string) {
+	s.AdmissionKey = val
+}
+
+// SetUploadId sets the value of UploadId.
+func (s *GuardedCompletedReceipt) SetUploadId(val UUID) {
+	s.UploadId = val
+}
+
+// SetSize sets the value of Size.
+func (s *GuardedCompletedReceipt) SetSize(val int64) {
+	s.Size = val
+}
+
+// SetHash sets the value of Hash.
+func (s *GuardedCompletedReceipt) SetHash(val FileHash) {
+	s.Hash = val
+}
+
+// SetResult sets the value of Result.
+func (s *GuardedCompletedReceipt) SetResult(val GuardedFileEntry) {
+	s.Result = val
+}
+
+// Merged schema.
+// Ref: #/components/schemas/GuardedFileEntry
+type GuardedFileEntry struct {
+	ID         UUID        `json:"id"`
+	ParentId   OptUUID     `json:"parentId"`
+	Name       string      `json:"name"`
+	Kind       FileKind    `json:"kind"`
+	MimeType   OptString   `json:"mimeType"`
+	Size       OptInt64    `json:"size"`
+	Hash       OptFileHash `json:"hash"`
+	Encryption bool        `json:"encryption"`
+	Status     FileStatus  `json:"status"`
+	ModTime    time.Time   `json:"modTime"`
+	Generation int64       `json:"generation"`
+	CreatedAt  time.Time   `json:"createdAt"`
+	UpdatedAt  time.Time   `json:"updatedAt"`
+	// Location path, included for drive and recursive listings.
+	ParentPath OptString `json:"parentPath"`
+	// Included only in the answer to a restore: entries of the restored folders that stay in the trash,
+	// because one with the same name was deleted after them and is back.
+	OlderCopies    []FileEntry `json:"olderCopies"`
+	ParentSegments []string    `json:"parentSegments"`
+}
+
+// GetID returns the value of ID.
+func (s *GuardedFileEntry) GetID() UUID {
+	return s.ID
+}
+
+// GetParentId returns the value of ParentId.
+func (s *GuardedFileEntry) GetParentId() OptUUID {
+	return s.ParentId
+}
+
+// GetName returns the value of Name.
+func (s *GuardedFileEntry) GetName() string {
+	return s.Name
+}
+
+// GetKind returns the value of Kind.
+func (s *GuardedFileEntry) GetKind() FileKind {
+	return s.Kind
+}
+
+// GetMimeType returns the value of MimeType.
+func (s *GuardedFileEntry) GetMimeType() OptString {
+	return s.MimeType
+}
+
+// GetSize returns the value of Size.
+func (s *GuardedFileEntry) GetSize() OptInt64 {
+	return s.Size
+}
+
+// GetHash returns the value of Hash.
+func (s *GuardedFileEntry) GetHash() OptFileHash {
+	return s.Hash
+}
+
+// GetEncryption returns the value of Encryption.
+func (s *GuardedFileEntry) GetEncryption() bool {
+	return s.Encryption
+}
+
+// GetStatus returns the value of Status.
+func (s *GuardedFileEntry) GetStatus() FileStatus {
+	return s.Status
+}
+
+// GetModTime returns the value of ModTime.
+func (s *GuardedFileEntry) GetModTime() time.Time {
+	return s.ModTime
+}
+
+// GetGeneration returns the value of Generation.
+func (s *GuardedFileEntry) GetGeneration() int64 {
+	return s.Generation
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *GuardedFileEntry) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetUpdatedAt returns the value of UpdatedAt.
+func (s *GuardedFileEntry) GetUpdatedAt() time.Time {
+	return s.UpdatedAt
+}
+
+// GetParentPath returns the value of ParentPath.
+func (s *GuardedFileEntry) GetParentPath() OptString {
+	return s.ParentPath
+}
+
+// GetOlderCopies returns the value of OlderCopies.
+func (s *GuardedFileEntry) GetOlderCopies() []FileEntry {
+	return s.OlderCopies
+}
+
+// GetParentSegments returns the value of ParentSegments.
+func (s *GuardedFileEntry) GetParentSegments() []string {
+	return s.ParentSegments
+}
+
+// SetID sets the value of ID.
+func (s *GuardedFileEntry) SetID(val UUID) {
+	s.ID = val
+}
+
+// SetParentId sets the value of ParentId.
+func (s *GuardedFileEntry) SetParentId(val OptUUID) {
+	s.ParentId = val
+}
+
+// SetName sets the value of Name.
+func (s *GuardedFileEntry) SetName(val string) {
+	s.Name = val
+}
+
+// SetKind sets the value of Kind.
+func (s *GuardedFileEntry) SetKind(val FileKind) {
+	s.Kind = val
+}
+
+// SetMimeType sets the value of MimeType.
+func (s *GuardedFileEntry) SetMimeType(val OptString) {
+	s.MimeType = val
+}
+
+// SetSize sets the value of Size.
+func (s *GuardedFileEntry) SetSize(val OptInt64) {
+	s.Size = val
+}
+
+// SetHash sets the value of Hash.
+func (s *GuardedFileEntry) SetHash(val OptFileHash) {
+	s.Hash = val
+}
+
+// SetEncryption sets the value of Encryption.
+func (s *GuardedFileEntry) SetEncryption(val bool) {
+	s.Encryption = val
+}
+
+// SetStatus sets the value of Status.
+func (s *GuardedFileEntry) SetStatus(val FileStatus) {
+	s.Status = val
+}
+
+// SetModTime sets the value of ModTime.
+func (s *GuardedFileEntry) SetModTime(val time.Time) {
+	s.ModTime = val
+}
+
+// SetGeneration sets the value of Generation.
+func (s *GuardedFileEntry) SetGeneration(val int64) {
+	s.Generation = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *GuardedFileEntry) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetUpdatedAt sets the value of UpdatedAt.
+func (s *GuardedFileEntry) SetUpdatedAt(val time.Time) {
+	s.UpdatedAt = val
+}
+
+// SetParentPath sets the value of ParentPath.
+func (s *GuardedFileEntry) SetParentPath(val OptString) {
+	s.ParentPath = val
+}
+
+// SetOlderCopies sets the value of OlderCopies.
+func (s *GuardedFileEntry) SetOlderCopies(val []FileEntry) {
+	s.OlderCopies = val
+}
+
+// SetParentSegments sets the value of ParentSegments.
+func (s *GuardedFileEntry) SetParentSegments(val []string) {
+	s.ParentSegments = val
+}
+
+// GuardedFileEntryHeaders wraps GuardedFileEntry with response headers.
+type GuardedFileEntryHeaders struct {
+	Etag     ETag
+	Location URI
+	Response GuardedFileEntry
+}
+
+// GetEtag returns the value of Etag.
+func (s *GuardedFileEntryHeaders) GetEtag() ETag {
+	return s.Etag
+}
+
+// GetLocation returns the value of Location.
+func (s *GuardedFileEntryHeaders) GetLocation() URI {
+	return s.Location
+}
+
+// GetResponse returns the value of Response.
+func (s *GuardedFileEntryHeaders) GetResponse() GuardedFileEntry {
+	return s.Response
+}
+
+// SetEtag sets the value of Etag.
+func (s *GuardedFileEntryHeaders) SetEtag(val ETag) {
+	s.Etag = val
+}
+
+// SetLocation sets the value of Location.
+func (s *GuardedFileEntryHeaders) SetLocation(val URI) {
+	s.Location = val
+}
+
+// SetResponse sets the value of Response.
+func (s *GuardedFileEntryHeaders) SetResponse(val GuardedFileEntry) {
+	s.Response = val
+}
+
+// Empty-slot intent: the admitted destination must stay empty through commit.
+// Ref: #/components/schemas/GuardedSlotAbsent
+type GuardedSlotAbsent struct {
+	Kind GuardedSlotAbsentKind `json:"kind"`
+}
+
+// GetKind returns the value of Kind.
+func (s *GuardedSlotAbsent) GetKind() GuardedSlotAbsentKind {
+	return s.Kind
+}
+
+// SetKind sets the value of Kind.
+func (s *GuardedSlotAbsent) SetKind(val GuardedSlotAbsentKind) {
+	s.Kind = val
+}
+
+type GuardedSlotAbsentKind string
+
+const (
+	GuardedSlotAbsentKindAbsent GuardedSlotAbsentKind = "absent"
+)
+
+// AllValues returns all GuardedSlotAbsentKind values.
+func (GuardedSlotAbsentKind) AllValues() []GuardedSlotAbsentKind {
+	return []GuardedSlotAbsentKind{
+		GuardedSlotAbsentKindAbsent,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s GuardedSlotAbsentKind) MarshalText() ([]byte, error) {
+	switch s {
+	case GuardedSlotAbsentKindAbsent:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *GuardedSlotAbsentKind) UnmarshalText(data []byte) error {
+	switch GuardedSlotAbsentKind(data) {
+	case GuardedSlotAbsentKindAbsent:
+		*s = GuardedSlotAbsentKindAbsent
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/GuardedSlotExpectation
+// GuardedSlotExpectation represents sum type.
+type GuardedSlotExpectation struct {
+	// Type selects the active sum variant, switch on this field.
+	Type               GuardedSlotExpectationType
+	GuardedSlotAbsent  GuardedSlotAbsent
+	GuardedSlotVersion GuardedSlotVersion
+}
+
+// GuardedSlotExpectationType is oneOf type of GuardedSlotExpectation.
+type GuardedSlotExpectationType string
+
+// Possible values for GuardedSlotExpectationType.
+const (
+	GuardedSlotAbsentGuardedSlotExpectation  GuardedSlotExpectationType = "GuardedSlotAbsent"
+	GuardedSlotVersionGuardedSlotExpectation GuardedSlotExpectationType = "GuardedSlotVersion"
+)
+
+// IsGuardedSlotAbsent reports whether GuardedSlotExpectation is GuardedSlotAbsent.
+func (s GuardedSlotExpectation) IsGuardedSlotAbsent() bool {
+	return s.Type == GuardedSlotAbsentGuardedSlotExpectation
+}
+
+// IsGuardedSlotVersion reports whether GuardedSlotExpectation is GuardedSlotVersion.
+func (s GuardedSlotExpectation) IsGuardedSlotVersion() bool {
+	return s.Type == GuardedSlotVersionGuardedSlotExpectation
+}
+
+// SetGuardedSlotAbsent sets GuardedSlotExpectation to GuardedSlotAbsent.
+func (s *GuardedSlotExpectation) SetGuardedSlotAbsent(v GuardedSlotAbsent) {
+	s.Type = GuardedSlotAbsentGuardedSlotExpectation
+	s.GuardedSlotAbsent = v
+}
+
+// GetGuardedSlotAbsent returns GuardedSlotAbsent and true boolean if GuardedSlotExpectation is GuardedSlotAbsent.
+func (s GuardedSlotExpectation) GetGuardedSlotAbsent() (v GuardedSlotAbsent, ok bool) {
+	if !s.IsGuardedSlotAbsent() {
+		return v, false
+	}
+	return s.GuardedSlotAbsent, true
+}
+
+// NewGuardedSlotAbsentGuardedSlotExpectation returns new GuardedSlotExpectation from GuardedSlotAbsent.
+func NewGuardedSlotAbsentGuardedSlotExpectation(v GuardedSlotAbsent) GuardedSlotExpectation {
+	var s GuardedSlotExpectation
+	s.SetGuardedSlotAbsent(v)
+	return s
+}
+
+// SetGuardedSlotVersion sets GuardedSlotExpectation to GuardedSlotVersion.
+func (s *GuardedSlotExpectation) SetGuardedSlotVersion(v GuardedSlotVersion) {
+	s.Type = GuardedSlotVersionGuardedSlotExpectation
+	s.GuardedSlotVersion = v
+}
+
+// GetGuardedSlotVersion returns GuardedSlotVersion and true boolean if GuardedSlotExpectation is GuardedSlotVersion.
+func (s GuardedSlotExpectation) GetGuardedSlotVersion() (v GuardedSlotVersion, ok bool) {
+	if !s.IsGuardedSlotVersion() {
+		return v, false
+	}
+	return s.GuardedSlotVersion, true
+}
+
+// NewGuardedSlotVersionGuardedSlotExpectation returns new GuardedSlotExpectation from GuardedSlotVersion.
+func NewGuardedSlotVersionGuardedSlotExpectation(v GuardedSlotVersion) GuardedSlotExpectation {
+	var s GuardedSlotExpectation
+	s.SetGuardedSlotVersion(v)
+	return s
+}
+
+// Occupied-slot intent: exactly this file identity and generation are replaced.
+// Ref: #/components/schemas/GuardedSlotVersion
+type GuardedSlotVersion struct {
+	Kind   GuardedSlotVersionKind `json:"kind"`
+	FileId UUID                   `json:"fileId"`
+	// Positive canonical int64 decimal file generation.
+	Generation string `json:"generation"`
+}
+
+// GetKind returns the value of Kind.
+func (s *GuardedSlotVersion) GetKind() GuardedSlotVersionKind {
+	return s.Kind
+}
+
+// GetFileId returns the value of FileId.
+func (s *GuardedSlotVersion) GetFileId() UUID {
+	return s.FileId
+}
+
+// GetGeneration returns the value of Generation.
+func (s *GuardedSlotVersion) GetGeneration() string {
+	return s.Generation
+}
+
+// SetKind sets the value of Kind.
+func (s *GuardedSlotVersion) SetKind(val GuardedSlotVersionKind) {
+	s.Kind = val
+}
+
+// SetFileId sets the value of FileId.
+func (s *GuardedSlotVersion) SetFileId(val UUID) {
+	s.FileId = val
+}
+
+// SetGeneration sets the value of Generation.
+func (s *GuardedSlotVersion) SetGeneration(val string) {
+	s.Generation = val
+}
+
+type GuardedSlotVersionKind string
+
+const (
+	GuardedSlotVersionKindVersion GuardedSlotVersionKind = "version"
+)
+
+// AllValues returns all GuardedSlotVersionKind values.
+func (GuardedSlotVersionKind) AllValues() []GuardedSlotVersionKind {
+	return []GuardedSlotVersionKind{
+		GuardedSlotVersionKindVersion,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s GuardedSlotVersionKind) MarshalText() ([]byte, error) {
+	switch s {
+	case GuardedSlotVersionKindVersion:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *GuardedSlotVersionKind) UnmarshalText(data []byte) error {
+	switch GuardedSlotVersionKind(data) {
+	case GuardedSlotVersionKindVersion:
+		*s = GuardedSlotVersionKindVersion
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Guarded completion always carries the exact plaintext size and BLAKE3 tree digest.
+// Ref: #/components/schemas/GuardedUploadCompleteRequest
+type GuardedUploadCompleteRequest struct {
+	Size int64    `json:"size"`
+	Hash FileHash `json:"hash"`
+}
+
+// GetSize returns the value of Size.
+func (s *GuardedUploadCompleteRequest) GetSize() int64 {
+	return s.Size
+}
+
+// GetHash returns the value of Hash.
+func (s *GuardedUploadCompleteRequest) GetHash() FileHash {
+	return s.Hash
+}
+
+// SetSize sets the value of Size.
+func (s *GuardedUploadCompleteRequest) SetSize(val int64) {
+	s.Size = val
+}
+
+// SetHash sets the value of Hash.
+func (s *GuardedUploadCompleteRequest) SetHash(val FileHash) {
+	s.Hash = val
+}
+
+// Guarded create body. The destination owns the parent slot, so the legacy `parentId` and derived
+// `conflictPolicy` are not accepted here.
+// Ref: #/components/schemas/GuardedUploadCreateRequest
+type GuardedUploadCreateRequest struct {
+	Destination GuardedUploadDestination `json:"destination"`
+	Name        string                   `json:"name"`
+	// Expected size in bytes, or -1 when the size is unknown until completion.
+	Size       int64       `json:"size"`
+	MimeType   OptString   `json:"mimeType"`
+	ModTime    time.Time   `json:"modTime"`
+	Hash       OptFileHash `json:"hash"`
+	Encryption OptBool     `json:"encryption"`
+	// Optional preferred part size, rounded upward to a 16 MiB multiple.
+	PreferredPartSize OptInt64 `json:"preferredPartSize"`
+}
+
+// GetDestination returns the value of Destination.
+func (s *GuardedUploadCreateRequest) GetDestination() GuardedUploadDestination {
+	return s.Destination
+}
+
+// GetName returns the value of Name.
+func (s *GuardedUploadCreateRequest) GetName() string {
+	return s.Name
+}
+
+// GetSize returns the value of Size.
+func (s *GuardedUploadCreateRequest) GetSize() int64 {
+	return s.Size
+}
+
+// GetMimeType returns the value of MimeType.
+func (s *GuardedUploadCreateRequest) GetMimeType() OptString {
+	return s.MimeType
+}
+
+// GetModTime returns the value of ModTime.
+func (s *GuardedUploadCreateRequest) GetModTime() time.Time {
+	return s.ModTime
+}
+
+// GetHash returns the value of Hash.
+func (s *GuardedUploadCreateRequest) GetHash() OptFileHash {
+	return s.Hash
+}
+
+// GetEncryption returns the value of Encryption.
+func (s *GuardedUploadCreateRequest) GetEncryption() OptBool {
+	return s.Encryption
+}
+
+// GetPreferredPartSize returns the value of PreferredPartSize.
+func (s *GuardedUploadCreateRequest) GetPreferredPartSize() OptInt64 {
+	return s.PreferredPartSize
+}
+
+// SetDestination sets the value of Destination.
+func (s *GuardedUploadCreateRequest) SetDestination(val GuardedUploadDestination) {
+	s.Destination = val
+}
+
+// SetName sets the value of Name.
+func (s *GuardedUploadCreateRequest) SetName(val string) {
+	s.Name = val
+}
+
+// SetSize sets the value of Size.
+func (s *GuardedUploadCreateRequest) SetSize(val int64) {
+	s.Size = val
+}
+
+// SetMimeType sets the value of MimeType.
+func (s *GuardedUploadCreateRequest) SetMimeType(val OptString) {
+	s.MimeType = val
+}
+
+// SetModTime sets the value of ModTime.
+func (s *GuardedUploadCreateRequest) SetModTime(val time.Time) {
+	s.ModTime = val
+}
+
+// SetHash sets the value of Hash.
+func (s *GuardedUploadCreateRequest) SetHash(val OptFileHash) {
+	s.Hash = val
+}
+
+// SetEncryption sets the value of Encryption.
+func (s *GuardedUploadCreateRequest) SetEncryption(val OptBool) {
+	s.Encryption = val
+}
+
+// SetPreferredPartSize sets the value of PreferredPartSize.
+func (s *GuardedUploadCreateRequest) SetPreferredPartSize(val OptInt64) {
+	s.PreferredPartSize = val
+}
+
+// Immutable destination intent for a guarded upload. A null mountRoot or parentId explicitly means the
+// account root; omissions are invalid. The leaf is the guarded create `name` and is never a path or
+// rename request.
+// Ref: #/components/schemas/GuardedUploadDestination
+type GuardedUploadDestination struct {
+	MountRoot NilUUID                `json:"mountRoot"`
+	ParentId  NilUUID                `json:"parentId"`
+	Expected  GuardedSlotExpectation `json:"expected"`
+}
+
+// GetMountRoot returns the value of MountRoot.
+func (s *GuardedUploadDestination) GetMountRoot() NilUUID {
+	return s.MountRoot
+}
+
+// GetParentId returns the value of ParentId.
+func (s *GuardedUploadDestination) GetParentId() NilUUID {
+	return s.ParentId
+}
+
+// GetExpected returns the value of Expected.
+func (s *GuardedUploadDestination) GetExpected() GuardedSlotExpectation {
+	return s.Expected
+}
+
+// SetMountRoot sets the value of MountRoot.
+func (s *GuardedUploadDestination) SetMountRoot(val NilUUID) {
+	s.MountRoot = val
+}
+
+// SetParentId sets the value of ParentId.
+func (s *GuardedUploadDestination) SetParentId(val NilUUID) {
+	s.ParentId = val
+}
+
+// SetExpected sets the value of Expected.
+func (s *GuardedUploadDestination) SetExpected(val GuardedSlotExpectation) {
+	s.Expected = val
+}
+
+// Authorized guarded discovery response; the body is intentionally empty.
+// Ref: #/components/schemas/GuardedUploadDiscovery
+type GuardedUploadDiscovery struct{}
+
+// GuardedUploadDiscoveryHeaders wraps GuardedUploadDiscovery with response headers.
+type GuardedUploadDiscoveryHeaders struct {
+	XTelDriveRecoveryIncarnation UUID
+	Response                     GuardedUploadDiscovery
+}
+
+// GetXTelDriveRecoveryIncarnation returns the value of XTelDriveRecoveryIncarnation.
+func (s *GuardedUploadDiscoveryHeaders) GetXTelDriveRecoveryIncarnation() UUID {
+	return s.XTelDriveRecoveryIncarnation
+}
+
+// GetResponse returns the value of Response.
+func (s *GuardedUploadDiscoveryHeaders) GetResponse() GuardedUploadDiscovery {
+	return s.Response
+}
+
+// SetXTelDriveRecoveryIncarnation sets the value of XTelDriveRecoveryIncarnation.
+func (s *GuardedUploadDiscoveryHeaders) SetXTelDriveRecoveryIncarnation(val UUID) {
+	s.XTelDriveRecoveryIncarnation = val
+}
+
+// SetResponse sets the value of Response.
+func (s *GuardedUploadDiscoveryHeaders) SetResponse(val GuardedUploadDiscovery) {
+	s.Response = val
+}
+
+func (*GuardedUploadDiscoveryHeaders) discoverGuardedUploadRes() {}
+
+// Merged schema.
+// Ref: #/components/schemas/GuardedUploadSession
+type GuardedUploadSession struct {
+	ID             UUID               `json:"id"`
+	ParentId       OptUUID            `json:"parentId"`
+	Name           string             `json:"name"`
+	ExpectedSize   int64              `json:"expectedSize"`
+	ExpectedHash   OptFileHash        `json:"expectedHash"`
+	MimeType       OptString          `json:"mimeType"`
+	ModTime        time.Time          `json:"modTime"`
+	Encryption     bool               `json:"encryption"`
+	ConflictPolicy NameConflictPolicy `json:"conflictPolicy"`
+	PartSize       int64              `json:"partSize"`
+	// Requires current-attempt completion proof and exact-body part replay.
+	RequiresCompletionManifest GuardedUploadSessionRequiresCompletionManifest `json:"requiresCompletionManifest"`
+	State                      UploadState                                    `json:"state"`
+	ExpiresAt                  time.Time                                      `json:"expiresAt"`
+	CreatedAt                  time.Time                                      `json:"createdAt"`
+	CompletedAt                OptDateTime                                    `json:"completedAt"`
+	FileId                     OptUUID                                        `json:"fileId"`
+	// Present only for a reauthorized exact result in the current incarnation.
+	CompletedReceipt OptGuardedCompletedReceipt `json:"completedReceipt"`
+}
+
+// GetID returns the value of ID.
+func (s *GuardedUploadSession) GetID() UUID {
+	return s.ID
+}
+
+// GetParentId returns the value of ParentId.
+func (s *GuardedUploadSession) GetParentId() OptUUID {
+	return s.ParentId
+}
+
+// GetName returns the value of Name.
+func (s *GuardedUploadSession) GetName() string {
+	return s.Name
+}
+
+// GetExpectedSize returns the value of ExpectedSize.
+func (s *GuardedUploadSession) GetExpectedSize() int64 {
+	return s.ExpectedSize
+}
+
+// GetExpectedHash returns the value of ExpectedHash.
+func (s *GuardedUploadSession) GetExpectedHash() OptFileHash {
+	return s.ExpectedHash
+}
+
+// GetMimeType returns the value of MimeType.
+func (s *GuardedUploadSession) GetMimeType() OptString {
+	return s.MimeType
+}
+
+// GetModTime returns the value of ModTime.
+func (s *GuardedUploadSession) GetModTime() time.Time {
+	return s.ModTime
+}
+
+// GetEncryption returns the value of Encryption.
+func (s *GuardedUploadSession) GetEncryption() bool {
+	return s.Encryption
+}
+
+// GetConflictPolicy returns the value of ConflictPolicy.
+func (s *GuardedUploadSession) GetConflictPolicy() NameConflictPolicy {
+	return s.ConflictPolicy
+}
+
+// GetPartSize returns the value of PartSize.
+func (s *GuardedUploadSession) GetPartSize() int64 {
+	return s.PartSize
+}
+
+// GetRequiresCompletionManifest returns the value of RequiresCompletionManifest.
+func (s *GuardedUploadSession) GetRequiresCompletionManifest() GuardedUploadSessionRequiresCompletionManifest {
+	return s.RequiresCompletionManifest
+}
+
+// GetState returns the value of State.
+func (s *GuardedUploadSession) GetState() UploadState {
+	return s.State
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *GuardedUploadSession) GetExpiresAt() time.Time {
+	return s.ExpiresAt
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *GuardedUploadSession) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetCompletedAt returns the value of CompletedAt.
+func (s *GuardedUploadSession) GetCompletedAt() OptDateTime {
+	return s.CompletedAt
+}
+
+// GetFileId returns the value of FileId.
+func (s *GuardedUploadSession) GetFileId() OptUUID {
+	return s.FileId
+}
+
+// GetCompletedReceipt returns the value of CompletedReceipt.
+func (s *GuardedUploadSession) GetCompletedReceipt() OptGuardedCompletedReceipt {
+	return s.CompletedReceipt
+}
+
+// SetID sets the value of ID.
+func (s *GuardedUploadSession) SetID(val UUID) {
+	s.ID = val
+}
+
+// SetParentId sets the value of ParentId.
+func (s *GuardedUploadSession) SetParentId(val OptUUID) {
+	s.ParentId = val
+}
+
+// SetName sets the value of Name.
+func (s *GuardedUploadSession) SetName(val string) {
+	s.Name = val
+}
+
+// SetExpectedSize sets the value of ExpectedSize.
+func (s *GuardedUploadSession) SetExpectedSize(val int64) {
+	s.ExpectedSize = val
+}
+
+// SetExpectedHash sets the value of ExpectedHash.
+func (s *GuardedUploadSession) SetExpectedHash(val OptFileHash) {
+	s.ExpectedHash = val
+}
+
+// SetMimeType sets the value of MimeType.
+func (s *GuardedUploadSession) SetMimeType(val OptString) {
+	s.MimeType = val
+}
+
+// SetModTime sets the value of ModTime.
+func (s *GuardedUploadSession) SetModTime(val time.Time) {
+	s.ModTime = val
+}
+
+// SetEncryption sets the value of Encryption.
+func (s *GuardedUploadSession) SetEncryption(val bool) {
+	s.Encryption = val
+}
+
+// SetConflictPolicy sets the value of ConflictPolicy.
+func (s *GuardedUploadSession) SetConflictPolicy(val NameConflictPolicy) {
+	s.ConflictPolicy = val
+}
+
+// SetPartSize sets the value of PartSize.
+func (s *GuardedUploadSession) SetPartSize(val int64) {
+	s.PartSize = val
+}
+
+// SetRequiresCompletionManifest sets the value of RequiresCompletionManifest.
+func (s *GuardedUploadSession) SetRequiresCompletionManifest(val GuardedUploadSessionRequiresCompletionManifest) {
+	s.RequiresCompletionManifest = val
+}
+
+// SetState sets the value of State.
+func (s *GuardedUploadSession) SetState(val UploadState) {
+	s.State = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *GuardedUploadSession) SetExpiresAt(val time.Time) {
+	s.ExpiresAt = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *GuardedUploadSession) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetCompletedAt sets the value of CompletedAt.
+func (s *GuardedUploadSession) SetCompletedAt(val OptDateTime) {
+	s.CompletedAt = val
+}
+
+// SetFileId sets the value of FileId.
+func (s *GuardedUploadSession) SetFileId(val OptUUID) {
+	s.FileId = val
+}
+
+// SetCompletedReceipt sets the value of CompletedReceipt.
+func (s *GuardedUploadSession) SetCompletedReceipt(val OptGuardedCompletedReceipt) {
+	s.CompletedReceipt = val
+}
+
+// GuardedUploadSessionHeaders wraps GuardedUploadSession with response headers.
+type GuardedUploadSessionHeaders struct {
+	XTelDriveRecoveryIncarnation UUID
+	XTelDriveUploadGuard         GetGuardedUploadOKXTelDriveUploadGuard
+	Response                     GuardedUploadSession
+}
+
+// GetXTelDriveRecoveryIncarnation returns the value of XTelDriveRecoveryIncarnation.
+func (s *GuardedUploadSessionHeaders) GetXTelDriveRecoveryIncarnation() UUID {
+	return s.XTelDriveRecoveryIncarnation
+}
+
+// GetXTelDriveUploadGuard returns the value of XTelDriveUploadGuard.
+func (s *GuardedUploadSessionHeaders) GetXTelDriveUploadGuard() GetGuardedUploadOKXTelDriveUploadGuard {
+	return s.XTelDriveUploadGuard
+}
+
+// GetResponse returns the value of Response.
+func (s *GuardedUploadSessionHeaders) GetResponse() GuardedUploadSession {
+	return s.Response
+}
+
+// SetXTelDriveRecoveryIncarnation sets the value of XTelDriveRecoveryIncarnation.
+func (s *GuardedUploadSessionHeaders) SetXTelDriveRecoveryIncarnation(val UUID) {
+	s.XTelDriveRecoveryIncarnation = val
+}
+
+// SetXTelDriveUploadGuard sets the value of XTelDriveUploadGuard.
+func (s *GuardedUploadSessionHeaders) SetXTelDriveUploadGuard(val GetGuardedUploadOKXTelDriveUploadGuard) {
+	s.XTelDriveUploadGuard = val
+}
+
+// SetResponse sets the value of Response.
+func (s *GuardedUploadSessionHeaders) SetResponse(val GuardedUploadSession) {
+	s.Response = val
+}
+
+func (*GuardedUploadSessionHeaders) getGuardedUploadRes() {}
+
+// Requires current-attempt completion proof and exact-body part replay.
+type GuardedUploadSessionRequiresCompletionManifest bool
+
+const (
+	GuardedUploadSessionRequiresCompletionManifestTrue GuardedUploadSessionRequiresCompletionManifest = true
+)
+
+// AllValues returns all GuardedUploadSessionRequiresCompletionManifest values.
+func (GuardedUploadSessionRequiresCompletionManifest) AllValues() []GuardedUploadSessionRequiresCompletionManifest {
+	return []GuardedUploadSessionRequiresCompletionManifest{
+		GuardedUploadSessionRequiresCompletionManifestTrue,
+	}
+}
 
 // Ref: #/components/schemas/HashAlgorithm
 type HashAlgorithm string
@@ -7099,6 +9119,14 @@ func (s *ListApiKeysOK) SetNextCursor(val OptCursor) {
 
 func (*ListApiKeysOK) listApiKeysRes() {}
 
+type ListBotChannelsNotFound ErrorEnvelope
+
+func (*ListBotChannelsNotFound) listBotChannelsRes() {}
+
+type ListBotChannelsUnauthorized ErrorEnvelope
+
+func (*ListBotChannelsUnauthorized) listBotChannelsRes() {}
+
 type ListBotsOK struct {
 	Items      []BotSummary `json:"items"`
 	NextCursor OptCursor    `json:"nextCursor"`
@@ -7329,6 +9357,14 @@ type ListSharedWithMeOKApplicationJSON []SharedWithMeEntry
 
 func (*ListSharedWithMeOKApplicationJSON) listSharedWithMeRes() {}
 
+type ListUploadPartsConflict ErrorEnvelope
+
+func (*ListUploadPartsConflict) listUploadPartsRes() {}
+
+type ListUploadPartsForbidden ErrorEnvelope
+
+func (*ListUploadPartsForbidden) listUploadPartsRes() {}
+
 type ListUploadPartsGone ErrorEnvelope
 
 func (*ListUploadPartsGone) listUploadPartsRes() {}
@@ -7367,6 +9403,10 @@ func (*ListUploadPartsOK) listUploadPartsRes() {}
 type ListUploadPartsUnauthorized ErrorEnvelope
 
 func (*ListUploadPartsUnauthorized) listUploadPartsRes() {}
+
+type ListUploadPartsUnprocessableEntity ErrorEnvelope
+
+func (*ListUploadPartsUnprocessableEntity) listUploadPartsRes() {}
 
 type ListUploadsOK struct {
 	Items      []UploadSession `json:"items"`
@@ -7437,6 +9477,10 @@ type MoveFilePreconditionFailed ErrorEnvelope
 
 func (*MoveFilePreconditionFailed) moveFileRes() {}
 
+type MoveFileRequestEntityTooLarge ErrorEnvelope
+
+func (*MoveFileRequestEntityTooLarge) moveFileRes() {}
+
 type MoveFileUnauthorized ErrorEnvelope
 
 func (*MoveFileUnauthorized) moveFileRes() {}
@@ -7492,6 +9536,51 @@ func (s *NameConflictPolicy) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// NewNilUUID returns new NilUUID with value set to v.
+func NewNilUUID(v UUID) NilUUID {
+	return NilUUID{
+		Value: v,
+	}
+}
+
+// NilUUID is nullable UUID.
+type NilUUID struct {
+	Value UUID
+	Null  bool
+}
+
+// SetTo sets value to v.
+func (o *NilUUID) SetTo(v UUID) {
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o NilUUID) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *NilUUID) SetToNull() {
+	o.Null = true
+	var v UUID
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o NilUUID) Get() (v UUID, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o NilUUID) Or(d UUID) UUID {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
 }
 
 // NewOptAppearancePreferencesUpdate returns new OptAppearancePreferencesUpdate with value set to v.
@@ -7580,6 +9669,144 @@ func (o OptBool) Get() (v bool, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptBool) Or(d bool) bool {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptBotAdvice returns new OptBotAdvice with value set to v.
+func NewOptBotAdvice(v BotAdvice) OptBotAdvice {
+	return OptBotAdvice{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptBotAdvice is optional BotAdvice.
+type OptBotAdvice struct {
+	Value BotAdvice
+	Set   bool
+}
+
+// IsSet returns true if OptBotAdvice was set.
+func (o OptBotAdvice) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptBotAdvice) Reset() {
+	var v BotAdvice
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptBotAdvice) SetTo(v BotAdvice) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptBotAdvice) Get() (v BotAdvice, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptBotAdvice) Or(d BotAdvice) BotAdvice {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptBotFailureReason returns new OptBotFailureReason with value set to v.
+func NewOptBotFailureReason(v BotFailureReason) OptBotFailureReason {
+	return OptBotFailureReason{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptBotFailureReason is optional BotFailureReason.
+type OptBotFailureReason struct {
+	Value BotFailureReason
+	Set   bool
+}
+
+// IsSet returns true if OptBotFailureReason was set.
+func (o OptBotFailureReason) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptBotFailureReason) Reset() {
+	var v BotFailureReason
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptBotFailureReason) SetTo(v BotFailureReason) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptBotFailureReason) Get() (v BotFailureReason, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptBotFailureReason) Or(d BotFailureReason) BotFailureReason {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptBotOffReason returns new OptBotOffReason with value set to v.
+func NewOptBotOffReason(v BotOffReason) OptBotOffReason {
+	return OptBotOffReason{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptBotOffReason is optional BotOffReason.
+type OptBotOffReason struct {
+	Value BotOffReason
+	Set   bool
+}
+
+// IsSet returns true if OptBotOffReason was set.
+func (o OptBotOffReason) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptBotOffReason) Reset() {
+	var v BotOffReason
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptBotOffReason) SetTo(v BotOffReason) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptBotOffReason) Get() (v BotOffReason, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptBotOffReason) Or(d BotOffReason) BotOffReason {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -8874,6 +11101,52 @@ func (o OptFolderCreateRequestConflictPolicy) Or(d FolderCreateRequestConflictPo
 	return d
 }
 
+// NewOptGuardedCompletedReceipt returns new OptGuardedCompletedReceipt with value set to v.
+func NewOptGuardedCompletedReceipt(v GuardedCompletedReceipt) OptGuardedCompletedReceipt {
+	return OptGuardedCompletedReceipt{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptGuardedCompletedReceipt is optional GuardedCompletedReceipt.
+type OptGuardedCompletedReceipt struct {
+	Value GuardedCompletedReceipt
+	Set   bool
+}
+
+// IsSet returns true if OptGuardedCompletedReceipt was set.
+func (o OptGuardedCompletedReceipt) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptGuardedCompletedReceipt) Reset() {
+	var v GuardedCompletedReceipt
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptGuardedCompletedReceipt) SetTo(v GuardedCompletedReceipt) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptGuardedCompletedReceipt) Get() (v GuardedCompletedReceipt, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptGuardedCompletedReceipt) Or(d GuardedCompletedReceipt) GuardedCompletedReceipt {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptInt32 returns new OptInt32 with value set to v.
 func NewOptInt32(v int32) OptInt32 {
 	return OptInt32{
@@ -9288,6 +11561,52 @@ func (o OptSortOrder) Or(d SortOrder) SortOrder {
 	return d
 }
 
+// NewOptStreamEventsOKXTelDriveEvents returns new OptStreamEventsOKXTelDriveEvents with value set to v.
+func NewOptStreamEventsOKXTelDriveEvents(v StreamEventsOKXTelDriveEvents) OptStreamEventsOKXTelDriveEvents {
+	return OptStreamEventsOKXTelDriveEvents{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptStreamEventsOKXTelDriveEvents is optional StreamEventsOKXTelDriveEvents.
+type OptStreamEventsOKXTelDriveEvents struct {
+	Value StreamEventsOKXTelDriveEvents
+	Set   bool
+}
+
+// IsSet returns true if OptStreamEventsOKXTelDriveEvents was set.
+func (o OptStreamEventsOKXTelDriveEvents) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptStreamEventsOKXTelDriveEvents) Reset() {
+	var v StreamEventsOKXTelDriveEvents
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptStreamEventsOKXTelDriveEvents) SetTo(v StreamEventsOKXTelDriveEvents) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptStreamEventsOKXTelDriveEvents) Get() (v StreamEventsOKXTelDriveEvents, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptStreamEventsOKXTelDriveEvents) Or(d StreamEventsOKXTelDriveEvents) StreamEventsOKXTelDriveEvents {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptString returns new OptString with value set to v.
 func NewOptString(v string) OptString {
 	return OptString{
@@ -9466,6 +11785,52 @@ func (o OptUUID) Get() (v UUID, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptUUID) Or(d UUID) UUID {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptUploadCompleteRequest returns new OptUploadCompleteRequest with value set to v.
+func NewOptUploadCompleteRequest(v UploadCompleteRequest) OptUploadCompleteRequest {
+	return OptUploadCompleteRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptUploadCompleteRequest is optional UploadCompleteRequest.
+type OptUploadCompleteRequest struct {
+	Value UploadCompleteRequest
+	Set   bool
+}
+
+// IsSet returns true if OptUploadCompleteRequest was set.
+func (o OptUploadCompleteRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptUploadCompleteRequest) Reset() {
+	var v UploadCompleteRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptUploadCompleteRequest) SetTo(v UploadCompleteRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptUploadCompleteRequest) Get() (v UploadCompleteRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptUploadCompleteRequest) Or(d UploadCompleteRequest) UploadCompleteRequest {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -9760,6 +12125,14 @@ func (*PauseJobQueueNotFound) pauseJobQueueRes() {}
 type PauseJobQueueUnauthorized ErrorEnvelope
 
 func (*PauseJobQueueUnauthorized) pauseJobQueueRes() {}
+
+type PausePeriodicJobConflict ErrorEnvelope
+
+func (*PausePeriodicJobConflict) pausePeriodicJobRes() {}
+
+type PausePeriodicJobForbidden ErrorEnvelope
+
+func (*PausePeriodicJobForbidden) pausePeriodicJobRes() {}
 
 type PausePeriodicJobNotFound ErrorEnvelope
 
@@ -10309,6 +12682,471 @@ func (s *PeriodicJobUpdateArgs) init() PeriodicJobUpdateArgs {
 	return m
 }
 
+// All occurrences of one fault. The other fields are those of the last occurrence.
+// Ref: #/components/schemas/Problem
+type Problem struct {
+	// The same fault keeps its ID.
+	ID       string          `json:"id"`
+	Source   ProblemSource   `json:"source"`
+	Severity ProblemSeverity `json:"severity"`
+	// Stable name of what happened, for the server log the name of the event.
+	Event   string    `json:"event"`
+	Count   int64     `json:"count"`
+	FirstAt time.Time `json:"firstAt"`
+	LastAt  time.Time `json:"lastAt"`
+	// Name of the file, upload, bot or channel, for the server log only if it belongs to the user.
+	Subject OptString `json:"subject"`
+	// Stable name of the cause.
+	Reason OptString `json:"reason"`
+	// Error code of the API.
+	Code OptString `json:"code"`
+	// Telegram's name for the error, such as FLOOD_WAIT.
+	TelegramError OptString `json:"telegramError"`
+	// HTTP status of the answer of the server.
+	Status OptInt32 `json:"status"`
+	// Error code of PostgreSQL, such as 42P01.
+	SqlState OptString `json:"sqlState"`
+	// API operation that failed.
+	Operation OptString `json:"operation"`
+	// Kind of the task or of the Telegram request, or the step at which a part of an upload failed.
+	Kind   OptString    `json:"kind"`
+	Advice OptBotAdvice `json:"advice"`
+	// End of a wait or of a login, or the next try of a task.
+	Until OptDateTime `json:"until"`
+	// Task that runs a bot again. The other fields tell the last finished answer.
+	OpenJobId OptString `json:"openJobId"`
+	// Next try of that task, if it waits for one.
+	NextTryAt OptDateTime `json:"nextTryAt"`
+	RequestId OptString   `json:"requestId"`
+	JobId     OptString   `json:"jobId"`
+	BotId     OptInt64    `json:"botId"`
+	ChannelId OptInt64    `json:"channelId"`
+	FileId    OptUUID     `json:"fileId"`
+	UploadId  OptUUID     `json:"uploadId"`
+}
+
+// GetID returns the value of ID.
+func (s *Problem) GetID() string {
+	return s.ID
+}
+
+// GetSource returns the value of Source.
+func (s *Problem) GetSource() ProblemSource {
+	return s.Source
+}
+
+// GetSeverity returns the value of Severity.
+func (s *Problem) GetSeverity() ProblemSeverity {
+	return s.Severity
+}
+
+// GetEvent returns the value of Event.
+func (s *Problem) GetEvent() string {
+	return s.Event
+}
+
+// GetCount returns the value of Count.
+func (s *Problem) GetCount() int64 {
+	return s.Count
+}
+
+// GetFirstAt returns the value of FirstAt.
+func (s *Problem) GetFirstAt() time.Time {
+	return s.FirstAt
+}
+
+// GetLastAt returns the value of LastAt.
+func (s *Problem) GetLastAt() time.Time {
+	return s.LastAt
+}
+
+// GetSubject returns the value of Subject.
+func (s *Problem) GetSubject() OptString {
+	return s.Subject
+}
+
+// GetReason returns the value of Reason.
+func (s *Problem) GetReason() OptString {
+	return s.Reason
+}
+
+// GetCode returns the value of Code.
+func (s *Problem) GetCode() OptString {
+	return s.Code
+}
+
+// GetTelegramError returns the value of TelegramError.
+func (s *Problem) GetTelegramError() OptString {
+	return s.TelegramError
+}
+
+// GetStatus returns the value of Status.
+func (s *Problem) GetStatus() OptInt32 {
+	return s.Status
+}
+
+// GetSqlState returns the value of SqlState.
+func (s *Problem) GetSqlState() OptString {
+	return s.SqlState
+}
+
+// GetOperation returns the value of Operation.
+func (s *Problem) GetOperation() OptString {
+	return s.Operation
+}
+
+// GetKind returns the value of Kind.
+func (s *Problem) GetKind() OptString {
+	return s.Kind
+}
+
+// GetAdvice returns the value of Advice.
+func (s *Problem) GetAdvice() OptBotAdvice {
+	return s.Advice
+}
+
+// GetUntil returns the value of Until.
+func (s *Problem) GetUntil() OptDateTime {
+	return s.Until
+}
+
+// GetOpenJobId returns the value of OpenJobId.
+func (s *Problem) GetOpenJobId() OptString {
+	return s.OpenJobId
+}
+
+// GetNextTryAt returns the value of NextTryAt.
+func (s *Problem) GetNextTryAt() OptDateTime {
+	return s.NextTryAt
+}
+
+// GetRequestId returns the value of RequestId.
+func (s *Problem) GetRequestId() OptString {
+	return s.RequestId
+}
+
+// GetJobId returns the value of JobId.
+func (s *Problem) GetJobId() OptString {
+	return s.JobId
+}
+
+// GetBotId returns the value of BotId.
+func (s *Problem) GetBotId() OptInt64 {
+	return s.BotId
+}
+
+// GetChannelId returns the value of ChannelId.
+func (s *Problem) GetChannelId() OptInt64 {
+	return s.ChannelId
+}
+
+// GetFileId returns the value of FileId.
+func (s *Problem) GetFileId() OptUUID {
+	return s.FileId
+}
+
+// GetUploadId returns the value of UploadId.
+func (s *Problem) GetUploadId() OptUUID {
+	return s.UploadId
+}
+
+// SetID sets the value of ID.
+func (s *Problem) SetID(val string) {
+	s.ID = val
+}
+
+// SetSource sets the value of Source.
+func (s *Problem) SetSource(val ProblemSource) {
+	s.Source = val
+}
+
+// SetSeverity sets the value of Severity.
+func (s *Problem) SetSeverity(val ProblemSeverity) {
+	s.Severity = val
+}
+
+// SetEvent sets the value of Event.
+func (s *Problem) SetEvent(val string) {
+	s.Event = val
+}
+
+// SetCount sets the value of Count.
+func (s *Problem) SetCount(val int64) {
+	s.Count = val
+}
+
+// SetFirstAt sets the value of FirstAt.
+func (s *Problem) SetFirstAt(val time.Time) {
+	s.FirstAt = val
+}
+
+// SetLastAt sets the value of LastAt.
+func (s *Problem) SetLastAt(val time.Time) {
+	s.LastAt = val
+}
+
+// SetSubject sets the value of Subject.
+func (s *Problem) SetSubject(val OptString) {
+	s.Subject = val
+}
+
+// SetReason sets the value of Reason.
+func (s *Problem) SetReason(val OptString) {
+	s.Reason = val
+}
+
+// SetCode sets the value of Code.
+func (s *Problem) SetCode(val OptString) {
+	s.Code = val
+}
+
+// SetTelegramError sets the value of TelegramError.
+func (s *Problem) SetTelegramError(val OptString) {
+	s.TelegramError = val
+}
+
+// SetStatus sets the value of Status.
+func (s *Problem) SetStatus(val OptInt32) {
+	s.Status = val
+}
+
+// SetSqlState sets the value of SqlState.
+func (s *Problem) SetSqlState(val OptString) {
+	s.SqlState = val
+}
+
+// SetOperation sets the value of Operation.
+func (s *Problem) SetOperation(val OptString) {
+	s.Operation = val
+}
+
+// SetKind sets the value of Kind.
+func (s *Problem) SetKind(val OptString) {
+	s.Kind = val
+}
+
+// SetAdvice sets the value of Advice.
+func (s *Problem) SetAdvice(val OptBotAdvice) {
+	s.Advice = val
+}
+
+// SetUntil sets the value of Until.
+func (s *Problem) SetUntil(val OptDateTime) {
+	s.Until = val
+}
+
+// SetOpenJobId sets the value of OpenJobId.
+func (s *Problem) SetOpenJobId(val OptString) {
+	s.OpenJobId = val
+}
+
+// SetNextTryAt sets the value of NextTryAt.
+func (s *Problem) SetNextTryAt(val OptDateTime) {
+	s.NextTryAt = val
+}
+
+// SetRequestId sets the value of RequestId.
+func (s *Problem) SetRequestId(val OptString) {
+	s.RequestId = val
+}
+
+// SetJobId sets the value of JobId.
+func (s *Problem) SetJobId(val OptString) {
+	s.JobId = val
+}
+
+// SetBotId sets the value of BotId.
+func (s *Problem) SetBotId(val OptInt64) {
+	s.BotId = val
+}
+
+// SetChannelId sets the value of ChannelId.
+func (s *Problem) SetChannelId(val OptInt64) {
+	s.ChannelId = val
+}
+
+// SetFileId sets the value of FileId.
+func (s *Problem) SetFileId(val OptUUID) {
+	s.FileId = val
+}
+
+// SetUploadId sets the value of UploadId.
+func (s *Problem) SetUploadId(val OptUUID) {
+	s.UploadId = val
+}
+
+// Ref: #/components/schemas/ProblemList
+type ProblemList struct {
+	// Newest first.
+	Items []Problem `json:"items"`
+	// All problems, also those beyond the limit.
+	Total     int32     `json:"total"`
+	CheckedAt time.Time `json:"checkedAt"`
+	// Problems of the server log are known from this time on: the start of the server.
+	LogSince time.Time `json:"logSince"`
+}
+
+// GetItems returns the value of Items.
+func (s *ProblemList) GetItems() []Problem {
+	return s.Items
+}
+
+// GetTotal returns the value of Total.
+func (s *ProblemList) GetTotal() int32 {
+	return s.Total
+}
+
+// GetCheckedAt returns the value of CheckedAt.
+func (s *ProblemList) GetCheckedAt() time.Time {
+	return s.CheckedAt
+}
+
+// GetLogSince returns the value of LogSince.
+func (s *ProblemList) GetLogSince() time.Time {
+	return s.LogSince
+}
+
+// SetItems sets the value of Items.
+func (s *ProblemList) SetItems(val []Problem) {
+	s.Items = val
+}
+
+// SetTotal sets the value of Total.
+func (s *ProblemList) SetTotal(val int32) {
+	s.Total = val
+}
+
+// SetCheckedAt sets the value of CheckedAt.
+func (s *ProblemList) SetCheckedAt(val time.Time) {
+	s.CheckedAt = val
+}
+
+// SetLogSince sets the value of LogSince.
+func (s *ProblemList) SetLogSince(val time.Time) {
+	s.LogSince = val
+}
+
+func (*ProblemList) listProblemsRes() {}
+
+// Ref: #/components/schemas/ProblemSeverity
+type ProblemSeverity string
+
+const (
+	ProblemSeverityWarning ProblemSeverity = "warning"
+	ProblemSeverityError   ProblemSeverity = "error"
+)
+
+// AllValues returns all ProblemSeverity values.
+func (ProblemSeverity) AllValues() []ProblemSeverity {
+	return []ProblemSeverity{
+		ProblemSeverityWarning,
+		ProblemSeverityError,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ProblemSeverity) MarshalText() ([]byte, error) {
+	switch s {
+	case ProblemSeverityWarning:
+		return []byte(s), nil
+	case ProblemSeverityError:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ProblemSeverity) UnmarshalText(data []byte) error {
+	switch ProblemSeverity(data) {
+	case ProblemSeverityWarning:
+		*s = ProblemSeverityWarning
+		return nil
+	case ProblemSeverityError:
+		*s = ProblemSeverityError
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/ProblemSource
+type ProblemSource string
+
+const (
+	ProblemSourceTask    ProblemSource = "task"
+	ProblemSourceFile    ProblemSource = "file"
+	ProblemSourceUpload  ProblemSource = "upload"
+	ProblemSourceBot     ProblemSource = "bot"
+	ProblemSourceChannel ProblemSource = "channel"
+	ProblemSourceLogin   ProblemSource = "login"
+	ProblemSourceServer  ProblemSource = "server"
+)
+
+// AllValues returns all ProblemSource values.
+func (ProblemSource) AllValues() []ProblemSource {
+	return []ProblemSource{
+		ProblemSourceTask,
+		ProblemSourceFile,
+		ProblemSourceUpload,
+		ProblemSourceBot,
+		ProblemSourceChannel,
+		ProblemSourceLogin,
+		ProblemSourceServer,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ProblemSource) MarshalText() ([]byte, error) {
+	switch s {
+	case ProblemSourceTask:
+		return []byte(s), nil
+	case ProblemSourceFile:
+		return []byte(s), nil
+	case ProblemSourceUpload:
+		return []byte(s), nil
+	case ProblemSourceBot:
+		return []byte(s), nil
+	case ProblemSourceChannel:
+		return []byte(s), nil
+	case ProblemSourceLogin:
+		return []byte(s), nil
+	case ProblemSourceServer:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ProblemSource) UnmarshalText(data []byte) error {
+	switch ProblemSource(data) {
+	case ProblemSourceTask:
+		*s = ProblemSourceTask
+		return nil
+	case ProblemSourceFile:
+		*s = ProblemSourceFile
+		return nil
+	case ProblemSourceUpload:
+		*s = ProblemSourceUpload
+		return nil
+	case ProblemSourceBot:
+		*s = ProblemSourceBot
+		return nil
+	case ProblemSourceChannel:
+		*s = ProblemSourceChannel
+		return nil
+	case ProblemSourceLogin:
+		*s = ProblemSourceLogin
+		return nil
+	case ProblemSourceServer:
+		*s = ProblemSourceServer
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 type ProvisionBotNotFound ErrorEnvelope
 
 func (*ProvisionBotNotFound) provisionBotRes() {}
@@ -10440,6 +13278,10 @@ type PutFileViewStateNotFound ErrorEnvelope
 
 func (*PutFileViewStateNotFound) putFileViewStateRes() {}
 
+type PutFileViewStateRequestEntityTooLarge ErrorEnvelope
+
+func (*PutFileViewStateRequestEntityTooLarge) putFileViewStateRes() {}
+
 type PutFileViewStateUnauthorized ErrorEnvelope
 
 func (*PutFileViewStateUnauthorized) putFileViewStateRes() {}
@@ -10447,6 +13289,72 @@ func (*PutFileViewStateUnauthorized) putFileViewStateRes() {}
 type PutFileViewStateUnprocessableEntity ErrorEnvelope
 
 func (*PutFileViewStateUnprocessableEntity) putFileViewStateRes() {}
+
+type PutGuardedUploadPartBadRequest ErrorEnvelope
+
+func (*PutGuardedUploadPartBadRequest) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartConflict ErrorEnvelope
+
+func (*PutGuardedUploadPartConflict) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartCreated UploadPart
+
+func (*PutGuardedUploadPartCreated) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartForbidden ErrorEnvelope
+
+func (*PutGuardedUploadPartForbidden) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartGone ErrorEnvelope
+
+func (*PutGuardedUploadPartGone) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartNotFound ErrorEnvelope
+
+func (*PutGuardedUploadPartNotFound) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartOK UploadPart
+
+func (*PutGuardedUploadPartOK) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartPreconditionFailed ErrorEnvelope
+
+func (*PutGuardedUploadPartPreconditionFailed) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartReq struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s PutGuardedUploadPartReq) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+type PutGuardedUploadPartRequestEntityTooLarge ErrorEnvelope
+
+func (*PutGuardedUploadPartRequestEntityTooLarge) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartServiceUnavailable ErrorEnvelope
+
+func (*PutGuardedUploadPartServiceUnavailable) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartTooManyRequests ErrorEnvelope
+
+func (*PutGuardedUploadPartTooManyRequests) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartUnauthorized ErrorEnvelope
+
+func (*PutGuardedUploadPartUnauthorized) putGuardedUploadPartRes() {}
+
+type PutGuardedUploadPartUnprocessableEntity ErrorEnvelope
+
+func (*PutGuardedUploadPartUnprocessableEntity) putGuardedUploadPartRes() {}
 
 type PutPublicShareUploadPartBadRequest ErrorEnvelope
 
@@ -10514,6 +13422,10 @@ type PutUploadPartCreated UploadPart
 
 func (*PutUploadPartCreated) putUploadPartRes() {}
 
+type PutUploadPartForbidden ErrorEnvelope
+
+func (*PutUploadPartForbidden) putUploadPartRes() {}
+
 type PutUploadPartGone ErrorEnvelope
 
 func (*PutUploadPartGone) putUploadPartRes() {}
@@ -10568,6 +13480,10 @@ type RefreshCookieSessionUnauthorized ErrorEnvelope
 
 func (*RefreshCookieSessionUnauthorized) refreshCookieSessionRes() {}
 
+type RefreshSessionRequestEntityTooLarge ErrorEnvelope
+
+func (*RefreshSessionRequestEntityTooLarge) refreshSessionRes() {}
+
 type RefreshSessionTooManyRequests ErrorEnvelope
 
 func (*RefreshSessionTooManyRequests) refreshSessionRes() {}
@@ -10596,6 +13512,22 @@ type RemoveFileBookmarksNoContent struct{}
 
 func (*RemoveFileBookmarksNoContent) removeFileBookmarksRes() {}
 
+type RemoveFileBookmarksRequestEntityTooLarge ErrorEnvelope
+
+func (*RemoveFileBookmarksRequestEntityTooLarge) removeFileBookmarksRes() {}
+
+type RemoveFileBookmarksUnauthorized ErrorEnvelope
+
+func (*RemoveFileBookmarksUnauthorized) removeFileBookmarksRes() {}
+
+type ResetPeriodicJobsForbidden ErrorEnvelope
+
+func (*ResetPeriodicJobsForbidden) resetPeriodicJobsRes() {}
+
+type ResetPeriodicJobsUnauthorized ErrorEnvelope
+
+func (*ResetPeriodicJobsUnauthorized) resetPeriodicJobsRes() {}
+
 type RestoreFileConflict ErrorEnvelope
 
 func (*RestoreFileConflict) restoreFileRes() {}
@@ -10607,6 +13539,10 @@ func (*RestoreFileNotFound) restoreFileRes() {}
 type RestoreFileUnauthorized ErrorEnvelope
 
 func (*RestoreFileUnauthorized) restoreFileRes() {}
+
+type RestoreFileUnprocessableEntity ErrorEnvelope
+
+func (*RestoreFileUnprocessableEntity) restoreFileRes() {}
 
 // ResumeJobQueueNoContent is response for ResumeJobQueue operation.
 type ResumeJobQueueNoContent struct{}
@@ -10620,6 +13556,14 @@ func (*ResumeJobQueueNotFound) resumeJobQueueRes() {}
 type ResumeJobQueueUnauthorized ErrorEnvelope
 
 func (*ResumeJobQueueUnauthorized) resumeJobQueueRes() {}
+
+type ResumePeriodicJobConflict ErrorEnvelope
+
+func (*ResumePeriodicJobConflict) resumePeriodicJobRes() {}
+
+type ResumePeriodicJobForbidden ErrorEnvelope
+
+func (*ResumePeriodicJobForbidden) resumePeriodicJobRes() {}
 
 type ResumePeriodicJobNotFound ErrorEnvelope
 
@@ -11726,13 +14670,25 @@ func (s *StreamEventsOKCacheControl) UnmarshalText(data []byte) error {
 
 // StreamEventsOKHeaders wraps StreamEventsOK with response headers.
 type StreamEventsOKHeaders struct {
-	CacheControl StreamEventsOKCacheControl
-	Response     StreamEventsOK
+	CacheControl         StreamEventsOKCacheControl
+	XTelDriveEvents      OptStreamEventsOKXTelDriveEvents
+	XTelDriveHeartbeatMs OptInt32
+	Response             StreamEventsOK
 }
 
 // GetCacheControl returns the value of CacheControl.
 func (s *StreamEventsOKHeaders) GetCacheControl() StreamEventsOKCacheControl {
 	return s.CacheControl
+}
+
+// GetXTelDriveEvents returns the value of XTelDriveEvents.
+func (s *StreamEventsOKHeaders) GetXTelDriveEvents() OptStreamEventsOKXTelDriveEvents {
+	return s.XTelDriveEvents
+}
+
+// GetXTelDriveHeartbeatMs returns the value of XTelDriveHeartbeatMs.
+func (s *StreamEventsOKHeaders) GetXTelDriveHeartbeatMs() OptInt32 {
+	return s.XTelDriveHeartbeatMs
 }
 
 // GetResponse returns the value of Response.
@@ -11743,6 +14699,16 @@ func (s *StreamEventsOKHeaders) GetResponse() StreamEventsOK {
 // SetCacheControl sets the value of CacheControl.
 func (s *StreamEventsOKHeaders) SetCacheControl(val StreamEventsOKCacheControl) {
 	s.CacheControl = val
+}
+
+// SetXTelDriveEvents sets the value of XTelDriveEvents.
+func (s *StreamEventsOKHeaders) SetXTelDriveEvents(val OptStreamEventsOKXTelDriveEvents) {
+	s.XTelDriveEvents = val
+}
+
+// SetXTelDriveHeartbeatMs sets the value of XTelDriveHeartbeatMs.
+func (s *StreamEventsOKHeaders) SetXTelDriveHeartbeatMs(val OptInt32) {
+	s.XTelDriveHeartbeatMs = val
 }
 
 // SetResponse sets the value of Response.
@@ -11767,6 +14733,40 @@ func (s *StreamEventsOKRawTextEventStream) SetResponse(val *http.Response) {
 
 func (*StreamEventsOKRawTextEventStream) streamEventsRes() {}
 
+type StreamEventsOKXTelDriveEvents string
+
+const (
+	StreamEventsOKXTelDriveEventsOrdered StreamEventsOKXTelDriveEvents = "ordered"
+)
+
+// AllValues returns all StreamEventsOKXTelDriveEvents values.
+func (StreamEventsOKXTelDriveEvents) AllValues() []StreamEventsOKXTelDriveEvents {
+	return []StreamEventsOKXTelDriveEvents{
+		StreamEventsOKXTelDriveEventsOrdered,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s StreamEventsOKXTelDriveEvents) MarshalText() ([]byte, error) {
+	switch s {
+	case StreamEventsOKXTelDriveEventsOrdered:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *StreamEventsOKXTelDriveEvents) UnmarshalText(data []byte) error {
+	switch StreamEventsOKXTelDriveEvents(data) {
+	case StreamEventsOKXTelDriveEventsOrdered:
+		*s = StreamEventsOKXTelDriveEventsOrdered
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 type StreamEventsServiceUnavailable ErrorEnvelope
 
 func (*StreamEventsServiceUnavailable) streamEventsRes() {}
@@ -11783,6 +14783,10 @@ type StreamEventsUnprocessableEntity ErrorEnvelope
 
 func (*StreamEventsUnprocessableEntity) streamEventsRes() {}
 
+type SyncChannelsConflict ErrorEnvelope
+
+func (*SyncChannelsConflict) syncChannelsRes() {}
+
 type SyncChannelsNotFound ErrorEnvelope
 
 func (*SyncChannelsNotFound) syncChannelsRes() {}
@@ -11790,6 +14794,10 @@ func (*SyncChannelsNotFound) syncChannelsRes() {}
 type SyncChannelsOKApplicationJSON []ChannelSummary
 
 func (*SyncChannelsOKApplicationJSON) syncChannelsRes() {}
+
+type SyncChannelsRequestEntityTooLarge ErrorEnvelope
+
+func (*SyncChannelsRequestEntityTooLarge) syncChannelsRes() {}
 
 type SyncChannelsTooManyRequests ErrorEnvelope
 
@@ -11853,6 +14861,10 @@ func (s *TelegramLoginStartRequest) SetPhoneNumber(val string) {
 	s.PhoneNumber = val
 }
 
+type TelegramLoginStartRequestEntityTooLarge ErrorEnvelope
+
+func (*TelegramLoginStartRequestEntityTooLarge) telegramLoginStartRes() {}
+
 // Ref: #/components/schemas/TelegramLoginStartResponse
 type TelegramLoginStartResponse struct {
 	FlowId           UUID      `json:"flowId"`
@@ -11910,6 +14922,10 @@ type TelegramLoginVerifyCodeGone ErrorEnvelope
 
 func (*TelegramLoginVerifyCodeGone) telegramLoginVerifyCodeRes() {}
 
+type TelegramLoginVerifyCodeRequestEntityTooLarge ErrorEnvelope
+
+func (*TelegramLoginVerifyCodeRequestEntityTooLarge) telegramLoginVerifyCodeRes() {}
+
 type TelegramLoginVerifyCodeTooManyRequests ErrorEnvelope
 
 func (*TelegramLoginVerifyCodeTooManyRequests) telegramLoginVerifyCodeRes() {}
@@ -11929,6 +14945,10 @@ func (*TelegramLoginVerifyPasswordBadRequest) telegramLoginVerifyPasswordRes() {
 type TelegramLoginVerifyPasswordGone ErrorEnvelope
 
 func (*TelegramLoginVerifyPasswordGone) telegramLoginVerifyPasswordRes() {}
+
+type TelegramLoginVerifyPasswordRequestEntityTooLarge ErrorEnvelope
+
+func (*TelegramLoginVerifyPasswordRequestEntityTooLarge) telegramLoginVerifyPasswordRes() {}
 
 type TelegramLoginVerifyPasswordTooManyRequests ErrorEnvelope
 
@@ -11990,6 +15010,10 @@ func (s *TelegramQRLoginPollRequest) GetFlowId() UUID {
 func (s *TelegramQRLoginPollRequest) SetFlowId(val UUID) {
 	s.FlowId = val
 }
+
+type TelegramQRLoginPollRequestEntityTooLarge ErrorEnvelope
+
+func (*TelegramQRLoginPollRequestEntityTooLarge) telegramQRLoginPollRes() {}
 
 type TelegramQRLoginPollTooManyRequests ErrorEnvelope
 
@@ -12277,6 +15301,14 @@ type TrashFileUnauthorized ErrorEnvelope
 
 func (*TrashFileUnauthorized) trashFileRes() {}
 
+type TrashFileUnprocessableEntity ErrorEnvelope
+
+func (*TrashFileUnprocessableEntity) trashFileRes() {}
+
+type TrashPublicShareFileConflict ErrorEnvelope
+
+func (*TrashPublicShareFileConflict) trashPublicShareFileRes() {}
+
 type TrashPublicShareFileForbidden ErrorEnvelope
 
 func (*TrashPublicShareFileForbidden) trashPublicShareFileRes() {}
@@ -12310,6 +15342,10 @@ type UpdateAdminUserNotFound ErrorEnvelope
 
 func (*UpdateAdminUserNotFound) updateAdminUserRes() {}
 
+type UpdateAdminUserRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateAdminUserRequestEntityTooLarge) updateAdminUserRes() {}
+
 type UpdateAdminUserUnauthorized ErrorEnvelope
 
 func (*UpdateAdminUserUnauthorized) updateAdminUserRes() {}
@@ -12321,6 +15357,10 @@ func (*UpdateAdminUserUnprocessableEntity) updateAdminUserRes() {}
 type UpdateFileAccessGrantNotFound ErrorEnvelope
 
 func (*UpdateFileAccessGrantNotFound) updateFileAccessGrantRes() {}
+
+type UpdateFileAccessGrantRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateFileAccessGrantRequestEntityTooLarge) updateFileAccessGrantRes() {}
 
 type UpdateFileAccessGrantUnauthorized ErrorEnvelope
 
@@ -12342,6 +15382,10 @@ type UpdateFilePreconditionFailed ErrorEnvelope
 
 func (*UpdateFilePreconditionFailed) updateFileRes() {}
 
+type UpdateFileRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateFileRequestEntityTooLarge) updateFileRes() {}
+
 type UpdateFileUnauthorized ErrorEnvelope
 
 func (*UpdateFileUnauthorized) updateFileRes() {}
@@ -12354,9 +15398,21 @@ type UpdatePeriodicJobBadRequest ErrorEnvelope
 
 func (*UpdatePeriodicJobBadRequest) updatePeriodicJobRes() {}
 
+type UpdatePeriodicJobConflict ErrorEnvelope
+
+func (*UpdatePeriodicJobConflict) updatePeriodicJobRes() {}
+
+type UpdatePeriodicJobForbidden ErrorEnvelope
+
+func (*UpdatePeriodicJobForbidden) updatePeriodicJobRes() {}
+
 type UpdatePeriodicJobNotFound ErrorEnvelope
 
 func (*UpdatePeriodicJobNotFound) updatePeriodicJobRes() {}
+
+type UpdatePeriodicJobRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdatePeriodicJobRequestEntityTooLarge) updatePeriodicJobRes() {}
 
 type UpdatePeriodicJobUnauthorized ErrorEnvelope
 
@@ -12378,6 +15434,10 @@ type UpdatePublicShareFilePreconditionFailed ErrorEnvelope
 
 func (*UpdatePublicShareFilePreconditionFailed) updatePublicShareFileRes() {}
 
+type UpdatePublicShareFileRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdatePublicShareFileRequestEntityTooLarge) updatePublicShareFileRes() {}
+
 type UpdatePublicShareFileUnauthorized ErrorEnvelope
 
 func (*UpdatePublicShareFileUnauthorized) updatePublicShareFileRes() {}
@@ -12390,6 +15450,10 @@ type UpdateShareNotFound ErrorEnvelope
 
 func (*UpdateShareNotFound) updateShareRes() {}
 
+type UpdateShareRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateShareRequestEntityTooLarge) updateShareRes() {}
+
 type UpdateShareUnauthorized ErrorEnvelope
 
 func (*UpdateShareUnauthorized) updateShareRes() {}
@@ -12398,6 +15462,10 @@ type UpdateShareUnprocessableEntity ErrorEnvelope
 
 func (*UpdateShareUnprocessableEntity) updateShareRes() {}
 
+type UpdateUserPreferencesRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateUserPreferencesRequestEntityTooLarge) updateUserPreferencesRes() {}
+
 type UpdateUserPreferencesUnauthorized ErrorEnvelope
 
 func (*UpdateUserPreferencesUnauthorized) updateUserPreferencesRes() {}
@@ -12405,6 +15473,33 @@ func (*UpdateUserPreferencesUnauthorized) updateUserPreferencesRes() {}
 type UpdateUserPreferencesUnprocessableEntity ErrorEnvelope
 
 func (*UpdateUserPreferencesUnprocessableEntity) updateUserPreferencesRes() {}
+
+// Current-attempt plaintext EOF and optional whole-source tree hash.
+// Ref: #/components/schemas/UploadCompleteRequest
+type UploadCompleteRequest struct {
+	Size int64       `json:"size"`
+	Hash OptFileHash `json:"hash"`
+}
+
+// GetSize returns the value of Size.
+func (s *UploadCompleteRequest) GetSize() int64 {
+	return s.Size
+}
+
+// GetHash returns the value of Hash.
+func (s *UploadCompleteRequest) GetHash() OptFileHash {
+	return s.Hash
+}
+
+// SetSize sets the value of Size.
+func (s *UploadCompleteRequest) SetSize(val int64) {
+	s.Size = val
+}
+
+// SetHash sets the value of Hash.
+func (s *UploadCompleteRequest) SetHash(val OptFileHash) {
+	s.Hash = val
+}
 
 // Ref: #/components/schemas/UploadCreateRequest
 type UploadCreateRequest struct {
@@ -12417,7 +15512,7 @@ type UploadCreateRequest struct {
 	Hash           OptFileHash                          `json:"hash"`
 	Encryption     OptBool                              `json:"encryption"`
 	ConflictPolicy OptUploadCreateRequestConflictPolicy `json:"conflictPolicy"`
-	// Optional preferred part size. The server may choose a different value.
+	// Optional preferred part size, rounded upward to a 16 MiB multiple.
 	PreferredPartSize OptInt64 `json:"preferredPartSize"`
 }
 
@@ -12600,13 +15695,14 @@ func (s *UploadDailyStatistics) SetCompletedFiles(val int64) {
 // Ref: #/components/schemas/UploadImportRequest
 type UploadImportRequest struct {
 	// Destination folder UUID or absolute drive path from root.
-	Destination     string                        `json:"destination"`
-	Sources         []UploadImportSource          `json:"sources"`
-	Headers         OptUploadImportRequestHeaders `json:"headers"`
-	Exclude         []string                      `json:"exclude"`
-	MinSize         OptString                     `json:"minSize"`
-	MaxSize         OptString                     `json:"maxSize"`
-	PartConcurrency OptInt32                      `json:"partConcurrency"`
+	Destination string                        `json:"destination"`
+	Sources     []UploadImportSource          `json:"sources"`
+	Headers     OptUploadImportRequestHeaders `json:"headers"`
+	Exclude     []string                      `json:"exclude"`
+	MinSize     OptString                     `json:"minSize"`
+	MaxSize     OptString                     `json:"maxSize"`
+	// Parts of one local file sent at the same time. HTTP sources are read once and sent part by part.
+	PartConcurrency OptInt32 `json:"partConcurrency"`
 	// Preferred upload part size. Values are aligned to the nearest 16 MiB.
 	ChunkSize  OptInt64 `json:"chunkSize"`
 	Encryption OptBool  `json:"encryption"`
@@ -12991,7 +16087,7 @@ type UploadPreferences struct {
 	ConflictPolicy NameConflictPolicy `json:"conflictPolicy"`
 	// Number of browser uploads that run at the same time.
 	Concurrency int32 `json:"concurrency"`
-	// Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB.
+	// Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB.
 	PreferredPartSize int64 `json:"preferredPartSize"`
 }
 
@@ -13040,7 +16136,7 @@ type UploadPreferencesUpdate struct {
 	Encryption     OptBool               `json:"encryption"`
 	ConflictPolicy OptNameConflictPolicy `json:"conflictPolicy"`
 	Concurrency    OptInt32              `json:"concurrency"`
-	// Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB.
+	// Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB.
 	PreferredPartSize OptInt64 `json:"preferredPartSize"`
 }
 
@@ -13096,11 +16192,13 @@ type UploadSession struct {
 	Encryption     bool               `json:"encryption"`
 	ConflictPolicy NameConflictPolicy `json:"conflictPolicy"`
 	PartSize       int64              `json:"partSize"`
-	State          UploadState        `json:"state"`
-	ExpiresAt      time.Time          `json:"expiresAt"`
-	CreatedAt      time.Time          `json:"createdAt"`
-	CompletedAt    OptDateTime        `json:"completedAt"`
-	FileId         OptUUID            `json:"fileId"`
+	// Requires current-attempt completion proof and exact-body part replay.
+	RequiresCompletionManifest UploadSessionRequiresCompletionManifest `json:"requiresCompletionManifest"`
+	State                      UploadState                             `json:"state"`
+	ExpiresAt                  time.Time                               `json:"expiresAt"`
+	CreatedAt                  time.Time                               `json:"createdAt"`
+	CompletedAt                OptDateTime                             `json:"completedAt"`
+	FileId                     OptUUID                                 `json:"fileId"`
 }
 
 // GetID returns the value of ID.
@@ -13151,6 +16249,11 @@ func (s *UploadSession) GetConflictPolicy() NameConflictPolicy {
 // GetPartSize returns the value of PartSize.
 func (s *UploadSession) GetPartSize() int64 {
 	return s.PartSize
+}
+
+// GetRequiresCompletionManifest returns the value of RequiresCompletionManifest.
+func (s *UploadSession) GetRequiresCompletionManifest() UploadSessionRequiresCompletionManifest {
+	return s.RequiresCompletionManifest
 }
 
 // GetState returns the value of State.
@@ -13228,6 +16331,11 @@ func (s *UploadSession) SetPartSize(val int64) {
 	s.PartSize = val
 }
 
+// SetRequiresCompletionManifest sets the value of RequiresCompletionManifest.
+func (s *UploadSession) SetRequiresCompletionManifest(val UploadSessionRequiresCompletionManifest) {
+	s.RequiresCompletionManifest = val
+}
+
 // SetState sets the value of State.
 func (s *UploadSession) SetState(val UploadState) {
 	s.State = val
@@ -13253,9 +16361,24 @@ func (s *UploadSession) SetFileId(val OptUUID) {
 	s.FileId = val
 }
 
+func (*UploadSession) createGuardedUploadRes()     {}
 func (*UploadSession) createPublicShareUploadRes() {}
 func (*UploadSession) createUploadRes()            {}
 func (*UploadSession) getUploadRes()               {}
+
+// Requires current-attempt completion proof and exact-body part replay.
+type UploadSessionRequiresCompletionManifest bool
+
+const (
+	UploadSessionRequiresCompletionManifestTrue UploadSessionRequiresCompletionManifest = true
+)
+
+// AllValues returns all UploadSessionRequiresCompletionManifest values.
+func (UploadSessionRequiresCompletionManifest) AllValues() []UploadSessionRequiresCompletionManifest {
+	return []UploadSessionRequiresCompletionManifest{
+		UploadSessionRequiresCompletionManifestTrue,
+	}
+}
 
 // Ref: #/components/schemas/UploadState
 type UploadState string

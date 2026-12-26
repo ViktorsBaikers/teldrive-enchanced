@@ -2,7 +2,8 @@ import { hashKey } from "@tanstack/react-query";
 import { create } from "zustand";
 import { apiFetch } from "@/api/client";
 import { invalidResponse, normalizeApiError, userMessage } from "@/api/errors";
-import type { FileEntry, UploadPart, UploadSession, UserPreferences } from "@/api/types";
+import type { components } from "@/api/schema";
+import type { FileEntry, UploadSession, UserPreferences } from "@/api/types";
 import { newClientId } from "@/features/shared/client-id";
 import { newIdempotencyKey } from "@/features/shared/idempotency";
 import { getQueryClient } from "@/lib/queryClient";
@@ -30,6 +31,8 @@ export type UploadTask = {
   progress: number;
   uploadedBytes: number;
   uploadId?: string;
+  createKey: string;
+  createPayload?: string;
   partSize?: number;
   fileId?: string;
   error?: string;
@@ -101,6 +104,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
         mimeType: file.type || "application/octet-stream",
         modTime: file.lastModified,
         parentId,
+        createKey: newIdempotencyKey(),
         path,
         relativePath,
         status: "queued",
@@ -160,45 +164,23 @@ async function jsonRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-async function listStoredParts(uploadId: string, signal: AbortSignal) {
-  let cursor: string | undefined;
-  const result: UploadPart[] = [];
-  do {
-    const query = new URLSearchParams({ limit: "200" });
-    if (cursor) query.set("cursor", cursor);
-    const page = await jsonRequest<{ items: UploadPart[]; nextCursor?: string }>(
-      `/v1/uploads/${encodeURIComponent(uploadId)}/parts?${query}`,
-      { signal },
-    );
-    result.push(...page.items);
-    cursor = page.nextCursor || undefined;
-  } while (cursor);
-  return result.filter((part) => part.state === "stored");
-}
+type UploadCompleteRequest = components["schemas"]["UploadCompleteRequest"];
 
 async function getOrCreateSession(task: UploadTask, signal: AbortSignal): Promise<UploadSession> {
   if (task.uploadId) {
-    try {
-      const existing = await jsonRequest<UploadSession>(
-        `/v1/uploads/${encodeURIComponent(task.uploadId)}`,
-        { signal },
-      );
-      if (!validUploadSession(existing))
-        throw invalidResponse("The upload session response is malformed.");
-      return existing;
-    } catch (error) {
-      if (![404, 410].includes(normalizeApiError(error).status)) throw error;
-    }
+    const existing = await jsonRequest<UploadSession>(
+      `/v1/uploads/${encodeURIComponent(task.uploadId)}`,
+      { signal },
+    );
+    if (!validUploadSession(existing))
+      throw invalidResponse("The upload session response is malformed.");
+    return existing;
   }
-  const { uploads } = await getQueryClient().ensureQueryData(preferencesQueryOptions());
-  const parentId = await resolveTaskParent(task, signal);
-  const created = await jsonRequest<UploadSession>("/v1/uploads", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": newIdempotencyKey(),
-    },
-    body: JSON.stringify({
+  let payload = task.createPayload;
+  if (payload === undefined) {
+    const { uploads } = await getQueryClient().ensureQueryData(preferencesQueryOptions());
+    const parentId = await resolveTaskParent(task, signal);
+    payload = JSON.stringify({
       parentId,
       name: task.name,
       size: task.size,
@@ -207,12 +189,42 @@ async function getOrCreateSession(task: UploadTask, signal: AbortSignal): Promis
       encryption: uploads.encryption,
       conflictPolicy: uploads.conflictPolicy,
       preferredPartSize: uploads.preferredPartSize,
-    }),
+    });
+    // Persist before sending: a lost response must replay this exact admission.
+    useUploadStore.getState().patchTask(task.id, { createPayload: payload });
+  }
+  const created = await jsonRequest<UploadSession>("/v1/uploads", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": task.createKey,
+    },
+    body: payload,
     signal,
   });
   if (!validUploadSession(created))
     throw invalidResponse("The upload session response is malformed.");
   return created;
+}
+
+type UploadPartPage = { items: components["schemas"]["UploadPart"][]; nextCursor?: string };
+
+// Parts stored while the server has uploads.hashing-enabled=false have no checksum. The
+// server refuses them a second time because it cannot compare the bytes, so a resume skips them.
+async function storedPartsWithoutChecksum(uploadId: string, signal: AbortSignal) {
+  const parts = new Set<number>();
+  let cursor: string | undefined;
+  do {
+    const query = cursor ? `?${new URLSearchParams({ cursor })}` : "";
+    const page = await jsonRequest<UploadPartPage>(
+      `/v1/uploads/${encodeURIComponent(uploadId)}/parts${query}`,
+      { signal },
+    );
+    for (const part of page.items)
+      if (part.state === "stored" && !part.checksum) parts.add(part.partNo);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return parts;
 }
 
 function escapeRegex(value: string) {
@@ -283,6 +295,7 @@ async function resolveTaskParent(task: UploadTask, signal: AbortSignal) {
   return parentId;
 }
 
+// Resolves to whether the server stored a checksum of the part.
 function uploadPart(
   uploadId: string,
   partNo: number,
@@ -290,7 +303,7 @@ function uploadPart(
   signal: AbortSignal,
   onProgress: (uploadedBytes: number) => void,
 ) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<boolean>((resolve, reject) => {
     const request = new XMLHttpRequest();
     const abort = () => request.abort();
     request.open("PUT", `/api/v1/uploads/${encodeURIComponent(uploadId)}/parts/${partNo}`);
@@ -300,16 +313,18 @@ function uploadPart(
     });
     request.addEventListener("load", () => {
       signal.removeEventListener("abort", abort);
-      if (request.status >= 200 && request.status < 300) {
-        onProgress(body.size);
-        resolve();
-        return;
-      }
       let responseBody: unknown;
       try {
         responseBody = JSON.parse(request.responseText);
       } catch {
         responseBody = undefined;
+      }
+      if (request.status >= 200 && request.status < 300) {
+        onProgress(body.size);
+        resolve(
+          Boolean((responseBody as components["schemas"]["UploadPart"] | undefined)?.checksum),
+        );
+        return;
       }
       reject(
         normalizeApiError(
@@ -339,9 +354,12 @@ function validUploadSession(value: UploadSession) {
   return Boolean(
     value &&
       typeof value.id === "string" &&
-      typeof value.partSize === "number" &&
+      value.id.length > 0 &&
+      value.requiresCompletionManifest === true &&
+      Number.isSafeInteger(value.partSize) &&
       value.partSize > 0 &&
-      typeof value.state === "string",
+      value.partSize % (16 * 1024 * 1024) === 0 &&
+      (value.state === "open" || value.state === "completed"),
   );
 }
 
@@ -362,43 +380,49 @@ async function runTask(taskId: string) {
   controllers.set(taskId, controller);
   store.patchTask(taskId, { status: "running", error: undefined });
   try {
+    if (!Number.isSafeInteger(file.size) || file.size < 0)
+      throw invalidResponse("The upload session response is malformed.");
     const session = await getOrCreateSession(task, controller.signal);
-    if (session.state === "completed") {
-      files.delete(taskId);
-      store.patchTask(taskId, {
-        status: "completed",
-        progress: 100,
-        uploadedBytes: task.size,
-        uploadId: session.id,
-        fileId: session.fileId,
-      });
-      refreshUploadedFiles();
-      return;
-    }
-    if (session.state !== "open") throw new Error(`Upload session is ${session.state}.`);
+    if (Math.ceil(file.size / session.partSize) > 2147483647)
+      throw invalidResponse("The upload session response is malformed.");
     store.patchTask(taskId, { uploadId: session.id, partSize: session.partSize });
-    const storedParts = await listStoredParts(session.id, controller.signal);
-    const stored = new Map(storedParts.map((part) => [part.partNo, part.plainSize]));
-    let uploaded = [...stored.values()].reduce((sum, size) => sum + size, 0);
+    const skipped = task.uploadId
+      ? await storedPartsWithoutChecksum(session.id, controller.signal)
+      : new Set<number>();
+    let hashed: boolean | undefined;
+    let uploaded = 0;
     store.patchTask(taskId, {
       uploadedBytes: uploaded,
       progress: task.size ? Math.round((uploaded / task.size) * 100) : 100,
     });
-    const totalParts = task.size === 0 ? 0 : Math.ceil(task.size / session.partSize);
+    const totalParts = file.size === 0 ? 0 : Math.ceil(file.size / session.partSize);
     for (let partNo = 1; partNo <= totalParts; partNo++) {
       if (controller.signal.aborted) throw new DOMException("Upload paused", "AbortError");
-      if (stored.has(partNo)) continue;
       const start = (partNo - 1) * session.partSize;
-      const end = Math.min(task.size, start + session.partSize);
+      const end = Math.min(file.size, start + session.partSize);
       const blob = file.slice(start, end);
       const uploadedBeforePart = uploaded;
-      await uploadPart(session.id, partNo, blob, controller.signal, (partUploadedBytes) => {
-        const currentUploaded = uploadedBeforePart + partUploadedBytes;
-        store.patchTask(taskId, {
-          uploadedBytes: currentUploaded,
-          progress: task.size ? Math.round((currentUploaded / task.size) * 100) : 100,
-        });
-      });
+      let partHashed = false;
+      if (!skipped.has(partNo))
+        partHashed = await uploadPart(
+          session.id,
+          partNo,
+          blob,
+          controller.signal,
+          (partUploadedBytes) => {
+            const currentUploaded = uploadedBeforePart + partUploadedBytes;
+            store.patchTask(taskId, {
+              uploadedBytes: currentUploaded,
+              progress: task.size ? Math.round((currentUploaded / task.size) * 100) : 100,
+            });
+          },
+        );
+      // The server never completes a mix, so do not send the rest of the file first.
+      hashed ??= partHashed;
+      if (hashed !== partHashed)
+        throw invalidResponse(
+          "The server's hashing setting changed during this upload. Cancel it and upload the file again.",
+        );
       uploaded = uploadedBeforePart + blob.size;
       store.patchTask(taskId, {
         uploadedBytes: uploaded,
@@ -409,7 +433,11 @@ async function runTask(taskId: string) {
       `/v1/uploads/${encodeURIComponent(session.id)}/complete`,
       {
         method: "POST",
-        headers: { "Idempotency-Key": newIdempotencyKey() },
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": newIdempotencyKey(),
+        },
+        body: JSON.stringify({ size: file.size } satisfies UploadCompleteRequest),
         signal: controller.signal,
       },
     );
@@ -421,7 +449,7 @@ async function runTask(taskId: string) {
       fileId: completed.id,
       error: undefined,
     });
-    refreshUploadedFiles();
+    void refreshUploadedFiles();
   } catch (error) {
     if (controller.signal.aborted) {
       const current = useUploadStore.getState().tasks.find((item) => item.id === taskId);
@@ -434,15 +462,40 @@ async function runTask(taskId: string) {
   }
 }
 
-function refreshUploadedFiles() {
+let listingsChanged = false;
+let refreshingListings = false;
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Refreshes active listings and marks other directories stale for the next visit: at once, then at
+ * most once a second. The next upload does not cut off a refresh, or a long list would not load
+ * before the last one; only a refresh without an answer is given up.
+ */
+async function refreshUploadedFiles() {
+  listingsChanged = true;
+  if (refreshingListings) return;
+  refreshingListings = true;
   const queryClient = getQueryClient();
-  // Refresh active listings and mark other directories stale for the next visit.
-  // Refetch failures must not turn a successfully completed upload into a failure.
-  void Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["get", "/v1/files"] }),
-    queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/{fileId}"] }),
-    queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/statistics/drive"] }),
-  ]).catch(() => undefined);
+  while (listingsChanged) {
+    // The first answer for a folder is not asked for again, and it can be older than the upload.
+    listingsChanged =
+      queryClient.isFetching({
+        queryKey: ["get", "/v1/files"],
+        predicate: (query) => query.state.data === undefined,
+      }) > 0;
+    // A failed refresh must not turn a completed upload into a failure.
+    const refreshed = Promise.allSettled([
+      queryClient.invalidateQueries({ queryKey: ["get", "/v1/files"] }),
+      queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/{fileId}"] }),
+      queryClient.invalidateQueries({ queryKey: ["get", "/v1/files/statistics/drive"] }),
+      queryClient.invalidateQueries({ queryKey: ["get", "/v1/storage/broken-files"] }),
+    ]);
+    await Promise.race([refreshed, wait(30_000)]);
+    // Between two refreshes the list has time to load its next page.
+    await wait(1000);
+  }
+  refreshingListings = false;
 }
 
 function schedule() {

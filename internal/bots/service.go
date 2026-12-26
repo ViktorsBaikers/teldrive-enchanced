@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 )
 
@@ -22,7 +24,12 @@ var (
 	ErrInvalidInput = errors.New("invalid bot input")
 	ErrNotFound     = errors.New("bot not found")
 	ErrNotBot       = errors.New("Telegram credential does not belong to a bot")
+	// ErrChannelsChanged says that a channel appeared while a bot was being added to the others.
+	ErrChannelsChanged = errors.New("a new channel appeared while the bot was being added")
 )
+
+// ProvisionChannels is how many channels, newest first, a bot is added to.
+const ProvisionChannels = 200
 
 type Identity struct {
 	ID       int64
@@ -31,10 +38,6 @@ type Identity struct {
 
 type Verifier interface {
 	Verify(context.Context, string) (Identity, error)
-}
-
-type Provisioner interface {
-	ProvisionBot(context.Context, int64, Identity) error
 }
 
 type ListInput struct {
@@ -196,11 +199,16 @@ func (s *Service) verifyPending(ctx context.Context, userID, botID int64, activa
 	if !activate && !force && row.Enabled {
 		return row, nil
 	}
-	token, err := s.cipher.Open("bot-token", row.TokenCiphertext)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt bot token: %w", err)
+	var identity Identity
+	if verifier, ok := s.verifier.(HealthVerifier); ok && !activate {
+		identity, err = verifier.VerifyHealth(ctx, row) // by the saved session: Telegram limits logins by token
+	} else {
+		var token []byte
+		if token, err = s.cipher.Open("bot-token", row.TokenCiphertext); err != nil {
+			return nil, fmt.Errorf("decrypt bot token: %w", err)
+		}
+		identity, err = s.verifier.Verify(ctx, string(token))
 	}
-	identity, err := s.verifier.Verify(ctx, string(token))
 	if err != nil {
 		return nil, err
 	}
@@ -224,13 +232,46 @@ func (s *Service) Activate(ctx context.Context, userID, botID int64, username st
 	return activated, nil
 }
 
-func (s *Service) MarkProvisionFailure(ctx context.Context, userID, botID int64, cause error) error {
+// ActivateMember enables a bot that was added to channels, and to no others. The owner lock
+// orders it with a new channel, which switches off every bot that is not its member.
+func (s *Service) ActivateMember(ctx context.Context, userID, botID int64, username string, channels []*sqlcgen.Channel) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin bot activation: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
+		return err
+	}
+	queries := s.queries.WithTx(tx)
+	current, err := queries.ListChannels(ctx, sqlcgen.ListChannelsParams{UserID: userID, PageSize: ProvisionChannels})
+	if err != nil {
+		return fmt.Errorf("list channels for bot activation: %w", err)
+	}
+	for _, channel := range current {
+		if !slices.ContainsFunc(channels, func(known *sqlcgen.Channel) bool { return known.ChannelID == channel.ChannelID }) {
+			return ErrChannelsChanged
+		}
+	}
+	if _, err := queries.ActivateBot(ctx, sqlcgen.ActivateBotParams{
+		Username: dbtypes.OptionalText(nonEmpty(username)), UserID: userID, BotID: botID,
+	}); err != nil {
+		return fmt.Errorf("activate bot: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit bot activation: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) MarkProvisionFailure(ctx context.Context, userID, botID int64, cause error, tokenRejected bool) error {
 	message := "bot provisioning failed"
 	if cause != nil {
 		message = cause.Error()
 	}
 	_, err := s.queries.MarkBotProvisionFailure(ctx, sqlcgen.MarkBotProvisionFailureParams{
-		LastError: dbtypes.OptionalText(&message), UserID: userID, BotID: botID,
+		TokenRejected: tokenRejected,
+		LastError:     dbtypes.OptionalText(&message), UserID: userID, BotID: botID,
 	})
 	return err
 }
@@ -260,6 +301,15 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]*sqlcgen.Bot, error
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list bots: %w", err)
+	}
+	return rows, nil
+}
+
+// Channels returns the channels to which a run adds a bot.
+func (s *Service) Channels(ctx context.Context, userID int64) ([]*sqlcgen.Channel, error) {
+	rows, err := s.queries.ListChannels(ctx, sqlcgen.ListChannelsParams{UserID: userID, PageSize: ProvisionChannels})
+	if err != nil {
+		return nil, fmt.Errorf("list the channels of the bots: %w", err)
 	}
 	return rows, nil
 }

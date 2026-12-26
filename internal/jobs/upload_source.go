@@ -1,7 +1,10 @@
 package jobs
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -15,11 +18,14 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -31,7 +37,9 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
+	"github.com/tgdrive/teldrive/v2/internal/treehash"
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
 )
 
@@ -41,7 +49,11 @@ const (
 	skipAboveMaxSize = "above_max_size"
 )
 
-var errInvalidUploadSource = errors.New("invalid upload source")
+var (
+	errInvalidUploadSource = errors.New("invalid upload source")
+	errSourceTimeout       = errors.New("the server did not answer in time")
+	errSourceSizeChanged   = fmt.Errorf("%w: source size changed since the import was queued; start a new import", errInvalidUploadSource)
+)
 
 const (
 	UploadBatchKind    = "teldrive_upload_batch"
@@ -112,12 +124,15 @@ func (UploadSourceArgs) InsertOpts() river.InsertOpts {
 
 type UploadBatchWorker struct {
 	river.WorkerDefaults[UploadBatchArgs]
+	pool             *pgxpool.Pool
+	uploads          *uploads.Service
 	httpClient       *http.Client
 	catalog          *catalog.Service
 	localImportRoots []string
+	commit           func(context.Context, pgx.Tx) error
 }
 
-func NewUploadBatchWorker(httpClient *http.Client, catalogService *catalog.Service, localImportRoots ...[]string) *UploadBatchWorker {
+func NewUploadBatchWorker(pool *pgxpool.Pool, httpClient *http.Client, catalogService *catalog.Service, uploadService *uploads.Service, localImportRoots ...[]string) *UploadBatchWorker {
 	if httpClient == nil {
 		httpClient = NewUploadHTTPClient()
 	}
@@ -125,99 +140,372 @@ func NewUploadBatchWorker(httpClient *http.Client, catalogService *catalog.Servi
 	if len(localImportRoots) > 0 {
 		roots = append([]string(nil), localImportRoots[0]...)
 	}
-	return &UploadBatchWorker{httpClient: httpClient, catalog: catalogService, localImportRoots: roots}
+	return &UploadBatchWorker{pool: pool, uploads: uploadService, httpClient: httpClient, catalog: catalogService, localImportRoots: roots, commit: func(ctx context.Context, tx pgx.Tx) error { return tx.Commit(ctx) }}
 }
 
 func (w *UploadBatchWorker) Timeout(*river.Job[UploadBatchArgs]) time.Duration { return time.Hour }
 
-func (w *UploadBatchWorker) Work(ctx context.Context, job *river.Job[UploadBatchArgs]) error {
-	if job.Args.UserID <= 0 || len(job.Args.Sources) == 0 {
+func (w *UploadBatchWorker) Work(ctx context.Context, job *river.Job[UploadBatchArgs]) (workErr error) {
+	if w == nil || w.pool == nil || w.uploads == nil || w.catalog == nil || job == nil || job.JobRow == nil || job.ID <= 0 {
+		return ErrRuntimeNotConfigured
+	}
+	defer func() {
+		if errors.Is(workErr, uploads.ErrParentUnavailable) || errors.Is(workErr, catalog.ErrParentUnavailable) {
+			workErr = river.JobCancel(workErr)
+		}
+	}()
+	if job.Args.UserID <= 0 || job.Args.BatchID == "" {
 		return errInvalidUploadSource
 	}
-	parentID, err := w.resolveDestination(ctx, job.Args)
+	args, err := canonicalUploadBatchArgs(job.Args)
 	if err != nil {
 		return err
+	}
+	batchID := uuid.MustParse(args.BatchID)
+	fingerprint, err := uploadBatchFingerprint(args)
+	if err != nil {
+		return err
+	}
+	batch, err := w.uploads.GetImportBatch(ctx, args.UserID, batchID, job.ID)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(batch.RequestFingerprint, fingerprint[:]) {
+		return lifecycle.ErrRequestMismatch
+	}
+	if batch.TerminalFailureCode.Valid {
+		return river.JobCancel(uploads.ErrParentUnavailable)
+	}
+	// Validate persisted Q pins even on a dispatched replay, without resolving paths.
+	pins, err := sqlcgen.New(w.pool).ListImportDestinationPins(ctx, sqlcgen.ListImportDestinationPinsParams{UserID: args.UserID, BatchID: dbtypes.UUID(batchID)})
+	if err != nil {
+		return err
+	}
+	if len(pins) != len(args.Sources)+1 {
+		return lifecycle.ErrRequestMismatch
+	}
+	for i, pin := range pins {
+		if pin.DestinationOrdinal != int32(i)-1 || pin.AnchorIsRoot == pin.AnchorID.Valid || len(pin.SpecFingerprint) != 32 || len(pin.RemainderFingerprint) != 32 || pin.RemainderSegments < 0 {
+			return lifecycle.ErrRequestMismatch
+		}
+	}
+	if batch.Dispatched {
+		return nil
 	}
 	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
 	if err != nil {
 		return fmt.Errorf("get River client: %w", err)
 	}
-	filter, err := newUploadFilter(job.Args.Exclude, job.Args.MinSize, job.Args.MaxSize)
+	filter, err := newUploadFilter(args.Exclude, args.MinSize, args.MaxSize)
 	if err != nil {
 		return err
 	}
-	partConcurrency := job.Args.PartConcurrency
-	if partConcurrency <= 0 {
-		partConcurrency = 4
+	concurrency := args.PartConcurrency
+	if concurrency <= 0 {
+		concurrency = 4
 	}
-	if partConcurrency > 16 {
-		return fmt.Errorf("%w: part concurrency exceeds 16", errInvalidUploadSource)
+	if concurrency > 16 {
+		return errInvalidUploadSource
 	}
-	chunkSize, err := normalizeUploadChunkSize(job.Args.ChunkSize)
+	chunkSize, err := normalizeUploadChunkSize(args.ChunkSize)
 	if err != nil {
 		return err
 	}
-	batchID := job.Args.BatchID
-	if _, err := uuid.Parse(batchID); err != nil {
-		return fmt.Errorf("%w: invalid batch id", errInvalidUploadSource)
+	expanded, failures, err := w.expandAll(ctx, args, filter)
+	if err != nil {
+		return err
 	}
-	index := 0
-	insertParams := make([]river.InsertManyParams, 0)
-	for _, source := range job.Args.Sources {
-		files, err := w.expand(ctx, source, job.Args.Headers, filter)
-		if err != nil {
-			return err
-		}
+	var sources []UploadFileSource
+	var destinations []uploads.ImportSourceDestination
+	for ordinal, files := range expanded {
 		for _, file := range files {
-			args := UploadSourceArgs{BatchID: batchID, SourceIndex: index, UserID: job.Args.UserID, ParentID: parentID, Source: file, PartConcurrency: partConcurrency, ChunkSize: chunkSize, Encryption: job.Args.Encryption}
-			insertParams = append(insertParams, river.InsertManyParams{Args: args})
-			index++
+			if len(sources) >= math.MaxInt32 {
+				return errInvalidUploadSource
+			}
+			directory, _ := path.Split(file.DestinationPath)
+			destinations = append(destinations, uploads.ImportSourceDestination{AttemptID: uuid.New(), SourceIndex: int32(len(sources)), DestinationOrdinal: int32(ordinal), Directory: strings.TrimSuffix(directory, "/")})
+			sources = append(sources, file)
 		}
 	}
-	if len(insertParams) > 0 {
-		if _, err := client.InsertMany(ctx, insertParams); err != nil {
-			return fmt.Errorf("insert upload source jobs: %w", err)
+	tx, err := w.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer rollbackJobTransaction(tx, &workErr)
+	// Each new folder emits an event, and an import may need more of them than the row cap allows.
+	if _, err = tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		return fmt.Errorf("select bulk event lane: %w", err)
+	}
+	if err = lifecycle.LockOwnerTx(ctx, tx, args.UserID); err != nil {
+		return err
+	}
+	base, err := parseOptionalUUID(args.ParentID)
+	if err != nil {
+		return err
+	}
+	reservation, err := w.uploads.ReserveImportBatchTx(ctx, tx, uploads.ReserveImportBatchInput{
+		UserID: args.UserID, BatchID: batchID, OriginJobID: job.ID, RequestFingerprint: fingerprint,
+		BaseParentID: base, Destination: args.Destination, SourceDestinations: uploadBatchSourceDestinations(args), Sources: destinations,
+	})
+	if err != nil {
+		return err
+	}
+	if reservation.Dispatched {
+		return nil
+	}
+	if len(reservation.Sources) != len(sources) {
+		return lifecycle.ErrRequestMismatch
+	}
+	params := make([]river.InsertManyParams, len(sources))
+	for i, destination := range reservation.Sources {
+		parent := ""
+		if destination.ParentID != nil {
+			parent = destination.ParentID.String()
+		}
+		params[i] = river.InsertManyParams{Args: UploadSourceArgs{BatchID: args.BatchID, SourceIndex: int(destination.SourceIndex), UserID: args.UserID, ParentID: parent, Source: sources[i], PartConcurrency: concurrency, ChunkSize: chunkSize, Encryption: args.Encryption},
+			InsertOpts: &river.InsertOpts{Metadata: importJobMetadata(args.UserID, sources[i].DestinationPath, 0)}}
+	}
+	children := make([]uploads.ImportChild, len(params))
+	if len(params) > 0 {
+		results, insertErr := client.InsertManyTx(ctx, tx, params)
+		if insertErr != nil {
+			return fmt.Errorf("insert upload source jobs: %w", insertErr)
+		}
+		if len(results) != len(params) {
+			return errors.New("upload source insert returned wrong child count")
+		}
+		for i, result := range results {
+			if result == nil || result.Job == nil || result.Job.ID <= 0 {
+				return errors.New("upload source insert returned no positive job ID")
+			}
+			children[i] = uploads.ImportChild{AttemptID: reservation.Sources[i].AttemptID, SourceIndex: reservation.Sources[i].SourceIndex, JobID: result.Job.ID}
 		}
 	}
-	return nil
+	if err = w.uploads.RecordImportChildrenTx(ctx, tx, uploads.RecordImportChildrenInput{UserID: args.UserID, BatchID: batchID, OriginJobID: job.ID, Destinations: reservation, Children: children}); err != nil {
+		return err
+	}
+	output := UploadBatchOutput{Sources: len(args.Sources), Read: len(args.Sources), Files: len(sources)}
+	missed := args
+	missed.Sources = nil
+	for ordinal, failure := range failures {
+		if failure == nil {
+			continue
+		}
+		missed.Sources = append(missed.Sources, args.Sources[ordinal])
+		output.Read--
+		output.Failed = append(output.Failed, UploadBatchFailure{Source: ordinal + 1, Name: importSourceName(args.Sources[ordinal]), Reason: failure.reason, Error: failure.err.Error()})
+	}
+	// An import of its own tries each missed source again, so that a retry reads no other source.
+	inserted, err := insertSourceImportsTx(ctx, tx, client, w.uploads, missed, job.ID)
+	if err != nil {
+		return fmt.Errorf("insert imports of the sources that failed: %w", err)
+	}
+	for i, id := range inserted {
+		if id > 0 {
+			output.Failed[i].JobID = strconv.FormatInt(id, 10)
+		}
+	}
+	if _, err = client.JobUpdateTx(ctx, tx, job.ID, &river.JobUpdateParams{Output: output}); err != nil {
+		return fmt.Errorf("record import output: %w", err)
+	}
+	if err = w.commit(ctx, tx); err == nil {
+		return nil
+	}
+	if errors.Is(err, pgx.ErrTxCommitRollback) {
+		return fmt.Errorf("commit import dispatch: %w", err)
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	committed, readErr := w.uploads.GetImportBatch(readCtx, args.UserID, batchID, job.ID)
+	if readErr != nil {
+		return errors.Join(fmt.Errorf("commit import dispatch: %w", err), readErr)
+	}
+	if committed.TerminalFailureCode.Valid {
+		return errors.Join(err, river.JobCancel(uploads.ErrParentUnavailable))
+	}
+	if committed.Dispatched && bytes.Equal(committed.RequestFingerprint, fingerprint[:]) {
+		return nil
+	}
+	return fmt.Errorf("commit import dispatch: %w", err)
 }
 
-func (w *UploadBatchWorker) resolveDestination(ctx context.Context, args UploadBatchArgs) (string, error) {
-	// ParentID is retained for jobs queued before destination paths were resolved by the worker.
-	if args.Destination == "" {
-		if args.ParentID == "" {
-			return "", nil
-		}
-		if _, err := uuid.Parse(args.ParentID); err != nil {
-			return "", fmt.Errorf("%w: invalid parent id", errInvalidUploadSource)
-		}
-		return args.ParentID, nil
+// UploadBatchOutput tells how many sources of an import could be read. Each other one has a job of its own.
+type UploadBatchOutput struct {
+	Sources int                  `json:"sources"`
+	Read    int                  `json:"read"`
+	Files   int                  `json:"files"`
+	Failed  []UploadBatchFailure `json:"failed,omitempty"`
+}
+
+type UploadBatchFailure struct {
+	Source int    `json:"source"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+	Error  string `json:"error"`
+	JobID  string `json:"jobId,omitempty"`
+}
+
+const (
+	sourceReaders        = 4 // a host that does not answer takes up to 30 seconds
+	sourceFailedText     = "import source failed: "
+	sourceNotFound       = "not_found"
+	sourceRefused        = "refused"
+	sourceUnreachable    = "unreachable"
+	sourceNotAsked       = "not_asked"
+	sourceCertificate    = "certificate"
+	sourcePrivateAddress = "private_address"
+	sourceNoLength       = "no_length"
+	sourceChanged        = "changed"
+	sourceBadAnswer      = "bad_answer"
+	sourceInvalid        = "invalid"
+)
+
+// sourceFailure is the failure of the source itself. Failures reads the reason out of its text.
+type sourceFailure struct {
+	reason string
+	err    error
+}
+
+func (e *sourceFailure) Error() string { return sourceFailedText + e.reason + ": " + e.err.Error() }
+func (e *sourceFailure) Unwrap() error { return e.err }
+
+// silentHosts finds the hosts that keep the connection and say nothing: each link would be waited for.
+type silentHosts struct {
+	mu       sync.Mutex
+	timeouts map[string]int // one after another
+}
+
+func (h *silentHosts) skip(host string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.timeouts[host] >= sourceReaders
+}
+
+func (h *silentHosts) answered(host string, yes bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if yes {
+		delete(h.timeouts, host)
+	} else {
+		h.timeouts[host]++
 	}
-	if w.catalog == nil {
-		return "", errors.New("upload catalog is not configured")
-	}
-	destination := strings.TrimSpace(args.Destination)
-	if id, err := uuid.Parse(destination); err == nil {
-		file, err := w.catalog.Get(ctx, args.UserID, id)
-		if err != nil {
-			return "", fmt.Errorf("resolve upload destination: %w", err)
-		}
-		if file.Kind != sqlcgen.FileKindFolder || file.Status != sqlcgen.FileStatusActive {
-			return "", fmt.Errorf("%w: destination is not an active folder", errInvalidUploadSource)
-		}
-		return id.String(), nil
-	}
-	if !strings.HasPrefix(destination, "/") {
-		return "", fmt.Errorf("%w: destination path must be absolute", errInvalidUploadSource)
-	}
-	id, err := w.catalog.EnsureFolderPath(ctx, args.UserID, nil, destination)
+}
+
+func sourceHost(source UploadSource) string {
+	parsed, err := url.Parse(strings.TrimSpace(source.URL))
 	if err != nil {
-		return "", fmt.Errorf("create upload destination: %w", err)
+		return ""
 	}
-	if id == nil {
-		return "", nil
+	return parsed.Host
+}
+
+func asSourceFailure(err error) *sourceFailure {
+	if failure, ok := errors.AsType[*sourceFailure](err); ok {
+		return failure
 	}
-	return id.String(), nil
+	reason := sourceInvalid
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		reason = sourceNotFound
+	case errors.Is(err, os.ErrPermission):
+		reason = sourceRefused
+	}
+	return &sourceFailure{reason, err}
+}
+
+func sourceStatusError(prefix string, response *http.Response) error {
+	reason := sourceBadAnswer
+	switch response.StatusCode {
+	case http.StatusNotFound, http.StatusGone:
+		reason = sourceNotFound
+	case http.StatusUnauthorized, http.StatusForbidden:
+		reason = sourceRefused
+	}
+	// Not response.Status: the server writes that text, and PostgreSQL refuses NUL in a stored reason.
+	text := strings.TrimSpace(strconv.Itoa(response.StatusCode) + " " + http.StatusText(response.StatusCode))
+	return &sourceFailure{reason, fmt.Errorf("%s: %s", prefix, text)}
+}
+
+// importSourceName names a source where its arguments are not encrypted: a URL can hold a token.
+func importSourceName(source UploadSource) string {
+	if source.DestinationPath != "" {
+		return withoutNUL(source.DestinationPath)
+	}
+	if source.Type == "local" {
+		return withoutNUL(filepath.Base(source.Path))
+	}
+	parsed, err := url.Parse(strings.TrimSpace(source.URL))
+	if err != nil {
+		return ""
+	}
+	if name := path.Base(parsed.Path); path.Ext(name) != "" {
+		return withoutNUL(name)
+	}
+	return withoutNUL(parsed.Hostname())
+}
+
+// withoutNUL keeps a name writable: PostgreSQL refuses NUL in JSON, and the whole import with it.
+func withoutNUL(name string) string { return strings.ReplaceAll(name, "\x00", "") }
+
+// expandAll reads all sources. One that fails does not stop the others, unless it is the only one.
+func (w *UploadBatchWorker) expandAll(ctx context.Context, args UploadBatchArgs, filter uploadFilter) ([][]UploadFileSource, []*sourceFailure, error) {
+	expanded := make([][]UploadFileSource, len(args.Sources))
+	failures := make([]*sourceFailure, len(args.Sources))
+	var group errgroup.Group
+	group.SetLimit(sourceReaders)
+	// What is not read by then gets an import of its own. The job itself may run for one hour.
+	reading, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	silent := silentHosts{timeouts: make(map[string]int)}
+	for ordinal, source := range args.Sources {
+		group.Go(func() error {
+			if source.Type == "http" && reading.Err() != nil {
+				failures[ordinal] = &sourceFailure{sourceNotAsked, errors.New("not asked: the time for reading the sources was used up")}
+				return nil
+			}
+			host := sourceHost(source)
+			if silent.skip(host) {
+				failures[ordinal] = &sourceFailure{sourceUnreachable, errors.New("not read: the server did not answer for the links before this one")}
+				return nil
+			}
+			files, err := w.expand(reading, source, args.Headers, filter)
+			silent.answered(host, !errors.Is(err, errSourceTimeout))
+			for _, file := range files {
+				if !storableImportPath(file.DestinationPath) {
+					err = errInvalidUploadSource
+				}
+			}
+			if err != nil {
+				failures[ordinal] = asSourceFailure(err)
+				return nil
+			}
+			expanded[ordinal] = files
+			return nil
+		})
+	}
+	_ = group.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if len(failures) == 1 && failures[0] != nil {
+		return nil, nil, failures[0]
+	}
+	return expanded, failures, nil
+}
+
+// storableImportPath tells whether PostgreSQL takes the folders of a file: one that it refuses ends the import of all sources.
+func storableImportPath(value string) bool {
+	folder, name := path.Split(value)
+	if name == "" || name == "." || strings.ContainsRune(value, 0) || !utf8.ValidString(folder) {
+		return false
+	}
+	// As the folder is created: a blank name at its end is left out.
+	for part := range strings.SplitSeq(path.Clean(strings.TrimSpace(strings.TrimSuffix(folder, "/"))), "/") {
+		if strings.Trim(part, " ") == "" || utf8.RuneCountInString(part) > 255 {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *UploadBatchWorker) expand(ctx context.Context, source UploadSource, defaults map[string]string, batchFilter uploadFilter) ([]UploadFileSource, error) {
@@ -251,22 +539,113 @@ type UploadSourceWorker struct {
 	httpClient         *http.Client
 	activeKeyVersion   int32
 	encryptionRequired bool
+	localImportRoots   []string
+	commit             func(context.Context, pgx.Tx) error
+	create             func(context.Context, uploads.CreateInput) (*sqlcgen.UploadSession, error)
 }
 
-func NewUploadSourceWorker(pool *pgxpool.Pool, catalogService *catalog.Service, uploadService *uploads.Service, pipeline *transfer.Pipeline, httpClient *http.Client, activeKeyVersion int32, encryptionRequired bool) *UploadSourceWorker {
+func NewUploadSourceWorker(pool *pgxpool.Pool, catalogService *catalog.Service, uploadService *uploads.Service, pipeline *transfer.Pipeline, httpClient *http.Client, activeKeyVersion int32, encryptionRequired bool, localImportRoots []string) *UploadSourceWorker {
 	if httpClient == nil {
 		httpClient = NewUploadHTTPClient()
 	}
-	return &UploadSourceWorker{pool: pool, queries: sqlcgen.New(pool), catalog: catalogService, uploads: uploadService, pipeline: pipeline, httpClient: httpClient, activeKeyVersion: activeKeyVersion, encryptionRequired: encryptionRequired}
+	return &UploadSourceWorker{pool: pool, queries: sqlcgen.New(pool), catalog: catalogService, uploads: uploadService, pipeline: pipeline, httpClient: httpClient, activeKeyVersion: activeKeyVersion, encryptionRequired: encryptionRequired, localImportRoots: append([]string(nil), localImportRoots...), commit: func(ctx context.Context, tx pgx.Tx) error { return tx.Commit(ctx) }}
 }
 
 func (w *UploadSourceWorker) Timeout(*river.Job[UploadSourceArgs]) time.Duration {
 	return 24 * time.Hour
 }
 
-func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSourceArgs]) error {
-	if w == nil || w.pool == nil || w.catalog == nil || w.uploads == nil || w.pipeline == nil || job.Args.UserID <= 0 {
+func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSourceArgs]) (workErr error) {
+	if w == nil || w.pool == nil || w.catalog == nil || w.uploads == nil || w.pipeline == nil || job == nil || job.JobRow == nil || job.ID <= 0 || job.Args.UserID <= 0 {
 		return ErrRuntimeNotConfigured
+	}
+	defer func() {
+		if errors.Is(workErr, uploads.ErrParentUnavailable) || errors.Is(workErr, catalog.ErrParentUnavailable) {
+			workErr = river.JobCancel(workErr)
+		}
+	}()
+	batchID, err := uuid.Parse(job.Args.BatchID)
+	if err != nil || batchID == uuid.Nil || job.Args.SourceIndex < 0 || job.Args.SourceIndex > math.MaxInt32 {
+		return errInvalidUploadSource
+	}
+	attempt, err := w.uploads.GetImportAttempt(ctx, job.Args.UserID, batchID, int32(job.Args.SourceIndex), job.ID)
+	if err != nil {
+		return err
+	}
+	if attempt.TerminalFailureCode.Valid {
+		return river.JobCancel(uploads.ErrParentUnavailable)
+	}
+	parentValue, hasParent := dbtypes.GoogleUUID(attempt.ParentID)
+	var parentID *uuid.UUID
+	if hasParent {
+		parentID = &parentValue
+	}
+	requestParent, err := parseOptionalUUID(job.Args.ParentID)
+	if err != nil {
+		return err
+	}
+	if dbtypes.OptionalUUID(requestParent) != attempt.ParentID {
+		return lifecycle.ErrRequestMismatch
+	}
+	if attempt.ResultFileID.Valid {
+		id := uuid.UUID(attempt.ResultFileID.Bytes)
+		result, getErr := w.catalog.Get(ctx, job.Args.UserID, id)
+		if getErr != nil {
+			return getErr
+		}
+		if (job.Args.Encryption || w.encryptionRequired) && !result.Encryption {
+			return uploads.ErrInvalidState
+		}
+		var key *int32
+		if result.EncryptionKeyVersion.Valid {
+			value := result.EncryptionKeyVersion.Int32
+			key = &value
+		}
+		_, err = w.catalog.CheckActiveImportResult(ctx, catalog.CheckActiveImportResultInput{UserID: job.Args.UserID, FileID: id, ParentID: parentID, Encryption: result.Encryption, EncryptionKeyVersion: key})
+		return err
+	}
+	var selected *sqlcgen.UploadSession
+	var frozen uploads.CreateInput
+	if attempt.UploadID.Valid {
+		frozen, err = uploads.SelectedImportCreateInput(attempt)
+		if err != nil {
+			return err
+		}
+		if (job.Args.Encryption || w.encryptionRequired) && !frozen.Encryption {
+			return uploads.ErrInvalidState
+		}
+		selected, err = w.uploads.Get(ctx, job.Args.UserID, uuid.UUID(attempt.UploadID.Bytes))
+		if err != nil {
+			if errors.Is(err, uploads.ErrParentUnavailable) {
+				return river.JobCancel(err)
+			}
+			if attempt.SessionMaterialized || !errors.Is(err, uploads.ErrNotFound) {
+				return err
+			}
+		}
+		if selected != nil && selected.State == sqlcgen.UploadStateCompleted {
+			if !selected.FileID.Valid {
+				return uploads.ErrNotFound
+			}
+			var key *int32
+			if selected.EncryptionKeyVersion.Valid {
+				value := selected.EncryptionKeyVersion.Int32
+				key = &value
+			}
+			_, err = w.catalog.CheckActiveImportResult(ctx, catalog.CheckActiveImportResultInput{UserID: job.Args.UserID, FileID: uuid.UUID(selected.FileID.Bytes), ParentID: parentID, Encryption: selected.Encryption, EncryptionKeyVersion: key})
+			return err
+		}
+		if selected != nil && (job.Args.Encryption || w.encryptionRequired) && !selected.Encryption {
+			return uploads.ErrInvalidState
+		}
+		if frozen.Encryption {
+			if frozen.EncryptionKeyVersion == nil {
+				return transfer.ErrEncryptionKey
+			}
+			if err = w.pipeline.ValidateUploadKey(ctx, job.Args.UserID, *frozen.EncryptionKeyVersion); err != nil {
+				return err
+			}
+		}
 	}
 	if job.Args.PartConcurrency <= 0 {
 		job.Args.PartConcurrency = 4
@@ -275,131 +654,186 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	if job.Args.PartConcurrency > 16 {
 		return fmt.Errorf("%w: part concurrency exceeds 16", errInvalidUploadSource)
 	}
-	chunkSize, err := normalizeUploadChunkSize(job.Args.ChunkSize)
-	if err != nil {
-		return err
+	var chunkSize int64
+	if !attempt.UploadID.Valid {
+		chunkSize, err = normalizeUploadChunkSize(job.Args.ChunkSize)
+		if err != nil {
+			return err
+		}
 	}
 	client, _ := river.ClientFromContextSafely[pgx.Tx](ctx)
-	parentID, err := parseOptionalUUID(job.Args.ParentID)
-	if err != nil {
-		return err
-	}
-	directory, name := path.Split(path.Clean(strings.TrimPrefix(job.Args.Source.DestinationPath, "/")))
+	_, name := path.Split(job.Args.Source.DestinationPath)
 	if name == "" || name == "." {
 		return errInvalidUploadSource
 	}
-	parentID, err = w.ensureFolders(ctx, job.Args.UserID, parentID, directory)
-	if err != nil {
-		return err
-	}
-	job.Args.Source.MIMEType, err = w.detectSourceMIME(ctx, job.Args.Source)
-	if err != nil {
-		return err
-	}
-	existing, err := w.queries.ResolveActiveChild(ctx, sqlcgen.ResolveActiveChildParams{UserID: job.Args.UserID, ParentID: dbtypes.OptionalUUID(parentID), Name: name})
-	if err == nil {
-		if existing.Kind != sqlcgen.FileKindFile {
-			return uploads.ErrNameConflict
+	if !attempt.UploadID.Valid {
+		probe := job.Args.Source
+		if parsed, _, e := mime.ParseMediaType(probe.MIMEType); e == nil {
+			probe.MIMEType = parsed
 		}
-		if existing.Size.Valid && existing.Size.Int64 == job.Args.Source.Size && job.Args.Source.HasModTime && modTimesEqual(existing.ModTime.Time, job.Args.Source.ModTime) && existing.MimeType.Valid && existing.MimeType.String == job.Args.Source.MIMEType {
-			output := UploadSourceOutput{Path: job.Args.Source.DestinationPath, SourceType: job.Args.Source.Type, Stage: "skipped", Reason: "destination_matches", Progress: 100, TotalBytes: job.Args.Source.Size, UpdatedAt: time.Now().UTC()}
-			if client != nil && job.JobRow != nil {
+		if err = w.refuseUnknownDestination(ctx, job.Args.UserID, parentID, name, probe, job.Args.Encryption); err != nil {
+			return err
+		}
+	}
+	hadModTime, inspected := job.Args.Source.HasModTime, job.Args.Source.Validator
+	sourceReader, err := w.openSource(ctx, &job.Args.Source)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := sourceReader.Close(); closeErr != nil {
+			workErr = errors.Join(workErr, fmt.Errorf("close upload source: %w", closeErr))
+		}
+	}()
+	if parsed, _, parseErr := mime.ParseMediaType(job.Args.Source.MIMEType); parseErr == nil {
+		job.Args.Source.MIMEType = parsed
+	}
+	buffered := bufio.NewReader(sourceReader)
+	if job.Args.Source.MIMEType == "" || job.Args.Source.MIMEType == "application/octet-stream" {
+		prefix, peekErr := buffered.Peek(512)
+		if peekErr != nil && !errors.Is(peekErr, io.EOF) {
+			return fmt.Errorf("read upload source prefix failed: %w", peekErr)
+		}
+		job.Args.Source.MIMEType = http.DetectContentType(prefix)
+		if parsed, _, parseErr := mime.ParseMediaType(job.Args.Source.MIMEType); parseErr == nil {
+			job.Args.Source.MIMEType = parsed
+		}
+		if job.Args.Source.MIMEType == "application/octet-stream" {
+			if inferred := mime.TypeByExtension(path.Ext(job.Args.Source.DestinationPath)); inferred != "" {
+				if parsed, _, parseErr := mime.ParseMediaType(inferred); parseErr == nil {
+					job.Args.Source.MIMEType = parsed
+				}
+			}
+		}
+	}
+	var session *sqlcgen.UploadSession
+	if attempt.UploadID.Valid {
+		session = selected
+	} else {
+		if err = w.refuseUnknownDestination(ctx, job.Args.UserID, parentID, name, job.Args.Source, job.Args.Encryption); err != nil {
+			return err
+		}
+		existing, resolveErr := w.queries.ResolveActiveChild(ctx, sqlcgen.ResolveActiveChildParams{UserID: job.Args.UserID, ParentID: attempt.ParentID, Name: name})
+		if resolveErr != nil && !errors.Is(resolveErr, pgx.ErrNoRows) {
+			return resolveErr
+		}
+		var matching *sqlcgen.File
+		if resolveErr == nil {
+			if existing.Kind != sqlcgen.FileKindFile {
+				return uploads.ErrNameConflict
+			}
+			if job.Args.Source.Type == "local" && (!job.Args.Encryption || existing.Encryption) && existing.Size.Valid && existing.Size.Int64 == job.Args.Source.Size && existing.HashAlgorithm.String == "blake3" && existing.HashValue.Valid && w.localSourceMatches(ctx, job.Args.Source, existing.HashValue.String) {
+				matching = existing
+			}
+		}
+		input := uploads.CreateInput{UserID: job.Args.UserID, ParentID: parentID, Name: name, ExpectedSize: job.Args.Source.Size, MIMEType: optionalString(job.Args.Source.MIMEType), ModTime: job.Args.Source.ModTime, ConflictPolicy: sqlcgen.NameConflictPolicyReplace, Encryption: job.Args.Encryption, PartSize: chunkSize}
+		if matching == nil {
+			input.ID = uuid.New()
+			if input.Encryption {
+				if w.activeKeyVersion <= 0 {
+					return transfer.ErrEncryptionKey
+				}
+				input.EncryptionKeyVersion = &w.activeKeyVersion
+			}
+		}
+		attempt, err = w.selectImportAttempt(ctx, job, batchID, input, matching)
+		if err != nil {
+			return err
+		}
+		if attempt.UploadID.Valid {
+			frozen, err = uploads.SelectedImportCreateInput(attempt)
+			if err != nil {
+				return err
+			}
+		}
+		if attempt.ResultFileID.Valid {
+			output := UploadSourceOutput{Path: job.Args.Source.DestinationPath, SourceType: job.Args.Source.Type, Stage: "skipped", Reason: "destination_matches", Progress: 100, TotalBytes: job.Args.Source.Size, UpdatedAt: time.Now().UTC(), FileID: uuid.UUID(attempt.ResultFileID.Bytes).String()}
+			if client != nil {
 				return river.RecordOutput(ctx, output)
 			}
 			return nil
 		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("resolve upload destination: %w", err)
 	}
-
-	session, storedParts, err := w.findResumableUpload(ctx, job.Args.UserID, parentID, name, job.Args.Source, job.Args.Encryption)
-	if err != nil {
-		return err
+	if !attempt.UploadID.Valid {
+		return uploads.ErrInvalidState
+	}
+	if name != frozen.Name || job.Args.Source.Size != frozen.ExpectedSize || (frozen.MIMEType == nil && job.Args.Source.MIMEType != "") || (frozen.MIMEType != nil && job.Args.Source.MIMEType != *frozen.MIMEType) || ((hadModTime || job.Args.Source.HasModTime) && !job.Args.Source.ModTime.UTC().Truncate(time.Microsecond).Equal(frozen.ModTime)) {
+		return fmt.Errorf("%w: source metadata differs from selected upload", errInvalidUploadSource)
 	}
 	if session == nil {
-		input := uploads.CreateInput{UserID: job.Args.UserID, ParentID: parentID, Name: name, ExpectedSize: job.Args.Source.Size, MIMEType: optionalString(job.Args.Source.MIMEType), ModTime: job.Args.Source.ModTime, ConflictPolicy: sqlcgen.NameConflictPolicyReplace, Encryption: job.Args.Encryption, PartSize: chunkSize}
-		if input.Encryption {
-			if w.activeKeyVersion <= 0 {
-				return transfer.ErrEncryptionKey
-			}
-			input.EncryptionKeyVersion = &w.activeKeyVersion
+		input := frozen
+		if w.create != nil {
+			session, err = w.create(ctx, input)
+		} else {
+			session, err = w.uploads.Create(ctx, input)
 		}
-		session, err = w.uploads.Create(ctx, input)
 	}
 	if err != nil {
 		return err
 	}
-	if session.State == sqlcgen.UploadStateCompleted {
-		return nil
+	if session.State != sqlcgen.UploadStateOpen {
+		return uploads.ErrInvalidState
 	}
 	uploadID, ok := dbtypes.GoogleUUID(session.ID)
 	if !ok {
 		return errInvalidUploadSource
 	}
-	partCount := int((session.ExpectedSize + session.PartSize - 1) / session.PartSize)
+	partCount := int(session.ExpectedSize / session.PartSize)
+	if session.ExpectedSize%session.PartSize != 0 {
+		partCount++
+	}
 	var jobID int64
 	if job.JobRow != nil {
 		jobID = job.ID
 	}
-	tracker := newUploadProgressTracker(client, jobID, uploadID, job.Args.Source, session.PartSize, job.Args.PartConcurrency, partCount, storedParts)
+	localFile, _ := sourceReader.(*os.File)
+	concurrency := 1
+	if localFile != nil {
+		concurrency = job.Args.PartConcurrency
+	}
+	tracker := newUploadProgressTracker(client, jobID, uploadID, job.Args.Source, session.PartSize, concurrency, partCount, nil)
 	if err := tracker.update(ctx, "uploading", false); err != nil {
 		return err
 	}
-	if partCount == 0 {
-		file, completeErr := w.uploads.Complete(ctx, job.Args.UserID, uploadID)
-		if completeErr != nil {
-			_ = tracker.finish(ctx, "failed", nil)
-			return completeErr
-		}
-		fileID, _ := dbtypes.GoogleUUID(file.ID)
-		return tracker.finish(ctx, "completed", &fileID)
+	parts, err := w.queries.ListUploadPartsByUploadIDs(ctx, []pgtype.UUID{session.ID})
+	if err != nil {
+		return fmt.Errorf("list stored upload parts: %w", err)
 	}
-	group, groupCtx := errgroup.WithContext(ctx)
-	group.SetLimit(job.Args.PartConcurrency)
-	progressCtx, stopProgress := context.WithCancel(ctx)
-	var progressWG sync.WaitGroup
-	progressWG.Go(func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-progressCtx.Done():
-				return
-			case <-ticker.C:
-				_ = tracker.update(progressCtx, "uploading", false)
-			}
-		}
-	})
-	for part := range partCount {
-		if _, ok := storedParts[int32(part+1)]; ok {
-			continue
-		}
-		group.Go(func() error {
-			offset := int64(part) * session.PartSize
-			size := min(session.PartSize, session.ExpectedSize-offset)
-			reader, closeReader, err := w.openPart(groupCtx, job.Args.Source, offset, size)
-			if err != nil {
-				return err
-			}
-			defer closeReader()
-			reader = io.TeeReader(reader, tracker)
-			_, err = w.pipeline.UploadPart(groupCtx, transfer.UploadPartRequest{UserID: job.Args.UserID, UploadID: uploadID, PartNo: int32(part + 1), PlainSize: size, Body: reader})
-			if err == nil {
-				tracker.partCompleted(groupCtx, size)
-			}
-			return err
-		})
-	}
-	groupErr := group.Wait()
-	stopProgress()
-	progressWG.Wait()
-	if groupErr != nil {
+	skip, err := partsToSkip(parts, partCount, w.pipeline.Hashes(session), job.Args.Source, inspected)
+	if err != nil {
 		_ = tracker.finish(ctx, "failed", nil)
-		return groupErr
+		return err
+	}
+	partSource := func(int64, int64) io.Reader { return buffered }
+	if localFile != nil {
+		partSource = fileParts(localFile)
+	}
+	if err := sendSourceParts(ctx, session.ExpectedSize, session.PartSize, concurrency, tracker, partSource, skipParts(skip, func(ctx context.Context, partNo int32, size int64, body io.Reader) error {
+		_, err := w.pipeline.UploadPart(ctx, transfer.UploadPartRequest{UserID: job.Args.UserID, UploadID: uploadID, PartNo: partNo, PlainSize: size, Body: body})
+		return err
+	})); err != nil {
+		_ = tracker.finish(ctx, "failed", nil)
+		return err
+	}
+	if localFile == nil {
+		if _, err := buffered.ReadByte(); !errors.Is(err, io.EOF) {
+			_ = tracker.finish(ctx, "failed", nil)
+			return errors.New("upload source did not end at declared size")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if job.Args.Source.Type == "local" {
-		info, statErr := os.Stat(job.Args.Source.Location)
-		if statErr != nil || info.Size() != job.Args.Source.Size || !info.ModTime().Equal(job.Args.Source.ModTime) {
+		current, openErr := w.openLocalSource(job.Args.Source.Location)
+		if openErr != nil {
+			_ = tracker.finish(ctx, "failed", nil)
+			return fmt.Errorf("%w: local source changed during upload", errInvalidUploadSource)
+		}
+		info, statErr := current.Stat()
+		_ = current.Close()
+		opened, openedErr := localFile.Stat()
+		if statErr != nil || openedErr != nil || !os.SameFile(opened, info) || info.Size() != job.Args.Source.Size || !dbtypes.Date(info.ModTime()).Equal(job.Args.Source.ModTime) {
 			_ = tracker.finish(ctx, "failed", nil)
 			return fmt.Errorf("%w: local source changed during upload", errInvalidUploadSource)
 		}
@@ -407,13 +841,156 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	if err := tracker.update(ctx, "completing", false); err != nil {
 		return err
 	}
-	file, err := w.uploads.Complete(ctx, job.Args.UserID, uploadID)
+	file, err := w.uploads.Complete(ctx, uploads.CompleteInput{UserID: job.Args.UserID, UploadID: uploadID, Size: session.ExpectedSize})
 	if err != nil {
 		_ = tracker.finish(ctx, "failed", nil)
 		return err
 	}
 	fileID, _ := dbtypes.GoogleUUID(file.ID)
 	return tracker.finish(ctx, "completed", &fileID)
+}
+
+// partsToSkip returns the stored parts without a checksum. The server refuses to take them
+// again because it cannot compare them, so a retry reads past them. It refuses the retry
+// when the file could then hold two versions of the source, or parts that cannot be completed
+// together. inspected is the validator that the HTTP source had when the import was queued.
+func partsToSkip(parts []*sqlcgen.UploadPart, partCount int, hashing bool, source UploadFileSource, inspected string) (map[int32]bool, error) {
+	skip := make(map[int32]bool)
+	stored := 0
+	for _, part := range parts {
+		if part.State != sqlcgen.UploadPartStateStored {
+			continue
+		}
+		stored++
+		if !part.Checksum.Valid {
+			skip[part.PartNo] = true
+		}
+	}
+	if stored < partCount && (hashing && len(skip) > 0 || !hashing && len(skip) < stored) {
+		return nil, river.JobCancel(fmt.Errorf("%w: uploads.hashing-enabled was changed since the first part was sent; start a new import", errInvalidUploadSource))
+	}
+	if source.Type != "http" || hashing && len(skip) == 0 {
+		return skip, nil
+	}
+	// As with If-Range, a weak ETag does not prove equal bytes.
+	proven := inspected != "" && !strings.HasPrefix(inspected, "W/")
+	// When all parts are stored, one attempt sent them, because a stream is sent in order.
+	if !proven && len(skip) > 0 && stored < partCount {
+		return nil, river.JobCancel(fmt.Errorf("%w: nothing proves that the HTTP source is unchanged since the interruption (no ETag and no Last-Modified, or a weak ETag) while uploads.hashing-enabled is off; start a new import", errInvalidUploadSource))
+	}
+	if proven && inspected != source.Validator { // another mirror may have answered, so River tries again
+		return nil, fmt.Errorf("%w: HTTP source changed since the import was queued; start a new import", errInvalidUploadSource)
+	}
+	return skip, nil
+}
+
+func fileParts(file io.ReaderAt) func(offset, size int64) io.Reader {
+	return func(offset, size int64) io.Reader { return io.NewSectionReader(file, offset, size) }
+}
+
+type sendPart func(ctx context.Context, partNo int32, size int64, body io.Reader) error
+
+// skipParts reads the parts in skip without sending them: a stream has to pass them.
+func skipParts(skip map[int32]bool, send sendPart) sendPart {
+	return func(ctx context.Context, partNo int32, size int64, body io.Reader) error {
+		if skip[partNo] {
+			_, err := io.Copy(io.Discard, body)
+			return err
+		}
+		return send(ctx, partNo, size, body)
+	}
+}
+
+// sendSourceParts sends up to concurrency parts at once. A source that can be read
+// only once needs a concurrency of 1: its parts are then read and sent in order.
+func sendSourceParts(ctx context.Context, size, partSize int64, concurrency int, tracker *uploadProgressTracker, source func(offset, size int64) io.Reader, send sendPart) error {
+	reportCtx, stopReport := context.WithCancel(ctx)
+	var report sync.WaitGroup
+	defer report.Wait()
+	defer stopReport()
+	report.Go(func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-reportCtx.Done():
+				return
+			case <-ticker.C:
+				_ = tracker.update(reportCtx, "uploading", false)
+			}
+		}
+	})
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(concurrency)
+	for offset := int64(0); offset < size && groupCtx.Err() == nil; offset += partSize {
+		group.Go(func() error {
+			if err := groupCtx.Err(); err != nil {
+				return err
+			}
+			length := min(partSize, size-offset)
+			// Limit each part so the pipeline EOF probe cannot consume the next part.
+			body := &io.LimitedReader{R: source(offset, length), N: length}
+			if err := send(groupCtx, int32(offset/partSize)+1, length, io.TeeReader(body, tracker)); err != nil {
+				return err
+			}
+			if body.N != 0 {
+				return io.ErrUnexpectedEOF
+			}
+			tracker.partCompleted(groupCtx, length)
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+// Selection commits before materialization; uncertain acknowledgements never select another UUID.
+func (w *UploadSourceWorker) selectImportAttempt(ctx context.Context, job *river.Job[UploadSourceArgs], batchID uuid.UUID, input uploads.CreateInput, matching *sqlcgen.File) (attempt *sqlcgen.ImportJobAttempt, workErr error) {
+	tx, err := w.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer rollbackJobTransaction(tx, &workErr)
+	if err = lifecycle.LockOwnerTx(ctx, tx, job.Args.UserID); err != nil {
+		return nil, err
+	}
+	if matching != nil {
+		var key *int32
+		if matching.EncryptionKeyVersion.Valid {
+			value := matching.EncryptionKeyVersion.Int32
+			key = &value
+		}
+		if _, err = w.catalog.CheckActiveImportResultTx(ctx, tx, catalog.CheckActiveImportResultInput{UserID: job.Args.UserID, FileID: uuid.UUID(matching.ID.Bytes), ParentID: input.ParentID, Encryption: matching.Encryption, EncryptionKeyVersion: key}); err != nil {
+			return nil, err
+		}
+		attempt, err = w.uploads.RecordImportResultTx(ctx, tx, uploads.RecordImportResultInput{UserID: job.Args.UserID, BatchID: batchID, SourceIndex: int32(job.Args.SourceIndex), JobID: job.ID, ResultFileID: uuid.UUID(matching.ID.Bytes), Encryption: matching.Encryption, EncryptionKeyVersion: key})
+	} else {
+		attempt, err = w.uploads.ReserveImportAttemptTx(ctx, tx, uploads.ReserveImportAttemptInput{UserID: job.Args.UserID, BatchID: batchID, SourceIndex: int32(job.Args.SourceIndex), JobID: job.ID, UploadID: input.ID, Create: input})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = w.commit(ctx, tx); err == nil {
+		return attempt, nil
+	}
+	if errors.Is(err, pgx.ErrTxCommitRollback) {
+		return nil, fmt.Errorf("commit import selection: %w", err)
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	retained, readErr := w.uploads.GetImportAttempt(readCtx, job.Args.UserID, batchID, int32(job.Args.SourceIndex), job.ID)
+	if readErr != nil {
+		return nil, errors.Join(fmt.Errorf("commit import selection: %w", err), readErr)
+	}
+	if retained.TerminalFailureCode.Valid {
+		return nil, errors.Join(err, river.JobCancel(uploads.ErrParentUnavailable))
+	}
+	if retained.UploadID == attempt.UploadID && retained.ResultFileID == attempt.ResultFileID {
+		return retained, nil
+	}
+	return nil, fmt.Errorf("commit import selection: %w", err)
 }
 
 type UploadSourceOutput struct {
@@ -465,9 +1042,11 @@ func (t *uploadProgressTracker) Write(p []byte) (int, error) {
 }
 
 func (t *uploadProgressTracker) partCompleted(ctx context.Context, size int64) {
+	t.mu.Lock() // a report between the two would miss the part
 	t.transferred.Add(-size)
 	t.stored.Add(size)
 	t.completed.Add(1)
+	t.mu.Unlock()
 	_ = t.update(ctx, "uploading", false)
 }
 
@@ -511,7 +1090,9 @@ func normalizeUploadChunkSize(value int64) (int64, error) {
 	return min(aligned, maxUploadChunk), nil
 }
 
-func (w *UploadSourceWorker) findResumableUpload(ctx context.Context, userID int64, parentID *uuid.UUID, name string, source UploadFileSource, encryption bool) (*sqlcgen.UploadSession, map[int32]int64, error) {
+// refuseUnknownDestination stops an import when an upload of the same file lost its destination.
+// Other open uploads are left to the clients that made them.
+func (w *UploadSourceWorker) refuseUnknownDestination(ctx context.Context, userID int64, parentID *uuid.UUID, name string, source UploadFileSource, encryption bool) error {
 	modTime := pgtype.Timestamptz{}
 	if source.HasModTime {
 		modTime = dbtypes.Time(source.ModTime)
@@ -522,52 +1103,14 @@ func (w *UploadSourceWorker) findResumableUpload(ctx context.Context, userID int
 		HasModTime: source.HasModTime, ModTime: modTime,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("find resumable uploads: %w", err)
+		return fmt.Errorf("find uploads without a destination: %w", err)
 	}
-	if len(sessions) == 0 {
-		return nil, map[int32]int64{}, nil
+	if slices.ContainsFunc(sessions, func(session *sqlcgen.UploadSession) bool {
+		return session.TerminalFailureCode.String == "upload_destination_unknown"
+	}) {
+		return uploads.ErrParentUnavailable
 	}
-	uploadIDs := make([]pgtype.UUID, 0, len(sessions))
-	for _, session := range sessions {
-		uploadIDs = append(uploadIDs, session.ID)
-	}
-	parts, err := w.queries.ListUploadPartsByUploadIDs(ctx, uploadIDs)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list resumable upload parts: %w", err)
-	}
-	partsByUpload := make(map[uuid.UUID][]*sqlcgen.UploadPart, len(sessions))
-	for _, part := range parts {
-		uploadID, ok := dbtypes.GoogleUUID(part.UploadID)
-		if ok {
-			partsByUpload[uploadID] = append(partsByUpload[uploadID], part)
-		}
-	}
-	for _, session := range sessions {
-		uploadID, ok := dbtypes.GoogleUUID(session.ID)
-		if !ok {
-			continue
-		}
-		stored, compatible := resumableStoredParts(partsByUpload[uploadID], session.ExpectedSize, session.PartSize)
-		if compatible {
-			return session, stored, nil
-		}
-	}
-	return nil, map[int32]int64{}, nil
-}
-
-func resumableStoredParts(parts []*sqlcgen.UploadPart, totalSize, partSize int64) (map[int32]int64, bool) {
-	stored := make(map[int32]int64)
-	for _, part := range parts {
-		if part.State != sqlcgen.UploadPartStateStored {
-			continue
-		}
-		offset := int64(part.PartNo-1) * partSize
-		if offset < 0 || offset >= totalSize || part.PlainSize != min(partSize, totalSize-offset) {
-			return nil, false
-		}
-		stored[part.PartNo] = part.PlainSize
-	}
-	return stored, true
+	return nil
 }
 
 func (t *uploadProgressTracker) finish(ctx context.Context, stage string, fileID *uuid.UUID) error {
@@ -582,134 +1125,123 @@ func (t *uploadProgressTracker) finish(ctx context.Context, stage string, fileID
 	return t.update(ctx, stage, true)
 }
 
-func (w *UploadSourceWorker) ensureFolders(ctx context.Context, userID int64, parentID *uuid.UUID, directory string) (*uuid.UUID, error) {
-	for name := range strings.SplitSeq(strings.Trim(directory, "/"), "/") {
-		if name == "" || name == "." {
-			continue
-		}
-		id, err := w.queries.ResolveActiveChildFolder(ctx, sqlcgen.ResolveActiveChildFolderParams{UserID: userID, ParentID: dbtypes.OptionalUUID(parentID), Name: name})
-		if errors.Is(err, pgx.ErrNoRows) {
-			folder, createErr := w.catalog.CreateFolder(ctx, catalog.CreateFolderInput{UserID: userID, ParentID: parentID, Name: name})
-			if errors.Is(createErr, catalog.ErrConflict) {
-				id, err = w.queries.ResolveActiveChildFolder(ctx, sqlcgen.ResolveActiveChildFolderParams{UserID: userID, ParentID: dbtypes.OptionalUUID(parentID), Name: name})
-			} else if createErr != nil {
-				return nil, createErr
-			} else {
-				id = folder.ID
-				err = nil
-			}
-		}
+func (w *UploadSourceWorker) openSource(ctx context.Context, source *UploadFileSource) (io.ReadCloser, error) {
+	if source.Type == "local" {
+		file, err := w.openLocalSource(source.Location)
 		if err != nil {
-			return nil, fmt.Errorf("resolve destination folder: %w", err)
+			return nil, &sourceFailure{sourceNotFound, errors.New("open local upload source failed")}
 		}
-		value, ok := dbtypes.GoogleUUID(id)
-		if !ok {
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			_ = file.Close()
 			return nil, errInvalidUploadSource
 		}
-		parentID = &value
-	}
-	return parentID, nil
-}
-
-func (w *UploadSourceWorker) detectSourceMIME(ctx context.Context, source UploadFileSource) (string, error) {
-	declared := strings.TrimSpace(source.MIMEType)
-	if parsed, _, err := mime.ParseMediaType(declared); err == nil {
-		declared = parsed
-	}
-	if declared != "" && declared != "application/octet-stream" {
-		return declared, nil
-	}
-
-	var reader io.ReadCloser
-	switch source.Type {
-	case "local":
-		file, err := os.Open(source.Location)
-		if err != nil {
-			return "", fmt.Errorf("open source for MIME detection: %w", err)
+		if info.Size() != source.Size {
+			_ = file.Close()
+			return nil, &sourceFailure{sourceChanged, errSourceSizeChanged}
 		}
-		reader = file
-	case "http":
-		if source.Size == 0 {
-			// Empty sources cannot satisfy a byte range. Fall back to
-			// the destination extension without requesting their body.
-			break
-		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.Location, nil)
-		if err != nil {
-			return "", fmt.Errorf("create MIME detection request: %w", err)
-		}
-		applyUploadHeaders(request.Header, source.Headers)
-		request.Header.Set("Range", "bytes=0-511")
-		response, err := w.httpClient.Do(request)
-		if err != nil {
-			return "", errors.New("read HTTP source for MIME detection failed")
-		}
-		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			_ = response.Body.Close()
-			return "", fmt.Errorf("read HTTP source for MIME detection: %s", response.Status)
-		}
-		reader = response.Body
-	default:
-		return "", fmt.Errorf("%w: unsupported source type %q", errInvalidUploadSource, source.Type)
+		source.ModTime, source.HasModTime = dbtypes.Date(info.ModTime()), true
+		return file, nil
 	}
-	buffer := make([]byte, 512)
-	var read int
-	var err error
-	if reader != nil {
-		defer reader.Close()
-		read, err = io.ReadFull(reader, buffer)
-	}
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return "", fmt.Errorf("read source for MIME detection: %w", err)
-	}
-	if read > 0 {
-		detected := http.DetectContentType(buffer[:read])
-		if detected != "application/octet-stream" {
-			if parsed, _, err := mime.ParseMediaType(detected); err == nil {
-				return parsed, nil
-			}
-			return detected, nil
-		}
-	}
-	if inferred := mime.TypeByExtension(path.Ext(source.DestinationPath)); inferred != "" {
-		if parsed, _, err := mime.ParseMediaType(inferred); err == nil {
-			return parsed, nil
-		}
-		return inferred, nil
-	}
-	return "application/octet-stream", nil
-}
-
-func (w *UploadSourceWorker) openPart(ctx context.Context, source UploadFileSource, offset, size int64) (io.Reader, func(), error) {
-	if source.Type == "local" {
-		file, err := os.Open(source.Location)
-		if err != nil {
-			return nil, func() {}, fmt.Errorf("open local upload source: %w", err)
-		}
-		return io.NewSectionReader(file, offset, size), func() { _ = file.Close() }, nil
+	if source.Type != "http" {
+		return nil, errInvalidUploadSource
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.Location, nil)
 	if err != nil {
-		return nil, func() {}, err
+		return nil, errInvalidUploadSource
 	}
-	applyUploadHeaders(request.Header, source.Headers)
-	request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+size-1))
-	if source.Validator != "" {
-		request.Header.Set("If-Range", source.Validator)
+	if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
+		return nil, errInvalidUploadSource
 	}
+	prepareSourceRequest(request, source.Headers)
 	response, err := w.httpClient.Do(request)
 	if err != nil {
-		return nil, func() {}, errors.New("open HTTP upload part request failed")
+		return nil, sourceRequestError("open", err)
 	}
-	if response.StatusCode != http.StatusPartialContent && !(offset == 0 && size == source.Size && response.StatusCode == http.StatusOK) {
+	encoding := strings.TrimSpace(response.Header.Get("Content-Encoding"))
+	if response.StatusCode != http.StatusOK || response.ContentLength < 0 || response.Header.Get("Content-Range") != "" || response.Uncompressed || (encoding != "" && !strings.EqualFold(encoding, "identity")) {
 		_ = response.Body.Close()
-		return nil, func() {}, fmt.Errorf("HTTP upload source does not support byte ranges: %s", response.Status)
+		if response.StatusCode >= http.StatusBadRequest {
+			return nil, sourceStatusError("open HTTP upload source", response)
+		}
+		return nil, &sourceFailure{sourceBadAnswer, errors.New("HTTP upload source requires a full identity response with content length")}
 	}
-	if response.StatusCode == http.StatusPartialContent && !validContentRange(response.Header.Get("Content-Range"), offset, size, source.Size) {
+	if response.ContentLength != source.Size {
 		_ = response.Body.Close()
-		return nil, func() {}, fmt.Errorf("HTTP upload source returned an invalid content range")
+		return nil, &sourceFailure{sourceChanged, errSourceSizeChanged}
 	}
-	return response.Body, func() { _ = response.Body.Close() }, nil
+	source.MIMEType = strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0])
+	source.ModTime, err = http.ParseTime(response.Header.Get("Last-Modified"))
+	source.HasModTime = err == nil
+	source.Validator = httpValidator(response.Header)
+	return response.Body, nil
+}
+
+func (w *UploadSourceWorker) localSourceMatches(ctx context.Context, source UploadFileSource, expected string) bool {
+	file, err := w.openLocalSource(source.Location)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	before, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	hasher := treehash.NewBlockHasher()
+	buffer := make([]byte, 64*1024)
+	var size int64
+	for {
+		if ctx.Err() != nil {
+			return false
+		}
+		n, readErr := file.Read(buffer)
+		_, _ = hasher.Write(buffer[:n])
+		size += int64(n)
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return false
+		}
+	}
+	current, err := w.openLocalSource(source.Location)
+	if err != nil {
+		return false
+	}
+	defer current.Close()
+	after, err := current.Stat()
+	return err == nil && os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime()) && size == source.Size && expected == treehash.SumToHex(treehash.ComputeTreeHash(hasher.Sum()))
+}
+
+func (w *UploadSourceWorker) openLocalSource(location string) (*os.File, error) {
+	location = filepath.Clean(location)
+	if !filepath.IsAbs(location) || len(w.localImportRoots) == 0 {
+		return nil, errInvalidUploadSource
+	}
+	resolvedLocation, err := filepath.EvalSymlinks(location)
+	if err != nil || resolvedLocation != location {
+		return nil, errInvalidUploadSource
+	}
+	for _, configuredRoot := range w.localImportRoots {
+		root := filepath.Clean(strings.TrimSpace(configuredRoot))
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		resolvedRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			continue
+		}
+		relative, err := filepath.Rel(resolvedRoot, resolvedLocation)
+		if err != nil || !filepath.IsLocal(relative) {
+			continue
+		}
+		// Resolution preserves configured aliases; the rooted open enforces containment even if paths change.
+		file, err := os.OpenInRoot(resolvedRoot, relative)
+		if err == nil {
+			return file, nil
+		}
+	}
+	return nil, errInvalidUploadSource
 }
 
 type uploadFilter struct {
@@ -785,7 +1317,7 @@ func parseUploadSize(value string) (int64, error) {
 		return 0, fmt.Errorf("%w: invalid size %q", errInvalidUploadSource, value)
 	}
 	result := number * math.Pow(base, float64(power))
-	if result > math.MaxInt64 || math.Trunc(result) != result {
+	if result >= math.MaxInt64 || math.Trunc(result) != result {
 		return 0, fmt.Errorf("%w: invalid size %q", errInvalidUploadSource, value)
 	}
 	return int64(result), nil
@@ -826,17 +1358,28 @@ func compileUploadGlob(pattern string) (*regexp.Regexp, error) {
 	return compiled, nil
 }
 
+// redactPathError keeps the syscall cause while hiding the local path.
+func redactPathError(err error) error {
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) {
+		return err
+	}
+	redacted := *pathErr
+	redacted.Path = "<redacted>"
+	return &redacted
+}
+
 func validateLocalImportSource(location string, roots []string) error {
 	location = filepath.Clean(strings.TrimSpace(location))
 	if !filepath.IsAbs(location) {
 		return fmt.Errorf("%w: local path must be absolute", errInvalidUploadSource)
 	}
 	if len(roots) == 0 {
-		return fmt.Errorf("%w: local imports are disabled", errInvalidUploadSource)
+		return &sourceFailure{sourceRefused, fmt.Errorf("%w: local imports are disabled", errInvalidUploadSource)}
 	}
 	resolvedLocation, err := filepath.EvalSymlinks(location)
 	if err != nil {
-		return fmt.Errorf("inspect local upload source: %w", err)
+		return fmt.Errorf("inspect local upload source: %w", redactPathError(err))
 	}
 	for _, configuredRoot := range roots {
 		root := filepath.Clean(strings.TrimSpace(configuredRoot))
@@ -852,7 +1395,7 @@ func validateLocalImportSource(location string, roots []string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: local path is outside configured import roots", errInvalidUploadSource)
+	return &sourceFailure{sourceRefused, fmt.Errorf("%w: local path is outside configured import roots", errInvalidUploadSource)}
 }
 
 func expandLocalSource(source UploadSource, batchFilter uploadFilter) ([]UploadFileSource, error) {
@@ -862,10 +1405,14 @@ func expandLocalSource(source UploadSource, batchFilter uploadFilter) ([]UploadF
 	}
 	info, err := os.Lstat(location)
 	if err != nil {
-		return nil, fmt.Errorf("inspect local upload source: %w", err)
+		return nil, fmt.Errorf("inspect local upload source: %w", redactPathError(err))
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("%w: symlink sources are not supported", errInvalidUploadSource)
+	}
+	location, err = filepath.EvalSymlinks(location)
+	if err != nil {
+		return nil, fmt.Errorf("resolve local upload source: %w", redactPathError(err))
 	}
 	filter, err := newUploadFilter(source.Exclude, "", "")
 	if err != nil {
@@ -886,7 +1433,7 @@ func expandLocalSource(source UploadSource, batchFilter uploadFilter) ([]UploadF
 		if uploadSkipReason(batchFilter, filter, info.Name(), info.Size()) != "" {
 			return nil, nil
 		}
-		return []UploadFileSource{{Type: "local", Location: location, DestinationPath: destination, Size: info.Size(), ModTime: info.ModTime().UTC(), HasModTime: true, MIMEType: mime.TypeByExtension(filepath.Ext(info.Name()))}}, nil
+		return []UploadFileSource{{Type: "local", Location: location, DestinationPath: destination, Size: info.Size(), ModTime: dbtypes.Date(info.ModTime()), HasModTime: true, MIMEType: mime.TypeByExtension(filepath.Ext(info.Name()))}}, nil
 	}
 	baseDestination, err := validateDestinationPath(source.DestinationPath)
 	if err != nil {
@@ -895,7 +1442,7 @@ func expandLocalSource(source UploadSource, batchFilter uploadFilter) ([]UploadF
 	files := make([]UploadFileSource, 0)
 	err = filepath.WalkDir(location, func(filePath string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return walkErr
+			return redactPathError(walkErr)
 		}
 		relative, err := filepath.Rel(location, filePath)
 		if err != nil || relative == "." {
@@ -916,16 +1463,16 @@ func expandLocalSource(source UploadSource, batchFilter uploadFilter) ([]UploadF
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return err
+			return redactPathError(err)
 		}
 		if !info.Mode().IsRegular() || uploadSkipReason(batchFilter, filter, relative, info.Size()) != "" {
 			return nil
 		}
-		files = append(files, UploadFileSource{Type: "local", Location: filePath, DestinationPath: cleanDestinationPath(path.Join(baseDestination, relative)), Size: info.Size(), ModTime: info.ModTime().UTC(), HasModTime: true, MIMEType: mime.TypeByExtension(filepath.Ext(info.Name()))})
+		files = append(files, UploadFileSource{Type: "local", Location: filePath, DestinationPath: cleanDestinationPath(path.Join(baseDestination, relative)), Size: info.Size(), ModTime: dbtypes.Date(info.ModTime()), HasModTime: true, MIMEType: mime.TypeByExtension(filepath.Ext(info.Name()))})
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("walk local upload source: %w", err)
+		return nil, fmt.Errorf("walk local upload source: %w", redactPathError(err))
 	}
 	return files, nil
 }
@@ -943,11 +1490,11 @@ func inspectHTTPSource(ctx context.Context, client *http.Client, source UploadSo
 	if err != nil {
 		return UploadFileSource{}, err
 	}
-	applyUploadHeaders(request.Header, headers)
+	prepareSourceRequest(request, headers)
 	request.Header.Set("Range", "bytes=0-0")
 	response, err := client.Do(request)
 	if err != nil {
-		return UploadFileSource{}, errors.New("inspect HTTP upload source request failed")
+		return UploadFileSource{}, sourceRequestError("inspect", err)
 	}
 	_ = response.Body.Close()
 	size := response.ContentLength
@@ -958,19 +1505,19 @@ func inspectHTTPSource(ctx context.Context, client *http.Client, source UploadSo
 		total, ok := strings.CutPrefix(response.Header.Get("Content-Range"), "bytes 0-0/")
 		size, err = strconv.ParseInt(total, 10, 64)
 		if !ok || err != nil || size <= 0 || (response.ContentLength >= 0 && response.ContentLength != 1) {
-			return UploadFileSource{}, fmt.Errorf("%w: invalid HTTP source content range", errInvalidUploadSource)
+			return UploadFileSource{}, &sourceFailure{sourceBadAnswer, fmt.Errorf("%w: invalid HTTP source content range", errInvalidUploadSource)}
 		}
 	case http.StatusRequestedRangeNotSatisfiable:
 		// A zero-byte file cannot satisfy bytes=0-0.
 		if response.Header.Get("Content-Range") != "bytes */0" {
-			return UploadFileSource{}, fmt.Errorf("inspect HTTP upload source: %s", response.Status)
+			return UploadFileSource{}, sourceStatusError("inspect HTTP upload source", response)
 		}
 		size = 0
 	default:
-		return UploadFileSource{}, fmt.Errorf("inspect HTTP upload source: %s", response.Status)
+		return UploadFileSource{}, sourceStatusError("inspect HTTP upload source", response)
 	}
 	if size < 0 {
-		return UploadFileSource{}, fmt.Errorf("%w: HTTP source has no content length", errInvalidUploadSource)
+		return UploadFileSource{}, &sourceFailure{sourceNoLength, fmt.Errorf("%w: HTTP source has no content length", errInvalidUploadSource)}
 	}
 	name := source.DestinationPath
 	if name == "" {
@@ -985,15 +1532,23 @@ func inspectHTTPSource(ctx context.Context, client *http.Client, source UploadSo
 		return UploadFileSource{}, fmt.Errorf("%w: HTTP destination name is required", errInvalidUploadSource)
 	}
 	modTime, timeErr := http.ParseTime(response.Header.Get("Last-Modified"))
-	validator := strings.TrimSpace(response.Header.Get("ETag"))
-	if validator == "" && timeErr == nil {
-		validator = modTime.Format(http.TimeFormat)
-	}
 	destination, err := validateDestinationPath(name)
 	if err != nil {
 		return UploadFileSource{}, err
 	}
-	return UploadFileSource{Type: "http", Location: parsed.String(), Headers: headers, DestinationPath: destination, Size: size, ModTime: modTime.UTC(), HasModTime: timeErr == nil, MIMEType: strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]), Validator: validator}, nil
+	return UploadFileSource{Type: "http", Location: parsed.String(), Headers: headers, DestinationPath: destination, Size: size, ModTime: modTime.UTC(), HasModTime: timeErr == nil, MIMEType: strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]), Validator: httpValidator(response.Header)}, nil
+}
+
+// httpValidator returns what identifies the representation: the ETag, else the time of its last change.
+func httpValidator(header http.Header) string {
+	if etag := strings.TrimSpace(header.Get("ETag")); etag != "" {
+		return etag
+	}
+	modTime, err := http.ParseTime(header.Get("Last-Modified"))
+	if err != nil {
+		return ""
+	}
+	return modTime.UTC().Format(http.TimeFormat)
 }
 
 func mergeUploadHeaders(defaults, overrides map[string]string) map[string]string {
@@ -1015,6 +1570,15 @@ func applyUploadHeaders(target http.Header, values map[string]string) {
 		}
 		target.Set(key, value)
 	}
+}
+
+// prepareSourceRequest applies user headers without letting them change which representation is fetched.
+func prepareSourceRequest(req *http.Request, headers map[string]string) {
+	applyUploadHeaders(req.Header, headers)
+	for _, name := range []string{"If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"} {
+		req.Header.Del(name)
+	}
+	req.Header.Set("Accept-Encoding", "identity")
 }
 
 func cleanDestinationPath(value string) string {
@@ -1061,11 +1625,6 @@ func optionalString(value string) *string {
 	return &value
 }
 
-func modTimesEqual(left, right time.Time) bool {
-	difference := left.Sub(right)
-	return difference >= -time.Second && difference <= time.Second
-}
-
 func uploadSkipReason(batch, source uploadFilter, name string, size int64) string {
 	if reason := batch.skipReason(name, size); reason != "" {
 		return reason
@@ -1073,12 +1632,29 @@ func uploadSkipReason(batch, source uploadFilter, name string, size int64) strin
 	return source.skipReason(name, size)
 }
 
-func validContentRange(value string, offset, size, total int64) bool {
-	var start, end, reportedTotal int64
-	if _, err := fmt.Sscanf(strings.TrimSpace(value), "bytes %d-%d/%d", &start, &end, &reportedTotal); err != nil {
-		return false
+// sourceRequestError names the kind of a failed request, without the URL, which can hold a token.
+func sourceRequestError(action string, err error) error {
+	if failure, ok := errors.AsType[*sourceFailure](err); ok {
+		return failure
 	}
-	return start == offset && end == offset+size-1 && reportedTotal == total
+	if urlErr, ok := errors.AsType[*url.Error](err); ok && errors.Is(err, errInvalidUploadSource) {
+		return &sourceFailure{sourcePrivateAddress, urlErr.Err}
+	}
+	_, unknownHost := errors.AsType[*net.DNSError](err)
+	_, badCertificate := errors.AsType[*tls.CertificateVerificationError](err)
+	netErr, isNet := errors.AsType[net.Error](err)
+	reason, text := sourceUnreachable, action+" HTTP upload source request failed"
+	switch {
+	case isNet && netErr.Timeout():
+		return &sourceFailure{reason, fmt.Errorf("%s: %w", text, errSourceTimeout)}
+	case unknownHost:
+		text += ": the host name was not found"
+	case badCertificate:
+		reason, text = sourceCertificate, text+": the certificate of the server is not valid"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		text += ": the server refused the connection"
+	}
+	return &sourceFailure{reason, errors.New(text)}
 }
 
 func NewUploadHTTPClient() *http.Client {
@@ -1111,21 +1687,70 @@ func NewUploadHTTPClient() *http.Client {
 	client := &http.Client{Transport: transport}
 	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
-			return fmt.Errorf("%w: unsupported redirect scheme", errInvalidUploadSource)
+			return &sourceFailure{sourceBadAnswer, fmt.Errorf("%w: unsupported redirect scheme", errInvalidUploadSource)}
 		}
 		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
+			return &sourceFailure{sourceBadAnswer, errors.New("stopped after 10 redirects")}
 		}
-		if len(via) > 0 && !strings.EqualFold(request.URL.Host, via[len(via)-1].URL.Host) {
+		if len(via) > 0 && uploadRedirectChainLeftOrigin(request, via) {
+			request.Header.Del("Referer")
 			request.Header.Del("Authorization")
 			request.Header.Del("Cookie")
 			request.Header.Del("Proxy-Authorization")
+			// Redirects copy the initial request's headers; only server-set ones may cross origins.
+			for name := range via[0].Header {
+				if name != "Range" && name != "Accept-Encoding" {
+					request.Header.Del(name)
+				}
+			}
 		}
 		return nil
 	}
 	return client
 }
 
+// uploadRedirectChainLeftOrigin reports whether the target or any earlier hop left the original origin.
+func uploadRedirectChainLeftOrigin(request *http.Request, via []*http.Request) bool {
+	for _, hop := range via[1:] {
+		if uploadRedirectLeavesOrigin(via[0].URL, hop.URL) {
+			return true
+		}
+	}
+	return uploadRedirectLeavesOrigin(via[0].URL, request.URL)
+}
+
+func uploadRedirectLeavesOrigin(from, to *url.URL) bool {
+	return !strings.EqualFold(uploadHostPort(from), uploadHostPort(to)) || (from.Scheme == "https" && to.Scheme != "https")
+}
+
+func uploadHostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
+
+// IANA special-purpose ranges that are not public unicast but pass the netip predicates.
+var blockedUploadPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
+}
+
 func safeUploadAddress(address netip.Addr) bool {
+	address = address.Unmap()
+	for _, prefix := range blockedUploadPrefixes {
+		if prefix.Contains(address) {
+			return false
+		}
+	}
 	return address.IsValid() && !address.IsUnspecified() && !address.IsLoopback() && !address.IsPrivate() && !address.IsLinkLocalUnicast() && !address.IsLinkLocalMulticast() && !address.IsMulticast()
 }

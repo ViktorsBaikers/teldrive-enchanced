@@ -14,16 +14,20 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
 
 type manualProvisionStorage struct{ jobHandlerStorage }
 
-func (manualProvisionStorage) InviteBot(context.Context, int64, int64, string) error {
-	return nil
+func (manualProvisionStorage) InviteBot(context.Context, int64, telegramstore.ChannelBot, []int64) (map[int64]error, error) {
+	return map[int64]error{}, nil
 }
+
+var _ telegramstore.BotInviter = manualProvisionStorage{}
 
 type manualProvisionVerifier struct{}
 
@@ -48,8 +52,13 @@ func TestProvisionBotRequiresOwnershipAndQueuesManualJob(t *testing.T) {
 	if _, err := svc.InsertPending(ctx, 1001, []string{"777:secret"}); err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := jobs.NewRuntimeWithSchemaAndBotProvision(db.Pool, manualProvisionStorage{}, "teldrive", svc, cipher, 7*24*time.Hour)
+	storage := manualProvisionStorage{}
+	policy := lifecycle.NewService(db.Pool, storage)
+	runtime, err := jobs.NewRuntimeWithSchemaAndBotProvision(db.Pool, storage, "teldrive", svc, cipher, 7*24*time.Hour, policy)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.BindReceiptEnqueuer(runtime); err != nil {
 		t.Fatal(err)
 	}
 	handler := &Handler{Bots: svc, Jobs: runtime}
@@ -114,6 +123,55 @@ func TestProvisionBotRequiresOwnershipAndQueuesManualJob(t *testing.T) {
 	if stats := jobStatistics(t, handler, ownerCtx); stats.Available != 1 {
 		t.Fatalf("provisioning statistics=%+v", stats)
 	}
+	if list, err := handler.ListBots(ownerCtx, gen.ListBotsParams{Limit: gen.NewOptInt32(10)}); err != nil || list.(*gen.ListBotsOK).Items[0].OpenJobId.Value != result.JobId || list.(*gen.ListBotsOK).Items[0].NextTryAt.Set {
+		t.Fatalf("the bot does not name its open run: %+v, %v", list, err)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state = 'retryable', scheduled_at = now() + interval '1 hour'"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := handler.ListBots(ownerCtx, gen.ListBotsParams{Limit: gen.NewOptInt32(10)}); err != nil || !list.(*gen.ListBotsOK).Items[0].NextTryAt.Value.After(time.Now()) {
+		t.Fatalf("the bot does not tell the next try: %+v, %v", list, err)
+	}
+	// Both buttons make the run ask every channel again.
+	for name, again := range map[string]func() error{
+		"bot": func() error { _, err := handler.ProvisionBot(ownerCtx, params); return err },
+		"task": func() error {
+			_, err := handler.RetryJob(ownerCtx, gen.RetryJobParams{JobId: result.JobId})
+			return err
+		},
+	} {
+		if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state='retryable', scheduled_at=now()+interval '1 hour', metadata=metadata-'asked_at'"); err != nil {
+			t.Fatal(err)
+		}
+		if err := again(); err != nil {
+			t.Fatal(err)
+		}
+		var state string
+		var asked bool
+		if err := db.Pool.QueryRow(ctx, "SELECT state, COALESCE((metadata->>'asked_at')::timestamptz >= created_at, false) FROM river_job WHERE id=$1", result.JobId).Scan(&state, &asked); err != nil || state != "available" || !asked {
+			t.Fatalf("asked again with the button of the %s: state %s, noted %t, %v", name, state, asked, err)
+		}
+	}
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (user_id, channel_id, name) VALUES (1001, 9001, 'storage')"); err != nil {
+		t.Fatal(err)
+	}
+	channelParams := gen.ListBotChannelsParams{BotId: 777}
+	if list, err := handler.ListBotChannels(ownerCtx, channelParams); err != nil || len(list.(*gen.BotChannelList).Items) != 1 || list.(*gen.BotChannelList).Items[0].State != gen.BotChannelStateUntried {
+		t.Fatalf("channels of a bot without a run = %+v, %v", list, err)
+	}
+	for name, refused := range map[string]context.Context{"another user": otherCtx, "nobody": ctx} {
+		if _, err := handler.ListBotChannels(refused, channelParams); err == nil {
+			t.Fatalf("%s can read the channels of the bot", name)
+		}
+	}
+	// A finished task must not swallow the next request: the bot can have failed again since.
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state='completed', finalized_at=now() WHERE id=$1", result.JobId); err != nil {
+		t.Fatal(err)
+	}
+	next, err := handler.ProvisionBot(ownerCtx, params)
+	if err != nil || next.(*gen.BotProvisionResponse).JobId == result.JobId {
+		t.Fatalf("provisioning after a finished task=%v, err=%v", next, err)
+	}
 }
 
 func TestProvisionAllBotsIncludesEveryOwnedBotAndReusesSingleTasks(t *testing.T) {
@@ -145,8 +203,13 @@ func TestProvisionAllBotsIncludesEveryOwnedBotAndReusesSingleTasks(t *testing.T)
 	if _, err := db.Pool.Exec(ctx, "UPDATE bots SET enabled=true WHERE user_id=1001 AND bot_id % 2 = 0"); err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := jobs.NewRuntimeWithSchemaAndBotProvision(db.Pool, manualProvisionStorage{}, "teldrive", svc, cipher, 7*24*time.Hour)
+	storage := manualProvisionStorage{}
+	policy := lifecycle.NewService(db.Pool, storage)
+	runtime, err := jobs.NewRuntimeWithSchemaAndBotProvision(db.Pool, storage, "teldrive", svc, cipher, 7*24*time.Hour, policy)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.BindReceiptEnqueuer(runtime); err != nil {
 		t.Fatal(err)
 	}
 	handler := &Handler{Bots: svc, Jobs: runtime}
@@ -209,6 +272,17 @@ func TestProvisionAllBotsIncludesEveryOwnedBotAndReusesSingleTasks(t *testing.T)
 	if stats := jobStatistics(t, handler, ownerCtx); stats.Available != botCount {
 		t.Fatalf("bulk provisioning ownership statistics=%+v", stats)
 	}
+	// A failed job waits up to two hours for its next attempt: asking again starts that one, not a second.
+	if _, err := db.Pool.Exec(ctx, "UPDATE river_job SET state='retryable', attempt=1, scheduled_at=now()+interval '2 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	if repeated, err := handler.ProvisionBot(ownerCtx, gen.ProvisionBotParams{BotId: 777}); err != nil || repeated.(*gen.BotProvisionResponse).JobId != result.JobIds[0] {
+		t.Fatalf("a waiting job was not reused: %v, %v", repeated, err)
+	}
+	var due, jobCount int
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE state='available' AND scheduled_at<=now()), count(*) FROM river_job").Scan(&due, &jobCount); err != nil || due != 1 || jobCount != botCount {
+		t.Fatalf("%d jobs due and %d in total, %v; want 1 and %d", due, jobCount, err, botCount)
+	}
 }
 
 func TestCreateBotsQueuesIndependentTasks(t *testing.T) {
@@ -225,8 +299,13 @@ func TestCreateBotsQueuesIndependentTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := jobs.NewRuntimeWithSchemaAndBotProvision(db.Pool, manualProvisionStorage{}, "teldrive", svc, cipher, 7*24*time.Hour)
+	storage := manualProvisionStorage{}
+	policy := lifecycle.NewService(db.Pool, storage)
+	runtime, err := jobs.NewRuntimeWithSchemaAndBotProvision(db.Pool, storage, "teldrive", svc, cipher, 7*24*time.Hour, policy)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.BindReceiptEnqueuer(runtime); err != nil {
 		t.Fatal(err)
 	}
 	handler := &Handler{Bots: svc, Jobs: runtime}

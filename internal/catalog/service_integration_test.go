@@ -5,6 +5,8 @@ package catalog_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 	"github.com/tgdrive/teldrive/v2/internal/testutil/querytrace"
 )
@@ -188,13 +191,22 @@ FROM generate_series(1, 500) AS value`); err != nil {
 	if len(moved) != len(fileIDs) {
 		t.Fatalf("moved files = %d, want %d", len(moved), len(fileIDs))
 	}
-	for _, name := range []string{"LockActiveFiles", "ListFileAncestorIDs", "LockActiveDestinationEntries", "MoveFilesWithNames"} {
+	for _, name := range []string{"ListActiveFilesForLifecycle", "ListFileAncestorIDs", "LockActiveDestinationEntries", "MoveFilesWithNames"} {
 		if got := tracer.Count(name); got != 1 {
 			t.Fatalf("%s queries = %d, want 1", name, got)
 		}
 	}
 	if got := tracer.Count("MoveFileWithName"); got != 0 {
 		t.Fatalf("MoveFileWithName queries = %d, want 0", got)
+	}
+	tracer.Take()
+	if _, err := svc.BulkMove(ctx, 1001, fileIDs, nil, "replace"); err != nil {
+		t.Fatalf("BulkMove(replace) error = %v", err)
+	}
+	for _, name := range []string{"ListFileAncestorIDs", "LockActiveDestinationEntries", "MoveFilesWithNames"} {
+		if got := tracer.Count(name); got != 1 {
+			t.Fatalf("%s queries for a merge = %d, want 1", name, got)
+		}
 	}
 }
 
@@ -250,6 +262,7 @@ func TestCatalogLifecycleAgainstRealPostgres(t *testing.T) {
 	seedUser(t, db.Pool, 2002)
 
 	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
 	docs, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "Docs"})
 	if err != nil {
 		t.Fatalf("create root folder: %v", err)
@@ -338,6 +351,7 @@ func TestTrashRootListingIncludesNestedDeletedItems(t *testing.T) {
 	ctx := context.Background()
 	seedUser(t, db.Pool, 1001)
 	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
 
 	activeFolder, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "Active"})
 	if err != nil {
@@ -383,6 +397,7 @@ func TestAdvancedListingBulkOperationsAndStatistics(t *testing.T) {
 	ctx := context.Background()
 	seedUser(t, db.Pool, 1001)
 	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
 
 	docs, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "Docs"})
 	if err != nil {
@@ -463,14 +478,222 @@ func TestAdvancedListingBulkOperationsAndStatistics(t *testing.T) {
 	}
 }
 
+func TestBulkRestoreNamesTheEntriesThatStayInTheTrash(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	seedUser(t, db.Pool, 2002)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	folder := func(name string) uuid.UUID {
+		row, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mustUUID(t, row.ID)
+	}
+	films, gone := folder("films"), folder("gone")
+	now := time.Now()
+	want := map[uuid.UUID]error{}
+	var ids []uuid.UUID
+	for i := range 300 {
+		id := seedFile(t, db.Pool, 1001, &films, fmt.Sprintf("film %d.mkv", i), "video/x-matroska", 10, now)
+		ids, want[id] = append(ids, id), nil
+	}
+	want[ids[7]] = catalog.ErrConflict
+	orphan := seedFile(t, db.Pool, 1001, &gone, "orphan.mkv", "video/x-matroska", 10, now)
+	foreign := seedFile(t, db.Pool, 2002, nil, "foreign.mkv", "video/x-matroska", 10, now)
+	if _, err := svc.BulkTrash(ctx, 1001, append(ids, orphan)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BulkTrash(ctx, 1001, []uuid.UUID{gone}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BulkTrash(ctx, 2002, []uuid.UUID{foreign}); err != nil {
+		t.Fatal(err)
+	}
+	seedFile(t, db.Pool, 1001, &films, "film 7.mkv", "video/x-matroska", 20, now)
+	want[orphan], want[foreign] = catalog.ErrParentUnavailable, catalog.ErrNotFound
+
+	for _, round := range []string{"first", "repeated"} {
+		results, err := svc.BulkRestore(ctx, 1001, append(ids, orphan, foreign))
+		if err != nil || len(results) != len(want) {
+			t.Fatalf("%s BulkRestore() = %d results, %v", round, len(results), err)
+		}
+		for _, result := range results {
+			if !errors.Is(result.Err, want[result.FileID]) {
+				t.Errorf("%s: %s = %v, want %v", round, result.FileID, result.Err, want[result.FileID])
+			}
+		}
+	}
+	if file, err := svc.Get(ctx, 2002, foreign); err != nil || file.Status != sqlcgen.FileStatusTrashed {
+		t.Fatalf("file of another user = %+v, %v", file, err)
+	}
+	// A folder that comes after its entry still brings the entry back.
+	results, err := svc.BulkRestore(ctx, 1001, []uuid.UUID{orphan, gone})
+	if err != nil || results[0].Err != nil || results[1].Err != nil {
+		t.Fatalf("restore of an entry before its folder = %+v, %v", results, err)
+	}
+	if file, err := svc.Get(ctx, 1001, orphan); err != nil || file.Status != sqlcgen.FileStatusActive {
+		t.Fatalf("entry of the restored folder = %+v, %v", file, err)
+	}
+}
+
+// A film deleted, uploaded again and deleted with its folder lies twice in that folder.
+func TestRestoreOfAFolderKeepsOlderCopiesInTheTrash(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		t.Run(fmt.Sprintf("bulk=%t", bulk), func(t *testing.T) {
+			db := testpostgres.New(t)
+			ctx := context.Background()
+			seedUser(t, db.Pool, 1001)
+			svc := catalog.NewService(db.Pool, nil)
+			bindCatalogMutationFixture(t, db.Pool, svc)
+			trash := func(ids ...uuid.UUID) {
+				if _, err := svc.BulkTrash(ctx, 1001, ids); err != nil {
+					t.Fatal(err)
+				}
+			}
+			folder := func(name string, parent *uuid.UUID) uuid.UUID {
+				row, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: name, ParentID: parent})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return mustUUID(t, row.ID)
+			}
+			film := func(parent uuid.UUID, name string) uuid.UUID {
+				return seedFile(t, db.Pool, 1001, &parent, name, "video/x-matroska", 10, time.Now())
+			}
+			status := func(id uuid.UUID) sqlcgen.FileStatus {
+				var status sqlcgen.FileStatus
+				if err := db.Pool.QueryRow(ctx, "SELECT status FROM files WHERE id=$1", id).Scan(&status); err != nil {
+					t.Fatal(err)
+				}
+				return status
+			}
+			films := folder("films", nil)
+			first := film(films, "film.mkv")
+			trash(first)
+			second := film(films, "film.mkv")
+			trash(second)
+			oldSeason := folder("season", &films)
+			oldEpisode := film(oldSeason, "episode.mkv")
+			trash(oldSeason)
+			season := folder("season", &films)
+			oldCut := film(season, "episode.mkv")
+			trash(oldCut)
+			last, episode := film(films, "film.mkv"), film(season, "episode.mkv")
+			if _, err := db.Pool.Exec(ctx, "UPDATE files SET deleted_at=now()-interval '90 days' WHERE status='trashed'"); err != nil {
+				t.Fatal(err)
+			}
+			trash(films)
+
+			var copies []*sqlcgen.File
+			if bulk {
+				results, err := svc.BulkRestore(ctx, 1001, []uuid.UUID{films})
+				if err != nil || results[0].Err != nil {
+					t.Fatalf("BulkRestore() = %+v, %v", results, err)
+				}
+				copies = results[0].OlderCopies
+			} else {
+				root, older, err := svc.RestoreSubtree(ctx, 1001, films)
+				if err != nil || mustUUID(t, root.ID) != films {
+					t.Fatalf("RestoreSubtree() = %+v, %v", root, err)
+				}
+				copies = older
+			}
+			kept := []uuid.UUID{first, second, oldSeason, oldCut}
+			for _, id := range []uuid.UUID{films, last, season, episode} {
+				if got := status(id); got != sqlcgen.FileStatusActive {
+					t.Errorf("entry deleted last is %s", got)
+				}
+			}
+			ids := catalog.StableIDs(copies)
+			if len(ids) != len(kept) {
+				t.Errorf("answer names %d copies, want %d", len(ids), len(kept))
+			}
+			for _, id := range kept {
+				if !slices.Contains(ids, id) || status(id) != sqlcgen.FileStatusTrashed {
+					t.Errorf("older copy %s is %s, named %t", id, status(id), slices.Contains(ids, id))
+				}
+			}
+			listed, err := svc.List(ctx, catalog.ListInput{UserID: 1001, Status: sqlcgen.FileStatusTrashed, Limit: 10})
+			if err != nil || len(listed) != len(kept) {
+				t.Fatalf("trash lists %d entries, %v; want %d", len(listed), err, len(kept))
+			}
+			var expired int
+			if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM files WHERE id=ANY($1) AND deleted_at < now()-interval '1 hour'", kept).Scan(&expired); err != nil || expired != 0 {
+				t.Errorf("%d older copies would leave at the next clean-up, %v", expired, err)
+			}
+
+			// Each copy can come back once its name is free; of two, the one deleted last.
+			if _, _, err := svc.RestoreSubtree(ctx, 1001, first); !errors.Is(err, catalog.ErrConflict) {
+				t.Errorf("restore beside the active film = %v", err)
+			}
+			trash(last)
+			results, err := svc.BulkRestore(ctx, 1001, []uuid.UUID{first, last, oldSeason})
+			if err != nil || !errors.Is(results[0].Err, catalog.ErrConflict) || results[1].Err != nil || !errors.Is(results[2].Err, catalog.ErrConflict) {
+				t.Errorf("BulkRestore() of two copies = %+v, %v", results, err)
+			}
+			trash(season)
+			if _, _, err := svc.RestoreSubtree(ctx, 1001, oldSeason); err != nil || status(oldEpisode) != sqlcgen.FileStatusActive {
+				t.Errorf("restore of the older folder = %v, its episode is %s", err, status(oldEpisode))
+			}
+		})
+	}
+}
+
+func TestOlderCopiesKeepTheirOrder(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	row, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "films"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	films := mustUUID(t, row.ID)
+	film := func() uuid.UUID {
+		return seedFile(t, db.Pool, 1001, &films, "film.mkv", "video/x-matroska", 10, time.Now())
+	}
+	trash := func(id uuid.UUID) {
+		if _, err := svc.BulkTrash(ctx, 1001, []uuid.UUID{id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := func(id uuid.UUID) {
+		if _, _, err := svc.RestoreSubtree(ctx, 1001, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	made := film()
+	trash(made)
+	between := film()
+	trash(between)
+	restore(made)
+	trash(made) // made first, deleted last
+	newest := film()
+	trash(films)
+	restore(films)
+	if _, err := db.Pool.Exec(ctx, "DELETE FROM files WHERE id=$1", newest); err != nil {
+		t.Fatal(err)
+	}
+	trash(films)
+	restore(films)
+	var active uuid.UUID
+	if err := db.Pool.QueryRow(ctx, "SELECT id FROM files WHERE parent_id=$1 AND status='active'", films).Scan(&active); err != nil || active != made {
+		t.Fatalf("the copy that came back is %s, %v; want the one deleted last, %s", active, err, made)
+	}
+}
+
 func TestCatalogRejectsInvalidParent(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
 	seedUser(t, db.Pool, 1001)
 	svc := catalog.NewService(db.Pool, nil)
 	missing := uuid.New()
-	if _, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, ParentID: &missing, Name: "child"}); !errors.Is(err, catalog.ErrInvalidParent) {
-		t.Fatalf("invalid parent error = %v", err)
+	if _, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, ParentID: &missing, Name: "child"}); !errors.Is(err, catalog.ErrParentUnavailable) {
+		t.Fatalf("invalid parent error = %v, want ErrParentUnavailable", err)
 	}
 }
 
@@ -502,4 +725,161 @@ INSERT INTO files (
 		t.Fatalf("seed file: %v", err)
 	}
 	return id
+}
+
+func bindCatalogMutationFixture(t testing.TB, pool *pgxpool.Pool, service *catalog.Service) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), "CREATE TABLE IF NOT EXISTS hierarchy_jobs(id bigint GENERATED ALWAYS AS IDENTITY,user_id bigint)"); err != nil {
+		t.Fatal(err)
+	}
+	policy := lifecycle.NewService(pool, nil)
+	if err := policy.BindReceiptEnqueuer(&hierarchyQueue{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.BindLifecycle(policy); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMoveAndMergeTerminalizesDestinations(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	add := func(parent *uuid.UUID, name string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO files(id,user_id,parent_id,name,kind,status,mod_time)
+ VALUES ($1,1001,$2,$3,'folder','active',now())`, id, parent, name); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	from, to := add(nil, "from"), add(nil, "to")
+	source, destination := add(&from, "same"), add(&to, "same")
+	sourceNested := add(&source, "nested")
+	add(&destination, "nested")
+	session := func(parent uuid.UUID) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO upload_sessions(id,user_id,parent_id,name,expected_size,mod_time,part_size,state,expires_at)
+ VALUES ($1,1001,$2,'pending.bin',4,now(),4,'open',now()+interval '1 day')`, id, parent); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	retired, retiredNested, kept := session(source), session(sourceNested), session(destination)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	if _, err := svc.BulkMove(ctx, 1001, []uuid.UUID{source}, &to, "replace"); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[uuid.UUID]string{retired: "aborted/upload_parent_unavailable", retiredNested: "aborted/upload_parent_unavailable", kept: "open/"} {
+		var got string
+		if err := db.Pool.QueryRow(ctx, "SELECT state::text||'/'||COALESCE(terminal_failure_code,'') FROM upload_sessions WHERE id=$1", id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("session %s = %s; want %s", id, got, want)
+		}
+	}
+}
+
+// The event of a folder stands for everything below it.
+func TestLargeSubtreeEmitsOneEvent(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	folder, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "large"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderID := mustUUID(t, folder.ID)
+	seed, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer seed.Rollback(ctx)
+	if _, err := seed.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.Exec(ctx, `
+INSERT INTO files (id,user_id,parent_id,name,kind,size,encryption,status,mod_time)
+SELECT gen_random_uuid(), 1001, $1, 'file-' || value, 'file', 1, false, 'active', now()
+FROM generate_series(1, 600) AS value`, folderID); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BulkTrash(ctx, 1001, []uuid.UUID{folderID}); err != nil {
+		t.Fatalf("BulkTrash() error = %v", err)
+	}
+	if _, err := svc.Restore(ctx, 1001, folderID); err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+	var active, events int
+	if err := db.Pool.QueryRow(ctx, `SELECT
+ (SELECT count(*) FROM files WHERE user_id = 1001 AND status = 'active'),
+ (SELECT count(*) FROM user_events WHERE user_id = 1001 AND event_type IN ('file.trashed','file.restored') AND strict_position IS NOT NULL)`).Scan(&active, &events); err != nil {
+		t.Fatal(err)
+	}
+	if active != 601 || events != 2 {
+		t.Fatalf("restored active=%d ordered events=%d, want 601 and one each for trash and restore", active, events)
+	}
+}
+
+// A client drops the folder that an event names and everything below it. An entry needs an event
+// of its own where its folder keeps its place, or where a client left it out of the list before.
+func TestFolderEventsNameEveryChangedList(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedUser(t, db.Pool, 1001)
+	svc := catalog.NewService(db.Pool, nil)
+	bindCatalogMutationFixture(t, db.Pool, svc)
+	folder := func(parent *uuid.UUID, name string) uuid.UUID {
+		created, err := svc.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, ParentID: parent, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mustUUID(t, created.ID)
+	}
+	top := folder(nil, "top")
+	inner := folder(&top, "inner")
+	early := seedFile(t, db.Pool, 1001, &inner, "early", "video/mp4", 1, time.Now())
+	late := seedFile(t, db.Pool, 1001, &inner, "late", "video/mp4", 1, time.Now())
+	var last int64
+	step := func(name, want string, run func() error) {
+		t.Helper()
+		if err := db.Pool.QueryRow(ctx, "SELECT max(id) FROM user_events").Scan(&last); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got string
+		if err := db.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(event_type || ' ' || (payload->>'name') || CASE WHEN location ? 'covered' THEN ' covered' ELSE '' END, ',' ORDER BY payload->>'name'), '')
+FROM user_events WHERE id > $1 AND resource_type = 'file'`, last).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: events %q, want %q", name, got, want)
+		}
+	}
+	trash := func(id uuid.UUID) func() error {
+		return func() error { _, err := svc.Trash(ctx, 1001, id); return err }
+	}
+	exec := func(sql string, args ...any) func() error {
+		return func() error { _, err := db.Pool.Exec(ctx, sql, args...); return err }
+	}
+	step("file", "file.trashed early", trash(early))
+	step("folder", "file.trashed top", trash(top))
+	step("restore", "file.restored early,file.restored top", func() error { _, err := svc.Restore(ctx, 1001, top); return err })
+	step("folder again", "file.trashed top", trash(top))
+	pending := "UPDATE files SET status = 'deletion_pending' WHERE id = ANY($1)"
+	step("file deleted from a trashed folder", "file.deletion_pending late", exec(pending, []uuid.UUID{late}))
+	step("folder deleted", "file.deletion_pending top", exec(pending, []uuid.UUID{top}))
+	step("rest of the folder", "", exec(pending, []uuid.UUID{inner, early}))
+	step("rows removed", "file.purged inner covered,file.purged top", exec("DELETE FROM files WHERE id = ANY($1)", []uuid.UUID{top, inner, early, late}))
 }

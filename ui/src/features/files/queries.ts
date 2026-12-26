@@ -1,7 +1,7 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { type InfiniteData, useInfiniteQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { $api, fetchClient } from "@/api/client";
-import { invalidResponse } from "@/api/errors";
+import { ApiError, invalidResponse } from "@/api/errors";
 import type { paths } from "@/api/schema";
 import type { FileCategory, FileSort, FileStatus } from "@/api/types";
 
@@ -98,19 +98,19 @@ export function filePageInit(search: FileRouteSearch, status: FileStatus, cursor
   };
 }
 
-export function filePageQueryOptions(search: FileRouteSearch, status: FileStatus) {
-  return $api.queryOptions("get", "/v1/files", filePageInit(search, status), {
-    staleTime: 15_000,
-    select: validateFileList,
-  });
+/** An entry that changed while the pages were loaded can be on two of them; a list needs each id once. */
+function eachFileOnce(data: InfiniteData<FileListResponse>) {
+  const seen = new Set<string>();
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      items: page.items.filter(({ id }) => !seen.has(id) && seen.add(id)),
+    })),
+  };
 }
 
-export function useFilePage(search: FileRouteSearch, status: FileStatus) {
-  return $api.useSuspenseQuery("get", "/v1/files", filePageInit(search, status), {
-    staleTime: 15_000,
-    select: validateFileList,
-  });
-}
+const LIST_STALE_TIME = 15_000;
 
 export function useInfiniteFilePages(search: FileRouteSearch, status: FileStatus, enabled = true) {
   const queryKey = [
@@ -148,10 +148,31 @@ export function useInfiniteFilePages(search: FileRouteSearch, status: FileStatus
       return validateFileList(result.data);
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor,
-    staleTime: 15_000,
+    select: eachFileOnce,
+    staleTime: LIST_STALE_TIME,
+    // Each loaded page is a request of its own, so a long list has to be older. Behind a dialog or
+    // a menu the entries stay as they were when it was opened.
+    refetchOnWindowFocus: ({ state }) =>
+      Date.now() - Math.max(state.dataUpdatedAt, state.errorUpdatedAt) >
+        LIST_STALE_TIME * (state.data?.pages.length ?? 1) &&
+      !document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]'),
     enabled,
     placeholderData: search.scope && search.scope !== "folder" ? (previous) => previous : undefined,
   });
+}
+
+/** The id of an open folder. A location reached by its path alone has none, and no id means the root. */
+export async function openFolderId({ path, parentId }: { path: string; parentId?: string }) {
+  if (parentId || path === "/") return parentId;
+  const slash = path.lastIndexOf("/");
+  const { data } = await fetchClient.GET("/v1/files", {
+    params: { query: { path: path.slice(0, slash) || "/", name: path.slice(slash + 1) } },
+  });
+  const folder = data?.items[0];
+  if (folder?.kind !== "folder") {
+    throw new ApiError({ status: 404, code: "not_found", message: "folder was not found" });
+  }
+  return folder.id;
 }
 
 export type DriveSearchOptions = {

@@ -21,6 +21,10 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
 
+// imageVersion names the pictures of one set of decoders and settings. Raise it when an update
+// changes what they draw: copies in browsers and in the disk cache are used for as long as it stays.
+const imageVersion = "webp-v2"
+
 func resizeDimensions(params gen.DownloadFileParams) (width, height, quality int, err error) {
 	width, height, quality = int(params.W.Or(images.MaxDimension)), int(params.H.Or(images.MaxDimension)), int(params.Q.Or(85))
 	if (!params.W.IsSet() && !params.H.IsSet()) || width < 1 || height < 1 ||
@@ -51,7 +55,7 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 	if err != nil {
 		return mapServiceError(err)
 	}
-	etag := fmt.Sprintf(`"%x"`, sha256.Sum256(fmt.Appendf(nil, "webp-v1/%d/%s/%s/%d/%d/%d", file.UserID, fileID, version, width, height, quality)))
+	etag := fmt.Sprintf(`"%x"`, sha256.Sum256(fmt.Appendf(nil, imageVersion+"/%d/%s/%s/%d/%d/%d", file.UserID, fileID, version, width, height, quality)))
 	// A browser may keep a private copy, but must revalidate access and version.
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Add("Vary", "Cookie")
@@ -64,7 +68,7 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 	}
 	var output bytes.Buffer
 	source := process.Source{
-		Key: fmt.Sprintf("%d/%s", file.UserID, fileID), Version: version,
+		Key: fmt.Sprintf(imageVersion+"/%d/%s", file.UserID, fileID), Version: version,
 		Open: func(ctx context.Context) (io.ReadCloser, error) {
 			download, err := h.handler.Downloader.Open(ctx, transfer.DownloadRequest{UserID: file.UserID, FileID: fileID, Length: -1})
 			if err != nil {
@@ -75,7 +79,7 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 				_ = download.Reader.Close()
 				return nil, problem(http.StatusConflict, "image_changed", "image changed during resize; retry", err)
 			}
-			return imageSourceReader{download.Reader}, nil
+			return &imageSourceReader{ReadCloser: download.Reader}, nil
 		},
 	}
 	if err := h.handler.Images.Transform(ctx, &output, source, width, height, quality); err != nil {
@@ -86,7 +90,11 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 		case errors.Is(err, images.ErrBusy):
 			w.Header().Set("Retry-After", "1")
 			return problem(http.StatusTooManyRequests, "image_processor_busy", "image processor is busy; retry", err)
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		case errors.Is(err, images.ErrUnavailable):
+			return mapServiceError(ErrOperationUnavailable)
+		case errors.Is(err, context.Canceled):
+			return mapStreamError(err)
+		case errors.Is(err, context.DeadlineExceeded):
 			return mapServiceError(err)
 		case errors.Is(err, process.ErrCache), errors.Is(err, process.ErrClosed):
 			return mapServiceError(err)
@@ -103,18 +111,25 @@ func (h *RawHandler) resizeImage(ctx context.Context, w http.ResponseWriter, fil
 	w.WriteHeader(http.StatusOK)
 	_, err = output.WriteTo(w)
 	if err != nil && !isExpectedStreamEnd(ctx, err) {
-		slog.ErrorContext(ctx, "api.image_write_failed", "file_id", fileID, "error", err)
+		slog.ErrorContext(ctx, "api.image_write_failed", "file_id", fileID, "error_kind", ErrorKind(err))
 	}
 	return nil
 }
 
-// Keep storage failures distinct from codec failures (which become 415).
-type imageSourceReader struct{ io.ReadCloser }
+// Keep storage failures distinct from codec failures (which become 415). The decoder hides a
+// failed read, so Close returns it: its error also reaches the requests that wait for this image.
+type imageSourceReader struct {
+	io.ReadCloser
+	failure error
+}
 
-func (r imageSourceReader) Read(p []byte) (int, error) {
+func (r *imageSourceReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
 	if err != nil && !errors.Is(err, io.EOF) {
 		err = mapStreamError(err)
+		r.failure = err
 	}
 	return n, err
 }
+
+func (r *imageSourceReader) Close() error { return errors.Join(r.failure, r.ReadCloser.Close()) }

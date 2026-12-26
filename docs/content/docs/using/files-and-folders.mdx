@@ -30,7 +30,9 @@ Authenticated clients can resize images through the existing content URL:
 
 `w` and `h` accept 1–2048 pixels. Supply at least one; an omitted dimension is capped at 2048 pixels. Images fit within the requested box without cropping or upscaling. `q` accepts 1–100 and defaults to 85. Output is WebP, with orientation applied and transparency preserved. Different dimensions or qualities are cached separately. Without resize parameters, the original download behavior is unchanged.
 
-Resize requests cannot use `Range`, `download`, or `d`. They require authentication even when `security.public-file-content` is enabled. Access and encryption keys are checked before cache hits and conditional responses. Inputs are limited to 32 MiB and 24 million pixels; failed previews fall back to icons.
+Resize requests cannot use `Range`, `download`, or `d`. They require authentication even when `security.public-file-content` is enabled. Access and encryption keys are checked before cache hits and conditional responses. Inputs are limited to 32 MiB and 25 million pixels; failed previews fall back to icons.
+
+Teldrive decodes two images at a time, each in a process of its own that has no access to the configuration in the environment and may take 1 GiB of memory. An image that needs more, or that crashes its decoder, has no preview; the log then shows `images.decoder_failed`. An image that takes too long has no preview either, but only its request fails, with status 504: 15 seconds after the decoder has the whole file, or after 30 seconds in all. If the system does not let Teldrive start a second process, there are no new previews, and the log shows `images.decoder_not_started` once. On Windows and macOS the decoder checks its memory itself, so a damaged image can take more for a moment.
 
 ## Selection
 
@@ -48,9 +50,11 @@ Download selected files or copy authenticated download links. Large files suppor
 
 ## Trash
 
-Delete moves items to **Trash**. From Trash, restore or permanently purge them.
+Delete moves items to **Trash**. From Trash, restore or permanently purge them. If a folder holds several deleted copies with the same name, restoring the folder brings back the copy deleted last. The older ones stay in the Trash as entries of their own, and the page names them.
 
-Purge is destructive.
+A folder with very many entries cannot be moved to the Trash or restored in one step, because all changes of a step must be recorded within five seconds. The limit counts everything below the folder and depends on the server: about 50,000 entries. The step then ends with an error (HTTP 422, `trash_too_large` or `restore_too_large`) and changes nothing. Move the subfolders to the Trash one after another and keep the folder itself; each of them is then an entry of its own that can be restored. Once the folder itself is in the Trash, its subfolders cannot be restored one by one. If restoring it fails, try again when the server is less busy, and do not empty the Trash before.
+
+Purge is destructive. **Empty trash** removes the items from the Trash at once, and they cannot be restored there any more. Their content is deleted from Telegram by the next **Pending deletion cleanup**, which runs every 12 hours by default. Purging a single item starts this cleanup immediately, also for everything that was emptied before.
 
 ## Related
 

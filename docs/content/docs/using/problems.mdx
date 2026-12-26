@@ -1,0 +1,42 @@
+---
+title: Problems
+description: See failed tasks, lost files, refused bots, and server errors in one place.
+---
+
+The **Problems** page lists what went wrong, newest first. A number in the navigation counts what is new since you last opened the page in this browser; on a phone, a dot on the menu button shows it. The list renews itself every minute and sends no request to Telegram.
+
+The same fault is one line with a counter. A line shows what happened, what it concerns, when it happened first and last, the names and IDs for a search in the log, and the next step.
+
+| Source | What appears |
+|---|---|
+| Task | Tasks that failed for good, and tasks that wait for another try |
+| File | Files whose content is gone from Telegram |
+| Upload | Uploads that failed, expired, or received nothing for a day |
+| Bot | Bots that are off, were refused by a channel, or failed three times in a row |
+| Channel | A full or missing upload channel while automatic channels are off, and channels that Telegram does not show |
+| Login | A Telegram login that ended or ends within seven days |
+| Server | Warnings and errors of the server log, such as failed requests and flood waits of a minute or more |
+
+A line of the first six sources disappears when its cause is gone.
+
+A run that failed for one of your bots is part of the line of that bot, which links to the task. It has a line of its own only if it ended before the bot got an answer.
+
+The page counts the parts of the selected channel at most every five minutes, so a line about a full channel can come and go that much later. Uploads count each time.
+
+## Who sees what
+
+Everyone sees the problems of their own files, uploads, bots, channels, and login. Owners and administrators also see the tasks of all users and the lines of the whole server log. The page needs a browser login or a bearer token; an API key cannot read it.
+
+## Server log lines
+
+The server keeps the lines for this page in memory only: up to 1,000 different faults, gone after a restart. The end of the page says since when it knows them. With several server processes, the page knows the lines of the process that answers.
+
+Only the names of events, codes, and operations, and IDs reach the page. Error texts, addresses, tokens, and file names of a log line do not. If a line concerns one of your own files, uploads, or bots, the page looks up its name for you. Nobody else sees that name, not even an administrator. For the full line, look in the [server log](/operations/troubleshooting) at the time of the line, or search the request ID.
+
+Three lines tell you more:
+
+- **Part of an upload failed:** the file, what Telegram answered, and which step failed. rclone sends the part again by itself; in the browser, resume the upload.
+- **Telegram no longer has the upload channel:** the channel, with a link to **Settings → Storage channels**. Select another one there; the line stays until the server restarts, but its time no longer changes.
+- **A bot lost its Telegram login:** the bot, with a link to its row in **Settings → Bots**. There you can provision this bot alone.
+
+The page says that the server continues by itself only where it does. For an event that the page does not know, it shows the name and makes no promise.

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,9 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/images"
 	"github.com/tgdrive/teldrive/v2/internal/jobs"
 	"github.com/tgdrive/teldrive/v2/internal/legacymigrate"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
+	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -45,12 +49,15 @@ import (
 var (
 	ErrInvalidDependencies = errors.New("invalid application dependencies")
 	ErrAlreadyRunning      = errors.New("application is already running")
+
+	requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 )
 
 type Dependencies struct {
 	Storage       telegramstore.Storage
 	Authenticator api.Authenticator
 	Logger        *slog.Logger
+	Journal       *logging.Journal
 	Version       string
 }
 
@@ -61,11 +68,12 @@ type App struct {
 	jobs              *jobs.Runtime
 	events            *userevents.Service
 	telegramDownloads *telegramstore.DownloadClientPool
-	globalCache       cache.Cacher
 	downloadCache     *varccache.Cache
 	images            *images.Service
 	storage           telegramstore.Storage
 	catalog           *catalog.Service
+	endStreams        context.CancelCauseFunc
+	endRequests       context.CancelCauseFunc
 
 	mu      sync.Mutex
 	running bool
@@ -127,13 +135,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	// One bounded process-local cache is shared by domains, while each domain
 	// owns its key policy and explicit post-commit invalidation rules.
 	globalCache := cache.NewMemoryCache(int(cfg.Cache.Memory.Size))
-	cleanupGlobalCache := true
-	defer func() {
-		if cleanupGlobalCache {
-			globalCache.Close()
-		}
-	}()
-	telegram, err := buildTelegramComponents(cfg, pool, secureCipher, dependencies.Logger, dependencies.Storage, globalCache)
+	telegram, err := buildTelegramComponents(cfg, pool, secureCipher, dependencies.Logger, dependencies.Storage, globalCache, false)
 	if err != nil {
 		return nil, err
 	}
@@ -180,9 +182,16 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	if err != nil {
 		return nil, fmt.Errorf("create bot service: %w", err)
 	}
+	receiptPolicy := lifecycle.NewService(pool, storage)
 	catalogService := catalog.NewService(pool, globalCache)
 	uploadService := uploads.NewService(pool, cfg.Uploads.SessionTTL)
 	uploadService.SetCacheInvalidator(catalogService)
+	if err := catalogService.BindLifecycle(receiptPolicy); err != nil {
+		return nil, fmt.Errorf("bind catalog lifecycle: %w", err)
+	}
+	if err := uploadService.BindLifecycle(receiptPolicy); err != nil {
+		return nil, fmt.Errorf("bind upload lifecycle: %w", err)
+	}
 	channelService := channels.NewService(pool, channels.TelegramCreator{Storage: storage}, channels.Config{
 		PartLimit: cfg.Telegram.ChannelPartLimit, AutoCreate: cfg.Telegram.AutoChannelCreate,
 		NamePrefix: cfg.Telegram.ChannelNamePrefix,
@@ -192,6 +201,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	uploadPipeline := transfer.NewPipeline(uploadService, channelService, storage, keys, transfer.Config{
 		UploadThreads: cfg.Telegram.UploadThreads, RandomizePartNames: cfg.Telegram.RandomizePartNames,
 		DisableHashing: !cfg.Uploads.HashingEnabled,
+		Receipts:       receiptPolicy,
 	})
 	downloadCache, err := newDownloadCache(cfg.Cache.Disk)
 	if err != nil {
@@ -203,7 +213,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 			_ = downloadCache.Close()
 		}
 	}()
-	downloader := transfer.NewDownloader(catalogService, storage, keys).WithCache(downloadCache)
+	downloader := transfer.NewDownloader(catalogService, storage, keys).WithCache(downloadCache).WithHeaderCache(globalCache)
 	imageDirectory, err := expandHomePath(cfg.Cache.Images.Directory)
 	if err != nil {
 		return nil, fmt.Errorf("resolve image cache directory: %w", err)
@@ -222,6 +232,9 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	if err != nil {
 		return nil, fmt.Errorf("create file operations service: %w", err)
 	}
+	if err := fileService.BindLifecycle(receiptPolicy); err != nil {
+		return nil, fmt.Errorf("bind file operations lifecycle: %w", err)
+	}
 	shareService, err := shares.NewService(pool, catalogService)
 	if err != nil {
 		return nil, fmt.Errorf("create share service: %w", err)
@@ -230,10 +243,16 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	jobRuntime, err := jobs.NewRuntimeWithServices(
 		pool, storage, cfg.Database.Schema, botService, secureCipher, cfg.Uploads.SessionTTL,
 		jobs.UploaderServices{Catalog: catalogService, Uploads: uploadService, Pipeline: uploadPipeline, ActiveKeyVersion: cfg.Encryption.ActiveKeyVersion, EncryptionRequired: cfg.Uploads.EncryptionRequired, LocalImportRoots: cfg.Uploads.LocalImportRoots},
-		fileService,
+		receiptPolicy, fileService,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create job runtime: %w", err)
+	}
+	jobRuntime.SetEventRetention(cfg.Events.Retention)
+	channelService.SetBotProvisioner(jobRuntime)
+	channelService.SetCache(globalCache)
+	if err := receiptPolicy.BindReceiptEnqueuer(jobRuntime); err != nil {
+		return nil, fmt.Errorf("bind receipt recovery enqueuer: %w", err)
 	}
 	handler := api.NewHandler(
 		catalogService, uploadService, uploadPipeline, downloader, healthService,
@@ -241,7 +260,8 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	).ConfigureDomains(authService, botService, channelService, fileService, shareService, telegramAccount).
 		ConfigureJobs(jobRuntime)
 	handler.UploadEncryptionRequired = cfg.Uploads.EncryptionRequired
-	handler.Images = imageService
+	handler.StreamReadIdle, handler.StreamWriteIdle = cfg.HTTP.ReadTimeout, cfg.HTTP.WriteTimeout
+	handler.Images, handler.Journal = imageService, dependencies.Journal
 	httpServer, err := api.NewServer(handler, api.NewSecurity(authenticator, eventService).WithPublicFileContent(cfg.Security.PublicFileContent))
 	if err != nil {
 		return nil, fmt.Errorf("create generated HTTP server: %w", err)
@@ -256,7 +276,14 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	if err != nil {
 		return nil, fmt.Errorf("configure trusted proxies: %w", err)
 	}
-	mux.Use(httpRequestLogger(dependencies.Logger, requestSecurity))
+	// Requests outlive the stop signal: Shutdown ends the streams first and the other requests later.
+	requests, endRequests := context.WithCancelCause(context.WithoutCancel(ctx))
+	streams, endStreams := context.WithCancelCause(requests)
+	mux.Use(endStreamsWith(streams, httpServer))
+	mux.Use(httpRequestLogger(dependencies.Logger, requestSecurity, httpServer))
+	if cfg.Metrics.Enabled {
+		mux.Handle("/metrics", metrics.Handler())
+	}
 	routeApplication(mux, requestSecurity.middleware(browserCSRFMiddleware(sessionRenewalMiddleware(authService, httpServer))), webUI)
 
 	application := &App{
@@ -265,11 +292,12 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 		jobs:              jobRuntime,
 		events:            eventService,
 		telegramDownloads: telegram.downloadClients,
-		globalCache:       globalCache,
 		downloadCache:     downloadCache,
 		images:            imageService,
 		storage:           storage,
 		catalog:           catalogService,
+		endStreams:        endStreams,
+		endRequests:       endRequests,
 		http: &http.Server{
 			Addr:              cfg.HTTP.Address,
 			Handler:           mux,
@@ -277,11 +305,11 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 			ReadTimeout:       cfg.HTTP.ReadTimeout,
 			WriteTimeout:      cfg.HTTP.WriteTimeout,
 			IdleTimeout:       cfg.HTTP.IdleTimeout,
+			BaseContext:       func(net.Listener) context.Context { return requests },
 		},
 	}
 	cleanupPool = false
 	cleanupTelegramDownloads = false
-	cleanupGlobalCache = false
 	cleanupDownloadCache = false
 	cleanupImages = false
 	return application, nil
@@ -312,13 +340,40 @@ func expandHomePath(path string) (string, error) {
 func requestIDMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestID := strings.TrimSpace(r.Header.Get("X-Request-ID"))
-		if requestID == "" {
+		if !requestIDPattern.MatchString(requestID) {
 			requestID = uuid.NewString()
 		}
 		ctx := context.WithValue(r.Context(), middleware.RequestIDKey, requestID)
 		w.Header().Set("X-Request-ID", requestID)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// endStreamsWith cancels content and event streams with the streams context. The write deadline
+// wakes a write to a client that stopped reading, and leaves time for an error answer.
+func endStreamsWith(streams context.Context, routes api.RouteResolver) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if route, ok := routes.Route(r.Method, r.URL); !ok || !route.Stream {
+				next.ServeHTTP(w, r)
+				return
+			}
+			ctx, cancel := context.WithCancelCause(r.Context())
+			defer cancel(nil)
+			ended := make(chan struct{})
+			stop := context.AfterFunc(streams, func() {
+				defer close(ended)
+				cancel(context.Cause(streams))
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(api.StreamEndTimeout))
+			})
+			defer func() {
+				if !stop() {
+					<-ended // w must not be used after the handler has returned
+				}
+			}()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }
 
 func (a *App) Handler() http.Handler {
@@ -330,18 +385,43 @@ func (a *App) Handler() http.Handler {
 	return a.http.Handler
 }
 
-func (a *App) Pool() *pgxpool.Pool {
-	if a == nil {
-		return nil
+// DiagnoseBrokenContent opens the configured database and Telegram backend
+// without running migrations or starting workers, then reports active files
+// whose referenced Telegram messages are missing. It never modifies remote or
+// database state.
+func DiagnoseBrokenContent(ctx context.Context, cfg config.Config, logger *slog.Logger) ([]jobs.BrokenFile, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
-	return a.pool
-}
-
-func (a *App) Cache() cache.Cacher {
-	if a == nil {
-		return nil
+	if err := sqlcgen.ConfigureSchema(cfg.Database.Schema); err != nil {
+		return nil, fmt.Errorf("configure database schema: %w", err)
 	}
-	return a.globalCache
+	pool, err := database.Open(ctx, cfg.Database)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	secureCipher, err := secureblob.New(cfg.Security.DataKey)
+	if err != nil {
+		return nil, fmt.Errorf("create secure data cipher: %w", err)
+	}
+	globalCache := cache.NewMemoryCache(int(cfg.Cache.Memory.Size))
+	telegram, err := buildTelegramComponents(cfg, pool, secureCipher, logger, nil, globalCache, true)
+	if err != nil {
+		return nil, err
+	}
+	if telegram.downloadClients != nil {
+		defer func() {
+			closeCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
+			defer cancel()
+			_ = telegram.downloadClients.Close(closeCtx)
+		}()
+	}
+	lister, ok := telegram.storage.(telegramstore.DocumentMessageLister)
+	if !ok {
+		return nil, errors.New("Telegram backend does not support document listing")
+	}
+	return jobs.DiagnoseBrokenContent(ctx, pool, lister)
 }
 
 // Run binds the configured address and owns the full server lifecycle until the
@@ -393,7 +473,6 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 			return errors.Join(err, a.events.Close(closeCtx))
 		}
 	}
-	a.http.BaseContext = func(net.Listener) context.Context { return ctx }
 	serveErrors := make(chan error, 1)
 	go func() {
 		err := a.http.Serve(listener)
@@ -417,8 +496,10 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 	}
 }
 
-// Shutdown stops long-lived SSE handlers, closes HTTP and warm Telegram download clients,
-// drains RiverPro workers, and finally closes PostgreSQL. It is safe to call repeatedly.
+// Shutdown closes the listener and ends content and SSE streams. Other requests may finish for half
+// of the time that ctx has left; after three quarters the remaining connections are closed. Then it
+// closes the event service and warm Telegram download clients, drains RiverPro workers, and finally
+// closes PostgreSQL. It is safe to call repeatedly.
 func (a *App) Shutdown(ctx context.Context) error {
 	if a == nil {
 		return nil
@@ -432,11 +513,29 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.mu.Unlock()
 
 	var result error
-	if a.events != nil {
-		result = errors.Join(result, a.events.Close(ctx))
+	if a.endStreams != nil {
+		a.endStreams(api.ErrServerShutdown)
 	}
 	if a.http != nil {
-		result = errors.Join(result, a.http.Shutdown(ctx))
+		httpCtx := ctx
+		if deadline, ok := ctx.Deadline(); ok {
+			left := time.Until(deadline)
+			defer time.AfterFunc(left/2, func() { a.endRequests(api.ErrServerShutdown) }).Stop()
+			var cancel context.CancelFunc
+			httpCtx, cancel = context.WithTimeout(ctx, left*3/4)
+			defer cancel()
+		}
+		err := a.http.Shutdown(httpCtx)
+		a.endRequests(api.ErrServerShutdown)
+		if httpCtx.Err() != nil && errors.Is(err, httpCtx.Err()) {
+			// A cancel does not wake a read from a stalled client; closing its connection does.
+			slog.WarnContext(ctx, "http.connections_closed")
+			err = a.http.Close()
+		}
+		result = errors.Join(result, err)
+	}
+	if a.events != nil {
+		result = errors.Join(result, a.events.Close(ctx))
 	}
 	// Stop cache fetchers before closing the Telegram clients they use.
 	if a.images != nil {
@@ -452,9 +551,6 @@ func (a *App) Shutdown(ctx context.Context) error {
 		if err := a.jobs.Stop(ctx); err != nil && !errors.Is(err, jobs.ErrRuntimeNotConfigured) {
 			result = errors.Join(result, err)
 		}
-	}
-	if closer, ok := a.globalCache.(interface{ Close() }); ok {
-		closer.Close()
 	}
 	if a.pool != nil {
 		a.pool.Close()

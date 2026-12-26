@@ -3,13 +3,16 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
@@ -18,6 +21,8 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/fileops"
+	"github.com/tgdrive/teldrive/v2/internal/jobs"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/shares"
 	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
@@ -312,7 +317,7 @@ func (h *Handler) CreateBots(ctx context.Context, req *gen.BotCreateRequest, par
 	}
 	botIDs := make([]int64, 0, len(rows))
 	for _, row := range rows {
-		response.Bots = append(response.Bots, botSummary(row))
+		response.Bots = append(response.Bots, botSummary(row, nil))
 		botIDs = append(botIDs, row.BotID)
 	}
 	if len(botIDs) > 0 {
@@ -348,9 +353,21 @@ func (h *Handler) ListBots(ctx context.Context, params gen.ListBotsParams) (gen.
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
+	channels, err := h.Bots.Channels(ctx, userID)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	var open map[int64]jobs.OpenRun
+	if h.Jobs != nil {
+		if open, err = h.Jobs.OpenBotRuns(ctx, userID); err != nil {
+			return nil, mapServiceError(err)
+		}
+	}
 	items := make([]gen.BotSummary, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, botSummary(row))
+		item := botSummary(row, channels)
+		item.OpenJobId, item.NextTryAt = openRun(open, row.BotID)
+		items = append(items, item)
 	}
 	response := gen.ListBotsOK{Items: items}
 	if len(rows) == int(input.Limit) && len(rows) > 0 {
@@ -397,6 +414,41 @@ func (h *Handler) ProvisionBot(ctx context.Context, params gen.ProvisionBotParam
 	return &gen.BotProvisionResponse{JobId: jobID}, nil
 }
 
+func (h *Handler) ListBotChannels(ctx context.Context, params gen.ListBotChannelsParams) (gen.ListBotChannelsRes, error) {
+	userID, err := UserIDFromContext(ctx)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	if h.Bots == nil {
+		return nil, mapServiceError(ErrOperationUnavailable)
+	}
+	row, err := h.Bots.Get(ctx, userID, params.BotId)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	channels, err := h.Bots.Channels(ctx, userID)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	report := bots.Report(row, channels)
+	response := gen.BotChannelList{Items: make([]gen.BotChannel, 0, len(channels))}
+	for _, channel := range channels {
+		item := gen.BotChannel{ChannelId: channel.ChannelID, ChannelName: channel.Name, State: gen.BotChannelStateUntried}
+		if result, ok := report.Channels[channel.ChannelID]; ok {
+			item.State = gen.BotChannelState(result.State)
+			item.CheckedAt = gen.NewOptDateTime(result.At)
+			if result.Reason != "" {
+				item.Reason = gen.NewOptBotFailureReason(gen.BotFailureReason(result.Reason))
+			}
+			if result.Error != "" {
+				item.TelegramError = gen.NewOptString(result.Error)
+			}
+		}
+		response.Items = append(response.Items, item)
+	}
+	return &response, nil
+}
+
 func (h *Handler) DeleteBot(ctx context.Context, params gen.DeleteBotParams) (gen.DeleteBotRes, error) {
 	userID, err := UserIDFromContext(ctx)
 	if err != nil {
@@ -416,15 +468,23 @@ func (h *Handler) DiscoverChannels(ctx context.Context) (gen.DiscoverChannelsRes
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
-	if h.TelegramAccount == nil {
+	if h.TelegramAccount == nil || h.Channels == nil {
 		return nil, mapServiceError(ErrOperationUnavailable)
 	}
 	remote, err := h.TelegramAccount.DiscoverChannels(ctx, userID)
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
-	items := make([]gen.DiscoveredChannel, 0, len(remote))
-	for _, channel := range remote {
+	candidates := make([]channels.RemoteChannel, len(remote))
+	for i, channel := range remote {
+		candidates[i] = channels.RemoteChannel{ID: channel.ID, Name: channel.Name}
+	}
+	filtered, err := h.Channels.FilterDiscoverable(ctx, userID, candidates)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	items := make([]gen.DiscoveredChannel, 0, len(filtered))
+	for _, channel := range filtered {
 		items = append(items, gen.DiscoveredChannel{ID: channel.ID, Name: channel.Name})
 	}
 	response := gen.DiscoverChannelsOKApplicationJSON(items)
@@ -548,6 +608,28 @@ func (h *Handler) CopyFile(ctx context.Context, req *gen.FileCopyRequest, params
 	if h.FileOps == nil || req == nil {
 		return nil, mapServiceError(ErrOperationUnavailable)
 	}
+	actorID, err := UserIDFromContext(ctx)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	admission, err := copyRequestAdmission(lifecycle.RequestScope{ActorUserID: &actorID}, googleUUID(params.IdempotencyKey), params.FileId, req)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	binding, err := h.FileOps.GetRequestAdmission(ctx, admission.Scope, admission.RequestKey)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, mapServiceError(err)
+	}
+	var ownerID int64
+	if err == nil {
+		ownerID, err = h.authorizeCopyAdmission(ctx, binding)
+		if err != nil {
+			return nil, mapServiceError(err)
+		}
+		if !bytes.Equal(binding.RequestFingerprint, admission.RequestFingerprint[:]) {
+			return nil, mapServiceError(lifecycle.ErrRequestMismatch)
+		}
+	}
 	var name *string
 	if value, ok := req.Name.Get(); ok {
 		name = &value
@@ -556,29 +638,47 @@ func (h *Handler) CopyFile(ctx context.Context, req *gen.FileCopyRequest, params
 	if value, ok := req.ConflictPolicy.Get(); ok {
 		policy = sqlcgen.NameConflictPolicy(value)
 	}
-	sourceAccess, err := h.resolveAuthenticatedFileAccess(ctx, googleUUID(params.FileId), false)
-	if err != nil {
-		return nil, mapServiceError(err)
-	}
 	parentID := optionalGoogleUUID(req.ParentId)
-	if parentID == nil {
-		if !sourceAccess.Owned {
-			return nil, mapServiceError(shares.ErrForbidden)
-		}
-	} else {
-		destinationAccess, err := h.resolveAuthenticatedFileAccess(ctx, *parentID, true)
+	if binding == nil {
+		sourceAccess, err := h.resolveAuthenticatedFileAccess(ctx, googleUUID(params.FileId), false)
 		if err != nil {
 			return nil, mapServiceError(err)
 		}
-		if destinationAccess.OwnerID != sourceAccess.OwnerID {
-			return nil, mapServiceError(shares.ErrForbidden)
+		ownerID = sourceAccess.OwnerID
+		if parentID == nil {
+			if !sourceAccess.Owned {
+				return nil, mapServiceError(shares.ErrForbidden)
+			}
+		} else {
+			destinationAccess, err := h.resolveAuthenticatedFileAccess(ctx, *parentID, true)
+			if err != nil {
+				return nil, mapServiceError(err)
+			}
+			if destinationAccess.OwnerID != ownerID {
+				return nil, mapServiceError(shares.ErrForbidden)
+			}
 		}
 	}
 	file, err := h.FileOps.Copy(ctx, fileops.CopyInput{
-		UserID: sourceAccess.OwnerID, FileID: googleUUID(params.FileId), ParentID: parentID, Name: name,
-		ConflictPolicy: policy,
+		UserID: ownerID, FileID: googleUUID(params.FileId), ParentID: parentID, Name: name,
+		ConflictPolicy: policy, Admission: admission,
 	})
+	// Concurrent first requests may have installed the binding after our hint read.
+	current, lookupErr := h.FileOps.GetRequestAdmission(ctx, admission.Scope, admission.RequestKey)
+	if lookupErr == nil {
+		if _, accessErr := h.authorizeCopyAdmission(ctx, current); accessErr != nil {
+			return nil, mapServiceError(accessErr)
+		}
+		if !bytes.Equal(current.RequestFingerprint, admission.RequestFingerprint[:]) {
+			return nil, mapServiceError(lifecycle.ErrRequestMismatch)
+		}
+	} else if !errors.Is(lookupErr, pgx.ErrNoRows) {
+		return nil, mapServiceError(lookupErr)
+	}
 	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	if _, err := h.resolveAuthenticatedFileAccess(ctx, uuid.UUID(file.ID.Bytes), true); err != nil {
 		return nil, mapServiceError(err)
 	}
 	entry, err := fileEntry(file)
@@ -590,6 +690,47 @@ func (h *Handler) CopyFile(ctx context.Context, req *gen.FileCopyRequest, params
 		Etag: generationETag(file.Generation), Location: gen.URI(url.URL{Path: "/v1/files/" + fileID.String()}),
 		Response: entry,
 	}, nil
+}
+
+func (h *Handler) authorizeCopyAdmission(ctx context.Context, binding *sqlcgen.RequestAdmission) (int64, error) {
+	actorID, err := UserIDFromContext(ctx)
+	if err != nil {
+		return 0, err
+	}
+	operationID, ok := dbtypes.GoogleUUID(binding.CopyOperationID)
+	if !ok {
+		return 0, fileops.ErrNotFound
+	}
+	operation, err := h.FileOps.GetCopyOperation(ctx, binding.UserID, operationID)
+	if err != nil {
+		return 0, err
+	}
+	if operation.PublishedAt.Valid {
+		resultID, ok := dbtypes.GoogleUUID(operation.ResultFileID)
+		if !ok {
+			return 0, fileops.ErrNotFound
+		}
+		access, err := h.resolveAuthenticatedFileAccess(ctx, resultID, true)
+		if err != nil {
+			return 0, err
+		}
+		if access.OwnerID != binding.UserID {
+			return 0, shares.ErrForbidden
+		}
+	} else if actorID != binding.UserID {
+		parentID, ok := dbtypes.GoogleUUID(operation.DestinationParentID)
+		if !ok {
+			return 0, shares.ErrForbidden
+		}
+		access, err := h.resolveAuthenticatedFileAccess(ctx, parentID, true)
+		if err != nil {
+			return 0, err
+		}
+		if access.OwnerID != binding.UserID {
+			return 0, shares.ErrForbidden
+		}
+	}
+	return binding.UserID, nil
 }
 
 func (h *Handler) PurgeFile(ctx context.Context, params gen.PurgeFileParams) (gen.PurgeFileRes, error) {
@@ -605,7 +746,7 @@ func (h *Handler) PurgeFile(ctx context.Context, params gen.PurgeFileParams) (ge
 	}
 	if h.Jobs != nil {
 		if err := h.Jobs.InsertPurge(ctx); err != nil {
-			slog.WarnContext(ctx, "queue immediate purge sweep", "error", err)
+			slog.WarnContext(ctx, "queue immediate purge sweep", "error_kind", ErrorKind(err))
 		}
 	}
 	return &gen.PurgeFileNoContent{}, nil
@@ -865,12 +1006,54 @@ func apiKeySummary(row *sqlcgen.ApiKey) gen.ApiKeySummary {
 	return out
 }
 
-func botSummary(row *sqlcgen.Bot) gen.BotSummary {
-	out := gen.BotSummary{ID: row.BotID, Enabled: row.Enabled, CreatedAt: row.CreatedAt.Time}
+func botSummary(row *sqlcgen.Bot, channels []*sqlcgen.Channel) gen.BotSummary {
+	report := bots.Report(row, channels)
+	out := gen.BotSummary{ID: row.BotID, Enabled: row.Enabled, CreatedAt: row.CreatedAt.Time, ConsecutiveFailures: row.ConsecutiveFailures, FailedChannels: report.Failed()}
 	if row.Username.Valid {
 		out.Username = gen.NewOptString(row.Username.String)
 	}
+	if last := bots.LastFailure(row, report, time.Now()); last.Reason != "" {
+		out.LastFailureReason = gen.NewOptBotFailureReason(gen.BotFailureReason(last.Reason))
+		out.TelegramError, out.FailedJobId = optionalName(last.Error), optionalID(last.JobID)
+		if last.Advice != "" {
+			out.Advice = gen.NewOptBotAdvice(gen.BotAdvice(last.Advice))
+		}
+		if !last.Until.IsZero() {
+			out.AdviceUntil = gen.NewOptDateTime(last.Until)
+		}
+	}
+	if !row.Enabled {
+		reason := gen.BotOffReasonNotSetUp
+		if bots.WasOn(row) {
+			reason = gen.BotOffReasonSwitchedOff
+		}
+		out.OffReason = gen.NewOptBotOffReason(reason)
+	}
+	if !report.At.IsZero() {
+		out.LastTriedAt = gen.NewOptDateTime(report.At)
+	}
+	if row.RetryAfter.Valid {
+		out.RetryAfter = gen.NewOptDateTime(row.RetryAfter.Time)
+	}
+	if row.LastUsedAt.Valid {
+		out.LastUsedAt = gen.NewOptDateTime(row.LastUsedAt.Time)
+	}
 	return out
+}
+
+func openRun(open map[int64]jobs.OpenRun, botID int64) (jobID gen.OptString, next gen.OptDateTime) {
+	run := open[botID]
+	if !run.NextTry.IsZero() {
+		next = gen.NewOptDateTime(run.NextTry)
+	}
+	return optionalID(run.JobID), next
+}
+
+func optionalID(id int64) gen.OptString {
+	if id == 0 {
+		return gen.OptString{}
+	}
+	return gen.NewOptString(strconv.FormatInt(id, 10))
 }
 
 func channelSummary(row *sqlcgen.Channel) gen.ChannelSummary {

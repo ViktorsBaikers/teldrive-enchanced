@@ -3,17 +3,22 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/gotd/td/tgerr"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
@@ -24,21 +29,29 @@ const OrphanCleanupKind = "teldrive_cleanup_orphaned_telegram_parts"
 // failing the sweep.
 const maxOrphanOutputBytes = 16 << 20
 
+var ErrContentDiagnosticNotConfigured = errors.New("content diagnostic is not configured")
+
 type OrphanCleanupArgs struct{}
 
 func (OrphanCleanupArgs) Kind() string { return OrphanCleanupKind }
 func (OrphanCleanupArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: CleanupQueue, MaxAttempts: 3, Priority: 3}
+	return river.InsertOpts{Queue: SweepQueue, MaxAttempts: 3, Priority: 3, UniqueOpts: sweepUniqueOpts()}
 }
 
 // OrphanCleanupOutput is recorded as the River job output when the sweep
 // completes, so operators can inspect per-run counters without log access.
 type OrphanCleanupOutput struct {
-	Channels    int       `json:"channels"`
-	Scanned     int       `json:"scanned"`
-	Deleted     int       `json:"deleted"`
-	Cutoff      time.Time `json:"cutoff"`
-	CompletedAt time.Time `json:"completedAt"`
+	Channels       int                            `json:"channels"`
+	Ownership      lifecycle.CleanupMessageResult `json:"ownership"`
+	Pages          int                            `json:"pages"`
+	Recent         int                            `json:"recent"`
+	Invalid        int                            `json:"invalid"`
+	FailedChannels int                            `json:"failedChannels"`
+	Incomplete     bool                           `json:"incomplete"`
+	Scanned        int                            `json:"scanned"`
+	Deleted        int                            `json:"deleted"`
+	Cutoff         time.Time                      `json:"cutoff"`
+	CompletedAt    time.Time                      `json:"completedAt"`
 	// BrokenFiles lists active files with DB-referenced messages missing from
 	// Telegram, so owners know what to re-upload. The list is uncapped;
 	// limitBrokenFilesSize degrades to counters when it would exceed the
@@ -100,6 +113,127 @@ func findBrokenFiles(seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferen
 	return files
 }
 
+type referencedPart struct {
+	file    pgtype.UUID
+	message int64
+}
+
+// referencedParts tells for each part whether it is marked as lost.
+func referencedParts(rows []*sqlcgen.ListChannelReferencedPartsRow) map[referencedPart]bool {
+	parts := make(map[referencedPart]bool, len(rows))
+	for _, row := range rows {
+		parts[referencedPart{row.FileID, row.MessageID}] = row.Lost
+	}
+	return parts
+}
+
+// referencedThroughout returns the rows of after that were there before the listing as well. A file
+// completed in between has messages that the listing had already passed.
+func referencedThroughout(before map[referencedPart]bool, after []*sqlcgen.ListChannelReferencedPartsRow) []*sqlcgen.ListChannelReferencedPartsRow {
+	return slices.DeleteFunc(after, func(row *sqlcgen.ListChannelReferencedPartsRow) bool {
+		_, ok := before[referencedPart{row.FileID, row.MessageID}]
+		return !ok
+	})
+}
+
+func absentParts(seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferencedPartsRow) []int64 {
+	var absent []int64
+	for _, row := range rows {
+		if _, ok := seen[row.MessageID]; !ok {
+			absent = append(absent, row.MessageID)
+		}
+	}
+	return absent
+}
+
+// tooManyAbsent tells a channel that cannot be read from one that lost some films. It also bounds
+// the requests of confirmLost and the rows that one sweep rewrites.
+func tooManyAbsent(absent, parts int) bool {
+	return absent > 1000 && absent > parts/10
+}
+
+// confirmLost asks Telegram for exactly the absent messages, because it leaves some out of a
+// listing. It adds those that are there to seen, and drops the rows of those without an answer.
+func confirmLost(ctx context.Context, lister telegramstore.DocumentMessageLister, channel *sqlcgen.Channel, seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferencedPartsRow, absent []int64) ([]*sqlcgen.ListChannelReferencedPartsRow, error) {
+	if len(absent) == 0 {
+		return rows, nil
+	}
+	exist, err := lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, absent)
+	if err != nil {
+		return nil, err
+	}
+	unanswered := make(map[int64]struct{})
+	for _, id := range absent {
+		if exists, answered := exist[id]; exists {
+			seen[id] = struct{}{}
+		} else if !answered {
+			unanswered[id] = struct{}{}
+		}
+	}
+	return slices.DeleteFunc(rows, func(row *sqlcgen.ListChannelReferencedPartsRow) bool {
+		_, ok := unanswered[row.MessageID]
+		return ok
+	}), nil
+}
+
+// changedParts returns the messages that are lost, and those marked before the listing that it
+// has. A mark that a failed read set during the listing stays: the message went after it was listed.
+func changedParts(seen map[int64]struct{}, before map[referencedPart]bool, rows []*sqlcgen.ListChannelReferencedPartsRow) (lost, found []int64) {
+	for _, row := range rows {
+		if _, ok := seen[row.MessageID]; !ok {
+			lost = append(lost, row.MessageID)
+		} else if ok && before[referencedPart{row.FileID, row.MessageID}] {
+			found = append(found, row.MessageID)
+		}
+	}
+	return lost, found
+}
+
+// lostPartsWait is for one channel, which otherwise waits minutes for a connection to Telegram.
+const lostPartsWait = time.Minute
+
+// recheckLostParts asks once more for the messages that were missing, one request per channel and 100
+// messages: a second loss confirms the first, and a message that is there again takes the mark back.
+func recheckLostParts(ctx context.Context, queries *sqlcgen.Queries, lister telegramstore.DocumentMessageLister) error {
+	channels, err := queries.ListLostParts(ctx)
+	if err != nil {
+		return fmt.Errorf("list lost parts: %w", err)
+	}
+	var failures []error
+	for _, channel := range channels {
+		askCtx, cancel := context.WithTimeout(ctx, lostPartsWait)
+		exist, err := lister.DocumentsExist(askCtx, channel.UserID, channel.ChannelID, channel.MessageIds)
+		cancel()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("ask for lost messages: %w", err))
+			continue
+		}
+		var lost, found []int64
+		for id, exists := range exist {
+			if exists {
+				found = append(found, id)
+			} else {
+				lost = append(lost, id)
+			}
+		}
+		failures = append(failures, markParts(ctx, queries, channel.ChannelID, lost, found))
+	}
+	return errors.Join(failures...)
+}
+
+func markParts(ctx context.Context, queries *sqlcgen.Queries, channelID int64, lost, found []int64) error {
+	for _, change := range []sqlcgen.SetPartsLostParams{{Lost: true, MessageIds: lost}, {MessageIds: found}} {
+		if len(change.MessageIds) == 0 {
+			continue
+		}
+		change.ChannelID = channelID
+		if err := queries.SetPartsLost(ctx, change); err != nil {
+			return fmt.Errorf("mark lost parts: %w", err)
+		}
+	}
+	return nil
+}
+
 // limitBrokenFilesSize drops the broken-file list, keeping counters, when
 // the marshaled output would exceed maxBytes. The sweep still completes
 // with full totals instead of failing on oversized job output.
@@ -116,108 +250,325 @@ func limitBrokenFilesSize(output OrphanCleanupOutput, maxBytes int) OrphanCleanu
 	return output
 }
 
+// listingPauses are the waits before a failed request of a listing is sent again. One for a large
+// channel takes thousands of requests, and starting over because of one is worse than to wait.
+var listingPauses = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+
+// repeatingLister asks again, from the same place, unless Telegram refused the channel or the account.
+type repeatingLister struct {
+	telegramstore.DocumentMessageLister
+	signedOut int64 // the user without a valid sign-in; the channels come sorted by user
+	exhausted bool  // the last request failed after all waits, so the next channel gets none
+}
+
+func (l *repeatingLister) ListDocumentMessages(ctx context.Context, request telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
+	return repeatRequest(ctx, l, request.UserID, func() (telegramstore.DocumentMessagePage, error) {
+		return l.DocumentMessageLister.ListDocumentMessages(ctx, request)
+	})
+}
+
+func (l *repeatingLister) DocumentsExist(ctx context.Context, userID, channelID int64, messageIDs []int64) (map[int64]bool, error) {
+	return repeatRequest(ctx, l, userID, func() (map[int64]bool, error) {
+		return l.DocumentMessageLister.DocumentsExist(ctx, userID, channelID, messageIDs)
+	})
+}
+
+func repeatRequest[T any](ctx context.Context, l *repeatingLister, userID int64, request func() (T, error)) (T, error) {
+	for attempt := 0; ; attempt++ {
+		result, err := request()
+		if err == nil {
+			l.exhausted = false
+			return result, nil
+		}
+		if errors.Is(err, telegramstore.ErrSignedOut) || tgerr.IsCode(err, 401) {
+			l.signedOut = userID
+			slog.WarnContext(ctx, "orphan_cleanup.signed_out", "user_id", userID,
+				"reason", "the Telegram sign-in of this user is no longer valid",
+				"consequence", "the channels of this user are not looked through; the user has to sign in to Teldrive again")
+			return result, errors.Join(telegramstore.ErrSignedOut, err)
+		}
+		wait, flood := tgerr.AsFloodWait(err)
+		if ctx.Err() != nil || errors.Is(err, telegramstore.ErrInvalidRequest) || !flood && telegramstore.ChannelRefused(err) {
+			return result, err
+		}
+		if l.exhausted || attempt == len(listingPauses) {
+			l.exhausted = true
+			return result, err
+		}
+		pause := max(listingPauses[attempt], wait)
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= pause {
+			return result, err
+		}
+		slog.LogAttrs(ctx, slog.LevelWarn, "orphan_cleanup.listing_interrupted",
+			append(logging.ErrorAttrs(err), slog.String("next_try_in", pause.String()))...)
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+}
+
+// DiagnoseBrokenContent lists active files whose referenced Telegram part
+// messages are absent from channel history. It is read-only and never deletes
+// messages or changes database state.
+func DiagnoseBrokenContent(ctx context.Context, pool *pgxpool.Pool, lister telegramstore.DocumentMessageLister) ([]BrokenFile, error) {
+	if pool == nil || lister == nil {
+		return nil, ErrContentDiagnosticNotConfigured
+	}
+	repeating := &repeatingLister{DocumentMessageLister: lister}
+	queries := sqlcgen.New(pool)
+	channels, err := queries.ListChannelsForOrphanCleanup(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list channels for content diagnostic: %w", err)
+	}
+	brokenFiles := make([]BrokenFile, 0)
+	var failures []error
+	for _, channel := range channels {
+		if err := ctx.Err(); err != nil {
+			return brokenFiles, errors.Join(append(failures, err)...)
+		}
+		if repeating.signedOut == channel.UserID {
+			continue // reported with the first channel
+		}
+		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
+		rows, queryErr := queries.ListChannelReferencedParts(ctx, parts)
+		if queryErr != nil {
+			failures = append(failures, fmt.Errorf("list channel %d referenced parts: %w", channel.ChannelID, queryErr))
+			continue
+		}
+		before := referencedParts(rows) // the names are not kept during a long listing
+		seen := make(map[int64]struct{})
+		beforeID := int64(0)
+		complete := false
+		for {
+			page, listErr := repeating.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
+				UserID: channel.UserID, ChannelID: channel.ChannelID, BeforeID: beforeID, Limit: 100,
+			})
+			if listErr != nil {
+				failures = append(failures, fmt.Errorf("list channel %d documents: %w", channel.ChannelID, listErr))
+				break
+			}
+			if len(page.Messages) > 100 {
+				failures = append(failures, fmt.Errorf("channel %d document page exceeded limit", channel.ChannelID))
+				break
+			}
+			for _, message := range page.Messages {
+				if message.ID > 0 && !message.Empty {
+					seen[message.ID] = struct{}{}
+				}
+			}
+			if page.Exhausted {
+				complete = true
+				break
+			}
+			if page.BeforeID <= 0 || (beforeID > 0 && page.BeforeID >= beforeID) {
+				failures = append(failures, fmt.Errorf("channel %d document pagination did not advance", channel.ChannelID))
+				break
+			}
+			beforeID = page.BeforeID
+		}
+		if !complete {
+			continue
+		}
+		after, queryErr := queries.ListChannelReferencedParts(ctx, parts)
+		if queryErr != nil {
+			failures = append(failures, fmt.Errorf("list channel %d referenced parts: %w", channel.ChannelID, queryErr))
+			continue
+		}
+		after = referencedThroughout(before, after)
+		after, err := confirmLost(ctx, repeating, channel, seen, after, absentParts(seen, after))
+		if err != nil {
+			failures = append(failures, fmt.Errorf("confirm missing messages of channel %d: %w", channel.ChannelID, err))
+			continue
+		}
+		brokenFiles = append(brokenFiles, findBrokenFiles(seen, after, channel.ChannelID)...)
+	}
+	slices.SortFunc(brokenFiles, func(a, b BrokenFile) int {
+		if result := strings.Compare(a.Name, b.Name); result != 0 {
+			return result
+		}
+		return strings.Compare(a.FileID, b.FileID)
+	})
+	return brokenFiles, errors.Join(failures...)
+}
+
 type OrphanedTelegramPartsCleanupWorker struct {
 	river.WorkerDefaults[OrphanCleanupArgs]
 	queries    *sqlcgen.Queries
 	lister     telegramstore.DocumentMessageLister
-	storage    telegramstore.Storage
+	policy     *lifecycle.Service
 	minimumAge time.Duration
 }
 
-func NewOrphanedTelegramPartsCleanupWorker(pool *pgxpool.Pool, storage telegramstore.Storage, lister telegramstore.DocumentMessageLister, minimumAge time.Duration) *OrphanedTelegramPartsCleanupWorker {
-	return &OrphanedTelegramPartsCleanupWorker{queries: sqlcgen.New(pool), storage: storage, lister: lister, minimumAge: minimumAge}
+func NewOrphanedTelegramPartsCleanupWorker(pool *pgxpool.Pool, policy *lifecycle.Service, lister telegramstore.DocumentMessageLister, minimumAge time.Duration) *OrphanedTelegramPartsCleanupWorker {
+	return &OrphanedTelegramPartsCleanupWorker{queries: sqlcgen.New(pool), policy: policy, lister: lister, minimumAge: minimumAge}
 }
 
 func (w *OrphanedTelegramPartsCleanupWorker) Timeout(*river.Job[OrphanCleanupArgs]) time.Duration {
 	return 4 * time.Hour
 }
 
-func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *river.Job[OrphanCleanupArgs]) error {
+func (w *OrphanedTelegramPartsCleanupWorker) Work(ctx context.Context, job *river.Job[OrphanCleanupArgs]) (workErr error) {
+	output := OrphanCleanupOutput{Cutoff: time.Now().UTC().Add(-w.minimumAge), BrokenFiles: make([]BrokenFile, 0)}
+	defer func() {
+		output.CompletedAt = time.Now().UTC()
+		output.Incomplete = workErr != nil
+		// Global maintenance output has no owner scope. Each owner finds the files on the storage page.
+		global := output
+		global.BrokenFiles = []BrokenFile{}
+		global.BrokenTruncated = global.BrokenTotal > 0
+		global = limitBrokenFilesSize(global, maxOrphanOutputBytes)
+		workErr = errors.Join(workErr, recordCleanupOutput(ctx, job != nil && job.JobRow != nil, global))
+	}()
+	if w.policy == nil || w.lister == nil {
+		return ErrUploadCleanupNotConfigured
+	}
+	lister := &repeatingLister{DocumentMessageLister: w.lister}
 	channels, err := w.queries.ListChannelsForOrphanCleanup(ctx)
 	if err != nil {
 		return fmt.Errorf("list channels for orphan cleanup: %w", err)
 	}
-	cutoff := time.Now().UTC().Add(-w.minimumAge)
-	var scanned, deleted, brokenTotal int
-	brokenFiles := make([]BrokenFile, 0)
+	output.Channels = len(channels)
+	var failures []error
 	for _, channel := range channels {
-		channelScanned, channelDeleted, channelBroken := 0, 0, 0
+		if err := ctx.Err(); err != nil {
+			return errors.Join(errors.Join(failures...), err)
+		}
+		if lister.signedOut == channel.UserID {
+			output.FailedChannels++ // reported with the first channel
+			continue
+		}
+		parts := sqlcgen.ListChannelReferencedPartsParams{TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID}
+		rows, e := w.queries.ListChannelReferencedParts(ctx, parts)
+		if e != nil {
+			output.FailedChannels++
+			return errors.Join(errors.Join(failures...), fmt.Errorf("list cleanup referenced parts: %w", e))
+		}
+		before := referencedParts(rows)
 		seen := make(map[int64]struct{})
 		beforeID := int64(0)
+		complete := false
+		channelFailed := false
 		for {
-			page, err := w.lister.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
+			if err := ctx.Err(); err != nil {
+				return errors.Join(errors.Join(failures...), err)
+			}
+			page, e := lister.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{
 				UserID: channel.UserID, ChannelID: channel.ChannelID, BeforeID: beforeID, Limit: 100,
 			})
-			if err != nil {
-				return fmt.Errorf("list Telegram documents for channel %d: %w", channel.ChannelID, err)
+			output.Pages++
+			if e != nil {
+				failures = append(failures, fmt.Errorf("list cleanup documents: %w", e))
+				channelFailed = true
+				break
 			}
-			scanned += len(page.Messages)
-			channelScanned += len(page.Messages)
+			if len(page.Messages) > 100 {
+				failures = append(failures, errors.New("cleanup document page exceeded limit"))
+				channelFailed = true
+				break
+			}
+			candidates := make([]int64, 0, len(page.Messages))
 			for _, message := range page.Messages {
-				seen[message.ID] = struct{}{}
-			}
-			candidateIDs := make([]int64, 0, len(page.Messages))
-			for _, message := range page.Messages {
-				if message.CreatedAt.Before(cutoff) {
-					candidateIDs = append(candidateIDs, message.ID)
+				if message.ID <= 0 {
+					output.Invalid++
+					continue
+				}
+				if _, duplicate := seen[message.ID]; duplicate {
+					continue
+				}
+				if !message.Empty { // it cannot be read, but the clean-up may delete it
+					seen[message.ID] = struct{}{}
+				}
+				output.Scanned++
+				if message.CreatedAt.Before(output.Cutoff) {
+					candidates = append(candidates, message.ID)
+				} else {
+					output.Recent++
 				}
 			}
-			if len(candidateIDs) > 0 {
-				referenced, err := w.queries.ListReferencedMessageIDs(ctx, sqlcgen.ListReferencedMessageIDsParams{
-					TargetChannelID: channel.ChannelID, MessageIds: candidateIDs,
-				})
-				if err != nil {
-					return fmt.Errorf("list referenced messages for channel %d: %w", channel.ChannelID, err)
-				}
-				refs := make(map[int64]struct{}, len(referenced))
-				for _, id := range referenced {
-					refs[id] = struct{}{}
-				}
-				orphans := candidateIDs[:0]
-				for _, id := range candidateIDs {
-					if _, ok := refs[id]; !ok {
-						orphans = append(orphans, id)
-					}
-				}
-				if len(orphans) > 0 {
-					if err := w.storage.DeleteMessages(ctx, channel.UserID, channel.ChannelID, orphans); err != nil {
-						return fmt.Errorf("delete orphaned Telegram documents from channel %d: %w", channel.ChannelID, err)
-					}
-					deleted += len(orphans)
-					channelDeleted += len(orphans)
+			// A listing is a discovery hint, never proof of ownership.
+			if len(candidates) > 0 {
+				budget, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				result, e := w.policy.CleanupMessagesWithinBudget(budget, channel.UserID, channel.ChannelID, candidates)
+				cancel()
+				addCleanupCounts(&output.Ownership, result)
+				output.Deleted += result.Deleted
+				if e != nil {
+					failures = append(failures, fmt.Errorf("clean exact orphan receipts: %w", e))
+					channelFailed = true
 				}
 			}
 			if page.Exhausted {
+				complete = true
 				break
 			}
-			if page.BeforeID <= 0 || page.BeforeID == beforeID {
-				return fmt.Errorf("list Telegram documents for channel %d: pagination did not advance", channel.ChannelID)
+			if page.BeforeID <= 0 || (beforeID > 0 && page.BeforeID >= beforeID) {
+				failures = append(failures, errors.New("cleanup document pagination did not advance"))
+				channelFailed = true
+				break
 			}
 			beforeID = page.BeforeID
 		}
-		referenced, err := w.queries.ListChannelReferencedParts(ctx, sqlcgen.ListChannelReferencedPartsParams{
-			TargetChannelID: channel.ChannelID, TargetUserID: channel.UserID,
-		})
-		if err != nil {
-			return fmt.Errorf("list referenced parts for channel %d: %w", channel.ChannelID, err)
+		if channelFailed {
+			output.FailedChannels++
 		}
-		channelBrokenFiles := findBrokenFiles(seen, referenced, channel.ChannelID)
-		brokenFiles = append(brokenFiles, channelBrokenFiles...)
-		brokenTotal += len(channelBrokenFiles)
-		channelBroken = len(channelBrokenFiles)
-		slog.DebugContext(ctx, "orphaned Telegram part cleanup: channel completed",
-			"user_id", channel.UserID, "channel_id", channel.ChannelID,
-			"scanned", channelScanned, "deleted", channelDeleted, "broken", channelBroken)
+		if !complete {
+			continue
+		}
+		after, e := w.queries.ListChannelReferencedParts(ctx, parts)
+		if e != nil {
+			output.FailedChannels++
+			return errors.Join(errors.Join(failures...), fmt.Errorf("list cleanup referenced parts: %w", e))
+		}
+		after = referencedThroughout(before, after)
+		absent := absentParts(seen, after)
+		health := sqlcgen.ChannelHealthHealthy
+		if tooManyAbsent(len(absent), len(after)) {
+			health = sqlcgen.ChannelHealthDegraded
+			slog.WarnContext(ctx, "orphan_cleanup.channel_not_readable",
+				"missing_parts", len(absent), "parts", len(after),
+				"reason", "Telegram does not show a large share of this channel",
+				"consequence", "its files are not added to the list of broken files; the Storage page shows which channel it is")
+		}
+		if channel.Health != health && (health == sqlcgen.ChannelHealthDegraded || channel.Health == sqlcgen.ChannelHealthDegraded) {
+			if _, e := w.queries.UpdateChannelHealth(ctx, sqlcgen.UpdateChannelHealthParams{Health: health, UserID: channel.UserID, ChannelID: channel.ChannelID}); e != nil {
+				failures = append(failures, fmt.Errorf("update channel health: %w", e))
+			}
+		}
+		if health == sqlcgen.ChannelHealthDegraded {
+			if !channelFailed {
+				output.FailedChannels++
+			}
+			continue
+		}
+		after, e = confirmLost(ctx, lister, channel, seen, after, absent)
+		if e != nil {
+			failures = append(failures, fmt.Errorf("confirm missing messages: %w", e))
+			if !channelFailed {
+				output.FailedChannels++
+			}
+			continue
+		}
+		lost, found := changedParts(seen, before, after)
+		if e := markParts(ctx, w.queries, channel.ChannelID, lost, found); e != nil {
+			failures = append(failures, e)
+			if !channelFailed {
+				output.FailedChannels++
+			}
+		}
+		broken := findBrokenFiles(seen, after, channel.ChannelID)
+		output.BrokenTotal += len(broken)
+		// Preserve exact owner-scoped diagnostics until the output size limit.
+		if !output.BrokenTruncated {
+			output.BrokenFiles = append(output.BrokenFiles, broken...)
+			output = limitBrokenFilesSize(output, maxOrphanOutputBytes)
+		}
+		slog.DebugContext(ctx, "orphan cleanup channel scanned", "scanned", len(seen), "broken", len(broken))
 	}
-	slog.InfoContext(ctx, "orphaned Telegram part cleanup completed", "channels", len(channels), "scanned", scanned, "deleted", deleted, "broken", brokenTotal, "cutoff", cutoff)
-	output := limitBrokenFilesSize(OrphanCleanupOutput{Channels: len(channels), Scanned: scanned, Deleted: deleted, Cutoff: cutoff, CompletedAt: time.Now().UTC(),
-		BrokenFiles: brokenFiles, BrokenTotal: brokenTotal}, maxOrphanOutputBytes)
-	if output.BrokenTruncated {
-		slog.WarnContext(ctx, "orphaned Telegram part cleanup: broken-file list exceeds output budget, recording counters only",
-			"broken", brokenTotal)
+	slog.InfoContext(ctx, "orphan cleanup completed", "channels", output.Channels, "scanned", output.Scanned, "deleted", output.Deleted, "broken", output.BrokenTotal, "failed_channels", output.FailedChannels)
+	if len(failures) > 0 && !slices.ContainsFunc(failures, func(err error) bool { return !errors.Is(err, telegramstore.ErrSignedOut) }) {
+		return river.JobCancel(errors.Join(failures...)) // another attempt would list all other channels again for the same end
 	}
-	if job.JobRow != nil {
-		return river.RecordOutput(ctx, output)
-	}
-	return nil
+	return errors.Join(failures...)
 }

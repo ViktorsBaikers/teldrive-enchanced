@@ -4,14 +4,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/tgdrive/teldrive/v2/internal/cache"
+	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
@@ -357,3 +363,426 @@ func (s *downloadStorage) CreateChannel(context.Context, int64, string) (telegra
 }
 
 func (s *downloadStorage) DeleteChannel(context.Context, int64, int64) error { return nil }
+
+func TestDownloadReaderFailsOnEOFWithoutProgress(t *testing.T) {
+	fileID := uuid.New()
+	catalog := &downloadCatalog{
+		file: &sqlcgen.File{
+			ID: pgtype.UUID{Bytes: fileID, Valid: true}, UserID: 7, Name: "film.mkv",
+			Kind: sqlcgen.FileKindFile, Size: pgtype.Int8{Int64: 100, Valid: true}, Status: sqlcgen.FileStatusActive,
+		},
+		parts: []*sqlcgen.FilePart{{
+			PartNo: 1, ChannelID: 11, MessageID: 101,
+			PlainSize: pgtype.Int8{Int64: 100, Valid: true}, StoredSize: pgtype.Int8{Int64: 100, Valid: true},
+		}},
+	}
+	storage := &deadSessionStorage{}
+	download, err := NewDownloader(catalog, storage, nil).Open(context.Background(), DownloadRequest{UserID: 7, FileID: fileID, Length: -1})
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer download.Reader.Close()
+
+	got, err := io.ReadAll(download.Reader)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("ReadAll() error = %v, want io.ErrUnexpectedEOF", err)
+	}
+	if len(got) != 10 {
+		t.Fatalf("read %d bytes, want 10", len(got))
+	}
+	if opens := storage.opens.Load(); opens != 2 {
+		t.Fatalf("range opens = %d, want 2 (one reopen)", opens)
+	}
+}
+
+// deadSessionStorage serves 10 bytes then EOF; every reopen is a dead session: (0, io.EOF) for ever.
+type deadSessionStorage struct {
+	downloadStorage
+	opens atomic.Int32
+}
+
+func (s *deadSessionStorage) OpenDownloadSession(context.Context, int64) (telegramstore.DownloadSession, error) {
+	return storageDownloadSession{storage: s}, nil
+}
+
+func (s *deadSessionStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
+	switch s.opens.Add(1) {
+	case 1:
+		return io.NopCloser(bytes.NewReader(make([]byte, 10))), nil
+	case 2, 3, 4:
+		return io.NopCloser(bytes.NewReader(nil)), nil
+	default:
+		return nil, errors.New("reopened for ever")
+	}
+}
+
+func singlePartFixture(size int64) (*downloadCatalog, DownloadRequest) {
+	fileID := uuid.New()
+	return &downloadCatalog{
+		file: &sqlcgen.File{
+			ID: pgtype.UUID{Bytes: fileID, Valid: true}, UserID: 7, Name: "film.mkv",
+			Kind: sqlcgen.FileKindFile, Size: pgtype.Int8{Int64: size, Valid: true}, Status: sqlcgen.FileStatusActive,
+		},
+		parts: []*sqlcgen.FilePart{{
+			PartNo: 1, ChannelID: 11, MessageID: 101,
+			PlainSize: pgtype.Int8{Int64: size, Valid: true}, StoredSize: pgtype.Int8{Int64: size, Valid: true},
+		}},
+	}, DownloadRequest{UserID: 7, FileID: fileID, Length: -1}
+}
+
+// cutStorage ends its first range after cut bytes with err; later ranges are whole.
+type cutStorage struct {
+	downloadStorage
+	cut   int64
+	onCut func()
+	err   error
+	opens atomic.Int32
+}
+
+func (s *cutStorage) OpenDownloadSession(context.Context, int64) (telegramstore.DownloadSession, error) {
+	return storageDownloadSession{storage: s}, nil
+}
+
+func (s *cutStorage) OpenRange(ctx context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+	reader, err := s.downloadStorage.OpenRange(ctx, request)
+	if err != nil || s.opens.Add(1) > 1 {
+		return reader, err
+	}
+	return io.NopCloser(io.MultiReader(io.LimitReader(reader, s.cut), readerFunc(func([]byte) (int, error) {
+		if s.onCut != nil {
+			s.onCut()
+		}
+		return 0, s.err
+	}))), nil
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestDownloadReaderDoesNotReopenAfterCancel(t *testing.T) {
+	payload := []byte("0123456789abcdefghij")
+	for name, cause := range map[string]error{
+		"range ends early":         io.EOF,
+		"range fails in decrypter": errors.New("failed to authenticate decrypted block"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			catalog, request := singlePartFixture(int64(len(payload)))
+			storage := &cutStorage{downloadStorage: downloadStorage{data: map[int64][]byte{101: payload}}, cut: 10, onCut: cancel, err: cause}
+			download, err := NewDownloader(catalog, storage, nil).Open(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer download.Reader.Close()
+			got, err := io.ReadAll(download.Reader)
+			if err != context.Canceled || !bytes.Equal(got, payload[:10]) {
+				t.Fatalf("ReadAll() = %q, %v, want the first 10 bytes and context.Canceled", got, err)
+			}
+			if n, err := download.Reader.Read(make([]byte, 4)); n != 0 || err != context.Canceled {
+				t.Fatalf("Read() after cancel = %d, %v", n, err)
+			}
+			if n, err := download.Reader.ReadAt(make([]byte, 4), 0); n != 0 || err != context.Canceled {
+				t.Fatalf("ReadAt() after cancel = %d, %v", n, err)
+			}
+			if opens := storage.opens.Load(); opens != 1 {
+				t.Fatalf("range opens = %d, want 1", opens)
+			}
+		})
+	}
+}
+
+func TestDownloadReaderReopensWhileRequestIsAlive(t *testing.T) {
+	payload := []byte("0123456789abcdefghij")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	catalog, request := singlePartFixture(int64(len(payload)))
+	storage := &cutStorage{downloadStorage: downloadStorage{data: map[int64][]byte{101: payload}}, cut: 10, err: io.EOF}
+	download, err := NewDownloader(catalog, storage, nil).Open(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.Reader.Close()
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(download.Reader, got); err != nil || !bytes.Equal(got, payload) || storage.opens.Load() != 2 {
+		t.Fatalf("ReadFull() = %q, %v after %d opens, want the whole file after 2", got, err, storage.opens.Load())
+	}
+	cancel()
+	if _, err := download.Reader.Read(got); err != io.EOF {
+		t.Fatalf("Read() after the last byte = %v, want io.EOF", err)
+	}
+}
+
+func TestDownloadReaderKeepsInnerDeadline(t *testing.T) {
+	inner := fmt.Errorf("download chunk: %w", context.DeadlineExceeded)
+	catalog, request := singlePartFixture(20)
+	storage := &cutStorage{downloadStorage: downloadStorage{data: map[int64][]byte{101: make([]byte, 20)}}, cut: 10, err: inner}
+	download, err := NewDownloader(catalog, storage, nil).Open(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.Reader.Close()
+	if got, err := io.ReadAll(download.Reader); err != inner || len(got) != 10 {
+		t.Fatalf("ReadAll() = %d bytes, %v, want 10 and the inner error", len(got), err)
+	}
+}
+
+func TestEncryptedSeekHeaderCacheIsPerPart(t *testing.T) {
+	const key, salt, partSize, span = "header-cache-key", "shared-salt", 150_001, 100
+	cipher, err := contentcrypto.NewCipher(key, salt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := make([]byte, 2*partSize)
+	for i := range plain {
+		plain[i] = byte(i * 7 >> 3)
+	}
+	encrypt := func(plain []byte) []byte {
+		t.Helper()
+		encrypted, err := cipher.EncryptData(bytes.NewReader(plain))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := io.ReadAll(encrypted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	first, second := encrypt(plain[:partSize]), encrypt(plain[partSize:])
+
+	setup := func(headers cache.Cacher) (*downloadStorage, func(offset int64) ([]byte, int32, error)) {
+		fileID := uuid.New()
+		catalog := &downloadCatalog{file: &sqlcgen.File{
+			ID: pgtype.UUID{Bytes: fileID, Valid: true}, UserID: 7, Name: "film.mkv", Encryption: true,
+			EncryptionKeyVersion: pgtype.Int4{Int32: 1, Valid: true},
+			Kind:                 sqlcgen.FileKindFile, Size: pgtype.Int8{Int64: int64(len(plain)), Valid: true}, Status: sqlcgen.FileStatusActive,
+		}}
+		for i, stored := range [][]byte{first, second} {
+			catalog.parts = append(catalog.parts, &sqlcgen.FilePart{
+				PartNo: int32(i + 1), ChannelID: 11, MessageID: int64(101 + i), Salt: pgtype.Text{String: salt, Valid: true},
+				PlainSize: pgtype.Int8{Int64: partSize, Valid: true}, StoredSize: pgtype.Int8{Int64: int64(len(stored)), Valid: true},
+			})
+		}
+		storage := &downloadStorage{data: map[int64][]byte{101: first, 102: second}}
+		downloader := NewDownloader(catalog, storage, StaticKeyProvider{1: key}).WithHeaderCache(headers)
+		return storage, func(offset int64) ([]byte, int32, error) {
+			t.Helper()
+			before := storage.rangeCalls.Load()
+			download, err := downloader.Open(context.Background(), DownloadRequest{UserID: 7, FileID: fileID, Offset: offset, Length: span})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer download.Reader.Close()
+			got, err := io.ReadAll(download.Reader)
+			return got, storage.rangeCalls.Load() - before, err
+		}
+	}
+	expect := func(t *testing.T, seek func(int64) ([]byte, int32, error), offset int64, want []byte, ranges int32) {
+		t.Helper()
+		got, opened, err := seek(offset)
+		if err != nil || !bytes.Equal(got, want[offset:offset+span]) {
+			t.Fatalf("seek to %d: %d bytes differ, error %v", offset, len(got), err)
+		}
+		if opened != ranges {
+			t.Fatalf("seek to %d opened %d ranges, want %d", offset, opened, ranges)
+		}
+	}
+	firstKey := cache.Key("crypto", "header", int64(11), int64(101), salt)
+
+	t.Run("each part reads its own header once", func(t *testing.T) {
+		_, seek := setup(cache.NewMemoryCache(1 << 20))
+		expect(t, seek, 70_000, plain, 2)
+		expect(t, seek, 70_001, plain, 1)
+		expect(t, seek, partSize+70_000, plain, 2)
+		expect(t, seek, partSize+10, plain, 1)
+		expect(t, seek, 140_000, plain, 1)
+	})
+	t.Run("a read from the start of a part fills the cache", func(t *testing.T) {
+		_, seek := setup(cache.NewMemoryCache(1 << 20))
+		expect(t, seek, 0, plain, 1)
+		expect(t, seek, 70_000, plain, 1)
+	})
+	t.Run("a bad cached header is replaced", func(t *testing.T) {
+		wrongMagic, wrongNonce := [contentcrypto.FileHeaderSize]byte(first), [contentcrypto.FileHeaderSize]byte(second)
+		wrongMagic[0] ^= 1
+		for _, tc := range []struct {
+			name   string
+			value  any
+			ranges int32
+		}{
+			{"wrong magic", wrongMagic, 2},
+			{"nonce of another part", wrongNonce, 3},
+			{"short value", first[:20], 3},
+			{"other type", "header", 2},
+		} {
+			headers := cache.NewMemoryCache(1 << 20)
+			if err := headers.Set(context.Background(), firstKey, tc.value, time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			_, seek := setup(headers)
+			t.Log(tc.name)
+			expect(t, seek, 70_000, plain, tc.ranges)
+			expect(t, seek, 70_000, plain, 1)
+		}
+	})
+	t.Run("a replaced part", func(t *testing.T) {
+		storage, seek := setup(cache.NewMemoryCache(1 << 20))
+		expect(t, seek, 70_000, plain, 2)
+		replaced := bytes.Repeat([]byte("new"), partSize)[:partSize]
+		storage.data[101] = encrypt(replaced)
+		expect(t, seek, 70_000, replaced, 3)
+		expect(t, seek, 0, replaced, 1)
+		expect(t, seek, 70_000, replaced, 1)
+	})
+	t.Run("a tampered block still fails", func(t *testing.T) {
+		headers := cache.NewMemoryCache(1 << 20)
+		storage, seek := setup(headers)
+		expect(t, seek, 70_000, plain, 2)
+		storage.data[101] = bytes.Clone(first)
+		storage.data[101][80_000] ^= 1
+		for _, ranges := range []int32{3, 2} {
+			if got, opened, err := seek(70_000); !errors.Is(err, contentcrypto.ErrorAuthentication) || len(got) != 0 || opened != ranges {
+				t.Fatalf("got %d bytes from %d ranges, error %v; want ErrorAuthentication from %d", len(got), opened, err, ranges)
+			}
+		}
+		var header [contentcrypto.FileHeaderSize]byte
+		if err := headers.Get(context.Background(), firstKey, &header); !errors.Is(err, cache.ErrNotFound) {
+			t.Fatalf("the header of a failed part is cached: %v", err)
+		}
+	})
+	t.Run("a failing cache", func(t *testing.T) {
+		_, seek := setup(failingCache{})
+		expect(t, seek, 70_000, plain, 2)
+		expect(t, seek, 70_000, plain, 2)
+	})
+}
+
+type failingCache struct{}
+
+func (failingCache) Get(context.Context, string, any) error { return errors.New("cache is down") }
+func (failingCache) Set(context.Context, string, any, time.Duration) error {
+	return errors.New("cache is down")
+}
+func (failingCache) Delete(context.Context, ...string) error { return errors.New("cache is down") }
+
+// lateLossStorage finds out during the read that the message is gone, as the Telegram reader does.
+type lateLossStorage struct{ telegramstore.Storage }
+
+func (lateLossStorage) OpenRange(context.Context, telegramstore.RangeRequest) (io.ReadCloser, error) {
+	return io.NopCloser(iotest.ErrReader(telegramstore.ErrMessageNotFound)), nil
+}
+
+func TestLostPartIsNamedByTheReadError(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		catalog, _, request := cachedDownloadFixture()
+		downloader := NewDownloader(catalog, lateLossStorage{}, nil)
+		if cached {
+			downloader.WithCache(newTestDownloadCache(t, t.TempDir()))
+		}
+		request.Offset = 5
+		download, err := downloader.Open(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, readErr := io.ReadAll(download.Reader)
+		_, readAtErr := download.Reader.ReadAt(make([]byte, 1), 0)
+		_ = download.Reader.Close()
+		for name, err := range map[string]error{"Read": readErr, "ReadAt": readAtErr} {
+			var part *StoredPartError
+			if !errors.As(err, &part) || part.UserID != 7 || part.ChannelID != 11 || part.MessageID != 102 || !errors.Is(err, telegramstore.ErrMessageNotFound) {
+				t.Errorf("cached %t, %s: %v does not name the part", cached, name, err)
+			}
+		}
+	}
+}
+
+type lossCatalog struct {
+	*cachedFileCatalog
+	marked []int64
+	lost   bool
+}
+
+func (c *lossCatalog) MarkPartLost(_ context.Context, channelID, messageID int64, lost bool) error {
+	c.marked, c.lost = append(c.marked, channelID, messageID), lost
+	return nil
+}
+
+type answeringStorage struct {
+	telegramstore.Storage
+	telegramstore.DocumentMessageLister
+	answer map[int64]bool
+	err    error
+}
+
+func (s answeringStorage) DocumentsExist(context.Context, int64, int64, []int64) (map[int64]bool, error) {
+	return s.answer, s.err
+}
+
+func TestLostPartIsRecordedOnlyIfTelegramConfirmsIt(t *testing.T) {
+	failed := errors.New("flood wait")
+	for name, test := range map[string]struct {
+		storage answeringStorage
+		marked  []int64
+		err     error
+	}{
+		"gone":        {answeringStorage{answer: map[int64]bool{102: false}}, []int64{11, 102}, nil},
+		"there again": {answeringStorage{answer: map[int64]bool{102: true}}, []int64{11, 102}, nil},
+		"no answer":   {answeringStorage{answer: map[int64]bool{}}, nil, errPartUnanswered},
+		"failed":      {answeringStorage{err: failed}, nil, failed},
+	} {
+		catalog := &lossCatalog{}
+		err := NewDownloader(catalog, test.storage, nil).RecordLostPart(t.Context(), &StoredPartError{UserID: 7, ChannelID: 11, MessageID: 102})
+		if !errors.Is(err, test.err) || !slices.Equal(catalog.marked, test.marked) || catalog.lost != (name == "gone") {
+			t.Errorf("%s: marked %v (lost: %t), %v; want %v, %v", name, catalog.marked, catalog.lost, err, test.marked, test.err)
+		}
+	}
+}
+
+// messageRecorder keeps the requests for ranges.
+type messageRecorder struct {
+	*downloadStorage
+	requests []telegramstore.RangeRequest
+}
+
+func (s *messageRecorder) OpenDownloadSession(context.Context, int64) (telegramstore.DownloadSession, error) {
+	return storageDownloadSession{storage: s}, nil
+}
+
+func (s *messageRecorder) OpenRange(ctx context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+	s.requests = append(s.requests, request)
+	return s.downloadStorage.OpenRange(ctx, request)
+}
+
+func TestRangeNamesTheMessagesOfTheFileInItsChannel(t *testing.T) {
+	const partSize = 1000
+	storage := &messageRecorder{downloadStorage: &downloadStorage{data: map[int64][]byte{}}}
+	catalog := &downloadCatalog{file: &sqlcgen.File{
+		UserID: 7, Name: "film.mkv", Kind: sqlcgen.FileKindFile, Status: sqlcgen.FileStatusActive, Size: pgtype.Int8{Int64: 4 * partSize, Valid: true},
+	}}
+	var want []byte
+	for i, place := range [][2]int64{{11, 104}, {12, 101}, {11, 102}, {12, 103}} {
+		size := pgtype.Int8{Int64: partSize, Valid: true}
+		catalog.parts = append(catalog.parts, &sqlcgen.FilePart{PartNo: int32(i + 1), ChannelID: place[0], MessageID: place[1], PlainSize: size, StoredSize: size})
+		storage.data[place[1]] = bytes.Repeat([]byte{byte(i)}, partSize)
+		want = append(want, storage.data[place[1]]...)
+	}
+	download, err := NewDownloader(catalog, storage, nil).Open(t.Context(), DownloadRequest{UserID: 7, FileID: uuid.New(), Offset: partSize + 1, Length: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.Reader.Close()
+	if got, err := io.ReadAll(download.Reader); err != nil || !bytes.Equal(got, want[partSize+1:]) {
+		t.Fatalf("read %d bytes, %v", len(got), err)
+	}
+	siblings := map[int64][]int64{11: {104, 102}, 12: {101, 103}}
+	for _, request := range storage.requests {
+		if !slices.Equal(request.Siblings, siblings[request.ChannelID]) {
+			t.Errorf("channel %d, message %d: siblings %v, want %v", request.ChannelID, request.MessageID, request.Siblings, siblings[request.ChannelID])
+		}
+	}
+	if len(storage.requests) != 3 {
+		t.Errorf("ranges = %d, want 3", len(storage.requests))
+	}
+}

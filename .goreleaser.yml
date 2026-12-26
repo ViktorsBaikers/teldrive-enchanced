@@ -1,6 +1,9 @@
 version: 2
 project_name: teldrive
 
+snapshot:
+  version_template: "{{ trimprefix .Tag \"v\" }}"
+
 before:
   hooks:
     - bun ci --cwd ui
@@ -14,11 +17,16 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+      - -buildvcs=false
+    tags:
+      - validator_novalidatefn
     ldflags:
       - -s -w
       - -X main.version={{ .Version }}
       - -X main.commit={{ .FullCommit }}
       - -X main.date={{ .Date }}
+      - -X main.snapshot={{ envOrDefault "SNAPSHOT" "unknown" }}
+      - -X main.dirty={{ envOrDefault "DIRTY" "unknown" }}
     mod_timestamp: "{{ .CommitTimestamp }}"
     goos:
       - linux
@@ -36,7 +44,7 @@ checksum:
   name_template: "{{ .ProjectName }}_checksums.txt"
 
 archives:
-  - name_template: "{{ .ProjectName }}-{{ .Tag }}-{{ .Os }}-{{ .Arch }}"
+  - name_template: "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}"
     format_overrides:
       - goos: windows
         formats: [zip]
@@ -48,11 +56,11 @@ dockers_v2:
     ids:
       - teldrive
     images:
-      - "ghcr.io/tgdrive/{{ .ProjectName }}"
+      - 'ghcr.io/{{ envOrDefault "GITHUB_REPOSITORY" "ViktorsBaikers/teldrive-enchanced" | tolower }}'
     tags:
-      - "{{ .Tag }}"
-      - "{{ .Major }}"
-      - latest
+      - '{{ if eq (envOrDefault "MAIN_BUILD" "") "true" }}main{{ else }}{{ .Version }}{{ end }}'
+      - "{{ if not .Prerelease }}{{ .Major }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
     dockerfile: .goreleaser.Dockerfile
     platforms:
       - linux/amd64
@@ -63,32 +71,12 @@ dockers_v2:
       "org.opencontainers.image.revision": "{{.FullCommit}}"
       "org.opencontainers.image.source": "{{.GitURL}}"
       "org.opencontainers.image.version": "{{.Version}}"
-
-changelog:
-  use: github
-  sort: asc
-  groups:
-    - title: Features
-      regexp: "^.*feat[(\\w)]*:+.*$"
-      order: 0
-    - title: Bug fixes
-      regexp: "^.*fix[(\\w)]*:+.*$"
-      order: 1
-    - title: Refactoring
-      regexp: "^.*refactor[(\\w)]*:+.*$"
-      order: 2
-    - title: Others
-      order: 3
-  filters:
-    exclude:
-      - '^README'
-      - '^Update'
-      - '^Version'
-      - '^ci(\(.*\))?!?:'
-      - '^chore(\(.*\))?!?:'
-      - '^docs(\(.*\))?!?:'
-      - Merge pull request
-      - Merge branch
+      "org.opencontainers.image.base.name": '{{ envOrDefault "BASE_IMAGE_NAME" "unknown" }}'
+      "org.opencontainers.image.base.digest": '{{ envOrDefault "BASE_IMAGE_DIGEST" "unknown" }}'
+      "io.enchanced.source.snapshot": '{{ envOrDefault "SNAPSHOT" "unknown" }}'
+      "io.enchanced.source.dirty": '{{ envOrDefault "DIRTY" "unknown" }}'
 
 release:
-  draft: true
+  disable: '{{ envOrDefault "MAIN_BUILD" "false" }}'
+  prerelease: auto
+  replace_existing_artifacts: true

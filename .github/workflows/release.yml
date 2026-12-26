@@ -1,51 +1,117 @@
+# A tag such as v1.0.0, also one that GitHub makes for a new release, publishes that version:
+# files in the release, container image :1.0.0, :1 and :latest.
+# A merge into main publishes the container image :main and keeps the files in the run.
 name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
-      - "[0-9]*"
+      - "v[0-9]*"
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  goreleaser:
+  checks:
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    uses: ./.github/workflows/pr-checks.yml
+
+  publish:
+    name: Publish release and image
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version: "1.27.5"
           cache: false
-          cache-dependency-path: |
-            go.mod
-            go.sum
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Name the version and write the notes
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            tag=$GITHUB_REF_NAME
+            [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::The tag must look like v1.0.0"; exit 1; }
+            image+=":${tag#v}"
+          else
+            tag="v0.0.0-main.$GITHUB_RUN_NUMBER"
+            git tag "$tag"
+            image+=":main"
+            echo "MAIN_BUILD=true" >> "$GITHUB_ENV"
+          fi
+          {
+            echo "VERSION=${tag#v}"
+            echo "IMAGE=$image"
+            echo "GORELEASER_CURRENT_TAG=$tag"
+          } >> "$GITHUB_ENV"
+          {
+            printf 'Container image: `%s`\n\n' "$image"
+            printf 'Read [Upgrading](https://github.com/%s/blob/%s/docs/content/docs/deployment/upgrading.mdx) before you replace an older version, and install the matching [rclone-enchanced](https://github.com/ViktorsBaikers/rclone-enchanced/releases) after it.\n' "$GITHUB_REPOSITORY" "$tag"
+            if [[ -n $previous ]]; then
+              printf '\n## Changes since %s\n\n' "$previous"
+              git log --no-merges --format='- %s' "$previous..HEAD"
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
-          version: "~> v2"
-          args: release --clean --parallelism 2
+          version: v2.20.7
+          args: release --clean --parallelism 2 --release-notes ${{ runner.temp }}/notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start the published image
+        run: docker run --rm --pull always "$IMAGE" version | tee /dev/stderr | grep -qF "$VERSION"
+
+      - name: Keep the files of a build from main
+        if: env.MAIN_BUILD == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: teldrive-main
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/teldrive_checksums.txt
+          retention-days: 30
+          if-no-files-found: error

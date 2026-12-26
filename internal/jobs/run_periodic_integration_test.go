@@ -15,10 +15,7 @@ import (
 func TestRunPeriodicJobPreservesScheduleAndUsesSavedSettings(t *testing.T) {
 	db := testpostgres.New(t)
 	ctx := context.Background()
-	runtime, err := NewRuntime(db.Pool, defaultsStorage{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	runtime := newDefaultsRuntime(t, db.Pool)
 	for _, paused := range []bool{false, true} {
 		id := "manual-active"
 		if paused {

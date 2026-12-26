@@ -14,6 +14,7 @@ import (
 	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 )
@@ -60,7 +61,7 @@ func TestBotHealthSweepPagesAcrossOwners(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, "UPDATE bots SET enabled=TRUE WHERE bot_id<>778"); err != nil {
 		t.Fatal(err)
 	}
-	worker := NewBotHealthWorker(db.Pool, svc)
+	worker := NewBotHealthWorker(db.Pool, svc, nil)
 	if err := worker.Work(ctx, nil); err == nil {
 		t.Fatal("inconclusive check not reported")
 	}
@@ -98,7 +99,7 @@ func TestRuntimeSeedsBotHealthAndPreservesSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := NewRuntimeWithSchemaAndBotProvision(db.Pool, defaultsStorage{}, "teldrive", svc, nil, time.Hour)
+	runtime, err := NewRuntimeWithSchemaAndBotProvision(db.Pool, defaultsStorage{}, "teldrive", svc, nil, time.Hour, lifecycle.NewService(db.Pool, defaultsStorage{}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,15 +14,25 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/size"
 )
 
-const envPrefix = "TELDRIVE_"
+const (
+	envPrefix              = "TELDRIVE_"
+	defaultTelegramAppID   = 2496
+	defaultTelegramAppHash = "8da85b0d5bfe62527e5b244c209159c3"
+)
+
+// UsesDefaultApplication reports whether the built-in sample Telegram app
+// credentials are configured; production installations should register their own.
+func (t Telegram) UsesDefaultApplication() bool {
+	return t.AppID == defaultTelegramAppID && t.AppHash == defaultTelegramAppHash
+}
 
 var ErrInvalid = errors.New("invalid configuration")
 
 type HTTP struct {
 	Address           string        `koanf:"address" default:"127.0.0.1:8080" validate:"required" description:"HTTP listen address"`
 	ReadHeaderTimeout time.Duration `koanf:"read-header-timeout" default:"10s" validate:"gte=0" description:"Maximum time to read request headers"`
-	ReadTimeout       time.Duration `koanf:"read-timeout" default:"1h" validate:"gte=0" description:"Maximum time to read an entire request; zero disables it for streaming uploads"`
-	WriteTimeout      time.Duration `koanf:"write-timeout" default:"1h" validate:"gte=0" description:"Maximum response write duration; zero disables it for streaming"`
+	ReadTimeout       time.Duration `koanf:"read-timeout" default:"1h" validate:"gte=0" description:"Maximum time to read an entire request; on upload-part and content routes, the maximum idle time between two reads; keep at or above telegram.flood-wait-max-wait; zero disables it"`
+	WriteTimeout      time.Duration `koanf:"write-timeout" default:"1h" validate:"gte=0" description:"Maximum response write duration; on content and upload-part routes, the maximum idle time between two writes; keep at or above telegram.flood-wait-max-wait; zero disables it"`
 	IdleTimeout       time.Duration `koanf:"idle-timeout" default:"2m" validate:"gte=0" description:"HTTP keep-alive idle timeout"`
 	ShutdownTimeout   time.Duration `koanf:"shutdown-timeout" default:"10s" validate:"gte=0" description:"Graceful shutdown timeout"`
 	TrustedProxies    []string      `koanf:"trusted-proxies" default:"" description:"Proxy IP addresses or CIDRs trusted to set forwarding headers"`
@@ -34,37 +44,43 @@ type TelegramMTProxy struct {
 }
 
 type Telegram struct {
-	Backend              string          `koanf:"backend" default:"remote" validate:"oneof=remote filesystem" description:"Telegram backend: remote or filesystem"`
-	LocalRoot            string          `koanf:"local-root" default:"./var/local-telegram" validate:"required_if=Backend filesystem" description:"Filesystem root used by the local Telegram emulator"`
-	AppID                int             `koanf:"app-id" default:"2496" validate:"required_if=Backend remote,omitempty,gt=0" description:"Telegram application ID"`
-	AppHash              string          `koanf:"app-hash" default:"8da85b0d5bfe62527e5b244c209159c3" validate:"required_if=Backend remote" description:"Telegram application hash"`
-	DeviceModel          string          `koanf:"device-model" default:"Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/116.0" validate:"required" description:"Telegram client device model"`
-	SystemVersion        string          `koanf:"system-version" default:"Win32" validate:"required" description:"Telegram client system version"`
-	AppVersion           string          `koanf:"app-version" default:"6.1.4 K" validate:"required" description:"Telegram client application version"`
-	LanguageCode         string          `koanf:"language-code" default:"en" validate:"required" description:"Telegram client language code"`
-	SystemLanguageCode   string          `koanf:"system-language-code" default:"en-US" validate:"required" description:"Telegram client system language code"`
-	LanguagePack         string          `koanf:"language-pack" default:"webk" description:"Telegram client language pack"`
-	DialTimeout          time.Duration   `koanf:"dial-timeout" default:"10s" validate:"gt=0" description:"Telegram connection timeout"`
-	ReconnectTimeout     time.Duration   `koanf:"reconnect-timeout" default:"5m" validate:"gt=0" description:"Maximum Telegram reconnect backoff duration"`
-	MaxRetries           int             `koanf:"max-retries" default:"10" validate:"gte=0" description:"Maximum Telegram transport retry attempts"`
-	RateLimit            bool            `koanf:"rate-limit" default:"true" description:"Enable Telegram API request rate limiting per Telegram account (user or bot)"`
-	RateInterval         time.Duration   `koanf:"rate-interval" default:"50ms" validate:"gt=0" description:"Minimum interval between Telegram API requests per Telegram account"`
-	RateBurst            int             `koanf:"rate-burst" default:"10" validate:"gt=0" description:"Telegram API request burst allowance per Telegram account"`
-	Proxy                string          `koanf:"proxy" default:"" description:"HTTP, HTTPS, or SOCKS5 proxy URL"`
-	MTProxy              TelegramMTProxy `koanf:"mtproxy"`
-	ClientLogging        bool            `koanf:"client-logging" default:"false" description:"Enable verbose gotd Telegram client logs through the application logger"`
-	NTP                  bool            `koanf:"ntp" default:"false" description:"Use an NTP-adjusted clock for Telegram without changing the system clock"`
-	NTPServer            string          `koanf:"ntp-server" default:"pool.ntp.org" validate:"required_if=NTP true" description:"NTP server queried once when the Telegram client factory starts; requires outbound UDP"`
-	UploadThreads        int             `koanf:"upload-threads" default:"8" validate:"min=1,max=32" description:"Concurrent Telegram upload workers"`
-	DownloadBots         int             `koanf:"download-bots" default:"0" validate:"min=0" description:"Maximum enabled bots used for download rotation; zero uses the authenticated user"`
-	DownloadClientPool   bool            `koanf:"download-client-pool" default:"false" description:"Keep authenticated Telegram download clients warm between HTTP requests"`
-	DownloadReadBuffers  int             `koanf:"download-read-buffers" default:"32" validate:"min=1,max=256" description:"Number of prefetched Telegram download chunks buffered in memory per stream"`
-	DownloadReadParallel int             `koanf:"download-read-parallel" default:"4" validate:"min=1,max=32" description:"Concurrent Telegram chunk fetches per download stream"`
-	RandomizePartNames   bool            `koanf:"randomize-part-names" default:"true" description:"Randomize Telegram document names"`
-	AutoChannelCreate    bool            `koanf:"auto-channel-create" default:"true" description:"Create storage channels automatically"`
-	BotRotationBackend   string          `koanf:"bot-rotation-backend" default:"memory" validate:"oneof=memory database" description:"Bot rotation backend: memory for single-instance speed or database for cluster-wide coordination"`
-	ChannelPartLimit     int64           `koanf:"channel-part-limit" default:"500000" validate:"gt=0" description:"Maximum parts stored in one Telegram channel"`
-	ChannelNamePrefix    string          `koanf:"channel-name-prefix" default:"teldrive" validate:"required" description:"Prefix for automatically created channels"`
+	Backend                   string          `koanf:"backend" default:"remote" validate:"oneof=remote filesystem" description:"Telegram backend: remote or filesystem"`
+	LocalRoot                 string          `koanf:"local-root" default:"./var/local-telegram" validate:"required_if=Backend filesystem" description:"Filesystem root used by the local Telegram emulator"`
+	AppID                     int             `koanf:"app-id" default:"2496" validate:"required_if=Backend remote,omitempty,gt=0" description:"Telegram application ID; register your own application for this installation"`
+	AppHash                   string          `koanf:"app-hash" default:"8da85b0d5bfe62527e5b244c209159c3" validate:"required_if=Backend remote" description:"Telegram application hash; register your own application for this installation"`
+	DeviceModel               string          `koanf:"device-model" default:"Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/116.0" validate:"required" description:"Telegram client device model"`
+	SystemVersion             string          `koanf:"system-version" default:"Win32" validate:"required" description:"Telegram client system version"`
+	AppVersion                string          `koanf:"app-version" default:"6.1.4 K" validate:"required" description:"Telegram client application version"`
+	LanguageCode              string          `koanf:"language-code" default:"en" validate:"required" description:"Telegram client language code"`
+	SystemLanguageCode        string          `koanf:"system-language-code" default:"en-US" validate:"required" description:"Telegram client system language code"`
+	LanguagePack              string          `koanf:"language-pack" default:"webk" description:"Telegram client language pack"`
+	DialTimeout               time.Duration   `koanf:"dial-timeout" default:"10s" validate:"gt=0" description:"Telegram connection timeout"`
+	ReconnectTimeout          time.Duration   `koanf:"reconnect-timeout" default:"5m" validate:"gt=0" description:"Maximum Telegram reconnect backoff duration"`
+	MaxRetries                int             `koanf:"max-retries" default:"10" validate:"gte=0" description:"Maximum Telegram transport retry attempts"`
+	FloodWaitMaxWait          time.Duration   `koanf:"flood-wait-max-wait" default:"5m" validate:"gte=0" description:"Maximum single Telegram flood-wait sleep; zero waits up to the operation deadline"`
+	FloodWaitMaxRetries       int             `koanf:"flood-wait-max-retries" default:"5" validate:"gte=0" description:"Maximum Telegram flood-wait retries per request; zero retries indefinitely"`
+	RateLimit                 bool            `koanf:"rate-limit" default:"false" description:"Enable Telegram API request rate limiting per Telegram account (user or bot)"`
+	RateInterval              time.Duration   `koanf:"rate-interval" default:"50ms" validate:"gt=0" description:"Minimum interval between Telegram API requests per Telegram account"`
+	RateBurst                 int             `koanf:"rate-burst" default:"10" validate:"gt=0" description:"Telegram API request burst allowance per Telegram account"`
+	Proxy                     string          `koanf:"proxy" default:"" description:"HTTP, HTTPS, or SOCKS5 proxy URL"`
+	MTProxy                   TelegramMTProxy `koanf:"mtproxy"`
+	ClientLogging             bool            `koanf:"client-logging" default:"false" description:"Enable verbose gotd Telegram client logs through the application logger"`
+	NTP                       bool            `koanf:"ntp" default:"false" description:"Use an NTP-adjusted clock for Telegram without changing the system clock"`
+	NTPServer                 string          `koanf:"ntp-server" default:"pool.ntp.org" validate:"required_if=NTP true" description:"NTP server queried once when the Telegram client factory starts; requires outbound UDP"`
+	UploadThreads             int             `koanf:"upload-threads" default:"8" validate:"min=1,max=32" description:"Concurrent Telegram upload workers"`
+	DownloadBots              int             `koanf:"download-bots" default:"0" validate:"min=0" description:"Maximum enabled bots used for download rotation; zero uses the authenticated user"`
+	DownloadClientPool        bool            `koanf:"download-client-pool" default:"true" description:"Keep authenticated Telegram download clients warm between HTTP requests"`
+	DownloadReadBuffers       int             `koanf:"download-read-buffers" default:"32" validate:"min=1,max=256" description:"Number of prefetched Telegram download chunks buffered in memory per stream"`
+	DownloadReadParallel      int             `koanf:"download-read-parallel" default:"4" validate:"min=1,max=32" description:"Concurrent Telegram chunk fetches per download stream"`
+	DownloadStreamBots        int             `koanf:"download-stream-bots" default:"4" validate:"min=1,max=32" description:"Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while Telegram makes the others wait with a flood wait, or when its last account fails; 1 keeps every stream on one account; applies only with download-client-pool"`
+	DownloadMediaOnly         bool            `koanf:"download-media-only" default:"true" description:"Read file content, and upload the parts of Telegram documents, over the media-only addresses of a Telegram data center, which are not limited in speed like the regular ones; a data center without them, or whose media-only addresses do not work, is used over the regular ones; needs more than one connection per bot, and for reads download-client-pool"`
+	DownloadPoolConnections   int             `koanf:"download-pool-connections" default:"0" validate:"min=0,max=32" description:"Maximum Telegram connections per DC of each warm download client, opened on demand; zero uses download-read-parallel; with a value from 2 up to below download-read-parallel, reads wait for a free connection and that wait counts against the attempt timeout; 1 is not safe against cancelled reads from another DC; applies only with download-client-pool"`
+	DownloadClientIdleTimeout time.Duration   `koanf:"download-client-idle-timeout" default:"5m" validate:"gt=0" description:"Idle time after which a warm Telegram download client is closed; applies only with download-client-pool"`
+	RandomizePartNames        bool            `koanf:"randomize-part-names" default:"true" description:"Randomize Telegram document names"`
+	AutoChannelCreate         bool            `koanf:"auto-channel-create" default:"true" description:"Create storage channels automatically"`
+	BotRotationBackend        string          `koanf:"bot-rotation-backend" default:"memory" validate:"oneof=memory database" description:"Bot rotation backend: memory for single-instance speed or database for cluster-wide coordination"`
+	ChannelPartLimit          int64           `koanf:"channel-part-limit" default:"500000" validate:"gt=0" description:"Maximum parts stored in one Telegram channel"`
+	ChannelNamePrefix         string          `koanf:"channel-name-prefix" default:"teldrive" validate:"required" description:"Prefix for automatically created channels"`
 }
 
 type Encryption struct {
@@ -83,6 +99,10 @@ type Security struct {
 	LoginFlowTTL      time.Duration `koanf:"login-flow-ttl" default:"10m" validate:"gt=0" description:"Telegram login-flow lifetime"`
 }
 
+type Metrics struct {
+	Enabled bool `koanf:"enabled" default:"false" description:"Expose Prometheus metrics at /metrics on the HTTP server; metrics are unauthenticated, protect the listener"`
+}
+
 type Logging struct {
 	LogFile   string `koanf:"log-file" description:"Optional log file path; append logs to this file in addition to console output (parent directory must exist)"`
 	LogLevel  string `koanf:"log-level" default:"info" validate:"oneof=debug info warn error" description:"Log level: debug, info, warn, or error"`
@@ -95,6 +115,7 @@ type Events struct {
 	Heartbeat             time.Duration `koanf:"heartbeat" default:"20s" validate:"gt=0" description:"SSE heartbeat interval"`
 	WriteTimeout          time.Duration `koanf:"write-timeout" default:"10s" validate:"gt=0" description:"Maximum duration for one SSE write and flush"`
 	TicketTTL             time.Duration `koanf:"ticket-ttl" default:"2m" validate:"gt=0" description:"Lifetime of browser event stream tickets"`
+	Retention             time.Duration `koanf:"retention" default:"168h" validate:"gt=0" description:"Maximum age of replayable user events retained in PostgreSQL"`
 	CleanupInterval       time.Duration `koanf:"cleanup-interval" default:"1h" validate:"gt=0" description:"Expired event stream ticket cleanup interval"`
 	ConnectTimeout        time.Duration `koanf:"connect-timeout" default:"10s" validate:"gt=0" description:"PostgreSQL event listener connection timeout"`
 	PingInterval          time.Duration `koanf:"ping-interval" default:"5s" validate:"gt=0" description:"PostgreSQL event listener health-check interval"`
@@ -114,7 +135,7 @@ type Jobs struct {
 }
 
 type MemoryCache struct {
-	Size size.Size `koanf:"size" default:"5MB" validate:"gt=0" description:"Global Ristretto memory cache size (e.g., 5MB, 10MB)"`
+	Size size.Size `koanf:"size" default:"10MB" validate:"gt=0" description:"Size of the global memory cache (e.g., 5MB, 10MB)"`
 }
 
 type Cache struct {
@@ -156,6 +177,7 @@ type Config struct {
 	Uploads    Uploads         `koanf:"uploads"`
 	Jobs       Jobs            `koanf:"jobs"`
 	Cache      Cache           `koanf:"cache"`
+	Metrics    Metrics         `koanf:"metrics"`
 }
 
 func Default() Config {

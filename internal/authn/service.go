@@ -11,11 +11,13 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
@@ -42,14 +44,19 @@ type Config struct {
 	LoginFlowTTL    time.Duration
 }
 
+const apiKeyTouchInterval = time.Minute
+
 type Service struct {
-	pool    *pgxpool.Pool
-	queries *sqlcgen.Queries
-	cipher  *secureblob.Cipher
-	login   TelegramLogin
-	config  Config
-	random  io.Reader
-	now     func() time.Time
+	pool            *pgxpool.Pool
+	queries         *sqlcgen.Queries
+	cipher          *secureblob.Cipher
+	login           TelegramLogin
+	config          Config
+	random          io.Reader
+	now             func() time.Time
+	touchMu         sync.Mutex
+	touchedKeys     map[uuid.UUID]time.Time
+	touchedSessions map[uuid.UUID]time.Time
 }
 
 type FlowResult struct {
@@ -113,6 +120,16 @@ func (s *Service) RefreshTokenTTL() time.Duration {
 		return 0
 	}
 	return s.config.RefreshTokenTTL
+}
+
+// LoginEnd returns when the last open session of the user ends, and when the last closed one ended.
+// Both are zero if there was none.
+func (s *Service) LoginEnd(ctx context.Context, userID int64) (ends, ended time.Time, err error) {
+	row, err := s.queries.GetLoginEnd(ctx, userID)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("get end of login: %w", err)
+	}
+	return row.EndsAt.Time, row.EndedAt.Time, nil
 }
 
 func NewService(pool *pgxpool.Pool, cipher *secureblob.Cipher, login TelegramLogin, cfg Config) (*Service, error) {
@@ -371,10 +388,11 @@ func (s *Service) completeLogin(ctx context.Context, conn *pgxpool.Conn, flowID 
 	if err := q.AcquireUserBootstrapLock(ctx); err != nil {
 		return nil, fmt.Errorf("lock user bootstrap: %w", err)
 	}
-	if _, err := q.UpsertUser(ctx, sqlcgen.UpsertUserParams{
+	user, err := q.UpsertUser(ctx, sqlcgen.UpsertUserParams{
 		UserID: step.User.ID, DisplayName: dbtypes.OptionalText(nonEmpty(step.User.DisplayName)),
 		Username: dbtypes.OptionalText(nonEmpty(step.User.Username)), Premium: step.User.Premium,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("upsert authenticated user: %w", err)
 	}
 	if _, err := q.CreateSession(ctx, sqlcgen.CreateSessionParams{
@@ -390,7 +408,11 @@ func (s *Service) completeLogin(ctx context.Context, conn *pgxpool.Conn, flowID 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit authenticated session: %w", err)
 	}
-	access, err := s.issueAccessToken(ctx, step.User.ID, sessionID)
+	roles, err := userRoles(user)
+	if err != nil {
+		return nil, err
+	}
+	access, err := s.signAccessToken(step.User.ID, sessionID, roles)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +439,7 @@ func (s *Service) RenewAccess(ctx context.Context, refreshToken string) (*Access
 	if err != nil {
 		return nil, err
 	}
-	_ = s.queries.TouchSession(ctx, sessionRow.ID)
+	s.touchSession(ctx, sessionRow.ID)
 	return &AccessRenewal{AccessToken: access, ExpiresIn: ttlSeconds(s.config.AccessTokenTTL)}, nil
 }
 
@@ -455,7 +477,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*TokenPair,
 	return &TokenPair{AccessToken: access, RefreshToken: newToken, ExpiresIn: ttlSeconds(s.config.AccessTokenTTL)}, nil
 }
 
-func (s *Service) AuthenticateBearer(ctx context.Context, raw string) (principal.Identity, error) {
+func (s *Service) accessClaims(raw string) (*accessClaims, error) {
 	claims := &accessClaims{}
 	token, err := jwt.ParseWithClaims(strings.TrimSpace(raw), claims, func(token *jwt.Token) (any, error) {
 		if token.Method != jwt.SigningMethodHS256 {
@@ -464,23 +486,182 @@ func (s *Service) AuthenticateBearer(ctx context.Context, raw string) (principal
 		return []byte(s.config.SigningKey), nil
 	}, jwt.WithIssuer(s.config.Issuer), jwt.WithExpirationRequired())
 	if err != nil || !token.Valid || claims.Subject == "" || claims.SessionID == uuid.Nil {
-		return principal.Identity{}, ErrInvalidCredential
+		return nil, ErrInvalidCredential
+	}
+	return claims, nil
+}
+
+func (s *Service) AuthenticateBearer(ctx context.Context, raw string) (principal.Identity, error) {
+	claims, err := s.accessClaims(raw)
+	if err != nil {
+		return principal.Identity{}, err
 	}
 	userID, err := parseUserID(claims.Subject)
 	if err != nil {
 		return principal.Identity{}, ErrInvalidCredential
 	}
-	if _, err := s.queries.GetActiveSession(ctx, sqlcgen.GetActiveSessionParams{SessionID: dbtypes.UUID(claims.SessionID), UserID: userID}); errors.Is(err, pgx.ErrNoRows) {
+	row, err := s.queries.GetActiveSessionWithUser(ctx, sqlcgen.GetActiveSessionWithUserParams{SessionID: dbtypes.UUID(claims.SessionID), UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return principal.Identity{}, ErrInvalidCredential
-	} else if err != nil {
+	}
+	if err != nil {
 		return principal.Identity{}, err
 	}
-	_ = s.queries.TouchSession(ctx, dbtypes.UUID(claims.SessionID))
-	roles, err := s.rolesForUser(ctx, userID)
-	if err != nil {
+	if row.DisabledAt.Valid {
 		return principal.Identity{}, ErrInvalidCredential
 	}
-	return principal.Identity{UserID: userID, SessionID: claims.SessionID, Roles: roles, Source: "bearer"}, nil
+	s.touchSession(ctx, row.ID)
+	return principal.Identity{UserID: userID, SessionID: claims.SessionID, Roles: rolesForRole(row.Role), Source: "bearer"}, nil
+}
+
+const orderedValidationTimeout = 2 * time.Second
+
+// AuthenticateOrderedBearer validates the JWT and its active session together
+// with the owner incarnation in one bounded read-only Repeatable Read snapshot.
+// The proof carries the earliest known expiry; no later lookup re-binds the
+// numeric user ID.
+func (s *Service) AuthenticateOrderedBearer(ctx context.Context, raw string) (principal.OrderedProof, error) {
+	if s == nil || s.pool == nil {
+		return principal.OrderedProof{}, ErrInvalidCredential
+	}
+	claims, err := s.accessClaims(raw)
+	if err != nil {
+		return principal.OrderedProof{}, err
+	}
+	userID, err := parseUserID(claims.Subject)
+	if err != nil || claims.ExpiresAt == nil {
+		return principal.OrderedProof{}, ErrInvalidCredential
+	}
+	validatedAt := s.now().UTC()
+	txCtx, cancel := context.WithTimeout(ctx, orderedValidationTimeout)
+	defer cancel()
+	tx, err := s.pool.BeginTx(txCtx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return principal.OrderedProof{}, fmt.Errorf("begin ordered bearer snapshot: %w", err)
+	}
+	defer rollbackReadSnapshot(tx)
+	queries := sqlcgen.New(tx)
+	session, err := queries.GetActiveSession(txCtx, sqlcgen.GetActiveSessionParams{SessionID: dbtypes.UUID(claims.SessionID), UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return principal.OrderedProof{}, ErrInvalidCredential
+	}
+	if err != nil {
+		return principal.OrderedProof{}, fmt.Errorf("get ordered bearer session: %w", err)
+	}
+	incarnation, err := queries.GetEventOwnerIncarnation(txCtx, userID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !incarnation.Valid) {
+		return principal.OrderedProof{}, ErrInvalidCredential
+	}
+	if err != nil {
+		return principal.OrderedProof{}, fmt.Errorf("get ordered bearer incarnation: %w", err)
+	}
+	return principal.OrderedProof{
+		UserID: userID, OwnerIncarnation: incarnationUUID(incarnation), CredentialKind: "bearer",
+		CredentialID: claims.SessionID.String(), ValidatedAt: validatedAt,
+		ExpiresAt: earliestExpiry(claims.ExpiresAt.Time, session.ExpiresAt.Time),
+	}, nil
+}
+
+// AuthenticateOrderedAPIKey validates the exact key row and owner incarnation in
+// one bounded read-only Repeatable Read snapshot.
+func (s *Service) AuthenticateOrderedAPIKey(ctx context.Context, raw string) (principal.OrderedProof, error) {
+	if s == nil || s.pool == nil {
+		return principal.OrderedProof{}, ErrInvalidCredential
+	}
+	hash := hashToken(strings.TrimSpace(raw))
+	if len(hash) == 0 {
+		return principal.OrderedProof{}, ErrInvalidCredential
+	}
+	validatedAt := s.now().UTC()
+	txCtx, cancel := context.WithTimeout(ctx, orderedValidationTimeout)
+	defer cancel()
+	tx, err := s.pool.BeginTx(txCtx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return principal.OrderedProof{}, fmt.Errorf("begin ordered API key snapshot: %w", err)
+	}
+	defer rollbackReadSnapshot(tx)
+	queries := sqlcgen.New(tx)
+	key, err := queries.GetActiveAPIKeyByHash(txCtx, hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return principal.OrderedProof{}, ErrInvalidCredential
+	}
+	if err != nil {
+		return principal.OrderedProof{}, fmt.Errorf("get ordered API key: %w", err)
+	}
+	incarnation, err := queries.GetEventOwnerIncarnation(txCtx, key.UserID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !incarnation.Valid) {
+		return principal.OrderedProof{}, ErrInvalidCredential
+	}
+	if err != nil {
+		return principal.OrderedProof{}, fmt.Errorf("get ordered API key incarnation: %w", err)
+	}
+	credentialID, ok := dbtypes.GoogleUUID(key.ID)
+	if !ok {
+		return principal.OrderedProof{}, ErrInvalidCredential
+	}
+	proof := principal.OrderedProof{
+		UserID: key.UserID, OwnerIncarnation: incarnationUUID(incarnation), CredentialKind: "api_key",
+		CredentialID: credentialID.String(), ValidatedAt: validatedAt,
+	}
+	if key.ExpiresAt.Valid {
+		proof.ExpiresAt = key.ExpiresAt.Time.UTC()
+	}
+	return proof, nil
+}
+
+// CheckOrderedAuthority reports whether a previously admitted bearer session is
+// still active. Credential kinds without an exact read-only check are governed by
+// the proof deadline instead.
+func (s *Service) CheckOrderedAuthority(ctx context.Context, proof principal.OrderedProof) error {
+	if s == nil || s.queries == nil || proof.UserID <= 0 {
+		return ErrInvalidCredential
+	}
+	switch proof.CredentialKind {
+	case "bearer":
+		sessionID, err := uuid.Parse(proof.CredentialID)
+		if err != nil {
+			return ErrInvalidCredential
+		}
+		if _, err := s.queries.GetActiveSession(ctx, sqlcgen.GetActiveSessionParams{SessionID: dbtypes.UUID(sessionID), UserID: proof.UserID}); errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalidCredential
+		} else if err != nil {
+			return fmt.Errorf("check ordered bearer authority: %w", err)
+		}
+		return nil
+	case "api_key":
+		return nil
+	default:
+		return ErrInvalidCredential
+	}
+}
+
+func rollbackReadSnapshot(tx pgx.Tx) {
+	if tx == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = tx.Rollback(ctx)
+}
+
+func incarnationUUID(value pgtype.UUID) uuid.UUID {
+	if !value.Valid {
+		return uuid.Nil
+	}
+	return value.Bytes
+}
+
+func earliestExpiry(values ...time.Time) time.Time {
+	var earliest time.Time
+	for _, value := range values {
+		if value.IsZero() {
+			continue
+		}
+		if earliest.IsZero() || value.Before(earliest) {
+			earliest = value
+		}
+	}
+	return earliest.UTC()
 }
 
 func (s *Service) AuthenticateAPIKey(ctx context.Context, raw string) (principal.Identity, error) {
@@ -488,19 +669,62 @@ func (s *Service) AuthenticateAPIKey(ctx context.Context, raw string) (principal
 	if len(hash) == 0 {
 		return principal.Identity{}, ErrInvalidCredential
 	}
-	row, err := s.queries.GetActiveAPIKeyByHash(ctx, hash)
+	row, err := s.queries.GetActiveAPIKeyWithUser(ctx, hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return principal.Identity{}, ErrInvalidCredential
 	}
 	if err != nil {
 		return principal.Identity{}, err
 	}
-	_ = s.queries.TouchAPIKey(ctx, row.ID)
-	roles, err := s.rolesForUser(ctx, row.UserID)
-	if err != nil {
+	if row.DisabledAt.Valid {
 		return principal.Identity{}, ErrInvalidCredential
 	}
-	return principal.Identity{UserID: row.UserID, Roles: roles, Source: "api_key"}, nil
+	s.touchAPIKey(ctx, row.ID)
+	return principal.Identity{UserID: row.UserID, Roles: rolesForRole(row.Role), Source: "api_key"}, nil
+}
+
+// touchAPIKey records last use at most once per interval per key so parallel
+// range requests do not contend on the same api_keys row. Revocation is still
+// checked on every request by GetActiveAPIKeyWithUser.
+func (s *Service) touchAPIKey(ctx context.Context, id pgtype.UUID) {
+	s.touch(ctx, &s.touchedKeys, id, s.queries.TouchAPIKey)
+}
+
+// touchSession is touchAPIKey for sessions. Revocation, expiry and disabled
+// users are still checked on every request by GetActiveSessionWithUser.
+func (s *Service) touchSession(ctx context.Context, id pgtype.UUID) {
+	s.touch(ctx, &s.touchedSessions, id, s.queries.TouchSession)
+}
+
+func (s *Service) touch(ctx context.Context, touched *map[uuid.UUID]time.Time, id pgtype.UUID, write func(context.Context, pgtype.UUID) error) {
+	key, ok := dbtypes.GoogleUUID(id)
+	if !ok {
+		return
+	}
+	now := s.now()
+	s.touchMu.Lock()
+	if *touched == nil {
+		*touched = make(map[uuid.UUID]time.Time)
+	}
+	if len(*touched) > 1024 {
+		for other, seen := range *touched {
+			if now.Sub(seen) >= apiKeyTouchInterval {
+				delete(*touched, other)
+			}
+		}
+	}
+	if last, exists := (*touched)[key]; exists && now.Sub(last) < apiKeyTouchInterval {
+		s.touchMu.Unlock()
+		return
+	}
+	(*touched)[key] = now
+	s.touchMu.Unlock()
+
+	touchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	// The key stays marked after a failure: retrying at once would stall every
+	// request on a slow database, and last_used_at may lag one more interval.
+	_ = write(touchCtx, id)
 }
 
 func (s *Service) GetUser(ctx context.Context, userID int64) (*sqlcgen.User, error) {
@@ -566,6 +790,9 @@ func (s *Service) CreateAPIKey(ctx context.Context, userID int64, name string, e
 	if userID <= 0 || name == "" || len(name) > 120 || (expiresAt != nil && !expiresAt.After(s.now())) {
 		return nil, ErrInvalidInput
 	}
+	if err := dbtypes.CheckDate(expiresAt); err != nil {
+		return nil, err
+	}
 	secret, hash, err := s.newOpaqueToken("tdk_")
 	if err != nil {
 		return nil, err
@@ -578,6 +805,9 @@ func (s *Service) CreateAPIKey(ctx context.Context, userID int64, name string, e
 		ID: dbtypes.UUID(uuid.New()), UserID: userID, Name: name, KeyPrefix: prefix,
 		SecretHash: hash, ExpiresAt: dbtypes.OptionalTime(expiresAt),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrUserNotAllowed
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create API key: %w", err)
 	}
@@ -614,7 +844,7 @@ func (s *Service) RevokeAPIKey(ctx context.Context, userID int64, keyID uuid.UUI
 
 func (s *Service) ListUsers(ctx context.Context, search string) ([]*sqlcgen.User, error) {
 	rows, err := s.queries.ListUsers(ctx, sqlcgen.ListUsersParams{
-		Search: dbtypes.OptionalText(nonEmpty(strings.TrimSpace(search))), PageSize: 500,
+		Search: dbtypes.OptionalText(nonEmpty(dbtypes.LikeLiteral(strings.TrimSpace(search)))), PageSize: 500,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
@@ -628,7 +858,7 @@ func (s *Service) SearchUsers(ctx context.Context, actorID int64, search string)
 		return nil, ErrInvalidInput
 	}
 	rows, err := s.queries.SearchUsersForShare(ctx, sqlcgen.SearchUsersForShareParams{
-		ExcludeUserID: actorID, Search: search, PageSize: 20,
+		ExcludeUserID: actorID, Search: dbtypes.LikeLiteral(search), PageSize: 20,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search users: %w", err)
@@ -654,7 +884,13 @@ func (s *Service) SetUserDisabled(ctx context.Context, userID int64, disabled bo
 	if userID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	row, err := s.queries.SetUserDisabled(ctx, sqlcgen.SetUserDisabledParams{Disabled: disabled, UserID: userID})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin set user disabled: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+	row, err := q.SetUserDisabled(ctx, sqlcgen.SetUserDisabledParams{Disabled: disabled, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrSessionNotFound
 	}
@@ -662,12 +898,15 @@ func (s *Service) SetUserDisabled(ctx context.Context, userID int64, disabled bo
 		return nil, fmt.Errorf("set user disabled: %w", err)
 	}
 	if disabled {
-		if _, err := s.queries.RevokeAllSessionsForUser(ctx, userID); err != nil {
+		if _, err := q.RevokeAllSessionsForUser(ctx, userID); err != nil {
 			return nil, fmt.Errorf("revoke disabled user sessions: %w", err)
 		}
-		if _, err := s.queries.RevokeAllAPIKeysForUser(ctx, userID); err != nil {
+		if _, err := q.RevokeAllAPIKeysForUser(ctx, userID); err != nil {
 			return nil, fmt.Errorf("revoke disabled user API keys: %w", err)
 		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit set user disabled: %w", err)
 	}
 	return row, nil
 }
@@ -710,17 +949,37 @@ func Capabilities(role sqlcgen.UserRole) []string {
 
 func (s *Service) rolesForUser(ctx context.Context, userID int64) ([]string, error) {
 	user, err := s.queries.GetUser(ctx, userID)
-	if err != nil || user.DisabledAt.Valid {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidCredential
 	}
+	if err != nil {
+		return nil, fmt.Errorf("get user roles: %w", err)
+	}
+	return userRoles(user)
+}
+
+func userRoles(user *sqlcgen.User) ([]string, error) {
+	if user.DisabledAt.Valid {
+		return nil, ErrInvalidCredential
+	}
+	return rolesForRole(user.Role), nil
+}
+
+// CheckUserEnabled returns ErrInvalidCredential for a deleted or disabled user.
+func (s *Service) CheckUserEnabled(ctx context.Context, userID int64) error {
+	_, err := s.rolesForUser(ctx, userID)
+	return err
+}
+
+func rolesForRole(role sqlcgen.UserRole) []string {
 	roles := []string{"user"}
-	switch user.Role {
+	switch role {
 	case sqlcgen.UserRoleOwner:
 		roles = append(roles, "admin", "owner")
 	case sqlcgen.UserRoleAdmin:
 		roles = append(roles, "admin")
 	}
-	return roles, nil
+	return roles
 }
 
 func (s *Service) issueAccessToken(ctx context.Context, userID int64, sessionID uuid.UUID) (string, error) {
@@ -728,6 +987,10 @@ func (s *Service) issueAccessToken(ctx context.Context, userID int64, sessionID 
 	if err != nil {
 		return "", err
 	}
+	return s.signAccessToken(userID, sessionID, roles)
+}
+
+func (s *Service) signAccessToken(userID int64, sessionID uuid.UUID, roles []string) (string, error) {
 	now := s.now().UTC()
 	claims := accessClaims{
 		SessionID: sessionID, Roles: roles,

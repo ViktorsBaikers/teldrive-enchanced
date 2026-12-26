@@ -28,6 +28,6 @@ For another account on the same Teldrive server, grant `read` or `edit` access i
 
 ## Revoke
 
-Revoking a share/grant removes access without deleting the underlying file.
+Revoking a share/grant removes access without deleting the underlying file. A copy or an upload completion that is already running still finishes; each later request is refused.
 
 For exact request/response schemas, use the [API Reference](/api/).

@@ -213,7 +213,8 @@ func TestUserPreferencesPersistPerUserWithPartialUpdates(t *testing.T) {
 		"thumbnail width below minimum":   `{"files":{"thumbnailWidth":63}}`,
 		"thumbnail width above maximum":   `{"files":{"thumbnailWidth":1025}}`,
 		"part size not a 16 MiB multiple": `{"uploads":{"preferredPartSize":20971520}}`,
-		"part size above maximum":         `{"uploads":{"preferredPartSize":2164260864}}`,
+		"part size above server maximum":  `{"uploads":{"preferredPartSize":2113929216}}`,
+		"part size above old 2 GiB cap":   `{"uploads":{"preferredPartSize":2164260864}}`,
 		"concurrency above maximum":       `{"uploads":{"concurrency":13}}`,
 		"unsupported sort":                `{"files":{"sort":"id"}}`,
 		"unsupported theme":               `{"appearance":{"theme":"sepia"}}`,
@@ -251,13 +252,13 @@ type tokenUserAuthenticator map[string]int64
 func (a tokenUserAuthenticator) AuthenticateBearer(_ context.Context, token string) (api.Identity, error) {
 	userID, ok := a[token]
 	if !ok {
-		return api.Identity{}, errors.New("invalid token")
+		return api.Identity{}, authn.ErrInvalidCredential
 	}
 	return api.Identity{UserID: userID, Roles: []string{"user"}}, nil
 }
 
 func (tokenUserAuthenticator) AuthenticateAPIKey(context.Context, string) (api.Identity, error) {
-	return api.Identity{}, errors.New("invalid key")
+	return api.Identity{}, authn.ErrInvalidCredential
 }
 
 type unusedTelegramLogin struct{}

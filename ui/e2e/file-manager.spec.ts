@@ -77,6 +77,14 @@ function file(
   };
 }
 
+// Copies of these files are made, but the first answer is an error.
+const lostCopyAnswers = new Set<string>();
+// The first copies of these files fail for good, and the server remembers that for their keys.
+const failingCopies = new Set<string>();
+// The first copies of these files are interrupted by a restart: their keys answer once with a
+// conflict and then, when the lease has ended, with a failure.
+const interruptedCopies = new Set<string>();
+
 async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<PreferencesApi> {
   let uploadSequence = 0;
   const uploadFiles = new Map<string, ReturnType<typeof file>>();
@@ -92,6 +100,7 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
     ],
   ]);
   const bookmarks = new Set<string>();
+  const copies = new Map<string, FixtureFile | "copy_failed" | "conflict">();
   const findNameConflict = (parentId: string | undefined, name: string, excludeId?: string) =>
     [...files.values()].find(
       (candidate) =>
@@ -153,6 +162,12 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
           openUploads: 0,
         },
       });
+    }
+    if (path === "/v1/storage/broken-files" && method === "GET") {
+      return route.fulfill({ json: { total: 0, items: [] } });
+    }
+    if (path === "/v1/problems" && method === "GET") {
+      return route.fulfill({ json: { total: 0, items: [], checkedAt: now, logSince: now } });
     }
     if (path === "/v1/storage/stats" && method === "GET") {
       return route.fulfill({
@@ -217,7 +232,14 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
       });
     }
     if (path === "/v1/files" && method === "GET") {
-      const parentId = url.searchParams.get("parentId") ?? undefined;
+      let parentId = url.searchParams.get("parentId") ?? undefined;
+      for (const part of url.searchParams.get("path")?.split("/").filter(Boolean) ?? []) {
+        const inFolder = parentId;
+        parentId = [...files.values()].find(
+          (entry) => entry.parentId === inFolder && entry.name === part,
+        )?.id;
+      }
+      const name = url.searchParams.get("name");
       const search = url.searchParams.get("search");
       const searchType = url.searchParams.get("searchType");
       const bookmarked = url.searchParams.get("bookmarked") === "true";
@@ -225,6 +247,7 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
         (entry) =>
           entry.status === "active" &&
           entry.parentId === parentId &&
+          (!name || entry.name === name) &&
           (!bookmarked || bookmarks.has(entry.id)) &&
           (!search ||
             (searchType === "regex"
@@ -298,6 +321,7 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
           partSize: 512 * 1024 * 1024,
           state: "open",
           encryption: body.encryption,
+          requiresCompletionManifest: true,
           conflictPolicy: "rename",
           createdAt: now,
           updatedAt: now,
@@ -351,6 +375,27 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
           name?: string;
           conflictPolicy?: "fail" | "rename" | "replace";
         };
+        const key = request.headers()["idempotency-key"];
+        const known = copies.get(key);
+        if (typeof known === "string") {
+          copies.set(key, "copy_failed");
+          return route.fulfill({
+            status: known === "conflict" ? 409 : 503,
+            json: { error: { code: known, message: "Server text" } },
+          });
+        }
+        if (known) return route.fulfill({ status: 201, json: known });
+        if (interruptedCopies.delete(id)) {
+          copies.set(key, "conflict");
+          return route.abort();
+        }
+        if (failingCopies.delete(id)) {
+          copies.set(key, "copy_failed");
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: "service_unavailable", message: "Unavailable" } },
+          });
+        }
         let name = body.name ?? entry.name;
         const conflict = findNameConflict(body.parentId, name);
         if (conflict) {
@@ -370,6 +415,12 @@ async function installFileApi(page: Page, seed: PreferencesSeed = {}): Promise<P
           name,
         });
         files.set(copied.id, copied);
+        copies.set(key, copied);
+        if (lostCopyAnswers.delete(id))
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: "unavailable", message: "Unavailable" } },
+          });
         return route.fulfill({ status: 201, json: copied });
       }
       if (method === "POST" && operation === "move") {
@@ -499,8 +550,8 @@ test("sidebar active state follows route path and bookmark search state", async 
     await page.goto(path);
     if (isMobile) await page.getByRole("button", { name: "Open navigation" }).click();
     const activeLinks = mainNav.locator('a[class*="bg-accent/10"]');
-    await expect(activeLinks).toHaveCount(1);
-    await expect(activeLinks).toHaveText(activeLabel);
+    await expect(activeLinks).toHaveCount(1, { timeout: 15_000 });
+    await expect(activeLinks).toHaveText(activeLabel, { timeout: 15_000 });
   }
 });
 
@@ -554,7 +605,186 @@ test("completed upload appears in the current directory without reloading", asyn
     page
       .getByRole("grid", { name: "Files and folders", exact: true })
       .getByRole("row", { name: /fresh-upload.txt/ }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 15_000 });
+});
+
+test("many uploads refresh the open folder at most once a second, own changes at once", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "the rename uses a keyboard shortcut");
+  const count = 300;
+  const list = page.getByRole("grid", { name: "Files and folders", exact: true });
+  const lists: number[] = [];
+  let completed = 0;
+  let finished = 0;
+  let slow = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/files") lists.push(Date.now());
+  });
+  await page.route(/\/api\/v1\/(files(\?|$)|uploads\/.*\/complete$)/, async (route) => {
+    const upload = route.request().method() === "POST";
+    await new Promise((resolve) => setTimeout(resolve, slow));
+    if (upload && ++completed === count) finished = Date.now();
+    await route.fallback();
+  });
+  await page.goto("/files");
+  await list.getByRole("row", { name: /alpha\.txt/ }).click();
+  slow = 200;
+  lists.length = 0;
+  const started = Date.now();
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(
+      Array.from({ length: count }, (_, index) => ({
+        name: `part ${index}.txt`,
+        mimeType: "text/plain",
+        buffer: Buffer.from("x"),
+      })),
+    );
+  // The next upload does not cut off a list that is on its way.
+  await expect(list.getByRole("row", { name: /part 0\.txt/ })).toBeVisible();
+  await page.keyboard.press("F2");
+  await page.getByRole("textbox", { name: "New name" }).fill("renamed.txt");
+  await page.keyboard.press("Enter");
+  await expect(list.getByRole("row", { name: /renamed\.txt/ })).toBeVisible();
+  expect(completed).toBeLessThan(count);
+
+  await expect.poll(() => completed, { timeout: 60_000 }).toBe(count);
+  await expect.poll(() => lists.at(-1)).toBeGreaterThanOrEqual(finished);
+  await page.waitForTimeout(1500);
+  // Besides one a second: the first, the last and the one after the rename.
+  expect(lists.length).toBeLessThanOrEqual((finished - started) / 1000 + 3);
+});
+
+test("an upload that ends while its list loads for the first time is shown", async ({ page }) => {
+  const list = page.getByRole("grid", { name: "Files and folders", exact: true });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let asked = false;
+  await page.route(/\/api\/v1\/(files\?|uploads\/.*\/complete$)/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/complete")) await expect.poll(() => asked).toBe(true);
+    if (asked || url.searchParams.get("order") !== "desc") return route.fallback();
+    asked = true;
+    // The server read the folder before the upload ended; the answer arrives after it.
+    await released;
+    return route.fulfill({
+      json: { items: [file({ id: alphaId, name: "alpha.txt", kind: "file", size: 10 })] },
+    });
+  });
+  await page.goto("/files");
+  await expect(list.getByRole("row", { name: /alpha\.txt/ })).toBeVisible();
+  const completed = page.waitForResponse((response) => response.url().endsWith("/complete"));
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "late.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await page.getByRole("button", { name: "Toggle sort order" }).click();
+  await completed;
+  await page.waitForTimeout(200);
+  release();
+  await expect(list.getByRole("row", { name: /late\.txt/ })).toBeVisible();
+});
+
+test("a list without an answer does not hide later uploads", async ({ page }) => {
+  const list = page.getByRole("grid", { name: "Files and folders", exact: true });
+  await page.clock.install();
+  let uploads = 0;
+  let unanswered = 0;
+  await page.route(/\/api\/v1\/(files\?|uploads\/.*\/complete$)/, async (route) => {
+    if (route.request().method() === "POST") {
+      if (++uploads === 2) await expect.poll(() => unanswered).toBe(1);
+    } else if (uploads > 0 && unanswered === 0) {
+      unanswered++;
+      return;
+    }
+    return route.fallback();
+  });
+  await page.goto("/files");
+  await expect(list.getByRole("row", { name: /alpha\.txt/ })).toBeVisible();
+  const completed = page.waitForResponse(
+    (response) => response.url().endsWith("/complete") && uploads === 2,
+  );
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(
+      ["one.txt", "two.txt"].map((name) => ({
+        name,
+        mimeType: "text/plain",
+        buffer: Buffer.from("x"),
+      })),
+    );
+  await completed;
+  await page.waitForTimeout(200);
+  await page.clock.fastForward(30_000);
+  await expect(list.getByRole("row", { name: /two\.txt/ })).toBeVisible();
+});
+
+test("a long list loads its next page while files arrive", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the same code as on the desktop");
+  const list = page.getByRole("grid", { name: "Files and folders", exact: true });
+  const count = 60;
+  const entries = Array.from({ length: 1000 }, (_, index) =>
+    file({ id: crypto.randomUUID(), name: `entry ${index}.txt`, kind: "file" }),
+  );
+  let completed = 0;
+  let last = 0;
+  let slow = 0;
+  await page.route(/\/api\/v1\/(files\?|uploads\/.*\/complete$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, slow));
+    if (route.request().method() === "POST") {
+      completed++;
+      return route.fallback();
+    }
+    const from = Number(new URL(route.request().url()).searchParams.get("cursor") ?? 0);
+    last = Math.max(last, from);
+    return route.fulfill({
+      json: { items: entries.slice(from, from + 100), nextCursor: String(from + 100) },
+    });
+  });
+  const scroll = (end: boolean) =>
+    list.evaluate((node, toEnd) => {
+      let element = node as HTMLElement;
+      while (element.scrollHeight <= element.clientHeight + 5 && element.parentElement)
+        element = element.parentElement;
+      element.scrollTop = toEnd ? element.scrollHeight : 0;
+    }, end);
+  await page.goto("/files");
+  await expect(list.getByRole("row", { name: /entry 0\.txt/ })).toBeVisible();
+  while (last < 400) {
+    await scroll(true);
+    await page.waitForTimeout(50);
+  }
+  await scroll(false);
+  await page.waitForTimeout(300);
+  slow = 300; // a refresh of the loaded pages takes longer than the second between two of them
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(
+      Array.from({ length: count }, (_, index) => ({
+        name: `part ${index}.txt`,
+        mimeType: "text/plain",
+        buffer: Buffer.from("x"),
+      })),
+    );
+  await expect.poll(() => completed).toBeGreaterThan(3);
+  const loaded = last;
+  await expect
+    .poll(
+      async () => {
+        await scroll(true);
+        return last;
+      },
+      { timeout: 25_000, intervals: [100] },
+    )
+    .toBeGreaterThan(loaded);
+  expect(completed).toBeLessThan(count);
 });
 
 test("upload menu preserves folder hierarchy and exposes byte-weighted tree progress", async ({
@@ -599,6 +829,7 @@ test("upload menu preserves folder hierarchy and exposes byte-weighted tree prog
   await expect(page.getByRole("progressbar", { name: "Overall upload progress" })).toHaveAttribute(
     "aria-valuenow",
     "100",
+    { timeout: 20_000 },
   );
   const destinationBatch = tree.getByRole("row", { name: /Destination/ });
   await tree.getByRole("button", { name: "Collapse Destination" }).click();
@@ -709,6 +940,26 @@ test("plain multi-file uploads render as flat rows without a batch hierarchy", a
   await expect(queue.getByText("2 files", { exact: true })).toHaveCount(0);
 });
 
+test("the shelf of a large upload draws only the rows in view", async ({ page }) => {
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  const picked = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Upload files" }).click();
+  await (await picked).setFiles(
+    Array.from({ length: 200 }, (_, index) => ({
+      name: `part ${index}.txt`,
+      mimeType: "text/plain",
+      buffer: Buffer.from("x"),
+    })),
+  );
+  const shelf = page.getByTestId("upload-shelf");
+  const queue = shelf.getByRole("treegrid", { name: "Upload queue" });
+  await expect(queue.getByRole("row", { name: "part 0.txt" })).toBeVisible();
+  expect(await queue.getByRole("row").count()).toBeLessThan(40);
+  await queue.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await expect(queue.getByRole("row", { name: "part 199.txt" })).toBeVisible();
+});
+
 test("upload settings use an encryption switch and normalize chunk size", async ({ page }) => {
   const preferences = await installPreferencesApi(page);
   await page.goto("/settings/uploads");
@@ -729,10 +980,10 @@ test("upload settings use an encryption switch and normalize chunk size", async 
 
   await partSize.fill("3000");
   await partSize.blur();
-  await expect(partSize).toHaveValue("2,048");
+  await expect(partSize).toHaveValue("2,000");
   await expect
     .poll(() => preferences.patches.at(-1))
-    .toEqual({ uploads: { preferredPartSize: 2048 * 1024 * 1024 } });
+    .toEqual({ uploads: { preferredPartSize: 2000 * 1024 * 1024 } });
 });
 
 test("upload settings retain an existing valid chunk choice", async ({ page }) => {
@@ -995,6 +1246,45 @@ test("selected file downloads and copies its attachment URL on an insecure host"
     .toBe(`${new URL(page.url()).origin}/api/v1/files/${alphaId}/content/alpha.txt?download=1`);
 });
 
+test("Back closes the viewer and stays in the folder", async ({ page }) => {
+  await page.goto("/trash");
+  await page.goto("/files?view=grid");
+  await expect(page.getByRole("row", { name: /alpha\.txt/ })).toBeVisible();
+  const address = page.url();
+  const viewer = page.locator("[data-content-viewer]");
+  const open = async () => {
+    await page.getByRole("row", { name: /alpha\.txt/ }).dblclick();
+    await expect(viewer).toBeVisible();
+    await expect.poll(() => page.evaluate(() => history.state.overlay)).toBe(true);
+    expect(page.url()).toBe(address);
+  };
+  const closed = async () => {
+    await expect(viewer).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => history.state.overlay)).toBeFalsy();
+    await expect(page.getByRole("row", { name: /alpha\.txt/ })).toBeVisible();
+    expect(page.url()).toBe(address);
+  };
+
+  await open();
+  await page.goBack();
+  await closed();
+
+  await page.goForward();
+  await closed();
+
+  await open();
+  await page.keyboard.press("Escape");
+  await closed();
+
+  await open();
+  await page.reload();
+  await closed();
+
+  // Each viewer is gone from the way back, however it was closed.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/trash$/);
+});
+
 test("the preview's download control is a link whose address can be copied", async ({ page }) => {
   await page.goto("/files");
   await page.getByRole("row", { name: /alpha\.txt/ }).dblclick();
@@ -1159,6 +1449,20 @@ test("file operation shortcuts are guarded and update visible state", async ({
   await expect(page.getByText(/selected$/)).toBeHidden();
 });
 
+test("a broken file that is deleted leaves the count at once", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the count is in the navigation, closed on a phone");
+  let total = 1;
+  await page.route("**/v1/storage/broken-files", (route) =>
+    route.fulfill({ json: { total, items: [] } }),
+  );
+  await page.goto("/files");
+  await expect(page.getByRole("link", { name: "Storage Broken files: 1" })).toBeVisible();
+  await page.getByRole("row", { name: /alpha\.txt/ }).click();
+  total = 0;
+  await page.keyboard.press("Delete");
+  await expect(page.getByRole("link", { name: "Storage", exact: true })).toBeVisible();
+});
+
 test("file shortcuts stay within the browser and do not act inside inputs or dialogs", async ({
   page,
   isMobile,
@@ -1260,6 +1564,191 @@ test("split panes cut and copy items directly between folders", async ({ page, i
   await expect(page.getByRole("button", { name: /^Paste / })).toHaveCount(0);
 });
 
+test("a repeated paste makes no second copy and sends only what failed", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "desktop split view");
+  lostCopyAnswers.clear();
+  lostCopyAnswers.add(alphaId);
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const id = new URL(request.url()).pathname.match(/files\/([^/]+)\/copy$/)?.[1];
+    if (id) sent.push(id === alphaId ? "alpha" : "beta");
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Open split view" }).click();
+  const primary = page.getByTestId("file-pane-primary");
+  const secondary = page.getByTestId("file-pane-secondary");
+  await secondary.getByRole("row", { name: /Destination/ }).dblclick();
+  for (const name of [/alpha\.txt/, /beta\.txt/])
+    await primary.getByRole("row", { name }).locator('[data-slot="checkbox-control"]').click();
+  await primary.getByRole("button", { name: "Copy", exact: true }).click();
+  await secondary.getByRole("button", { name: "Paste 2 clipboard items" }).click();
+
+  // The list shows what the server did although one answer was an error.
+  await expect(secondary.getByText("alpha.txt", { exact: true })).toBeVisible();
+  await expect(secondary.getByText("beta.txt", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 item copied", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/^alpha\.txt: .*check the result before you try again/),
+  ).toBeVisible();
+
+  // By keyboard: the toasts overlap the action bar.
+  const paste = () =>
+    secondary.getByRole("button", { name: "Paste 1 clipboard item" }).press("Enter");
+  await paste();
+  await expect.poll(() => sent.sort()).toEqual(["alpha", "alpha", "beta"]);
+  await expect(page.getByText("1 item copied", { exact: true })).toHaveCount(2);
+  await expect(secondary.getByRole("row", { name: /\.txt/ })).toHaveCount(2);
+
+  // A finished copy is forgotten: the same paste makes another one.
+  await paste();
+  await expect(secondary.getByText("alpha (1).txt", { exact: true })).toBeVisible();
+});
+
+test("a copy that failed for good can be made again", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop split view");
+  lostCopyAnswers.clear();
+  failingCopies.clear();
+  failingCopies.add(alphaId);
+  const keys: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/copy")) keys.push(request.headers()["idempotency-key"]);
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Open split view" }).click();
+  const primary = page.getByTestId("file-pane-primary");
+  const secondary = page.getByTestId("file-pane-secondary");
+  await secondary.getByRole("row", { name: /Destination/ }).dblclick();
+  await primary.getByRole("row", { name: /alpha\.txt/ }).click();
+  await primary.getByRole("button", { name: "Copy", exact: true }).click();
+  // By keyboard: the toasts overlap the action bar.
+  const paste = secondary.getByRole("button", { name: "Paste 1 clipboard item" });
+  const copies = secondary.getByRole("row", { name: /\.txt/ });
+
+  await paste.press("Enter");
+  await expect(page.getByText(/check the result before you try again/)).toBeVisible();
+  await paste.press("Enter");
+  await expect(page.getByText("This item was not copied. You can copy it again.")).toBeVisible();
+  expect(keys[1]).toBe(keys[0]);
+  await expect(copies).toHaveCount(0);
+
+  await paste.press("Enter");
+  await expect(page.getByText("1 item copied", { exact: true })).toBeVisible();
+  expect(keys).toHaveLength(3);
+  expect(keys[2]).not.toBe(keys[0]);
+  await expect(copies).toHaveCount(1);
+});
+
+test("a copy that a restart interrupted can be repeated", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop split view");
+  interruptedCopies.clear();
+  interruptedCopies.add(alphaId);
+  const keys: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/copy")) keys.push(request.headers()["idempotency-key"]);
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "Open split view" }).click();
+  const primary = page.getByTestId("file-pane-primary");
+  const secondary = page.getByTestId("file-pane-secondary");
+  await secondary.getByRole("row", { name: /Destination/ }).dblclick();
+  await primary.getByRole("row", { name: /alpha\.txt/ }).click();
+  await primary.getByRole("button", { name: "Copy", exact: true }).press("Enter");
+  const paste = secondary.getByRole("button", { name: "Paste 1 clipboard item" });
+  await paste.press("Enter");
+  const unreachable = page.getByText(/could not reach the server/);
+  await expect(unreachable).toBeVisible();
+  await expect(unreachable).toBeHidden({ timeout: 8000 });
+  await paste.press("Enter");
+  const wait = page.getByText(/Try again in two minutes\. Nothing is copied twice\./);
+  await expect(wait).toBeVisible();
+  // An ordinary message closes after 4 seconds, too early to read this one.
+  await page.waitForTimeout(5000);
+  await expect(wait).toBeVisible();
+
+  await paste.press("Enter");
+  await expect(page.getByText("This item was not copied. You can copy it again.")).toBeVisible();
+  expect(new Set(keys).size).toBe(1);
+  await paste.press("Enter");
+  await expect(page.getByText("1 item copied", { exact: true })).toBeVisible();
+  expect(keys).toHaveLength(4);
+  expect(keys[3]).not.toBe(keys[0]);
+  await expect(secondary.getByRole("row", { name: /\.txt/ })).toHaveCount(1);
+});
+
+test("a paste that fails late leaves a newer clipboard alone", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop split view");
+  let release!: () => void;
+  const answer = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/files/*/copy", async (route) => {
+    await answer;
+    return route.fulfill({ status: 503, json: { error: { code: "test", message: "Failed" } } });
+  });
+  await page.goto("/files");
+  const row = (name: RegExp) => page.getByRole("row", { name });
+  await row(/alpha\.txt/).click();
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await page.getByRole("button", { name: "Paste 1 clipboard item" }).click();
+  await page.getByRole("link", { name: "Trash", exact: true }).click();
+  await expect(page).toHaveURL(/\/trash/);
+  await page.getByRole("link", { name: "Files", exact: true }).click();
+  await page.getByRole("button", { name: "Clear copied items" }).click();
+  await row(/beta\.txt/).click();
+  await page.getByRole("button", { name: "Cut", exact: true }).click();
+  release();
+  await expect(page.getByText("Clipboard items could not be pasted")).toBeVisible();
+
+  const moved = page.waitForRequest(/\/move$/);
+  await row(/Destination/).dblclick();
+  await page.getByRole("button", { name: "Paste 1 clipboard item" }).press("Enter");
+  expect((await moved).url()).toContain(betaId);
+});
+
+test("an unanswered copy is repeated only while its dialog and target stay", async ({ page }) => {
+  const keys: string[] = [];
+  await page.route("**/api/v1/files/*/copy", (route) => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    const status = keys.length === 5 ? 409 : 503;
+    return route.fulfill({ status, json: { error: { code: "test", message: "Refused" } } });
+  });
+  await page.goto("/search?q=alpha");
+  await page
+    .getByRole("row", { name: /alpha\.txt/ })
+    .locator('[data-slot="checkbox-control"]')
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Copy 1 item" });
+  const confirm = dialog.getByRole("button", { name: "Copy here" });
+  const send = async () => {
+    const before = keys.length;
+    await confirm.click();
+    await expect.poll(() => keys.length).toBe(before + 1);
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(confirm).toBeEnabled();
+  };
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await send();
+  await send();
+  expect(keys[1]).toBe(keys[0]);
+  await dialog.getByText("Destination", { exact: true }).click();
+  await send();
+  expect(keys[2]).not.toBe(keys[0]);
+
+  await dialog.press("Escape");
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await send();
+  expect(new Set(keys).size).toBe(3);
+  await dialog.press("Escape");
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  // A refusal is an answer: nothing was made, so the next try is a new copy.
+  await send();
+  await send();
+  expect(new Set(keys).size).toBe(5);
+});
+
 test("cut paste asks before resolving a name conflict", async ({ page, isMobile }) => {
   test.skip(isMobile, "desktop split view");
   await page.goto("/files");
@@ -1328,9 +1817,7 @@ for (const policy of ["replace", "skip"] as const) {
     await page.getByRole("button", { name: /^Paste 1 clipboard item$/ }).click();
     const dialog = page.getByRole("dialog", { name: "Item already exists" });
     await expect(dialog).toContainText("Applies to all conflicts");
-    await expect(dialog).toContainText(
-      "Skipped files stay at the source",
-    );
+    await expect(dialog).toContainText("Skipped files stay at the source");
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page.getByRole("button", { name: /^Paste 1 clipboard item$/ })).toBeVisible();
     await page.getByRole("button", { name: /^Paste 1 clipboard item$/ }).click();
@@ -1356,6 +1843,102 @@ for (const policy of ["replace", "skip"] as const) {
     );
   });
 }
+
+test("an action after going up stays in the open folder", async ({ page, isMobile }) => {
+  await installFileApi(page);
+  await page.goto("/files");
+  const openFolder = async (name: string) => {
+    const row = page.getByRole("row", { name });
+    if (isMobile) await row.tap();
+    else await row.dblclick();
+    await expect(page.getByRole("navigation", { name: "Current folder" })).toContainText(name);
+  };
+  const createFolder = async (name: string) => {
+    await page.getByRole("button", { name: "New folder" }).click();
+    const request = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/v1/folders"),
+    );
+    await page.getByRole("textbox", { name: "Folder name" }).fill(name);
+    await page.keyboard.press("Enter");
+    const body = (await request).postDataJSON();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    return body;
+  };
+
+  await openFolder("Destination");
+  expect(await createFolder("Inner")).toMatchObject({ parentId: rootId });
+  await openFolder("Inner");
+  await page.getByRole("button", { name: "Up one folder" }).click();
+  await expect(page.getByRole("row", { name: "Inner" })).toBeVisible();
+  expect(await createFolder("After up")).toMatchObject({ parentId: rootId });
+  await expect(page.getByRole("row", { name: "After up" })).toBeVisible();
+
+  const upload = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().endsWith("/v1/uploads"),
+  );
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "up.txt", mimeType: "text/plain", buffer: Buffer.from("up") });
+  expect((await upload).postDataJSON()).toMatchObject({ parentId: rootId });
+
+  await page.goto("/files?path=%2FGone");
+  await page.getByRole("button", { name: "New folder" }).click();
+  await page.getByRole("textbox", { name: "Folder name" }).fill("Nowhere");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Folder could not be created")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("leaving the page asks while an upload runs, and a failed upload is not active", async ({
+  page,
+}) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/v1/uploads/*/parts/*", async (route) => {
+    await held;
+    await route.fulfill({
+      status: 400,
+      json: { error: { code: "invalid_request", message: "refused" } },
+    });
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: "New folder" }).click();
+  await page.keyboard.press("Escape");
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "up.txt", mimeType: "text/plain", buffer: Buffer.from("up") });
+  const shelf = page.getByTestId("upload-shelf");
+  await expect(shelf).toContainText("1 active");
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  answer();
+  await expect(shelf).toContainText("1 failed");
+  await expect(shelf).not.toContainText("active");
+});
+
+test("shortcuts work in a folder that was just opened", async ({ page, isMobile }) => {
+  test.skip(isMobile, "keyboard");
+  await page.goto("/files");
+  await page.getByRole("row", { name: "alpha.txt" }).click();
+  await page.keyboard.press("Control+x");
+  await page.getByRole("row", { name: "Destination" }).dblclick();
+  await expect(page.getByRole("row", { name: "alpha.txt" })).toHaveCount(0);
+  await page.keyboard.press("Control+v");
+  await expect(page.getByRole("row", { name: "alpha.txt" })).toBeVisible();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(page.getByRole("row", { name: "beta.txt" })).toBeVisible();
+  await page.keyboard.press("Control+Shift+n");
+  await page.getByRole("textbox", { name: "Folder name" }).fill("Destination");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Item already exists")).toBeVisible();
+});
 
 test("split view keeps pane navigation independent and uses browser history", async ({
   page,

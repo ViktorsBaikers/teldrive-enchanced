@@ -5,15 +5,15 @@ import { useEffect, useRef, useState } from "react";
 import { useKeyboard } from "react-aria/useKeyboard";
 import { DropZone, FileTrigger, type Selection } from "react-aria-components";
 import { toast } from "sonner";
-import { normalizeApiError, userMessage } from "@/api/errors";
+import { ApiError, normalizeApiError, userMessage } from "@/api/errors";
 import type { FileEntry } from "@/api/types";
 import { currentUserQueryOptions } from "@/auth/queries";
 import { BackgroundUploadDialog } from "@/components/background-upload-dialog";
 import { AppDialog } from "@/components/dialogs/app-dialog";
 import { isPreviewable } from "@/components/file-preview-dialog";
-import { Page, PageContent } from "@/components/page";
+import { LoadError, Page, PageContent, StaleHint, useLoadRetry } from "@/components/page";
 import { collectDroppedSources } from "@/features/uploads/drop";
-import { useUploadStore } from "@/features/uploads/store";
+import { type UploadSource, useUploadStore } from "@/features/uploads/store";
 import PasteIcon from "~icons/gravity-ui/arrow-right-to-square";
 import UploadIcon from "~icons/gravity-ui/arrow-up-from-line";
 import FileIcon from "~icons/gravity-ui/file";
@@ -29,8 +29,8 @@ import { useAppLocale } from "@/lib/locale";
 import { FileBrowser } from "./file-browser";
 import { FileSelectionToolbar } from "./file-selection-toolbar";
 import { FileSortControls } from "./file-sort-controls";
-import { useFileActions } from "./mutations";
-import { useInfiniteFilePages } from "./queries";
+import { type CopyRetry, copyFailureMessage, useFileActions } from "./mutations";
+import { openFolderId, useInfiniteFilePages } from "./queries";
 import { SearchControls } from "./search-controls";
 import {
   driveSearchOptions,
@@ -138,6 +138,7 @@ export function FileManagerPage({
     mode: "move" | "copy";
     files: FileEntry[];
     pane: PaneId;
+    copyRetry: CopyRetry;
   }>();
   const [actionError, setActionError] = useState<string>();
   const operationLock = useRef(false);
@@ -155,9 +156,11 @@ export function FileManagerPage({
 
   const clipboardMode = useFileClipboardStore((state) => state.mode);
   const clipboardItems = useFileClipboardStore((state) => state.items);
-  const clipboardSourceParentId = useFileClipboardStore((state) => state.sourceParentId);
+  const clipboardSourcePath = useFileClipboardStore((state) => state.sourcePath);
   const clipboardSourcePane = useFileClipboardStore((state) => state.sourcePane);
   const setClipboard = useFileClipboardStore((state) => state.set);
+  const clipboardCopyRetry = useFileClipboardStore((state) => state.copyRetry);
+  const keepInClipboard = useFileClipboardStore((state) => state.keep);
   const clearClipboard = useFileClipboardStore((state) => state.clear);
 
   const primaryFileQuery = useInfiniteFilePages(
@@ -187,6 +190,8 @@ export function FileManagerPage({
     "active",
     Boolean(search.split) && !searchMode,
   );
+  const primaryLoad = useLoadRetry(primaryFileQuery);
+  const secondaryLoad = useLoadRetry(secondaryFileQuery);
   const primaryFiles = primaryFileQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const secondaryFiles = secondaryFileQuery.data?.pages.flatMap((page) => page.items) ?? [];
 
@@ -235,6 +240,9 @@ export function FileManagerPage({
     pane === "secondary" && search.split ? secondarySelectedKeys : primarySelectedKeys;
   const paneSelectedFiles = (pane: PaneId) =>
     pane === "secondary" && search.split ? secondarySelectedFiles : primarySelectedFiles;
+  const cutFromHere = (pane: PaneId) =>
+    clipboardMode === "cut" &&
+    (search.bookmarked || clipboardSourcePath === paneLocation(pane).path);
   const setPaneSelectedKeys = (pane: PaneId, selection: Selection) => {
     if (searchMode && primaryFileQuery.isPlaceholderData) return;
     if (selection === "all") selection = new Set(paneFiles(pane).map((file) => file.id));
@@ -303,12 +311,20 @@ export function FileManagerPage({
     const name = folderName.trim();
     if (!name) return;
     try {
-      await fileActions.createFolder(name, activeLocation.parentId);
+      await fileActions.createFolder(name, await openFolderId(activeLocation));
       setFolderName("");
       setFolderDialogOpen(false);
       toast.success(t("files.folderCreated"));
     } catch (error) {
       toast.error(t("files.folderCreateFailed"), { description: userMessage(error) });
+    }
+  };
+
+  const uploadTo = async (location: PaneLocation, sources: UploadSource[]) => {
+    try {
+      enqueue(sources, await openFolderId(location), location.path);
+    } catch (error) {
+      toast.error(t("manager.uploadFailed"), { description: userMessage(error) });
     }
   };
 
@@ -387,12 +403,36 @@ export function FileManagerPage({
     );
   };
 
+  // Reports the finished copies and leaves only the failed files to be tried again.
+  const copyFiles = async (
+    files: FileEntry[],
+    parentId: string | undefined,
+    retry: CopyRetry,
+    onFailed: (failed: FileEntry[]) => void,
+  ) => {
+    const failed = await fileActions.copyMany(files, parentId, "rename", retry);
+    if (failed.length === 0) return;
+    onFailed(failed.map(({ file }) => file));
+    const count = files.length - failed.length;
+    if (count > 0)
+      toast.success(t(count === 1 ? "manager.copiedOne" : "manager.copiedMany", { count }));
+    throw new ApiError({
+      status: 207,
+      code: "copy_incomplete",
+      message: copyFailureMessage(failed, files.length),
+    });
+  };
+
   const transferSelected = async (parentId?: string) => {
     const target = destination;
     if (!target || target.files.length === 0 || pending) return;
     await performAction(
       async () => {
-        if (target.mode === "copy") return fileActions.copyMany(target.files, parentId, "rename");
+        if (target.mode === "copy")
+          return copyFiles(target.files, parentId, target.copyRetry, (failed) => {
+            setDestination({ ...target, files: failed });
+            setPaneSelectedKeys(target.pane, new Set(failed.map((file) => file.id)));
+          });
         if (target.files.length === 1) return fileActions.move(target.files[0], parentId, "rename");
         return fileActions.bulkMove(
           target.files.map((file) => file.id),
@@ -423,11 +463,11 @@ export function FileManagerPage({
     if (files.length === 0) return;
     if (searchMode && mode === "copy") {
       setActionError(undefined);
-      setDestination({ mode: "copy", files: [...files], pane });
+      setDestination({ mode: "copy", files: [...files], pane, copyRetry: { keys: new Map() } });
       return;
     }
     const location = paneLocation(pane);
-    setClipboard(mode, files, location.parentId, location.path, pane);
+    setClipboard(mode, files, search.bookmarked ? undefined : location.path, pane);
     setPaneSelectedKeys(pane, new Set());
   };
 
@@ -435,21 +475,26 @@ export function FileManagerPage({
     pane: PaneId,
     cutConflictPolicy: "fail" | "rename" | "replace" | "skip" = "fail",
   ) => {
-    if (!clipboardMode || clipboardItems.length === 0) return;
+    if (!clipboardMode || clipboardItems.length === 0 || operationLock.current) return;
     const location = paneLocation(pane);
-    if (clipboardMode === "cut" && clipboardSourceParentId === location.parentId) {
+    if (cutFromHere(pane)) {
       toast.info(t("manager.alreadyHere"));
       return;
     }
+    operationLock.current = true;
+    setOperationPending(true);
     try {
+      const parentId = await openFolderId(location);
       if (clipboardMode === "copy") {
-        await fileActions.copyMany(clipboardItems, location.parentId, "rename");
+        await copyFiles(clipboardItems, parentId, clipboardCopyRetry, (failed) =>
+          keepInClipboard(clipboardCopyRetry, failed),
+        );
       } else if (clipboardItems.length === 1) {
-        await fileActions.move(clipboardItems[0], location.parentId, cutConflictPolicy);
+        await fileActions.move(clipboardItems[0], parentId, cutConflictPolicy);
       } else {
         await fileActions.bulkMove(
           clipboardItems.map((file) => file.id),
-          location.parentId,
+          parentId,
           cutConflictPolicy,
         );
       }
@@ -469,7 +514,15 @@ export function FileManagerPage({
         setPasteConflictPane(pane);
         return;
       }
-      toast.error(t("manager.pasteFailed"), { description: userMessage(error) });
+      const description = userMessage(error);
+      toast.error(t("manager.pasteFailed"), {
+        description,
+        // This text takes longer to read. Others must not cover the paste bar.
+        duration: description.includes(t("files.copyUnfinished")) ? 15_000 : undefined,
+      });
+    } finally {
+      operationLock.current = false;
+      setOperationPending(false);
     }
   };
 
@@ -480,6 +533,13 @@ export function FileManagerPage({
     const parentPath = parts.length <= 1 ? "/" : `/${parts.slice(0, -1).join("/")}`;
     navigatePane(pane, { path: parentPath, query: "", view: location.view });
   };
+
+  // The opened row is gone with its focus, and no key reaches the shortcuts from the page itself.
+  const shortcutsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      shortcutsRef.current?.focus({ preventScroll: true });
+  }, [primaryLocation.path, secondaryLocation.path, primaryFiles.length, secondaryFiles.length]);
 
   const { keyboardProps } = useKeyboard({
     onKeyDown: (event) => {
@@ -699,7 +759,7 @@ export function FileManagerPage({
           <FileTrigger
             allowsMultiple
             onSelect={(list) => {
-              if (list?.length) enqueue(Array.from(list), location.parentId, location.path);
+              if (list?.length) void uploadTo(location, Array.from(list));
             }}
           >
             <Button ref={uploadFilesTriggerRef}>{t("files.chooseUpload")}</Button>
@@ -708,7 +768,7 @@ export function FileManagerPage({
             acceptDirectory
             allowsMultiple
             onSelect={(list) => {
-              if (list?.length) enqueue(Array.from(list), location.parentId, location.path);
+              if (list?.length) void uploadTo(location, Array.from(list));
             }}
           >
             <Button ref={uploadFolderTriggerRef}>{t("files.chooseFolder")}</Button>
@@ -731,9 +791,7 @@ export function FileManagerPage({
       !search.recent &&
       hasClipboard &&
       (!search.split || pane === clipboardTargetPane);
-    const canPasteHere =
-      showClipboard &&
-      !(clipboardMode === "cut" && clipboardSourceParentId === paneLocation(pane).parentId);
+    const canPasteHere = showClipboard && !cutFromHere(pane);
     if (showClipboard) {
       return (
         <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-4">
@@ -800,7 +858,12 @@ export function FileManagerPage({
         onMove={() => {
           setActivePane(pane);
           setActionError(undefined);
-          setDestination({ mode: "move", files: [...selectedFiles], pane });
+          setDestination({
+            mode: "move",
+            files: [...selectedFiles],
+            pane,
+            copyRetry: { keys: new Map() },
+          });
         }}
         onTrash={() => void trashSelected(pane)}
         onClear={() => setPaneSelectedKeys(pane, new Set())}
@@ -813,6 +876,7 @@ export function FileManagerPage({
     const files = paneFiles(pane);
     const selectedKeys = paneSelectedKeys(pane);
     const fileQuery = pane === "secondary" ? secondaryFileQuery : primaryFileQuery;
+    const load = pane === "secondary" ? secondaryLoad : primaryLoad;
     const browser = (
       <FileBrowser
         imagePreviews
@@ -828,7 +892,20 @@ export function FileManagerPage({
                 : t("manager.myFiles")
         }
         view={location.view}
-        loading={fileQuery.isPending && activeSearch && !missingFolder && !invalidDates}
+        loading={
+          fileQuery.isPending && !load.failed && activeSearch && !missingFolder && !invalidDates
+        }
+        notice={
+          load.stale ? (
+            <StaleHint
+              message={fileQuery.isFetchNextPageError ? t("search.moreFailed") : undefined}
+              isRetrying={load.isRetrying}
+              onRetry={() =>
+                load.retry(fileQuery.isFetchNextPageError ? fileQuery.fetchNextPage : undefined)
+              }
+            />
+          ) : undefined
+        }
         onNavigatePath={(path) => navigatePane(pane, { path, query: "", view: location.view })}
         onViewChange={(view) => navigatePane(pane, { ...location, view }, true)}
         onOpen={(file) => openFile(file, pane)}
@@ -873,6 +950,19 @@ export function FileManagerPage({
                 </Button>
               )}
             </div>
+          ) : load.failed ? (
+            <LoadError
+              title={
+                searchMode
+                  ? t("search.failed")
+                  : search.recent || search.bookmarked
+                    ? t("errors.listFailed")
+                    : t("errors.folderFailed")
+              }
+              error={load.error}
+              isRetrying={load.isRetrying}
+              onRetry={() => load.retry()}
+            />
           ) : undefined
         }
         dimmedIds={cutIds}
@@ -938,7 +1028,7 @@ export function FileManagerPage({
               return;
             }
             const { sources, skipped } = collected;
-            if (sources.length) enqueue(sources, location.parentId, location.path);
+            if (sources.length) await uploadTo(location, sources);
             if (skipped > 0) {
               toast.error(
                 t(skipped === 1 ? "manager.dropSkippedOne" : "manager.dropSkippedMany", {
@@ -968,30 +1058,12 @@ export function FileManagerPage({
   return (
     <Page className="h-full min-h-0 gap-0 overflow-x-hidden">
       <PageContent className="flex min-h-0 flex-1 overflow-x-hidden">
-        <div {...keyboardProps} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
-          {searchMode && primaryFileQuery.isError && (
-            <div role="alert" className="mb-3 rounded-xl border border-danger/30 p-4 text-sm">
-              <p className="font-medium">
-                {primaryFileQuery.isFetchNextPageError
-                  ? t("search.moreFailed")
-                  : t("search.failed")}
-              </p>
-              <p className="mt-1 text-muted">{userMessage(primaryFileQuery.error)}</p>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="mt-2"
-                isDisabled={primaryFileQuery.isFetching}
-                onPress={() =>
-                  void (primaryFileQuery.isFetchNextPageError
-                    ? primaryFileQuery.fetchNextPage()
-                    : primaryFileQuery.refetch())
-                }
-              >
-                {t("picker.retry")}
-              </Button>
-            </div>
-          )}
+        <div
+          {...keyboardProps}
+          ref={shortcutsRef}
+          tabIndex={-1}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden outline-none"
+        >
           <div
             className={
               search.split

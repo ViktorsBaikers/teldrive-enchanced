@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -12,9 +13,16 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 )
 
-const defaultDownloadClientIdleTimeout = 5 * time.Minute
+const (
+	defaultDownloadClientIdleTimeout = 5 * time.Minute
+	minDownloadClientReapInterval    = time.Second
+)
 
-var ErrDownloadClientPoolClosed = errors.New("Telegram download client pool is closed")
+var (
+	ErrDownloadClientPoolClosed = errors.New("Telegram download client pool is closed")
+	// ErrNoFurtherAccount reports that no account can join a stream right now.
+	ErrNoFurtherAccount = errors.New("no further Telegram account is free")
+)
 
 // AccountLease reserves active load on the Telegram account chosen for one unit
 // of work until Release is called.
@@ -30,30 +38,55 @@ type AccountLease interface {
 }
 
 // AccountLeaser chooses the Telegram account that serves the next unit of work.
+// With used accounts it chooses a further one for the same work: a bot that is
+// not used and may send upload.getFile now, never the user's own account, or it
+// returns ErrNoFurtherAccount. OperationManage always gets the user's own account.
 type AccountLeaser interface {
-	LeaseAccount(ctx context.Context, userID int64, operation Operation, connections int) (AccountLease, error)
+	LeaseAccount(ctx context.Context, userID int64, operation Operation, connections int, used ...int64) (AccountLease, error)
 }
 
 type DownloadClientPoolConfig struct {
-	ReadBuffers  int
+	ReadBuffers int
+	// ReadParallel is the fetch limit of one session and so the load it reserves
+	// on its account.
 	ReadParallel int
+	// StreamBots is the most accounts one session uses at a time: it leases a
+	// further one when Telegram makes the others wait. Zero means one.
+	StreamBots int
+	// PoolConnections is the most connections each warm client opens per DC, on
+	// demand. It does not change account load. Zero means ReadParallel.
+	PoolConnections int
+	// IdleTimeout is how long a warm client without sessions stays open. Zero
+	// means five minutes.
+	IdleTimeout time.Duration
 }
+
+// Accounts that cannot connect are out of use for a while, also for uploads. When unreachableLimit
+// of them fail and no account gets an answer in between, the network is at fault: then streams look
+// for no further one for unreachablePause.
+const (
+	unreachableLimit = 3
+	unreachablePause = 30 * time.Second
+)
 
 // DownloadClientPool keeps one authenticated download client warm per user and
 // Telegram account. Each download session leases an account from the
 // AccountLeaser, so account selection happens per session, and reuses the warm
 // client for that account or starts one.
 type DownloadClientPool struct {
-	leaser      AccountLeaser
-	config      DownloadClientPoolConfig
-	globalCache cache.Cacher
-	ctx         context.Context
-	cancel      context.CancelFunc
+	leaser    AccountLeaser
+	config    DownloadClientPoolConfig
+	documents *documentLookup
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	mu      sync.Mutex
 	entries map[downloadClientKey]*downloadClientEntry
 	closed  bool
 	done    chan struct{}
+
+	unreachable   int // accounts that could not connect since the last answer of Telegram
+	unreachableAt time.Time
 }
 
 type downloadClientKey struct {
@@ -69,6 +102,7 @@ type downloadClientEntry struct {
 	ready    chan struct{}
 	done     chan struct{}
 	api      *tg.Client
+	running  context.Context // of the client; nil until it is ready
 	err      error
 	refs     int
 	lastUsed time.Time
@@ -84,9 +118,15 @@ func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig
 	if config.ReadParallel <= 0 {
 		config.ReadParallel = defaultTelegramReadParallel
 	}
+	if config.PoolConnections <= 0 {
+		config.PoolConnections = config.ReadParallel
+	}
+	if config.IdleTimeout <= 0 {
+		config.IdleTimeout = defaultDownloadClientIdleTimeout
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	pool := &DownloadClientPool{
-		leaser: leaser, config: config, globalCache: c, ctx: ctx, cancel: cancel,
+		leaser: leaser, config: config, documents: &documentLookup{cache: c}, ctx: ctx, cancel: cancel,
 		entries: make(map[downloadClientKey]*downloadClientEntry), done: make(chan struct{}),
 	}
 	go pool.reap()
@@ -94,22 +134,74 @@ func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig
 }
 
 // OpenDownloadSession leases an account and returns a session on its warm
-// client. When the leased account turns out to be revoked before the client is
-// ready, the leaser has already dropped it, so another account is leased.
+// client. When that client does not start, another account is leased.
 func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
 	if p == nil || userID <= 0 {
 		return nil, ErrInvalidRequest
 	}
-	for {
-		session, err := p.openDownloadSession(ctx, userID)
-		if !errors.Is(err, ErrAccountRevoked) {
+	session, err := p.leaseSession(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if p.config.StreamBots > 1 {
+		session.accounts = newStreamAccounts(ctx, session, p.config.StreamBots, func(ctx context.Context, used []int64) (*gotdDownloadSession, error) {
+			if p.networkGone() {
+				return nil, ErrNoFurtherAccount
+			}
+			return p.leaseSession(ctx, userID, used...)
+		})
+		session.accounts.owner = func(ctx context.Context) (*gotdDownloadSession, error) {
+			return p.openDownloadSession(ctx, userID, OperationManage)
+		}
+		session.accounts.answered = p.answered
+	}
+	return session, nil
+}
+
+func (p *DownloadClientPool) answered() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.unreachable = 0
+}
+
+// networkGone lets one search for all streams pass after each pause.
+func (p *DownloadClientPool) networkGone() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.unreachable < unreachableLimit {
+		return false
+	}
+	if time.Since(p.unreachableAt) < unreachablePause {
+		return true
+	}
+	p.unreachableAt = time.Now()
+	return false
+}
+
+// leaseSession goes on to another account when one is revoked or its client does not start.
+func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
+	started := time.Now()
+	var failure error
+	for tried := 1; ; tried++ {
+		session, err := p.openDownloadSession(ctx, userID, OperationDownload, used...)
+		if errors.Is(err, ErrNoFurtherAccount) && failure != nil {
+			return nil, failure
+		}
+		if errors.Is(err, ErrAccountRevoked) {
+			tried--
+			continue
+		}
+		failed, ok := errors.AsType[*accountStartError](err)
+		if !ok || ctx.Err() != nil || !MayTryAnotherAccount(tried, started) || p.networkGone() {
 			return session, err
 		}
+		failure = err
+		used = append(slices.Clip(used), failed.accountID)
 	}
 }
 
-func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
-	lease, err := p.leaser.LeaseAccount(ctx, userID, OperationDownload, p.config.ReadParallel)
+func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int64, operation Operation, used ...int64) (*gotdDownloadSession, error) {
+	lease, err := p.leaser.LeaseAccount(ctx, userID, operation, p.config.ReadParallel, used...)
 	if err != nil {
 		return nil, err
 	}
@@ -135,24 +227,45 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 			if runErr == nil {
 				runErr = ErrClientUnavailable
 			}
-			return nil, runErr
+			return nil, &accountStartError{accountID: entry.key.accountID, err: runErr}
 		}
 		return &gotdDownloadSession{
 			clientID:             entry.clientID,
+			accountID:            entry.key.accountID,
+			userID:               entry.key.userID,
 			clientFn:             func() (*tg.Client, error) { return p.client(entry, api) },
 			closeFn:              func() error { release(); return nil },
 			downloadReadBuffers:  p.config.ReadBuffers,
 			downloadReadParallel: p.config.ReadParallel,
-			globalCache:          p.globalCache,
+			documents:            p.documents,
 		}, nil
 	case <-ctx.Done():
 		release()
-		return nil, ctx.Err()
+		return nil, &accountStuckError{accountID: entry.key.accountID, err: ctx.Err()}
 	case <-p.ctx.Done():
 		release()
 		return nil, ErrDownloadClientPoolClosed
 	}
 }
+
+// accountStuckError reports that the caller's context ended before the client of
+// the leased account was ready.
+type accountStuckError struct {
+	accountID int64
+	err       error
+}
+
+func (e *accountStuckError) Error() string { return e.err.Error() }
+func (e *accountStuckError) Unwrap() error { return e.err }
+
+// accountStartError reports that the client of the leased account ended before it was ready.
+type accountStartError struct {
+	accountID int64
+	err       error
+}
+
+func (e *accountStartError) Error() string { return e.err.Error() }
+func (e *accountStartError) Unwrap() error { return e.err }
 
 // lease returns the live warm client for key, or registers a new one that the
 // caller must start.
@@ -162,7 +275,7 @@ func (p *DownloadClientPool) lease(key downloadClientKey) (*downloadClientEntry,
 	if p.closed {
 		return nil, false, ErrDownloadClientPoolClosed
 	}
-	if entry := p.entries[key]; entry != nil && entry.err == nil && entry.ctx.Err() == nil {
+	if entry := p.entries[key]; entry != nil && entry.err == nil && entry.ctx.Err() == nil && (entry.running == nil || entry.running.Err() == nil) {
 		entry.refs++
 		return entry, false, nil
 	}
@@ -179,9 +292,12 @@ func (p *DownloadClientPool) lease(key downloadClientKey) (*downloadClientEntry,
 func (p *DownloadClientPool) start(entry *downloadClientEntry, lease AccountLease) {
 	go func() {
 		ready := sync.Once{}
-		err := lease.RunPooled(entry.ctx, p.config.ReadParallel, func(runCtx context.Context, api *tg.Client) error {
+		connected := false
+		err := lease.RunPooled(entry.ctx, p.config.PoolConnections, func(runCtx context.Context, api *tg.Client) error {
 			p.mu.Lock()
-			entry.api = api
+			p.unreachable = 0
+			connected = true
+			entry.api, entry.running = api, runCtx
 			entry.clientID, _ = ClientID(runCtx)
 			p.mu.Unlock()
 			ready.Do(func() { close(entry.ready) })
@@ -189,6 +305,10 @@ func (p *DownloadClientPool) start(entry *downloadClientEntry, lease AccountLeas
 			return runCtx.Err()
 		})
 		p.mu.Lock()
+		if !connected && errors.Is(err, ErrAccountUnreachable) {
+			p.unreachable++
+			p.unreachableAt = time.Now()
+		}
 		entry.api = nil
 		entry.err = fmt.Errorf("run pooled Telegram download client: %w", err)
 		if p.entries[entry.key] == entry {
@@ -221,7 +341,7 @@ func (p *DownloadClientPool) release(entry *downloadClientEntry) {
 }
 
 func (p *DownloadClientPool) reap() {
-	interval := defaultDownloadClientIdleTimeout / 2
+	interval := max(p.config.IdleTimeout/2, minDownloadClientReapInterval)
 	ticker := time.NewTicker(interval)
 	defer func() {
 		ticker.Stop()
@@ -241,7 +361,7 @@ func (p *DownloadClientPool) reapIdle(now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, entry := range p.entries {
-		if entry.refs == 0 && now.Sub(entry.lastUsed) >= defaultDownloadClientIdleTimeout {
+		if entry.refs == 0 && now.Sub(entry.lastUsed) >= p.config.IdleTimeout {
 			entry.cancel()
 		}
 	}

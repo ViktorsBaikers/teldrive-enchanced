@@ -42,7 +42,7 @@ See [Multi-instance deployments](/advanced/multi-instance) to split API and work
 
 ## Live events
 
-The UI uses Server-Sent Events (SSE). Reverse proxies must allow long-lived, unbuffered responses.
+Clients such as the rclone backend follow changes over Server-Sent Events (SSE); the UI does not. Reverse proxies must allow long-lived, unbuffered responses.
 
 ## Encryption
 

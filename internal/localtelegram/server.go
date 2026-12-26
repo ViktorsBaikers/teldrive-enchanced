@@ -17,6 +17,7 @@ import (
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
@@ -32,12 +33,23 @@ type Server struct {
 	statePath    string
 	uploadsDir   string
 	documentsDir string
+	readOnly     bool
 
 	mu    sync.Mutex
 	state persistedState
 }
 
 func Open(root string) (*Server, error) {
+	return open(root, false)
+}
+
+// OpenReadOnly opens an existing local Telegram emulator without creating
+// directories, recovering uploads, or rewriting its state file.
+func OpenReadOnly(root string) (*Server, error) {
+	return open(root, true)
+}
+
+func open(root string, readOnly bool) (*Server, error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return nil, errors.New("local Telegram root is required")
@@ -51,10 +63,21 @@ func Open(root string) (*Server, error) {
 		statePath:    filepath.Join(root, stateFileName),
 		uploadsDir:   filepath.Join(root, uploadsDirName),
 		documentsDir: filepath.Join(root, documentsDirName),
+		readOnly:     readOnly,
 	}
-	for _, dir := range []string{server.root, server.uploadsDir, server.documentsDir} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("create local Telegram directory %q: %w", dir, err)
+	if readOnly {
+		info, statErr := os.Stat(server.root)
+		if statErr != nil {
+			return nil, fmt.Errorf("stat local Telegram root %q: %w", server.root, statErr)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("local Telegram root %q is not a directory", server.root)
+		}
+	} else {
+		for _, dir := range []string{server.root, server.uploadsDir, server.documentsDir} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return nil, fmt.Errorf("create local Telegram directory %q: %w", dir, err)
+			}
 		}
 	}
 	state, err := loadState(server.statePath)
@@ -62,6 +85,9 @@ func Open(root string) (*Server, error) {
 		return nil, err
 	}
 	server.state = state
+	if readOnly {
+		return server, nil
+	}
 	if err := server.recoverUploads(); err != nil {
 		return nil, err
 	}
@@ -82,7 +108,7 @@ func (s *Server) Client() *tg.Client {
 	if s == nil {
 		return nil
 	}
-	return tg.NewClient(s)
+	return tg.NewClient(telegramstore.ObserveInvoker(s))
 }
 
 func (s *Server) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
@@ -115,23 +141,43 @@ func (s *Server) handle(ctx context.Context, input bin.Encoder) (bin.Encoder, er
 		return s.getChannels(request), nil
 	case *tg.MessagesGetDialogsRequest:
 		return s.getDialogs(request), nil
+	case *tg.MessagesGetHistoryRequest:
+		return s.messagesGetHistory(request)
 	case *tg.UsersGetUsersRequest:
 		return s.getUsers(request), nil
 	case *tg.UploadSaveFilePartRequest:
+		if s.readOnly {
+			return nil, errors.New("local Telegram server is read-only")
+		}
 		return s.saveUploadPart(ctx, request.FileID, request.FilePart, request.Bytes)
 	case *tg.UploadSaveBigFilePartRequest:
+		if s.readOnly {
+			return nil, errors.New("local Telegram server is read-only")
+		}
 		return s.saveUploadPart(ctx, request.FileID, request.FilePart, request.Bytes)
 	case *tg.MessagesSendMediaRequest:
+		if s.readOnly {
+			return nil, errors.New("local Telegram server is read-only")
+		}
 		return s.sendMedia(ctx, request)
 	case *tg.ChannelsGetMessagesRequest:
 		return s.getMessages(request), nil
 	case *tg.UploadGetFileRequest:
 		return s.getFile(ctx, request)
 	case *tg.ChannelsDeleteMessagesRequest:
+		if s.readOnly {
+			return nil, errors.New("local Telegram server is read-only")
+		}
 		return s.deleteMessages(request)
 	case *tg.ChannelsCreateChannelRequest:
+		if s.readOnly {
+			return nil, errors.New("local Telegram server is read-only")
+		}
 		return s.createChannel(request)
 	case *tg.ChannelsDeleteChannelRequest:
+		if s.readOnly {
+			return nil, errors.New("local Telegram server is read-only")
+		}
 		return s.deleteChannel(request)
 	default:
 		return nil, fmt.Errorf("local Telegram RPC %T is not implemented", input)
@@ -341,6 +387,53 @@ func (s *Server) finalizeUpload(ctx context.Context, media *tg.InputMediaUploade
 	return record, nil
 }
 
+func (s *Server) messagesGetHistory(request *tg.MessagesGetHistoryRequest) (bin.Encoder, error) {
+	channelID, ok := inputPeerChannelID(request.Peer)
+	if !ok {
+		return nil, errors.New("local Telegram history destination is not a channel")
+	}
+	limit := request.Limit
+	if limit <= 0 || limit > 100 {
+		return nil, errors.New("local Telegram history limit must be between 1 and 100")
+	}
+	records := make([]messageRecord, 0)
+	for _, record := range s.state.Messages {
+		if record.ChannelID != channelID {
+			continue
+		}
+		if request.OffsetID > 0 && record.ID >= request.OffsetID {
+			continue
+		}
+		if request.MaxID > 0 && record.ID >= request.MaxID {
+			continue
+		}
+		if request.MinID > 0 && record.ID <= request.MinID {
+			continue
+		}
+		records = append(records, record)
+	}
+	slices.SortFunc(records, func(a, b messageRecord) int {
+		return cmp.Compare(b.ID, a.ID)
+	})
+	if len(records) > limit {
+		records = records[:limit]
+	}
+	messages := make([]tg.MessageClass, 0, len(records))
+	for _, record := range records {
+		messages = append(messages, s.telegramMessage(record))
+	}
+	chats := make([]tg.ChatClass, 0, 1)
+	if channel, exists := s.state.Channels[channelKey(channelID)]; exists {
+		chats = append(chats, telegramChannel(channel))
+	}
+	return &tg.MessagesChannelMessages{
+		Pts:      s.state.NextMessageID,
+		Count:    len(messages),
+		Messages: messages,
+		Chats:    chats,
+	}, nil
+}
+
 func (s *Server) getMessages(request *tg.ChannelsGetMessagesRequest) *tg.MessagesMessages {
 	channelID, ok := inputChannelID(request.Channel)
 	if !ok {
@@ -354,6 +447,8 @@ func (s *Server) getMessages(request *tg.ChannelsGetMessagesRequest) *tg.Message
 		}
 		if record, exists := s.state.Messages[messageKey(channelID, messageID)]; exists {
 			messages = append(messages, s.telegramMessage(record))
+		} else {
+			messages = append(messages, &tg.MessageEmpty{ID: messageID})
 		}
 	}
 	chats := make([]tg.ChatClass, 0, 1)
@@ -372,7 +467,10 @@ func (s *Server) getFile(ctx context.Context, request *tg.UploadGetFileRequest) 
 	if !exists || document.AccessHash != location.AccessHash {
 		return nil, fmt.Errorf("local Telegram document %d does not exist", location.ID)
 	}
-	if request.Offset < 0 || request.Limit < 0 || request.Offset > document.Size {
+	if !validGetFileLimit(request) {
+		return nil, tgerr.New(400, "LIMIT_INVALID")
+	}
+	if request.Offset < 0 || request.Offset > document.Size {
 		return nil, errors.New("invalid local Telegram file range")
 	}
 	if err := ctx.Err(); err != nil {
@@ -394,6 +492,16 @@ func (s *Server) getFile(ctx context.Context, request *tg.UploadGetFileRequest) 
 		}
 	}
 	return &tg.UploadFile{Type: &tg.StorageFileUnknown{}, Mtime: document.CreatedAt, Bytes: payload}, nil
+}
+
+// validGetFileLimit applies https://core.telegram.org/api/files#downloading-files,
+// with 4 KiB instead of 1 KiB alignment for precise requests, as the reader promises.
+func validGetFileLimit(request *tg.UploadGetFileRequest) bool {
+	const align, chunk = 4 << 10, 1 << 20
+	offset, limit := request.Offset, int64(request.Limit)
+	return limit > 0 && limit <= chunk && offset%align == 0 && limit%align == 0 &&
+		(request.Precise || chunk%limit == 0) &&
+		offset/chunk == (offset+limit-1)/chunk
 }
 
 func (s *Server) deleteMessages(request *tg.ChannelsDeleteMessagesRequest) (bin.Encoder, error) {

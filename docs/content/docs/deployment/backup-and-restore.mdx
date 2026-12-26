@@ -18,6 +18,22 @@ Keep:
 
 Keep Teldrive decryption keys separate from the database backup.
 
+## Before a backup that you want to restore
+
+A restore brings back the catalog as it was at backup time. A file uploaded later is missing from it, although its Telegram messages still exist, and rclone may already have removed its own copy. Before an upgrade or a move, let rclone send everything first. This is for the time before a backup only; before a [restore](#restore) do not wait for it.
+
+1. Stop writing to the mount and close all files on it.
+2. Wait until rclone has sent every file. With `--vfs-write-back 24h` this takes up to a day after the last write. The following command lists the files that rclone has not sent yet; it must print nothing. Replace `/path/to/cache` with the directory given with `--cache-dir` (default `~/.cache/rclone`):
+
+   ```bash
+   grep -rlE '"Dirty": ?true' /path/to/cache/vfsMeta
+   ```
+
+   If a file stays in the list, look for its error in the rclone log and solve it first.
+3. Make the backup.
+
+**Never delete the rclone cache directory to get rid of such files.** Until they are sent, they exist nowhere else.
+
 ## Recommended backup
 
 Use `pg_dumpall` piped directly into restic. Restic can store the encrypted repository through any rclone remote:
@@ -158,42 +174,294 @@ restic check
 
 Run `exit` when finished. Periodically perform a real restore into an isolated PostgreSQL instance.
 
+### Never run workers on a restored copy
+
+**A second Teldrive on a restored copy can delete Telegram messages that your live installation still uses.** The copy only knows the state at backup time. An upload that was still open then looks abandoned to it, and a file that was in the trash looks ready to be purged, even when the live installation has completed or restored them since. The databases cannot see each other, so nothing stops the deletion.
+
+If you start Teldrive on a copy to check it, while the original installation or its channels are still in use:
+
+- [turn the background workers off](#turn-the-workers-off) before the first start, also for `teldrive check`;
+- do not empty the trash, delete files, channels or bots, or abort uploads in the copy;
+- delete the copy when the check is done. Do not turn its workers on later: overdue cleanup starts soon after.
+
+Checking the restored database with `psql` alone, without starting Teldrive, needs none of this.
+
+### Turn the workers off
+
+With a configuration file:
+
+```yaml
+jobs:
+  run-workers: false
+```
+
+With Compose, add this line to the `environment:` block of the `teldrive` service and leave the other lines as they are:
+
+```yaml
+services:
+  teldrive:
+    environment:
+      TELDRIVE_JOBS_RUN_WORKERS: "false"
+```
+
+A variable that you only set in your shell does not reach the container. Check it before you start anything:
+
+```bash
+docker compose -f /opt/teldrive/compose.yaml config teldrive | grep RUN_WORKERS
+```
+
+It must print `TELDRIVE_JOBS_RUN_WORKERS: "false"`. If it prints nothing, the workers would run.
+
 ## Restore
 
-Stop Teldrive before restoring. The backup contains `--clean` statements that replace database objects; never test a restore against a live production database.
+The backup contains `--clean` statements that replace database objects; never test a restore against a live production database. Follow the steps in this order. The commands use the Quick Start names: service `postgres`, role and database `teldrive`, and the default schema `teldrive`. If you changed `database.schema`, write your schema in place of `teldrive.` in the SQL statements.
+
+Uploads made after the backup are missing from the restored catalog, and cleanup later deletes their Telegram messages. So you first copy these files to another disk and upload them again at the end. **Do not wait for rclone to send its files before a restore, and never delete its cache directory:** a file that rclone has sent may exist nowhere else than in Telegram.
+
+### 1. Stop the backup timer and automatic updates
+
+A backup made during the restore would save the damaged state, and its `forget` command could remove the snapshot that you need:
+
+```bash
+sudo systemctl disable --now teldrive-backup.timer
+systemctl is-active teldrive-backup.service
+```
+
+The second command must print `inactive`, or `failed` if the last backup did not succeed. If it prints `activating`, a backup is running: wait until it is done.
+
+Also turn off everything that updates or starts containers by itself, such as Watchtower or a timer of your own. It could start Teldrive before the restore is finished.
+
+### 2. Choose the snapshot
+
+In a root shell with the backup environment loaded as shown [above](#verify-backups):
+
+```bash
+restic snapshots --tag teldrive-postgres
+```
+
+Choose the last snapshot from before the damage and write down its ID and its time. Do not use `latest`: the newest snapshot may already contain the damage.
+
+### 3. Save the files written since the backup
+
+Stop writing to the mounts and close all files on them, but leave rclone and Teldrive running. Run the commands of this step as the user who runs the mount. They use these example names; put yours in their place:
+
+- `/mnt/other-disk`: a disk with enough free space, neither the mount nor the rclone cache;
+- `/path/to/mount`: the mount;
+- `/path/to/cache`: the directory given with `--cache-dir` (default `~/.cache/rclone`);
+- `teldrive`: the name of the remote in your rclone configuration.
+
+List the files that Teldrive has received since the backup. Put the day before the backup in place of `2026-01-31`; a few files too many do no harm:
+
+```bash
+docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
+  psql -X -At -U teldrive -d teldrive > /mnt/other-disk/teldrive-files.txt <<'SQL'
+WITH RECURSIVE up AS (
+  SELECT parent_id, name AS path FROM teldrive.files
+  WHERE kind = 'file' AND status = 'active' AND updated_at >= '2026-01-31'
+  UNION ALL
+  SELECT folder.parent_id, folder.name || '/' || up.path
+  FROM up JOIN teldrive.files folder ON folder.id = up.parent_id
+)
+SELECT path FROM up WHERE parent_id IS NULL ORDER BY path;
+SQL
+```
+
+Add the files that rclone has not sent yet:
+
+```bash
+cd /path/to/cache/vfsMeta/teldrive &&
+  grep -rlE '"Dirty": ?true' . >> /mnt/other-disk/teldrive-files.txt
+```
+
+Look into `/path/to/cache/vfsMeta` as well: when a backend option is set with a flag, an environment variable or in the remote itself, rclone adds a suffix in braces to the name of the directory, such as `teldrive{AbCdE}`. Put such a name in quotation marks, and run the command for every directory there that belongs to this remote. If it prints `No such file or directory`, the unsent files are not in the list.
+
+The paths in the list start at the top folder of the drive; those from rclone have `./` before it. If you mount only a folder of it, such as `teldrive:Media`, remove `Media/` and `./Media/` from the start of the lines:
+
+```bash
+sed -i -E 's#^(\./)?Media/##' /mnt/other-disk/teldrive-files.txt
+```
+
+With several mounts or caches, repeat the step for each one.
+
+Copy the files and compare every copy with the original:
+
+```bash
+mkdir -p /mnt/other-disk/teldrive-saved
+cd /path/to/mount
+while IFS= read -r file; do
+  cp --parents --preserve=timestamps -- "$file" /mnt/other-disk/teldrive-saved/ &&
+    cmp -- "$file" "/mnt/other-disk/teldrive-saved/$file" ||
+    echo "NOT SAVED: $file"
+done < /mnt/other-disk/teldrive-files.txt
+```
+
+Look at every line that says `NOT SAVED` before you go on. It can be a file of another Teldrive user, which only their own mount shows. If the mount no longer works, take the unsent files from the directory of the same name in `/path/to/cache/vfs`, where they have the same paths. A file that was only changed there, not written anew, can be incomplete.
+
+If the list of received files fails because the database is damaged, search the mount for these files yourself.
+
+### 4. Stop the rclone mounts, then Teldrive
+
+Stop every rclone mount and every other client that uses this Teldrive, and leave them off until step 10. Leave the cache directory as it is. Then stop Teldrive, all instances of it:
 
 ```bash
 docker compose -f /opt/teldrive/compose.yaml stop teldrive
 ```
 
-In a root shell with the backup environment loaded as shown above, extract the latest Teldrive snapshot into a private directory:
+Save the present database as a file, in case you need something from it later. Do not start the backup service for this: it would put the present state into the repository next to the good snapshots. In the root shell from step 2:
 
 ```bash
 install -d -m 0700 /root/teldrive-restore
 cd /root/teldrive-restore
 umask 077
-restic dump --tag teldrive-postgres latest teldrive-postgres.sql > teldrive-postgres.sql
+docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
+  pg_dumpall -U teldrive --clean --if-exists > before-restore.sql
+grep 'database cluster dump complete' before-restore.sql
 ```
 
-The SQL dump is unencrypted and may contain credentials. Keep it private and remove it after recovery is verified.
+The last command must print a line. If the present database can no longer be read, go on without this file.
+
+### 5. Restore the database
+
+Put the ID from step 2 in place of `SNAPSHOT-ID`:
+
+```bash
+restic dump SNAPSHOT-ID teldrive-postgres.sql > teldrive-postgres.sql
+grep 'database cluster dump complete' teldrive-postgres.sql
+```
+
+The second command must print a line; otherwise the dump is incomplete. The SQL dumps are unencrypted and may contain credentials. Keep them private and remove them after recovery is verified.
+
+No client may be connected to the database, because PostgreSQL then refuses to replace it:
+
+```bash
+docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
+  psql -X -U teldrive -d postgres <<'SQL'
+SELECT pid, datname, application_name, client_addr FROM pg_stat_activity
+WHERE datname IS NOT NULL AND pid <> pg_backend_pid();
+SQL
+```
+
+It must print `(0 rows)`. Otherwise stop the programs it lists.
 
 `pg_dumpall` produces plain SQL, so restore with `psql`, not `pg_restore`:
 
 ```bash
 docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
-  psql -X -U teldrive -d postgres < teldrive-postgres.sql
+  psql -X -U teldrive -d postgres < teldrive-postgres.sql > restore.log 2>&1
+echo "psql: $?"
+grep -E 'ERROR|FATAL|PANIC|connection' restore.log
 ```
 
-Then restore the same `security.data-key`, signing key, content-encryption keys, and deployment configuration before starting Teldrive.
+It must print `psql: 0`. Any other number means that the restore stopped half-way, for example because PostgreSQL ran out of memory and the connection was lost.
 
-Validate:
+`psql` goes on after an error in a statement and still ends with 0, so read the messages as well. Two errors are expected, because the restore runs as the role `teldrive` itself: `current user cannot be dropped` and `role "teldrive" already exists`. **If there is any other error, do not go on.** After `database "teldrive" is being accessed by other users`, for example, the old data is still there, and the next steps would seem to work. Solve the cause and repeat these commands.
+
+At last compare the number of indexes and keys in the dump with those in the database. PostgreSQL creates them after all data, so they are missing if the restore did not get to its end:
+
+```bash
+grep -cE '^CREATE (UNIQUE )?INDEX |^    ADD CONSTRAINT .* (PRIMARY KEY|UNIQUE|EXCLUDE|FOREIGN KEY) ' teldrive-postgres.sql
+docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
+  psql -X -At -U teldrive -d teldrive <<'SQL'
+SELECT (SELECT count(*) FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema'))
+     + (SELECT count(*) FROM pg_constraint WHERE contype = 'f');
+SQL
+```
+
+Both numbers must be the same. If your PostgreSQL holds other databases than `teldrive`, the first number also counts theirs. **If a number, the exit status or a message is wrong, do not go on to step 6.**
+
+### 6. Mark the database as restored
+
+Do this before Teldrive starts for the first time. It gives the database a new identity, so that rclone does not take its state from before the restore for the current one:
+
+```bash
+docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
+  psql -X -U teldrive -d teldrive -v ON_ERROR_STOP=1 --single-transaction <<'SQL'
+UPDATE teldrive.recovery_incarnations SET incarnation = gen_random_uuid(), updated_at = clock_timestamp();
+UPDATE teldrive.event_stream_allocator SET stream_epoch = gen_random_uuid();
+SQL
+```
+
+It must print `UPDATE 1` twice. A backup of version 2.0.19 or earlier does not have these tables: the command then fails with `relation ... does not exist`, changes nothing, and you can go on.
+
+### 7. Abort the uploads that were open at backup time
+
+Such an upload may have been aborted after the backup and its Telegram messages deleted. The restored database does not know that. If a client continued it, the file would look complete but could not be read. List these uploads:
+
+```bash
+docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
+  psql -X -U teldrive -d teldrive <<'SQL'
+SELECT id, name, expected_size, created_at FROM teldrive.upload_sessions
+WHERE state IN ('open', 'completing') ORDER BY created_at;
+SQL
+```
+
+Abort every upload whose source file you still have. Put its `id` between the quotes and repeat the command for each one:
+
+```bash
+docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
+  psql -X -U teldrive -d teldrive <<'SQL'
+UPDATE teldrive.upload_sessions SET state = 'aborted', updated_at = now()
+WHERE id = 'PUT-THE-ID-HERE' AND state IN ('open', 'completing');
+SQL
+```
+
+It must print `UPDATE 1`. When the workers run again, they delete the messages of an aborted upload. You then upload the file again from its source.
+
+### 8. Restore the keys and turn the workers off
+
+Restore the same `security.data-key`, signing key, content-encryption keys, and deployment configuration. Then [turn the workers off](#turn-the-workers-off) for the first start, and check it with the command shown there. The restored database does not know what happened after the backup, and the cleanup workers would act on that old state.
+
+### 9. Start Teldrive and check it
 
 ```bash
 docker compose -f /opt/teldrive/compose.yaml run --rm teldrive check
 docker compose -f /opt/teldrive/compose.yaml up -d teldrive
 ```
 
-Verify login, listing, upload, download, channels, bots, shares, and encrypted files if used.
+Check the following before you turn the workers on:
+
+- Make sure that the files from step 3 are complete on the other disk. The cleanup deletes the Telegram messages of uploads that the restored database does not know.
+- Check the trash and restore every file you want to keep: the next cleanup run purges files whose trash retention has passed.
+- Open **Tasks** and cancel every import that is not finished. One that was running at backup time stays in the list as running until the workers are on again. Start these imports anew after step 10.
+- Uploads that were open at backup time and are older than their session lifetime are removed together with their Telegram messages.
+- Make sure that no other installation uses the same channels.
+- List the files whose Telegram messages are missing. This command only reads. Versions up to 2.0.19 do not have it:
+
+  ```bash
+  docker compose -f /opt/teldrive/compose.yaml run --rm teldrive diagnose-content
+  ```
+
+  Files in `brokenFiles` cannot be read completely. Upload them again if you still have the source.
+- Verify login, listing, download, channels, bots, shares, and encrypted files if used.
+
+### 10. Turn everything on again
+
+Remove the line `TELDRIVE_JOBS_RUN_WORKERS: "false"` (or `run-workers: false`) and start Teldrive again:
+
+```bash
+docker compose -f /opt/teldrive/compose.yaml up -d teldrive
+```
+
+If you changed a configuration file and not the Compose file, use `restart` instead of `up -d`.
+
+Now start the rclone mounts. They must start anew: a mount that kept running would still use its old state.
+
+Upload the files from step 3 again before anybody writes to the mounts. Run this as the user who runs the mount, with the same remote and folder as in your mount command:
+
+```bash
+rclone copy /mnt/other-disk/teldrive-saved teldrive:
+rclone check --one-way --download /mnt/other-disk/teldrive-saved teldrive:
+```
+
+`check` reads every file back and must report `0 differences found`. Keep the copies until then.
+
+rclone also sends the files that were still unsent in its cache. It may refuse some of them, because the restored database does not know their upload. You have uploaded these from your copy; do not delete the cache directory for them before `check` has succeeded.
+
+At last turn the backup timer and your automatic updates on again:
+
+```bash
+sudo systemctl enable --now teldrive-backup.timer
+```
 
 ## Important
 

@@ -20,18 +20,27 @@ import (
 )
 
 var (
-	version = "dev"
-	commit  = "unknown"
-	date    = "unknown"
+	version  = "dev"
+	commit   = "unknown"
+	date     = "unknown"
+	snapshot = "unknown"
+	dirty    = "unknown"
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 	if err := newRootCommand().ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// signalContext ends with the first stop signal. A second one ends the process.
+func signalContext() (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop)
+	return ctx, stop
 }
 
 func newRootCommand() *cobra.Command {
@@ -41,7 +50,7 @@ func newRootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newRunCommand(), newCheckCommand(), newMigrateCommand(), newVersionCommand(), newBackfillPartSizesCommand())
+	root.AddCommand(newRunCommand(), newCheckCommand(), newMigrateCommand(), newDiagnoseContentCommand(), newBotsCommand(), newVersionCommand(), newBackfillPartSizesCommand())
 	return root
 }
 
@@ -62,8 +71,9 @@ func newRunCommand() *cobra.Command {
 				return err
 			}
 			defer closeLog()
+			logger, journal := logging.WithJournal(logger)
 			slog.SetDefault(logger)
-			application, err := app.New(cmd.Context(), cfg, app.Dependencies{Logger: logger, Version: buildVersion()})
+			application, err := app.New(cmd.Context(), cfg, app.Dependencies{Logger: logger, Journal: journal, Version: buildVersion()})
 			if err != nil {
 				return fmt.Errorf("initialize TelDrive: %w", err)
 			}
@@ -160,8 +170,8 @@ func newVersionCommand() *cobra.Command {
 			if len(shortCommit) > 7 {
 				shortCommit = shortCommit[:7]
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "teldrive %s\n- commit: %s\n- built: %s\n- go/version: %s\n- os/arch: %s/%s\n",
-				buildVersion(), shortCommit, date, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+			fmt.Fprintf(cmd.OutOrStdout(), "teldrive %s\n- commit: %s\n- built: %s\n- snapshot: %s\n- dirty: %s\n- go/version: %s\n- os/arch: %s/%s\n",
+				buildVersion(), shortCommit, date, snapshot, dirty, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 		},
 	}
 }

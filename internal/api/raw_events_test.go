@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -78,6 +79,19 @@ func TestWriteStreamEvent(t *testing.T) {
 	}
 }
 
+// A client resumes behind the last id. An event without one precedes the event it belongs to, so
+// that a stream which ends between them sends both again.
+func TestWriteStreamEventWithoutID(t *testing.T) {
+	t.Parallel()
+	response := httptest.NewRecorder()
+	if err := writeStreamEvent(response, userevents.Event{Type: "file.trashed", ResourceType: "file", ResourceID: "abc"}); err != nil {
+		t.Fatalf("writeStreamEvent() error = %v", err)
+	}
+	if body := response.Body.String(); !strings.HasPrefix(body, "event: file.trashed\ndata: {") {
+		t.Fatalf("stream body = %q", body)
+	}
+}
+
 type deadlineRecorder struct {
 	*httptest.ResponseRecorder
 	deadlines []time.Time
@@ -96,7 +110,7 @@ func (w *deadlineRecorder) FlushError() error {
 func TestWriteAndFlushStreamSetsAndClearsDeadline(t *testing.T) {
 	t.Parallel()
 	response := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
-	if err := writeAndFlushStream(response, time.Second, func() error {
+	if err := writeAndFlushStream(t.Context(), response, time.Second, func() error {
 		_, err := response.WriteString("data: test\n\n")
 		return err
 	}); err != nil {
@@ -107,5 +121,18 @@ func TestWriteAndFlushStreamSetsAndClearsDeadline(t *testing.T) {
 	}
 	if len(response.deadlines) != 2 || response.deadlines[0].IsZero() || !response.deadlines[1].IsZero() {
 		t.Fatalf("write deadlines = %#v", response.deadlines)
+	}
+}
+
+func TestWriteAndFlushStreamKeepsTheDeadlineOfACancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	response := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	_ = writeAndFlushStream(ctx, response, time.Hour, func() error { cancel(); return nil })
+	if len(response.deadlines) != 1 {
+		t.Errorf("a cancel during the write left the deadlines %v", response.deadlines)
+	}
+	_ = writeAndFlushStream(ctx, response, time.Hour, func() error { return nil })
+	if last := response.deadlines[len(response.deadlines)-1]; last.IsZero() || time.Until(last) > StreamEndTimeout {
+		t.Errorf("deadline after a cancel in %v, want at most %v", time.Until(last), StreamEndTimeout)
 	}
 }

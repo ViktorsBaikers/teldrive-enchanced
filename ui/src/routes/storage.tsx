@@ -4,10 +4,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import ChannelIcon from "~icons/gravity-ui/database";
 import CleanupIcon from "~icons/gravity-ui/trash-bin";
 import { $api } from "@/api/client";
+import { userMessage } from "@/api/errors";
 import { queryClient } from "@/api/query-client";
 import type { components } from "@/api/schema";
 import { LinkButton } from "@/components/link-button";
 import { Page, PageHeader } from "@/components/page";
+import { BrokenFilesCard } from "@/features/files/broken-files-card";
 import { useAppLocale } from "@/lib/locale";
 import { useCountFormatter, useDateOnlyFormatter, useFormatBytes } from "@/lib/format";
 
@@ -78,6 +80,7 @@ export const Route = createFileRoute("/storage")({
 
 function StoragePage() {
   const { data } = $api.useSuspenseQuery("get", "/v1/storage/stats");
+  const { data: broken, error: brokenError } = $api.useQuery("get", "/v1/storage/broken-files");
   const { t } = useAppLocale();
   const formatBytes = useFormatBytes();
   const formatCount = useCountFormatter();
@@ -89,6 +92,13 @@ function StoragePage() {
   return (
     <Page>
       <PageHeader title={t("storage.title")} description={t("storage.desc")} />
+
+      {broken && broken.total > 0 && <BrokenFilesCard {...broken} />}
+      {brokenError && (
+        <p role="alert" className="text-sm text-danger">
+          {t("taskDetail.broken")}: {userMessage(brokenError)}
+        </p>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -185,6 +195,11 @@ function StoragePage() {
                         {channel.selected && (
                           <Chip size="sm" variant="tertiary">
                             {t("storage.selected")}
+                          </Chip>
+                        )}
+                        {channel.health === "degraded" && (
+                          <Chip size="sm" color="warning" variant="soft">
+                            {t("storage.unreadable")}
                           </Chip>
                         )}
                       </div>

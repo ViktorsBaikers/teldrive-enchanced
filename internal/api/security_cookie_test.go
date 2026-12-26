@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
+	"github.com/tgdrive/teldrive/v2/internal/authn"
 )
 
 type cookieTestAuthenticator struct {
@@ -61,7 +62,7 @@ func TestHandleCookieAuthRejectsInvalidCredentials(t *testing.T) {
 		want          error
 	}{
 		{name: "missing token", authenticator: &cookieTestAuthenticator{}, want: ErrUnauthenticated},
-		{name: "authentication failure", authenticator: &cookieTestAuthenticator{err: errors.New("bad token")}, token: "bad", want: ErrUnauthenticated},
+		{name: "authentication failure", authenticator: &cookieTestAuthenticator{err: authn.ErrInvalidCredential}, token: "bad", want: ErrUnauthenticated},
 		{name: "invalid identity", authenticator: &cookieTestAuthenticator{identity: Identity{}}, token: "token", want: ErrInvalidIdentity},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/channels"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
 	"github.com/tgdrive/teldrive/v2/internal/testutil/querytrace"
@@ -40,7 +42,7 @@ VALUES ($1,1001,'source','folder',false,'active',now()),
        ($2,1001,'destination','folder',false,'active',now())`, sourceID, destinationID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool.Exec(ctx, `
+	seedBulkRows(t, ctx, db.Pool, `
 WITH children AS (
   INSERT INTO files (user_id,parent_id,name,kind,size,encryption,status,mod_time)
   SELECT 1001, $1, 'child-' || value, 'file', 1, false, 'active', now()
@@ -49,9 +51,7 @@ WITH children AS (
 )
 INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size,checksum,block_hashes)
 SELECT id, 1, 9001, row_number() OVER ()::bigint, 1, 1, repeat('a',64), decode(repeat('ab',32),'hex')
-FROM children`, sourceID); err != nil {
-		t.Fatal(err)
-	}
+FROM children`, sourceID)
 	messages := make(map[int64][]byte, 1000)
 	for id := int64(1); id <= 1000; id++ {
 		messages[id] = []byte{'x'}
@@ -72,6 +72,7 @@ FROM children`, sourceID); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
+	composeFileopsFixture(t, service)
 	if _, err := service.Copy(ctx, CopyInput{UserID: 1001, FileID: sourceID, ParentID: &destinationID}); err != nil {
 		t.Fatalf("Copy() error = %v", err)
 	}
@@ -112,6 +113,7 @@ VALUES
 	if err != nil {
 		t.Fatal(err)
 	}
+	composeFileopsFixture(t, service)
 	count, err := service.CleanTrash(ctx, 1001)
 	if err != nil {
 		t.Fatalf("CleanTrash() error = %v", err)
@@ -162,6 +164,7 @@ VALUES ($1,1,9001,10,1,1,repeat('a',64),decode(repeat('ab',32),'hex'))`, childID
 	if err != nil {
 		t.Fatal(err)
 	}
+	composeFileopsFixture(t, service)
 	if err := service.QueuePurge(ctx, 1001, rootID); err != nil {
 		t.Fatalf("QueuePurge() error = %v", err)
 	}
@@ -199,6 +202,7 @@ func TestCopyAndPurgeUseIndependentTelegramMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	composeFileopsFixture(t, service)
 	name := "copy.bin"
 	copied, err := service.Copy(ctx, CopyInput{UserID: 1001, FileID: sourceID, Name: &name})
 	if err != nil {
@@ -272,6 +276,7 @@ VALUES ($1,1,9001,30,4,4,repeat('c',64),decode(repeat('cd',32),'hex'))`, childID
 	}
 
 	failedID := insertStoredFile(t, db, "failed.bin", 20)
+	ownFileopsFixtureParts(t, service)
 	storage.mu.Lock()
 	storage.messages[20] = []byte("fail")
 	storage.deleteErr = errors.New("Telegram unavailable")
@@ -292,11 +297,52 @@ VALUES ($1,1,9001,30,4,4,repeat('c',64),decode(repeat('cd',32),'hex'))`, childID
 	storage.mu.Lock()
 	storage.deleteErr = nil
 	storage.mu.Unlock()
+	if _, err := db.Pool.Exec(ctx, "UPDATE remote_write_receipts SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE cleanup_code='remote_delete_failed'"); err != nil {
+		t.Fatal(err)
+	}
 	if err := service.Purge(ctx, 1001, failedID); err != nil {
 		t.Fatalf("retry Purge() error = %v", err)
 	}
 	if _, err := catalogService.Get(ctx, 1001, failedID); !errors.Is(err, catalog.ErrNotFound) {
 		t.Fatalf("get retried purge row error = %v, want not found", err)
+	}
+}
+
+func TestCopyLeavesTrashedEntriesBehind(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	catalogService := catalog.NewService(db.Pool, nil)
+	service, err := NewService(db.Pool, catalogService, channels.NewService(db.Pool, nil, channels.Config{PartLimit: 100}), &fileStorage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	composeFileopsFixture(t, service)
+	folder := func(name string, parent *uuid.UUID) uuid.UUID {
+		file, err := catalogService.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, ParentID: parent, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return uuid.UUID(file.ID.Bytes)
+	}
+	source := folder("source", nil)
+	folder("kept", &source)
+	trashed := folder("trashed", &source)
+	folder("inside", &trashed)
+	if _, err := catalogService.Trash(ctx, 1001, trashed); err != nil {
+		t.Fatal(err)
+	}
+	name := "copy"
+	copied, err := service.Copy(ctx, CopyInput{UserID: 1001, FileID: source, Name: &name})
+	if err != nil {
+		t.Fatalf("Copy() error = %v", err)
+	}
+	copiedID := uuid.UUID(copied.ID.Bytes)
+	entries, err := catalogService.List(ctx, catalog.ListInput{UserID: 1001, Scope: "recursive", ScopeFolderID: &copiedID, Limit: 10})
+	if err != nil || len(entries) != 1 || entries[0].Name != "kept" {
+		t.Fatalf("copied entries = %#v, %v, want only the active one", entries, err)
 	}
 }
 
@@ -309,7 +355,7 @@ func TestPurgeManyGroupsTelegramMessagesByChannel(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (channel_id,user_id,name,selected) VALUES (9001,1001,'storage',true)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool.Exec(ctx, `
+	seedBulkRows(t, ctx, db.Pool, `
 WITH files AS (
     INSERT INTO files (user_id,name,kind,size,encryption,status,mod_time,deleted_at)
     SELECT 1001, 'pending-' || value, 'file', 1, false, 'deletion_pending', now(), now()
@@ -319,9 +365,7 @@ WITH files AS (
 INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size,checksum,block_hashes)
 SELECT id, 1, 9001, row_number() OVER ()::bigint, 1, 1, repeat('b',64), decode(repeat('ab',32),'hex')
 FROM files
-`); err != nil {
-		t.Fatal(err)
-	}
+`)
 	rows, err := db.Pool.Query(ctx, "SELECT id FROM files WHERE user_id = 1001 AND status = 'deletion_pending'")
 	if err != nil {
 		t.Fatal(err)
@@ -345,6 +389,7 @@ FROM files
 	if err != nil {
 		t.Fatal(err)
 	}
+	composeFileopsFixture(t, service)
 	if err := service.PurgeMany(ctx, 1001, fileIDs); err != nil {
 		t.Fatalf("PurgeMany() error = %v", err)
 	}
@@ -376,7 +421,7 @@ INSERT INTO files (id,user_id,name,kind,encryption,status,mod_time,deleted_at)
 VALUES ($1,1001,'folder','folder',false,'trashed',now(),now())`, rootID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool.Exec(ctx, `
+	seedBulkRows(t, ctx, db.Pool, `
 WITH children AS (
     INSERT INTO files (user_id,parent_id,name,kind,size,encryption,status,mod_time,deleted_at)
     SELECT 1001, $1, 'child-' || value, 'file', 1, false, 'trashed', now(), now()
@@ -385,9 +430,7 @@ WITH children AS (
 )
 INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size,checksum,block_hashes)
 SELECT id, 1, 9001, row_number() OVER ()::bigint, 1, 1, repeat('b',64), decode(repeat('ab',32),'hex')
-FROM children`, rootID); err != nil {
-		t.Fatal(err)
-	}
+FROM children`, rootID)
 
 	tracer := &purgeQueryTracer{}
 	config, err := pgxpool.ParseConfig(db.URL)
@@ -404,11 +447,12 @@ FROM children`, rootID); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
+	composeFileopsFixture(t, service)
 	if err := service.Purge(ctx, 1001, rootID); err != nil {
 		t.Fatalf("Purge() error = %v", err)
 	}
-	if got := tracer.count("TryAdvisoryLocks"); got != 1 {
-		t.Fatalf("TryAdvisoryLocks queries = %d, want 1", got)
+	if got := tracer.count("LockHierarchyAdmissions"); got != 2 {
+		t.Fatalf("hierarchy locks = %d, want one to mark and one to finalize", got)
 	}
 	if got := tracer.count("LoadFileSubtrees"); got != 1 {
 		t.Fatalf("LoadFileSubtrees queries = %d, want 1", got)
@@ -416,6 +460,204 @@ FROM children`, rootID); err != nil {
 	if got := tracer.count("DeleteFileCatalogRowsByIDs"); got != 2 {
 		t.Fatalf("DeleteFileCatalogRowsByIDs queries = %d, want 2", got)
 	}
+}
+
+// Reading the status of every receipt for each part of a batch would take minutes here.
+func TestPurgeLargeBatchBesideLargeReceiptLedger(t *testing.T) {
+	f := newPurgeFixture(t)
+	ctx := context.Background()
+	seedBulkRows(t, ctx, f.pool, `
+WITH library AS (
+    INSERT INTO files (user_id,name,kind,size,status,mod_time)
+    SELECT 1001, 'library-' || value, 'file', 10, 'active', now() FROM generate_series(1, 2000) AS value
+    RETURNING id
+), parts AS (
+    INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size)
+    SELECT id, part_no, 9002, row_number() OVER ()::bigint, 1, 1 FROM library, generate_series(1, 10) AS part_no
+    RETURNING file_id, part_no, channel_id, message_id
+)
+INSERT INTO remote_write_receipts (id,row_kind,user_id,channel_id,message_id,origin_kind,part_no,lease_token,result_file_id,lease_expires_at,state)
+SELECT gen_random_uuid(), 'message_attempt', 1001, channel_id, message_id, 'legacy', part_no, gen_random_uuid(), file_id, now(), 'bound' FROM parts`)
+	root := f.folder(t, "wide", 300, 8)
+	if err := f.service.Purge(ctx, 1001, root); err != nil {
+		t.Fatalf("Purge() error = %v", err)
+	}
+	if deleted := f.deleted(); deleted != 2400 {
+		t.Fatalf("deleted messages = %d, want 2400", deleted)
+	}
+	var files, parts, receipts int
+	if err := f.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM files),(SELECT count(*) FROM file_parts),(SELECT count(*) FROM remote_write_receipts WHERE state='bound')").Scan(&files, &parts, &receipts); err != nil {
+		t.Fatal(err)
+	}
+	if files != 2000 || parts != 20000 || receipts != 20000 {
+		t.Fatalf("library has %d files, %d parts and %d receipts", files, parts, receipts)
+	}
+}
+
+// A folder, and a file, that do not fit into one transaction are purged in several.
+func TestPurgeEntriesTooLargeForOneTransaction(t *testing.T) {
+	f := newPurgeFixture(t)
+	ctx := context.Background()
+	if _, err := f.pool.Exec(ctx, `
+CREATE FUNCTION slow_mark() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF (SELECT count(*) FROM changed) > 21 THEN
+  PERFORM set_config('transaction_timeout', '0', true);
+  PERFORM set_config('transaction_timeout', '100ms', true);
+  PERFORM pg_sleep(6);
+ END IF; RETURN NULL; END $$;
+CREATE TRIGGER slow_mark AFTER UPDATE ON files REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION slow_mark();
+CREATE FUNCTION slow_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF (SELECT count(*) FROM changed) > 15 THEN RAISE EXCEPTION 'too slow' USING ERRCODE='57014'; END IF; RETURN NULL; END $$;
+CREATE TRIGGER slow_delete AFTER DELETE ON files REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION slow_delete();
+CREATE SEQUENCE refused_adoptions;
+CREATE FUNCTION slow_adoption() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF current_setting('transaction_timeout') <> '0' AND (SELECT count(*) FROM changed) > 25 THEN PERFORM nextval('refused_adoptions'); RAISE EXCEPTION 'too slow' USING ERRCODE='57014'; END IF; RETURN NULL; END $$;
+CREATE TRIGGER slow_adoption AFTER INSERT ON remote_write_receipts REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION slow_adoption()`); err != nil {
+		t.Fatal(err)
+	}
+	folder := f.folder(t, "folder", 40, 1)
+	if err := f.service.Purge(ctx, 1001, folder); err != nil {
+		t.Fatalf("Purge(folder) error = %v", err)
+	}
+	if deleted := f.deleted(); deleted != 40 {
+		t.Fatalf("deleted messages = %d, want 40", deleted)
+	}
+	parent := f.folder(t, "parent", 1, 30)
+	if count, err := f.service.CleanTrash(ctx, 1001); err != nil || count != 2 {
+		t.Fatalf("CleanTrash() = %d %v, want 2", count, err)
+	}
+	// Once together with its folder. Below a folder that is deleted, a file has no event and so no bound.
+	if refused := f.sequence(t, "refused_adoptions"); refused != 1 {
+		t.Fatalf("parts refused beside the status = %d times, want 1", refused)
+	}
+	if err := f.service.Purge(ctx, 1001, parent); err != nil {
+		t.Fatalf("Purge(parent) error = %v", err)
+	}
+	var files, parts int
+	if err := f.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM files),(SELECT count(*) FROM file_parts)").Scan(&files, &parts); err != nil {
+		t.Fatal(err)
+	}
+	if deleted := f.deleted(); deleted != 70 || files != 0 || parts != 0 {
+		t.Fatalf("deleted messages = %d, want 70; left %d files and %d parts", deleted, files, parts)
+	}
+
+	// A file that is its own root has an event: its parts are refused beside it, so its status is committed first.
+	single := uuid.New()
+	seedBulkRows(t, ctx, f.pool, `INSERT INTO files (id,user_id,name,kind,size,status,mod_time,deleted_at) VALUES ($1,1001,'single','file',30,'trashed',now(),now())`, single)
+	seedBulkRows(t, ctx, f.pool, `INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size)
+SELECT $1, part_no, 9001, 100000 + part_no, 1, 1 FROM generate_series(1, 30) AS part_no`, single)
+	if count, err := f.service.CleanTrash(ctx, 1001); err != nil || count != 1 {
+		t.Fatalf("CleanTrash(single) = %d %v, want 1", count, err)
+	}
+	if refused := f.sequence(t, "refused_adoptions"); refused != 2 {
+		t.Fatalf("parts refused beside the event of their file = %d times, want 1 more", refused-1)
+	}
+	if err := f.service.Purge(ctx, 1001, single); err != nil {
+		t.Fatalf("Purge(single) error = %v", err)
+	}
+	if deleted := f.deleted(); deleted != 100 {
+		t.Fatalf("deleted messages = %d, want 100", deleted)
+	}
+
+	// Smaller transactions do not help a slow database or a purge that waited for its owner.
+	if _, err := f.pool.Exec(ctx, `
+DROP TRIGGER slow_mark ON files;
+CREATE SEQUENCE marks;
+CREATE FUNCTION refuse_mark() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN PERFORM nextval('marks'); RAISE EXCEPTION 'too slow' USING ERRCODE='57014'; END $$;
+CREATE TRIGGER refuse_mark AFTER UPDATE ON files FOR EACH STATEMENT EXECUTE FUNCTION refuse_mark()`); err != nil {
+		t.Fatal(err)
+	}
+	slow := f.folder(t, "slow", 8, 1)
+	if err := f.service.QueuePurge(ctx, 1001, slow); err == nil {
+		t.Fatal("QueuePurge() in a slow database reported success")
+	}
+	alone := f.sequence(t, "marks")
+	if alone != 5 {
+		t.Fatalf("purge of 9 entries in a slow database = %d transactions, want 5", alone)
+	}
+	owner, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Rollback(ctx)
+	if err := lifecycle.LockOwnerTx(ctx, owner, 1001); err != nil {
+		t.Fatal(err)
+	}
+	queued := make(chan error, 1)
+	go func() { queued <- f.service.QueuePurge(ctx, 1001, slow) }()
+	time.Sleep(purgeOwnerWait + 500*time.Millisecond)
+	if err := owner.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-queued; err == nil {
+		t.Fatal("QueuePurge() after a long wait reported success")
+	}
+	if waited := f.sequence(t, "marks") - alone; waited != 1 {
+		t.Fatalf("purge after a long wait = %d transactions, want 1", waited)
+	}
+}
+
+type purgeFixture struct {
+	pool    *pgxpool.Pool
+	storage *fileStorage
+	service *Service
+}
+
+func newPurgeFixture(t *testing.T) *purgeFixture {
+	t.Helper()
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO users (user_id) VALUES (1001)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, "INSERT INTO channels (channel_id,user_id,name,selected) VALUES (9001,1001,'storage',true),(9002,1001,'library',false)"); err != nil {
+		t.Fatal(err)
+	}
+	storage := &fileStorage{}
+	service, err := NewService(db.Pool, catalog.NewService(db.Pool, nil), channels.NewService(db.Pool, nil, channels.Config{PartLimit: 100}), storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composeFileopsFixture(t, service)
+	return &purgeFixture{pool: db.Pool, storage: storage, service: service}
+}
+
+func (f *purgeFixture) sequence(t *testing.T, name string) (value int) {
+	t.Helper()
+	if err := f.pool.QueryRow(context.Background(), "SELECT last_value FROM "+name).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+// folder puts a folder with files that were stored without receipts into the trash. A
+// channel never uses a message id twice, so ids of purged parts stay used.
+func (f *purgeFixture) folder(t *testing.T, name string, files, parts int) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	root := uuid.New()
+	seedBulkRows(t, ctx, f.pool, `INSERT INTO files (id,user_id,name,kind,status,mod_time,deleted_at) VALUES ($1,1001,$2,'folder','trashed',now(),now())`, root, name)
+	seedBulkRows(t, ctx, f.pool, `
+WITH children AS (
+    INSERT INTO files (user_id,parent_id,name,kind,size,status,mod_time,deleted_at)
+    SELECT 1001, $1, 'child-' || value, 'file', $3::int, 'trashed', now(), now() FROM generate_series(1, $2::int) AS value
+    RETURNING id
+)
+INSERT INTO file_parts (file_id,part_no,channel_id,message_id,plain_size,stored_size)
+SELECT id, part_no, 9001, (SELECT COALESCE(max(message_id), 0) FROM (
+    SELECT message_id FROM file_parts WHERE channel_id=9001
+    UNION ALL SELECT message_id FROM remote_write_receipts WHERE channel_id=9001) used) + row_number() OVER (), 1, 1
+FROM children, generate_series(1, $3::int) AS part_no`, root, files, parts)
+	return root
+}
+
+func (f *purgeFixture) deleted() int {
+	total := 0
+	for _, call := range f.storage.deleteCallsSnapshot() {
+		total += len(call)
+	}
+	return total
 }
 
 func TestCopyCompensatesPartialTelegramSuccess(t *testing.T) {
@@ -450,6 +692,7 @@ VALUES
 	if err != nil {
 		t.Fatal(err)
 	}
+	composeFileopsFixture(t, service)
 	name := "rollback-copy.bin"
 	if _, err := service.Copy(ctx, CopyInput{UserID: 1001, FileID: sourceID, Name: &name}); err == nil {
 		t.Fatal("expected second Telegram copy to fail")
@@ -483,8 +726,8 @@ VALUES ($1,1001,'uploads','folder',false,'active',now())`, folderID); err != nil
 	}
 	uploadID := uuid.New()
 	if _, err := db.Pool.Exec(ctx, `
-INSERT INTO upload_sessions (id,user_id,parent_id,name,expected_size,mod_time,encryption,conflict_policy,part_size,state,expires_at)
-VALUES ($1,1001,$2,'pending.bin',1,now(),false,'fail',1,'aborted',now())`, uploadID, folderID); err != nil {
+INSERT INTO upload_sessions (id,user_id,parent_id,name,expected_size,mod_time,encryption,conflict_policy,part_size,state,expires_at,terminal_failure_code)
+VALUES ($1,1001,$2,'pending.bin',1,now(),false,'fail',1,'aborted',now(),'upload_parent_unavailable')`, uploadID, folderID); err != nil {
 		t.Fatal(err)
 	}
 	catalogService := catalog.NewService(db.Pool, nil)
@@ -492,6 +735,7 @@ VALUES ($1,1001,$2,'pending.bin',1,now(),false,'fail',1,'aborted',now())`, uploa
 	if err != nil {
 		t.Fatal(err)
 	}
+	composeFileopsFixture(t, service)
 	if _, err := catalogService.Trash(ctx, 1001, folderID); err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +851,7 @@ type purgeQueryTracer struct {
 }
 
 func (t *purgeQueryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	for _, name := range []string{"TryAdvisoryLocks", "LoadFileSubtrees", "DeleteFileCatalogRowsByIDs"} {
+	for _, name := range []string{"LoadFileSubtrees", "DeleteFileCatalogRowsByIDs", "LockHierarchyAdmissions"} {
 		if strings.Contains(data.SQL, "-- name: "+name) {
 			t.mu.Lock()
 			if t.counts == nil {
@@ -626,4 +870,75 @@ func (t *purgeQueryTracer) count(name string) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.counts[name]
+}
+
+// seedBulkRows inserts event-emitting fixture rows under the bulk lane. The
+// implicit single-statement transaction would otherwise hit the ordinary bound.
+func seedBulkRows(t testing.TB, ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SET LOCAL teldrive.event_bulk = 'on'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func composeFileopsFixture(t testing.TB, s *Service) {
+	t.Helper()
+	if _, err := s.pool.Exec(context.Background(), "CREATE TABLE IF NOT EXISTS fileops_receipt_jobs(id bigint GENERATED ALWAYS AS IDENTITY,user_id bigint)"); err != nil {
+		t.Fatal(err)
+	}
+	policy := lifecycle.NewService(s.pool, s.storage)
+	if err := policy.BindReceiptEnqueuer(copyQueue{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.catalog.BindLifecycle(policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindLifecycle(policy); err != nil {
+		t.Fatal(err)
+	}
+	ownFileopsFixtureParts(t, s)
+}
+
+// These tests explicitly create every synthetic remote object above. This fixture
+// models their positive original receipts, never ownership of legacy production rows.
+func ownFileopsFixtureParts(t testing.TB, s *Service) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `
+WITH source_files AS (
+ SELECT DISTINCT f.id FROM files f JOIN file_parts p ON p.file_id=f.id
+ WHERE f.user_id=1001 AND NOT EXISTS(SELECT 1 FROM remote_write_receipts r
+ WHERE r.channel_id=p.channel_id AND r.message_id=p.message_id)
+), selected AS (SELECT id,gen_random_uuid() AS operation,gen_random_uuid() AS token FROM source_files)
+INSERT INTO remote_write_receipts(id,row_kind,user_id,origin_kind,operation_id,result_file_id,destination_is_root,lease_token,lease_expires_at,state,published_at)
+SELECT operation,'copy_operation',1001,'copy',operation,id,true,token,clock_timestamp()+interval '1 minute','bound',clock_timestamp() FROM selected`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `
+INSERT INTO remote_write_receipts(id,row_kind,user_id,origin_kind,operation_id,result_file_id,part_no,channel_id,message_id,lease_token,lease_expires_at,state)
+SELECT gen_random_uuid(),'message_attempt',1001,'copy',op.id,p.file_id,p.part_no,p.channel_id,p.message_id,op.lease_token,op.lease_expires_at,'bound'
+FROM file_parts p JOIN files f ON f.id=p.file_id
+JOIN remote_write_receipts op ON op.row_kind='copy_operation' AND op.user_id=f.user_id AND op.result_file_id=f.id
+WHERE f.user_id=1001 AND NOT EXISTS(SELECT 1 FROM remote_write_receipts r WHERE r.channel_id=p.channel_id AND r.message_id=p.message_id)`); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
 }

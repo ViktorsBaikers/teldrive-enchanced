@@ -3,10 +3,8 @@ package botgateway
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/gotd/td/session"
-	"github.com/gotd/td/tg"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/bots"
@@ -63,38 +61,19 @@ func NewChannelBotProvider(pool *pgxpool.Pool) (*ChannelBotProvider, error) {
 	return &ChannelBotProvider{queries: sqlcgen.New(pool)}, nil
 }
 
-func (p *ChannelBotProvider) ChannelBots(ctx context.Context, userID int64, api *tg.Client) ([]tg.InputUserClass, error) {
-	if p == nil || p.queries == nil || userID <= 0 || api == nil {
+func (p *ChannelBotProvider) ChannelBots(ctx context.Context, userID int64) ([]telegramstore.ChannelBot, error) {
+	if p == nil || p.queries == nil || userID <= 0 {
 		return nil, bots.ErrInvalidInput
 	}
 	rows, err := p.queries.ListEnabledBots(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list enabled bots: %w", err)
 	}
-	users := make([]tg.InputUserClass, 0, len(rows))
+	enabled := make([]telegramstore.ChannelBot, 0, len(rows))
 	for _, row := range rows {
-		if !row.Username.Valid || strings.TrimSpace(row.Username.String) == "" {
-			continue
-		}
-		resolved, err := api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: strings.TrimPrefix(row.Username.String, "@")})
-		if err != nil {
-			return nil, fmt.Errorf("resolve bot %d: %w", row.BotID, err)
-		}
-		found := false
-		for _, item := range resolved.Users {
-			user, ok := item.(*tg.User)
-			if !ok || user.ID != row.BotID || !user.Bot {
-				continue
-			}
-			users = append(users, user.AsInput())
-			found = true
-			break
-		}
-		if !found {
-			return nil, fmt.Errorf("resolve bot %d: %w", row.BotID, bots.ErrNotFound)
-		}
+		enabled = append(enabled, telegramstore.ChannelBot{ID: row.BotID, Username: row.Username.String})
 	}
-	return users, nil
+	return enabled, nil
 }
 
 var (

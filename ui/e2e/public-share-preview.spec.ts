@@ -138,6 +138,34 @@ const contentPath = (f: Fixture) =>
   `/api/v1/public/shares/${token}/files/${f.id}/content/${encodeURIComponent(f.name)}`;
 
 test.describe("public share previews", () => {
+  test("a video that fails costs no further download of the share", async ({ page }) => {
+    await installShareApi(page);
+    let requests = 0;
+    await page.route(`**${contentPath(fixtures.webm)}`, (route) => {
+      if (route.request().resourceType() === "fetch") requests++;
+      return route.fulfill({ status: 200, contentType: "video/x-msvideo", body: "RIFF" });
+    });
+    await page.goto(`/share/${token}`);
+    await page.getByTitle(fixtures.webm.name).dblclick();
+    await expect(page.getByRole("alertdialog")).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(500);
+    expect(requests).toBe(0);
+  });
+
+  test("Back closes the viewer and stays on the page of the share", async ({ page }) => {
+    await installShareApi(page);
+    await page.goto(`/share/${token}`);
+    const address = page.url();
+    await page.getByTitle(fixtures.webm.name).dblclick();
+    const viewer = page.locator("[data-content-viewer]");
+    await expect(viewer).toBeVisible();
+    await expect.poll(() => page.evaluate(() => history.state.overlay)).toBe(true);
+    await page.goBack();
+    await expect(viewer).toHaveCount(0);
+    await expect(page.getByTitle(fixtures.webm.name)).toBeVisible();
+    expect(page.url()).toBe(address);
+  });
+
   test("Video.js skin supports local subtitles, invalid-file recovery and preview cleanup", async ({
     page,
   }, testInfo) => {
@@ -208,6 +236,35 @@ test.describe("public share previews", () => {
         ),
       )
       .toContain("Local captions");
+    const activeCaptions = () =>
+      video.evaluate((v: HTMLVideoElement) =>
+        [...v.textTracks]
+          .filter((track) => track.mode === "showing")
+          .flatMap((track) => [...(track.activeCues ?? [])].map((cue) => (cue as VTTCue).text)),
+      );
+    expect(
+      await video.evaluate((v: HTMLVideoElement) => {
+        const cue = [...v.textTracks].find((track) => track.label === "local")?.cues?.[0] as
+          | VTTCue
+          | undefined;
+        return (
+          cue && { start: cue.startTime, end: cue.endTime, line: cue.line, snap: cue.snapToLines }
+        );
+      }),
+    ).toEqual({ start: 0, end: 30, line: "auto", snap: true });
+    await skin.getByRole("menuitemradio", { name: "Off", exact: true }).click();
+    await expect.poll(activeCaptions).toEqual([]);
+    await subtitles.click();
+    await skin.getByRole("menuitemradio", { name: "local", exact: true }).click();
+    await expect.poll(activeCaptions).toContain("Local captions");
+    if (testInfo.project.name !== "mobile") {
+      await settings.click();
+      const cc = skin.getByRole("button", { name: /captions/i });
+      await cc.click();
+      await expect.poll(activeCaptions).toEqual([]);
+      await cc.click();
+      await expect.poll(activeCaptions).toContain("Local captions");
+    }
     await expect(skin.locator(".media-time-slider-preview-content")).toHaveCSS("opacity", "0");
     await testInfo.attach("videojs-player", {
       body: await skin.screenshot({ path: testInfo.outputPath("videojs-player.png") }),

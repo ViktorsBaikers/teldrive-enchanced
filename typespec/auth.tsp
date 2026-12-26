@@ -151,9 +151,9 @@ model UploadPreferences {
   @maxValue(12)
   concurrency: int32;
 
-  /** Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB. */
+  /** Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB. */
   @minValue(16777216)
-  @maxValue(2147483648)
+  @maxValue(2097152000)
   preferredPartSize: int64;
 }
 
@@ -165,9 +165,9 @@ model UploadPreferencesUpdate {
   @maxValue(12)
   concurrency?: int32;
 
-  /** Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2 GiB. */
+  /** Preferred part size in bytes; a multiple of 16 MiB between 16 MiB and 2000 MiB. */
   @minValue(16777216)
-  @maxValue(2147483648)
+  @maxValue(2097152000)
   preferredPartSize?: int64;
 }
 
@@ -349,6 +349,7 @@ namespace Authentication {
     | JsonResponse<201, TelegramLoginStartResponse>
     | ErrorResponse<400>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
 
@@ -373,6 +374,7 @@ namespace Authentication {
     | ErrorResponse<400>
     | ErrorResponse<401>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
   /** Verify the Telegram login code. */
@@ -385,6 +387,7 @@ namespace Authentication {
     | ErrorResponse<400>
     | ErrorResponse<401>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
 
@@ -400,6 +403,7 @@ namespace Authentication {
     | ErrorResponse<400>
     | ErrorResponse<401>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
 
@@ -410,6 +414,7 @@ namespace Authentication {
   op refresh(@body body: RefreshTokenRequest):
     | JsonResponse<200, TokenPair>
     | ErrorResponse<401>
+    | ErrorResponse<413>
     | ErrorResponse<429>;
 
   /** Complete Telegram code verification and establish an HttpOnly cookie session. */
@@ -425,6 +430,7 @@ namespace Authentication {
     | ErrorResponse<400>
     | ErrorResponse<401>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
 
@@ -440,6 +446,7 @@ namespace Authentication {
     | ErrorResponse<400>
     | ErrorResponse<401>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
 
@@ -456,6 +463,7 @@ namespace Authentication {
     | ErrorResponse<400>
     | ErrorResponse<401>
     | ErrorResponse<410>
+    | ErrorResponse<413>
     | ErrorResponse<422>
     | ErrorResponse<429>;
 
@@ -509,6 +517,7 @@ namespace Account {
   op updatePreferences(@body body: UserPreferencesUpdate):
     | JsonResponse<200, UserPreferences>
     | ErrorResponse<401>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
   /** Revoke the current session. */
   @post
@@ -554,6 +563,7 @@ namespace Administration {
     | ErrorResponse<401>
     | ErrorResponse<403>
     | ErrorResponse<404>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   @post
@@ -582,6 +592,7 @@ namespace ApiKeys {
     | JsonResponse<201, ApiKeyCreated>
     | ErrorResponse<401>
     | ErrorResponse<409>
+    | ErrorResponse<413>
     | ErrorResponse<422>;
 
   @delete

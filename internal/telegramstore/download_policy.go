@@ -4,8 +4,8 @@ import "context"
 
 type attachmentDownloadKey struct{}
 
-// WithAttachmentDownload selects fresh clients and all eligible download bots.
-// Chunk concurrency remains governed by the normal download configuration.
+// WithAttachmentDownload selects all eligible bots, whatever the limit for
+// download bots is. Everything else follows the normal download configuration.
 func WithAttachmentDownload(ctx context.Context) context.Context {
 	return context.WithValue(ctx, attachmentDownloadKey{}, true)
 }
