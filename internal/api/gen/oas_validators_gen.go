@@ -1288,6 +1288,29 @@ func (s ChannelHealth) Validate() error {
 	}
 }
 
+func (s *ChannelListItem) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if err := s.Health.Validate(); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "health",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
+}
+
 func (s *ChannelSummary) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer

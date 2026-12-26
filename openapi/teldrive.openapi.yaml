@@ -1211,7 +1211,7 @@ paths:
                   items:
                     type: array
                     items:
-                      $ref: "#/components/schemas/ChannelSummary"
+                      $ref: "#/components/schemas/ChannelListItem"
                   nextCursor:
                     $ref: "#/components/schemas/Cursor"
         "401":
@@ -7193,6 +7193,48 @@ paths:
         - BearerAuth: []
         - CookieAuth: []
         - ExternalApiKeyAuth: []
+  /v1/storage/check:
+    post:
+      operationId: startLibraryCheck
+      description: >-
+        Compare the authenticated user's channels with the catalog. It marks
+        lost parts and parts that are
+
+        there again, and deletes nothing. 409/library_check_running while an
+        earlier check waits or runs.
+      parameters: []
+      responses:
+        "202":
+          description: The request has been accepted for processing, but processing has
+            not yet completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Storage
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+        - ExternalApiKeyAuth: []
   /v1/problems:
     get:
       operationId: listProblems
@@ -8238,6 +8280,54 @@ components:
         - healthy
         - degraded
         - unavailable
+    ChannelListItem:
+      type: object
+      required:
+        - id
+        - name
+        - selected
+        - health
+        - createdAt
+        - usedParts
+        - partLimit
+        - autoCreate
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        selected:
+          type: boolean
+        health:
+          $ref: "#/components/schemas/ChannelHealth"
+        createdAt:
+          type: string
+          format: date-time
+        usedParts:
+          type: integer
+          format: int64
+          description: "Parts that count toward the limit: those of all files, also in the
+            trash, and of open uploads."
+        partLimit:
+          type: integer
+          format: int64
+          description: Parts after which uploads leave the channel; 0 is no limit.
+        autoCreate:
+          type: boolean
+          description: Whether the server makes a new channel by itself when the selected
+            one is full.
+    DiscoveredChannel:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
     ChannelSummary:
       type: object
       required:
@@ -8259,17 +8349,6 @@ components:
         createdAt:
           type: string
           format: date-time
-    DiscoveredChannel:
-      type: object
-      required:
-        - id
-        - name
-      properties:
-        id:
-          type: integer
-          format: int64
-        name:
-          type: string
     ChannelSyncRequest:
       type: object
       required:
@@ -9905,6 +9984,9 @@ components:
         - health
         - partCount
         - storedBytes
+        - usedParts
+        - partLimit
+        - autoCreate
       properties:
         channelId:
           type: integer
@@ -9921,9 +10003,23 @@ components:
         partCount:
           type: integer
           format: int64
+          description: Parts of active files.
         storedBytes:
           type: integer
           format: int64
+        usedParts:
+          type: integer
+          format: int64
+          description: "Parts that count toward the limit: those of all files, also in the
+            trash, and of open uploads."
+        partLimit:
+          type: integer
+          format: int64
+          description: Parts after which uploads leave the channel; 0 is no limit.
+        autoCreate:
+          type: boolean
+          description: Whether the server makes a new channel by itself when the selected
+            one is full.
     StorageCleanupStatistics:
       type: object
       required:
@@ -10021,7 +10117,7 @@ components:
           type: integer
           format: int64
           description: Parts that Telegram missed twice, at least an hour apart. A failed
-            read finds one, the orphan cleanup finds all.
+            read finds one, the library check and the orphan cleanup find all.
     BrokenFileList:
       type: object
       required:

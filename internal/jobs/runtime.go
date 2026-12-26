@@ -43,6 +43,8 @@ const (
 	orphanCleanupPeriodicID           = "teldrive-orphaned-telegram-part-cleanup"
 	botHealthPeriodicID               = "teldrive-bot-health"
 	botHealthDefaultCron              = "@every 12h"
+	newFilesPeriodicID                = "teldrive-new-files"
+	newFilesDefaultCron               = "@every 30m"
 	uploadCleanupDefaultCron          = "@every 12h"
 	eventCleanupDefaultCron           = "0 0 * * *"
 	folderSizeRollupDefaultCron       = "@every 1h"
@@ -61,6 +63,7 @@ func runtimeQueues() map[string]river.QueueConfig {
 		CleanupQueue: {MaxWorkers: maintenanceWorkers},
 		SweepQueue:   {MaxWorkers: 2}, // a purge must not wait for the orphan sweep, which may take four hours
 		UploadQueue:  {MaxWorkers: 2},
+		CheckQueue:   {MaxWorkers: 1},
 	}
 }
 
@@ -163,6 +166,12 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 		}
 		if err := river.AddWorkerSafely(workers, NewOrphanedTelegramPartsCleanupWorker(pool, policy, lister, minimumAge)); err != nil {
 			return nil, fmt.Errorf("register orphan cleanup worker: %w", err)
+		}
+		if err := river.AddWorkerSafely(workers, NewLibraryCheckWorker(pool, lister)); err != nil {
+			return nil, fmt.Errorf("register library check worker: %w", err)
+		}
+		if err := river.AddWorkerSafely(workers, NewNewFilesCheckWorker(pool, lister)); err != nil {
+			return nil, fmt.Errorf("register check of new files: %w", err)
 		}
 	}
 	inviter, hasInviter := storage.(telegramstore.BotInviter)
@@ -398,6 +407,15 @@ func (r *Runtime) Start(ctx context.Context) (startErr error) {
 		if err := r.moveLegacySweepPeriodic(ctx, tx, orphanCleanupPeriodicID, OrphanCleanupKind); err != nil {
 			return err
 		}
+		if _, err := r.client.PeriodicJobInsertTx(ctx, tx, &riverpro.PeriodicJobInsertOpts{
+			ID: newFilesPeriodicID, Kind: NewFilesCheckKind, Args: json.RawMessage(`{}`),
+			Queue: CleanupQueue, Priority: 3, MaxAttempts: 3,
+			Schedule: &riverpro.PeriodicJobSchedule{
+				CronExpression: newFilesDefaultCron, CronTimezone: maintenanceTimezone,
+			},
+		}); err != nil && !errors.Is(err, riverpro.ErrPeriodicJobAlreadyExists) {
+			return fmt.Errorf("upsert periodic check of new files: %w", err)
+		}
 	}
 	if _, err := r.client.PeriodicJobInsertTx(ctx, tx, &riverpro.PeriodicJobInsertOpts{
 		ID: botHealthPeriodicID, Kind: BotHealthKind, Args: json.RawMessage(`{}`),
@@ -510,6 +528,22 @@ func (r *Runtime) InsertPurge(ctx context.Context) error {
 		return fmt.Errorf("extend purge sweep: %w", err)
 	}
 	return nil
+}
+
+// InsertLibraryCheck returns ErrLibraryCheckRunning while an earlier check of the user is not over.
+func (r *Runtime) InsertLibraryCheck(ctx context.Context, userID int64) (*Job, error) {
+	if r == nil || r.client == nil || !r.orphanCleanupEnabled || userID <= 0 {
+		return nil, ErrRuntimeNotConfigured
+	}
+	result, err := r.client.Insert(ctx, LibraryCheckArgs{UserID: userID}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("insert library check: %w", err)
+	}
+	if result.UniqueSkippedAsDuplicate {
+		return nil, ErrLibraryCheckRunning
+	}
+	job := jobFromRiver(result.Job)
+	return &job, nil
 }
 
 // InsertBotProvision queues one independent task per bot in a single transaction.

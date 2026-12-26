@@ -628,6 +628,13 @@ type Handler interface {
 	//
 	// POST /v1/channels/{channelId}/select
 	SelectChannel(ctx context.Context, params SelectChannelParams) (SelectChannelRes, error)
+	// StartLibraryCheck implements startLibraryCheck operation.
+	//
+	// Compare the authenticated user's channels with the catalog. It marks lost parts and parts that are
+	// there again, and deletes nothing. 409/library_check_running while an earlier check waits or runs.
+	//
+	// POST /v1/storage/check
+	StartLibraryCheck(ctx context.Context) (StartLibraryCheckRes, error)
 	// SyncChannels implements syncChannels operation.
 	//
 	// Register chosen manageable channels atomically. A blocked physical ID rejects the entire set with

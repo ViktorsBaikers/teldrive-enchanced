@@ -1260,8 +1260,8 @@ type BrokenFile struct {
 	ParentPath string  `json:"parentPath"`
 	Name       string  `json:"name"`
 	Size       int64   `json:"size"`
-	// Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan
-	// cleanup finds all.
+	// Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the library check
+	// and the orphan cleanup find all.
 	MissingParts int64 `json:"missingParts"`
 }
 
@@ -2060,6 +2060,101 @@ func (s *ChannelHealth) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// Ref: #/components/schemas/ChannelListItem
+type ChannelListItem struct {
+	ID        int64         `json:"id"`
+	Name      string        `json:"name"`
+	Selected  bool          `json:"selected"`
+	Health    ChannelHealth `json:"health"`
+	CreatedAt time.Time     `json:"createdAt"`
+	// Parts that count toward the limit: those of all files, also in the trash, and of open uploads.
+	UsedParts int64 `json:"usedParts"`
+	// Parts after which uploads leave the channel; 0 is no limit.
+	PartLimit int64 `json:"partLimit"`
+	// Whether the server makes a new channel by itself when the selected one is full.
+	AutoCreate bool `json:"autoCreate"`
+}
+
+// GetID returns the value of ID.
+func (s *ChannelListItem) GetID() int64 {
+	return s.ID
+}
+
+// GetName returns the value of Name.
+func (s *ChannelListItem) GetName() string {
+	return s.Name
+}
+
+// GetSelected returns the value of Selected.
+func (s *ChannelListItem) GetSelected() bool {
+	return s.Selected
+}
+
+// GetHealth returns the value of Health.
+func (s *ChannelListItem) GetHealth() ChannelHealth {
+	return s.Health
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *ChannelListItem) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetUsedParts returns the value of UsedParts.
+func (s *ChannelListItem) GetUsedParts() int64 {
+	return s.UsedParts
+}
+
+// GetPartLimit returns the value of PartLimit.
+func (s *ChannelListItem) GetPartLimit() int64 {
+	return s.PartLimit
+}
+
+// GetAutoCreate returns the value of AutoCreate.
+func (s *ChannelListItem) GetAutoCreate() bool {
+	return s.AutoCreate
+}
+
+// SetID sets the value of ID.
+func (s *ChannelListItem) SetID(val int64) {
+	s.ID = val
+}
+
+// SetName sets the value of Name.
+func (s *ChannelListItem) SetName(val string) {
+	s.Name = val
+}
+
+// SetSelected sets the value of Selected.
+func (s *ChannelListItem) SetSelected(val bool) {
+	s.Selected = val
+}
+
+// SetHealth sets the value of Health.
+func (s *ChannelListItem) SetHealth(val ChannelHealth) {
+	s.Health = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *ChannelListItem) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetUsedParts sets the value of UsedParts.
+func (s *ChannelListItem) SetUsedParts(val int64) {
+	s.UsedParts = val
+}
+
+// SetPartLimit sets the value of PartLimit.
+func (s *ChannelListItem) SetPartLimit(val int64) {
+	s.PartLimit = val
+}
+
+// SetAutoCreate sets the value of AutoCreate.
+func (s *ChannelListItem) SetAutoCreate(val bool) {
+	s.AutoCreate = val
 }
 
 // Ref: #/components/schemas/ChannelSummary
@@ -8603,6 +8698,7 @@ func (*Job) createUploadImportRes() {}
 func (*Job) getJobRes()             {}
 func (*Job) retryJobRes()           {}
 func (*Job) runPeriodicJobRes()     {}
+func (*Job) startLibraryCheckRes()  {}
 
 type JobArgs map[string]jx.Raw
 
@@ -9155,12 +9251,12 @@ func (s *ListBotsOK) SetNextCursor(val OptCursor) {
 func (*ListBotsOK) listBotsRes() {}
 
 type ListChannelsOK struct {
-	Items      []ChannelSummary `json:"items"`
-	NextCursor OptCursor        `json:"nextCursor"`
+	Items      []ChannelListItem `json:"items"`
+	NextCursor OptCursor         `json:"nextCursor"`
 }
 
 // GetItems returns the value of Items.
-func (s *ListChannelsOK) GetItems() []ChannelSummary {
+func (s *ListChannelsOK) GetItems() []ChannelListItem {
 	return s.Items
 }
 
@@ -9170,7 +9266,7 @@ func (s *ListChannelsOK) GetNextCursor() OptCursor {
 }
 
 // SetItems sets the value of Items.
-func (s *ListChannelsOK) SetItems(val []ChannelSummary) {
+func (s *ListChannelsOK) SetItems(val []ChannelListItem) {
 	s.Items = val
 }
 
@@ -14253,6 +14349,18 @@ func (s *SortOrder) UnmarshalText(data []byte) error {
 	}
 }
 
+type StartLibraryCheckConflict ErrorEnvelope
+
+func (*StartLibraryCheckConflict) startLibraryCheckRes() {}
+
+type StartLibraryCheckServiceUnavailable ErrorEnvelope
+
+func (*StartLibraryCheckServiceUnavailable) startLibraryCheckRes() {}
+
+type StartLibraryCheckUnauthorized ErrorEnvelope
+
+func (*StartLibraryCheckUnauthorized) startLibraryCheckRes() {}
+
 // Ref: #/components/schemas/StorageActivity
 type StorageActivity struct {
 	ID           int64     `json:"id"`
@@ -14330,8 +14438,15 @@ type StorageChannelStatistic struct {
 	Selected      bool        `json:"selected"`
 	Health        string      `json:"health"`
 	LastCheckedAt OptDateTime `json:"lastCheckedAt"`
-	PartCount     int64       `json:"partCount"`
-	StoredBytes   int64       `json:"storedBytes"`
+	// Parts of active files.
+	PartCount   int64 `json:"partCount"`
+	StoredBytes int64 `json:"storedBytes"`
+	// Parts that count toward the limit: those of all files, also in the trash, and of open uploads.
+	UsedParts int64 `json:"usedParts"`
+	// Parts after which uploads leave the channel; 0 is no limit.
+	PartLimit int64 `json:"partLimit"`
+	// Whether the server makes a new channel by itself when the selected one is full.
+	AutoCreate bool `json:"autoCreate"`
 }
 
 // GetChannelId returns the value of ChannelId.
@@ -14369,6 +14484,21 @@ func (s *StorageChannelStatistic) GetStoredBytes() int64 {
 	return s.StoredBytes
 }
 
+// GetUsedParts returns the value of UsedParts.
+func (s *StorageChannelStatistic) GetUsedParts() int64 {
+	return s.UsedParts
+}
+
+// GetPartLimit returns the value of PartLimit.
+func (s *StorageChannelStatistic) GetPartLimit() int64 {
+	return s.PartLimit
+}
+
+// GetAutoCreate returns the value of AutoCreate.
+func (s *StorageChannelStatistic) GetAutoCreate() bool {
+	return s.AutoCreate
+}
+
 // SetChannelId sets the value of ChannelId.
 func (s *StorageChannelStatistic) SetChannelId(val int64) {
 	s.ChannelId = val
@@ -14402,6 +14532,21 @@ func (s *StorageChannelStatistic) SetPartCount(val int64) {
 // SetStoredBytes sets the value of StoredBytes.
 func (s *StorageChannelStatistic) SetStoredBytes(val int64) {
 	s.StoredBytes = val
+}
+
+// SetUsedParts sets the value of UsedParts.
+func (s *StorageChannelStatistic) SetUsedParts(val int64) {
+	s.UsedParts = val
+}
+
+// SetPartLimit sets the value of PartLimit.
+func (s *StorageChannelStatistic) SetPartLimit(val int64) {
+	s.PartLimit = val
+}
+
+// SetAutoCreate sets the value of AutoCreate.
+func (s *StorageChannelStatistic) SetAutoCreate(val bool) {
+	s.AutoCreate = val
 }
 
 // Ref: #/components/schemas/StorageCleanupStatistics

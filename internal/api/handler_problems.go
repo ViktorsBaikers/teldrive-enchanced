@@ -219,6 +219,18 @@ func (h *Handler) channelProblems(ctx context.Context, userID int64, _ time.Time
 			item.Subject, item.ChannelId = optionalName(selected.Name), gen.NewOptInt64(selected.ChannelID)
 		}
 		items = append(items, item)
+	} else if full, err := h.Channels.NearlyFull(ctx, userID); err != nil {
+		return nil, err
+	} else if full != nil {
+		item := gen.Problem{
+			Source: gen.ProblemSourceChannel, Severity: gen.ProblemSeverityWarning, Event: "channel_nearly_full",
+			Count: 1, FirstAt: full.Since, LastAt: full.Since,
+			Subject: optionalName(full.Channel.Name), ChannelId: gen.NewOptInt64(full.Channel.ChannelID),
+		}
+		if full.AutoCreate {
+			item.Event = "channel_nearly_full_auto"
+		}
+		items = append(items, item)
 	}
 	unreadable, err := h.Channels.Unreadable(ctx, userID)
 	if err != nil {

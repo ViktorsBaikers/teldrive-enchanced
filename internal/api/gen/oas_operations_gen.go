@@ -120,6 +120,7 @@ const (
 	RunPeriodicJobOperation                    OperationName = "RunPeriodicJob"
 	SearchUsersOperation                       OperationName = "SearchUsers"
 	SelectChannelOperation                     OperationName = "SelectChannel"
+	StartLibraryCheckOperation                 OperationName = "StartLibraryCheck"
 	StreamEventsOperation                      OperationName = "StreamEvents"
 	SyncChannelsOperation                      OperationName = "SyncChannels"
 	TelegramLoginStartOperation                OperationName = "TelegramLoginStart"

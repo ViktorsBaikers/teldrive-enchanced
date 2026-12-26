@@ -26,3 +26,11 @@ func TestResolveManyHonorsCanceledContextWhileLockHeld(t *testing.T) {
 		t.Fatalf("allocation lock entries = %d, want 0 after release", len(svc.allocationLocks))
 	}
 }
+
+func TestNearlyFullPartsRoundsUpAndDoesNotOverflow(t *testing.T) {
+	for limit, want := range map[int64]int64{1: 1, 5: 4, 7: 6, 100: 80, 500000: 400000, 1 << 62: 1<<62/100*80 + 4} {
+		if got := nearlyFullParts(limit); got != want {
+			t.Errorf("nearlyFullParts(%d) = %d, want %d", limit, got, want)
+		}
+	}
+}

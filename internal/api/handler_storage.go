@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
+	"github.com/tgdrive/teldrive/v2/internal/jobs"
 )
 
 func (h *Handler) GetStorageStats(ctx context.Context) (gen.GetStorageStatsRes, error) {
@@ -11,7 +13,7 @@ func (h *Handler) GetStorageStats(ctx context.Context) (gen.GetStorageStatsRes, 
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
-	if h.Catalog == nil {
+	if h.Catalog == nil || h.Channels == nil {
 		return nil, mapServiceError(ErrOperationUnavailable)
 	}
 	dashboard, err := h.Catalog.StorageDashboard(ctx, userID)
@@ -51,6 +53,10 @@ func (h *Handler) GetStorageStats(ctx context.Context) (gen.GetStorageStatsRes, 
 		})
 	}
 	for _, channel := range dashboard.Channels {
+		fill, err := h.Channels.Fill(ctx, channel.ChannelID)
+		if err != nil {
+			return nil, mapServiceError(err)
+		}
 		item := gen.StorageChannelStatistic{
 			ChannelId:   channel.ChannelID,
 			Name:        channel.Name,
@@ -58,6 +64,9 @@ func (h *Handler) GetStorageStats(ctx context.Context) (gen.GetStorageStatsRes, 
 			Health:      channel.Health,
 			PartCount:   channel.PartCount,
 			StoredBytes: channel.StoredBytes,
+			UsedParts:   fill.UsedParts,
+			PartLimit:   fill.PartLimit,
+			AutoCreate:  fill.AutoCreate,
 		}
 		if channel.LastCheckedAt != nil {
 			item.LastCheckedAt = gen.NewOptDateTime(*channel.LastCheckedAt)
@@ -100,5 +109,21 @@ func (h *Handler) ListBrokenFiles(ctx context.Context) (gen.ListBrokenFilesRes, 
 		}
 		response.Items = append(response.Items, item)
 	}
+	return &response, nil
+}
+
+func (h *Handler) StartLibraryCheck(ctx context.Context) (gen.StartLibraryCheckRes, error) {
+	userID, err := UserIDFromContext(ctx)
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	job, err := h.Jobs.InsertLibraryCheck(ctx, userID)
+	if errors.Is(err, jobs.ErrRuntimeNotConfigured) {
+		err = ErrOperationUnavailable
+	}
+	if err != nil {
+		return nil, mapServiceError(err)
+	}
+	response := jobResponse(*job)
 	return &response, nil
 }

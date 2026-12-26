@@ -23,8 +23,12 @@ model StorageChannelStatistic {
   selected: boolean;
   health: string;
   lastCheckedAt?: utcDateTime;
+
+  /** Parts of active files. */
   partCount: int64;
+
   storedBytes: int64;
+  ...ChannelFill;
 }
 
 model StorageCleanupStatistics {
@@ -59,7 +63,7 @@ model BrokenFile {
   name: string;
   size: int64;
 
-  /** Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan cleanup finds all. */
+  /** Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the library check and the orphan cleanup find all. */
   missingParts: int64;
 }
 
@@ -85,4 +89,17 @@ namespace Storage {
   @route("/broken-files")
   @operationId("listBrokenFiles")
   op brokenFiles(): JsonResponse<200, BrokenFileList> | ErrorResponse<401>;
+
+  /**
+   * Compare the authenticated user's channels with the catalog. It marks lost parts and parts that are
+   * there again, and deletes nothing. 409/library_check_running while an earlier check waits or runs.
+   */
+  @post
+  @route("/check")
+  @operationId("startLibraryCheck")
+  op check():
+    | JsonResponse<202, Job>
+    | ErrorResponse<401>
+    | ErrorResponse<409>
+    | ErrorResponse<503>;
 }

@@ -453,6 +453,10 @@ type SelectChannelRes interface {
 	selectChannelRes()
 }
 
+type StartLibraryCheckRes interface {
+	startLibraryCheckRes()
+}
+
 type StreamEventsRes interface {
 	streamEventsRes()
 }

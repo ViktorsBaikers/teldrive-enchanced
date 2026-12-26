@@ -1806,6 +1806,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/storage/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Compare the authenticated user's channels with the catalog. It marks lost parts and parts that are
+         *     there again, and deletes nothing. 409/library_check_running while an earlier check waits or runs.
+         */
+        post: operations["startLibraryCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/problems": {
         parameters: {
             query?: never;
@@ -2126,6 +2146,32 @@ export interface components {
         };
         /** @enum {string} */
         ChannelHealth: "unknown" | "healthy" | "degraded" | "unavailable";
+        ChannelListItem: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            selected: boolean;
+            health: components["schemas"]["ChannelHealth"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: int64
+             * @description Parts that count toward the limit: those of all files, also in the trash, and of open uploads.
+             */
+            usedParts: number;
+            /**
+             * Format: int64
+             * @description Parts after which uploads leave the channel; 0 is no limit.
+             */
+            partLimit: number;
+            /** @description Whether the server makes a new channel by itself when the selected one is full. */
+            autoCreate: boolean;
+        };
+        DiscoveredChannel: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+        };
         ChannelSummary: {
             /** Format: int64 */
             id: number;
@@ -2134,11 +2180,6 @@ export interface components {
             health: components["schemas"]["ChannelHealth"];
             /** Format: date-time */
             createdAt: string;
-        };
-        DiscoveredChannel: {
-            /** Format: int64 */
-            id: number;
-            name: string;
         };
         ChannelSyncRequest: {
             /** @description Only these discovered broadcast channels will be registered. Existing channels are retained. */
@@ -2911,10 +2952,25 @@ export interface components {
             health: string;
             /** Format: date-time */
             lastCheckedAt?: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Parts of active files.
+             */
             partCount: number;
             /** Format: int64 */
             storedBytes: number;
+            /**
+             * Format: int64
+             * @description Parts that count toward the limit: those of all files, also in the trash, and of open uploads.
+             */
+            usedParts: number;
+            /**
+             * Format: int64
+             * @description Parts after which uploads leave the channel; 0 is no limit.
+             */
+            partLimit: number;
+            /** @description Whether the server makes a new channel by itself when the selected one is full. */
+            autoCreate: boolean;
         };
         StorageCleanupStatistics: {
             /** Format: int64 */
@@ -2953,7 +3009,7 @@ export interface components {
             size: number;
             /**
              * Format: int64
-             * @description Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan cleanup finds all.
+             * @description Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the library check and the orphan cleanup find all.
              */
             missingParts: number;
         };
@@ -4542,7 +4598,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["ChannelSummary"][];
+                        items: components["schemas"]["ChannelListItem"][];
                         nextCursor?: components["schemas"]["Cursor"];
                     };
                 };
@@ -11067,6 +11123,53 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    startLibraryCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has been accepted for processing, but processing has not yet completed. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

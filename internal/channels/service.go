@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -82,7 +83,7 @@ type unfinishedKey struct {
 	name   string
 }
 
-// fullChannelAge is how long a page can miss that a channel became full or has room again.
+// fullChannelAge is how long a page can show an old count of a channel.
 const fullChannelAge = 5 * time.Minute
 
 type allocationGate struct {
@@ -126,7 +127,7 @@ func NewService(pool *pgxpool.Pool, creator Creator, cfg Config) *Service {
 // SetBotProvisioner names who tries the bots again that a new channel was made without.
 func (s *Service) SetBotProvisioner(bots BotProvisioner) { s.bots = bots }
 
-// SetCache lets UploadsBlocked keep the number of parts for a while. Uploads count each time.
+// SetCache lets Fill keep the number of parts for a while. Uploads count each time.
 func (s *Service) SetCache(c cache.Cacher) { s.cache = c }
 
 // Resolve returns an owned channel suitable for one more uploaded part.
@@ -600,22 +601,86 @@ func (s *Service) UploadsBlocked(ctx context.Context, userID int64) (selected *s
 		return nil, nil, fmt.Errorf("get selected channel: %w", err)
 	}
 	if selected.Health != sqlcgen.ChannelHealthUnavailable {
-		if full, err := s.limitReachedRecently(ctx, selected.ChannelID); err != nil || !full {
+		if fill, err := s.Fill(ctx, selected.ChannelID); err != nil || fill.PartLimit == 0 || fill.UsedParts < fill.PartLimit {
 			return selected, nil, err
 		}
 	}
 	return selected, ErrAutoCreateOff, nil
 }
 
-// limitReachedRecently is for a page that asks every minute: near the limit a count takes PostgreSQL
-// 0.4 seconds.
-func (s *Service) limitReachedRecently(ctx context.Context, channelID int64) (bool, error) {
-	if s.cache == nil {
-		return s.limitReached(ctx, channelID)
-	}
-	return cache.Fetch(ctx, s.cache, cache.Key("channels", "full", channelID), fullChannelAge, func() (bool, error) {
-		return s.limitReached(ctx, channelID)
+// Fill is how much of a channel is in use. PartLimit 0 is no limit.
+type Fill struct {
+	UsedParts, PartLimit int64
+	AutoCreate           bool
+}
+
+// Fill is for pages that ask often: the count of a channel can be fullChannelAge old.
+func (s *Service) Fill(ctx context.Context, channelID int64) (Fill, error) {
+	used, err := recently(ctx, s, "used", channelID, func() (int64, error) {
+		return s.queries.CountChannelStoredMessages(ctx, channelID)
 	})
+	if err != nil {
+		return Fill{}, fmt.Errorf("count channel parts: %w", err)
+	}
+	return Fill{UsedParts: used, PartLimit: max(s.config.PartLimit, 0), AutoCreate: s.config.AutoCreate}, nil
+}
+
+// NearlyFullPercent is the part of the limit from which the owner is told.
+const NearlyFullPercent = 80
+
+// NearlyFull is a selected channel that uses NearlyFullPercent of its limit, and since when.
+type NearlyFull struct {
+	Fill
+	Channel *sqlcgen.Channel
+	Since   time.Time
+}
+
+// NearlyFull returns nil while the selected channel of the user has room.
+func (s *Service) NearlyFull(ctx context.Context, userID int64) (*NearlyFull, error) {
+	if s.config.PartLimit <= 0 {
+		return nil, nil
+	}
+	selected, err := s.queries.GetSelectedChannel(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get selected channel: %w", err)
+	}
+	fill, err := s.Fill(ctx, selected.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	enough := nearlyFullParts(fill.PartLimit)
+	if fill.UsedParts < enough {
+		return nil, nil
+	}
+	since, err := recently(ctx, s, "nearly-full", selected.ChannelID, func() (time.Time, error) {
+		at, err := s.queries.GetChannelPartTime(ctx, sqlcgen.GetChannelPartTimeParams{
+			ChannelID: selected.ChannelID, Earlier: int32(min(enough-1, math.MaxInt32)),
+		})
+		if errors.Is(err, pgx.ErrNoRows) { // open uploads fill the rest
+			return selected.UpdatedAt.Time, nil
+		}
+		return at.Time, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("find when the channel became nearly full: %w", err)
+	}
+	return &NearlyFull{Fill: fill, Channel: selected, Since: since}, nil
+}
+
+func nearlyFullParts(limit int64) int64 {
+	return limit/100*NearlyFullPercent + (limit%100*NearlyFullPercent+99)/100
+}
+
+// recently spares PostgreSQL what is dear near the limit: a count takes it 0.4 s and one of its few
+// connections.
+func recently[T any](ctx context.Context, s *Service, name string, channelID int64, read func() (T, error)) (T, error) {
+	if s.cache == nil {
+		return read()
+	}
+	return cache.Fetch(ctx, s.cache, cache.Key("channels", name, channelID), fullChannelAge, read)
 }
 
 // Unreadable returns the channels of which Telegram did not show the content at the last check.

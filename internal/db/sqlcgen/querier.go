@@ -89,6 +89,8 @@ type Querier interface {
 	GetBot(ctx context.Context, arg GetBotParams) (*Bot, error)
 	GetChannelDeletionIntent(ctx context.Context, channelID int64) (*ChannelDeletionIntent, error)
 	GetChannelForUser(ctx context.Context, arg GetChannelForUserParams) (*Channel, error)
+	// Message numbers rise with time, so this is when the channel got its part after so many earlier ones.
+	GetChannelPartTime(ctx context.Context, arg GetChannelPartTimeParams) (pgtype.Timestamptz, error)
 	GetCleanupSweepCutoff(ctx context.Context) (pgtype.Timestamptz, error)
 	GetCompletedUploadPart(ctx context.Context, arg GetCompletedUploadPartParams) (*GetCompletedUploadPartRow, error)
 	GetCompletedUploadPartProof(ctx context.Context, arg GetCompletedUploadPartProofParams) (*GetCompletedUploadPartProofRow, error)
@@ -210,6 +212,9 @@ type Querier interface {
 	ListLifecycleSubtreeIDs(ctx context.Context, arg ListLifecycleSubtreeIDsParams) ([]pgtype.UUID, error)
 	// A channel that cannot be read says nothing about its messages.
 	ListLostParts(ctx context.Context) ([]*ListLostPartsRow, error)
+	// Parts of files that were completed one hour, one day or seven days before a moment after since, up to
+	// until. A file is never older than its parts in updated_at, which has the index.
+	ListNewFileParts(ctx context.Context, arg ListNewFilePartsParams) ([]*ListNewFilePartsRow, error)
 	ListOrderedUserEvents(ctx context.Context, arg ListOrderedUserEventsParams) ([]*ListOrderedUserEventsRow, error)
 	ListProblemNames(ctx context.Context, arg ListProblemNamesParams) ([]*ListProblemNamesRow, error)
 	ListPurgeCandidates(ctx context.Context, arg ListPurgeCandidatesParams) ([]*ListPurgeCandidatesRow, error)
