@@ -30,7 +30,7 @@ export function Docs({
     >
       <DocsLayout
         tree={tree}
-        githubUrl="https://github.com/tgdrive/teldrive"
+        githubUrl="https://github.com/ViktorsBaikers/teldrive-enchanced"
         themeSwitch={{ enabled: true }}
         nav={{
           title: 'Teldrive',

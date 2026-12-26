@@ -2,18 +2,26 @@
 
 Telegram-backed file storage with a web interface, an HTTP API, and rclone integration.
 
+This is a fork of [tgdrive/teldrive](https://github.com/tgdrive/teldrive). It belongs together with [rclone-enchanced](https://github.com/ViktorsBaikers/rclone-enchanced): install both, the server first.
+
 [![Join Discord](https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8QAeCvTK7G)
 
 ## Install
 
-Teldrive requires PostgreSQL and a Telegram account. Choose a deployment method:
+Teldrive requires PostgreSQL and a Telegram account. Each [release](https://github.com/ViktorsBaikers/teldrive-enchanced/releases) has binaries and a container image. The fork counts its own versions, starting with 1.0.0, which contains upstream 2.0.20:
 
-- [Linux and Windows binaries](https://tgdrive.github.io/teldrive/installation/binary)
-- [Nix, NixOS, and Home Manager](https://tgdrive.github.io/teldrive/installation/nix)
-- [Docker or Podman](https://tgdrive.github.io/teldrive/getting-started/quick-start)
-- [Build from source](https://tgdrive.github.io/teldrive/installation/from-source)
+```bash
+docker pull ghcr.io/viktorsbaikers/teldrive-enchanced:latest
+```
 
-See the [documentation](https://tgdrive.github.io/teldrive/) for configuration, upgrades, and operations.
+The image tag `:main` is the current state of the branch `main`. To publish a version, create a release with a new tag such as `v1.0.0` on the branch `main`; the files and the image follow after the tests.
+
+- [Docker or Podman](docs/content/docs/installation/containers.mdx)
+- [Linux and Windows binaries](docs/content/docs/installation/binary.mdx)
+- [Nix, NixOS, and Home Manager](docs/content/docs/installation/nix.mdx)
+- [Build from source](docs/content/docs/installation/from-source.mdx)
+
+Read [Upgrading](docs/content/docs/deployment/upgrading.mdx) before you replace an older version. The other pages are in [docs/content/docs](docs/content/docs).
 
 ## Data safety
 
@@ -26,13 +34,3 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Supported development commands are in `j
 ## Donate
 
 If you find Teldrive useful, consider a [PayPal donation](https://paypal.me/redux234).
-
-## Star History
-
-<a href="https://www.star-history.com/#tgdrive/teldrive&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=tgdrive/teldrive&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=tgdrive/teldrive&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=tgdrive/teldrive&type=Date" />
-  </picture>
-</a>

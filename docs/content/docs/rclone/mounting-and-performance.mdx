@@ -54,7 +54,7 @@ These controls multiply:
 
 One bot sends one chunk, and Telegram limits each bot. A file is therefore uploaded faster if more bots work on it at once: raise `upload_concurrency`, but not above the number of your upload bots. The file also needs enough chunks. With 512 MiB a file of 5 GiB has only 10, so more than 10 at once are not possible.
 
-Set both options in the section of the remote in `rclone.conf`, with the flags `--teldrive-upload-concurrency` and `--teldrive-chunk-size`, or with the [environment variables](/rclone/setup#backend-options). A running mount takes them after a restart. Files smaller than `--multi-thread-cutoff` (256 MiB by default) are always sent one chunk after the other.
+Set both options in the section of the remote in `rclone.conf`. A running mount takes them after a restart. For `rclone copy` you can also use the flags `--teldrive-upload-concurrency` and `--teldrive-chunk-size` or the [environment variables](/rclone/setup#backend-options). Do not add them to a mount: rclone then gives the remote another name, and the mount starts with a new, empty cache folder. Files that still wait for upload in the old folder are not sent until you remove the flags again. Files smaller than `--multi-thread-cutoff` (256 MiB by default) are always sent one chunk after the other.
 
 Measured on 24 December 2026 over live Telegram with 16 bots: one file of 5 GiB, `upload-threads: 8`, two runs each.
 

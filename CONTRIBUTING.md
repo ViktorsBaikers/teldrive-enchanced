@@ -4,7 +4,7 @@ Bug reports, documentation improvements, and pull requests are welcome. For ques
 
 ## Report a bug or suggest a feature
 
-Search [existing issues](https://github.com/tgdrive/teldrive/issues) before opening a new one. For bugs, include the Teldrive version, deployment method, steps to reproduce, expected behavior, and relevant logs. Remove tokens, passwords, session data, and other private information.
+Search [existing issues](https://github.com/ViktorsBaikers/teldrive-enchanced/issues) before opening a new one. For bugs, include the Teldrive version, deployment method, steps to reproduce, expected behavior, and relevant logs. Remove tokens, passwords, session data, and other private information.
 
 For larger features or architectural changes, open an issue to discuss the scope before implementing them.
 
@@ -52,7 +52,7 @@ The remaining examples use the Nix/direnv prefix. **For manual, non-Nix developm
 
 ### Run the application
 
-To run the application locally, configure PostgreSQL and your Telegram application credentials using the [documentation](https://tgdrive.github.io/teldrive/). The `justfile` loads a root `.env` automatically. Never commit secrets or use production data for tests.
+To run the application locally, configure PostgreSQL and your Telegram application credentials using the [documentation](docs/content/docs). The `justfile` loads a root `.env` automatically. Never commit secrets or use production data for tests.
 
 ```bash
 direnv exec . just dev

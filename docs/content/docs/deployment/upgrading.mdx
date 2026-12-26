@@ -3,6 +3,8 @@ title: Upgrading
 description: Upgrade Teldrive with a database backup, validation, smoke tests, and rollback path.
 ---
 
+This fork counts its own versions, starting with 1.0.0, which contains TelDrive 2.0.20 of `tgdrive/teldrive`. Versions 2.0.x on this page are upstream versions, and all of them are older than 1.0.0 of the fork.
+
 Startup can run Teldrive, River, and RiverPro migrations. Back up PostgreSQL before the new version initializes.
 
 ## Before upgrading
@@ -40,7 +42,7 @@ Follow this order. The backup comes last, so that nothing is missing from it if 
 Use a pinned release tag:
 
 ```yaml
-image: ghcr.io/tgdrive/teldrive:X.Y.Z
+image: ghcr.io/viktorsbaikers/teldrive-enchanced:X.Y.Z
 ```
 
 ### The backup before the upgrade
