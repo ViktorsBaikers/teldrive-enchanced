@@ -1,6 +1,9 @@
 version: 2
 project_name: teldrive
 
+snapshot:
+  version_template: "{{ trimprefix .Tag \"v\" }}"
+
 before:
   hooks:
     - bun ci --cwd ui
@@ -41,7 +44,7 @@ checksum:
   name_template: "{{ .ProjectName }}_checksums.txt"
 
 archives:
-  - name_template: "{{ .ProjectName }}-{{ .Tag }}-{{ .Os }}-{{ .Arch }}"
+  - name_template: "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}"
     format_overrides:
       - goos: windows
         formats: [zip]
@@ -53,11 +56,11 @@ dockers_v2:
     ids:
       - teldrive
     images:
-      - 'ghcr.io/{{ envOrDefault "GITHUB_REPOSITORY" "tgdrive/teldrive" | tolower }}'
+      - 'ghcr.io/{{ envOrDefault "GITHUB_REPOSITORY" "ViktorsBaikers/teldrive-enchanced" | tolower }}'
     tags:
-      - "{{ .Tag }}"
-      - "{{ .Major }}"
-      - latest
+      - '{{ if eq (envOrDefault "MAIN_BUILD" "") "true" }}main{{ else }}{{ .Version }}{{ end }}'
+      - "{{ if not .Prerelease }}{{ .Major }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
     dockerfile: .goreleaser.Dockerfile
     platforms:
       - linux/amd64
@@ -73,31 +76,7 @@ dockers_v2:
       "io.enchanced.source.snapshot": '{{ envOrDefault "SNAPSHOT" "unknown" }}'
       "io.enchanced.source.dirty": '{{ envOrDefault "DIRTY" "unknown" }}'
 
-changelog:
-  use: github
-  sort: asc
-  groups:
-    - title: Features
-      regexp: "^.*feat[(\\w)]*:+.*$"
-      order: 0
-    - title: Bug fixes
-      regexp: "^.*fix[(\\w)]*:+.*$"
-      order: 1
-    - title: Refactoring
-      regexp: "^.*refactor[(\\w)]*:+.*$"
-      order: 2
-    - title: Others
-      order: 3
-  filters:
-    exclude:
-      - '^README'
-      - '^Update'
-      - '^Version'
-      - '^ci(\(.*\))?!?:'
-      - '^chore(\(.*\))?!?:'
-      - '^docs(\(.*\))?!?:'
-      - Merge pull request
-      - Merge branch
-
 release:
-  draft: true
+  disable: '{{ envOrDefault "MAIN_BUILD" "false" }}'
+  prerelease: auto
+  replace_existing_artifacts: true
