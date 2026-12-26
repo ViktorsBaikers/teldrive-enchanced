@@ -463,6 +463,76 @@ At last turn the backup timer and your automatic updates on again:
 sudo systemctl enable --now teldrive-backup.timer
 ```
 
+## Restore a copy made by Teldrive
+
+Teldrive can send a copy of its database to another machine over SFTP every day. This is off by default. Such a copy is one file, for example `teldrive-1a2b3c4d-20260131T030000Z.tar.gz.age`; the time in its name is UTC. It does not replace a backup of PostgreSQL: it holds the tables of Teldrive only, no roles and no other databases.
+
+What to know about these copies:
+
+- The file is encrypted with the password that you chose. **Without this password nobody can open it, and Teldrive cannot tell you a lost one.** Keep it somewhere else than on this server.
+- It also holds `security.data-key`, `security.signing-key` and all `encryption.keys`, so the file and its password are enough for a restore. Whoever has both can read everything.
+- Before a copy gets its final name, Teldrive reads it back from the other machine to the end and compares it with what was sent. A name that ends in `.part` is a copy that did not finish.
+- The newest 14 copies are kept. Teldrive removes only files with the name of its own copies.
+- Background jobs that were waiting or running are left out, because they would act on an old state.
+- Making and opening a copy needs about 400 MiB of memory for a moment.
+
+### Look into a copy without Teldrive
+
+The file is a `tar.gz` archive encrypted with [age](https://age-encryption.org). `age` asks for the password:
+
+```bash
+age -d teldrive-1a2b3c4d-20260131T030000Z.tar.gz.age | tar -tz
+```
+
+`header.json` tells which version of Teldrive made the copy. The files under `tables/` have the text format of the PostgreSQL command `COPY`. `keys.json` holds the keys in readable form, so do not leave an unpacked copy lying around.
+
+### Restore it
+
+`teldrive restore` needs an empty database that nobody else uses, and the version of Teldrive that made the copy. It checks the whole file before it changes anything, and compares every table with the copy before it ends. With a wrong password, a damaged file, another version or a database that is not empty, it stops and changes nothing.
+
+1. On an existing installation, first do the steps [1](#1-stop-the-backup-timer-and-automatic-updates), [3](#3-save-the-files-written-since-the-backup) and [4](#4-stop-the-rclone-mounts-then-teldrive) of the restore above, with the time of the copy as the time of the backup. On a new machine you do not need them.
+2. Set the image of Teldrive in the Compose file to the version that made the copy.
+3. Make an empty database. This keeps the present one under another name:
+
+   ```bash
+   docker compose -f /opt/teldrive/compose.yaml up -d postgres
+   docker compose -f /opt/teldrive/compose.yaml exec -T postgres \
+     psql -X -U teldrive -d postgres -v ON_ERROR_STOP=1 \
+     -c 'ALTER DATABASE teldrive RENAME TO teldrive_before_restore' \
+     -c 'CREATE DATABASE teldrive'
+   ```
+
+4. Go to a private directory that contains the copy, and restore it. The command asks for the password:
+
+   ```bash
+   docker compose -f /opt/teldrive/compose.yaml run --rm --user 0 -v "$PWD:/copy" teldrive \
+     restore /copy/teldrive-1a2b3c4d-20260131T030000Z.tar.gz.age --keys-file /copy/keys.toml
+   ```
+
+   It must print `Restored ... rows` at the end. If it stops after it began to write, no data is in the database: delete the database, make it again and repeat the command.
+
+   Without `--keys-file` the command compares the keys of the copy with your configuration and stops if one is missing. With `--password-file` it reads the password from a file and does not ask.
+5. Put the keys from `keys.toml` into your configuration, then delete the file. **With another `security.data-key`, Teldrive cannot read its bots and sign-ins; without the `encryption.keys` it cannot read encrypted files.**
+6. [Abort the uploads that were open](#7-abort-the-uploads-that-were-open-at-backup-time) when the copy was made.
+7. [Start Teldrive and check it](#9-start-teldrive-and-check-it).
+
+You do not need the steps 5, 6 and 8 of the restore above: the command also gives the database its new identity and turns the workers off.
+
+### Turn the workers on again
+
+The background workers stay off in a database that `teldrive restore` made, whatever `jobs.run-workers` says. The log says `jobs.workers_held` at every start. The restored database does not know what happened after the copy, and [its cleanup could delete Telegram messages that are still in use](#never-run-workers-on-a-restored-copy).
+
+When everything is checked and no other installation uses the same channels:
+
+```bash
+docker compose -f /opt/teldrive/compose.yaml run --rm teldrive resume-workers
+docker compose -f /opt/teldrive/compose.yaml restart teldrive
+```
+
+If you only look into a copy while the original installation is in use, never run `resume-workers` there. Delete the database when you are done.
+
+Then start the mounts and upload the saved files again as in [step 10](#10-turn-everything-on-again). The daily copy is off in the restored database: turn it on again. Its new copies have another code in their names, so Teldrive does not remove the older ones any more; delete them yourself when you no longer need them.
+
 ## Important
 
 PostgreSQL contains Teldrive metadata, not the Telegram file payload itself. A database backup cannot recover payloads independently deleted from Telegram.
