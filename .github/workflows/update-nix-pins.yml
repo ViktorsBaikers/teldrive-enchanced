@@ -1,8 +1,12 @@
 name: Update Nix release pins
 
 on:
-  release:
-    types: [published]
+  # Called by release.yml once the files are in the release.
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       version:
@@ -19,7 +23,6 @@ concurrency:
 
 jobs:
   update:
-    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -41,7 +44,7 @@ jobs:
 
       - name: Update release hashes
         env:
-          VERSION: ${{ github.event.release.tag_name || inputs.version }}
+          VERSION: ${{ inputs.version }}
         run: go run ./internal/tools/updatebin "$VERSION"
 
       - name: Push release pins

@@ -49,7 +49,7 @@ func run() error {
 	fmt.Printf("Updating binary package to %s\n", version)
 	hashes := map[string]string{}
 	for _, arch := range []string{"amd64", "arm64"} {
-		url := fmt.Sprintf("https://github.com/ViktorsBaikers/teldrive-enchanced/releases/download/v%s/teldrive-%s-linux-%s.tar.gz", version, version, arch)
+		url := fmt.Sprintf("https://github.com/ViktorsBaikers/teldrive-enchanced/releases/download/v%s/teldrive-enchanced-%s-linux-%s.tar.gz", version, version, arch)
 		response, err := client.Get(url)
 		if err != nil {
 			return err

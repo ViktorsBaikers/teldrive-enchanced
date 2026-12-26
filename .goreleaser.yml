@@ -1,5 +1,5 @@
 version: 2
-project_name: teldrive
+project_name: teldrive-enchanced
 
 snapshot:
   version_template: "{{ trimprefix .Tag \"v\" }}"
@@ -78,5 +78,6 @@ dockers_v2:
 
 release:
   disable: '{{ envOrDefault "MAIN_BUILD" "false" }}'
+  name_template: "{{ .ProjectName }} {{ .Version }}"
   prerelease: auto
   replace_existing_artifacts: true

@@ -19,11 +19,11 @@ if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { 
 $work = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 New-Item -ItemType Directory $work | Out-Null
 try {
-  $asset = "teldrive-$Version-windows-$arch.zip"
+  $asset = "teldrive-enchanced-$Version-windows-$arch.zip"
   $base = "https://github.com/ViktorsBaikers/teldrive-enchanced/releases/download/v$Version"
   $archive = Join-Path $work $asset
   Invoke-WebRequest "$base/$asset" -OutFile $archive
-  Invoke-WebRequest "$base/teldrive_checksums.txt" -OutFile "$work\checksums"
+  Invoke-WebRequest "$base/teldrive-enchanced_checksums.txt" -OutFile "$work\checksums"
   $lines = @(Get-Content "$work\checksums" | Where-Object { ($_ -split '\s+')[1] -eq $asset })
   if ($lines.Count -ne 1) { throw "Missing or ambiguous checksum." }
   $expected = ($lines[0] -split '\s+')[0]
