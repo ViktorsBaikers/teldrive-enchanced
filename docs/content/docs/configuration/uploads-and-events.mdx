@@ -109,7 +109,9 @@ its source is no longer below `local-import-roots`.
 
 An upload with the error `upload_destination_unknown` comes from an old version that did not record its
 folder. It cannot be completed, and its file is uploaded from the start in a new upload. A mount does that
-by itself for a file that still waits in its cache. In the browser, start the upload again.
+by itself for a file that still waits in its cache. In the browser, start the upload again. The old upload
+stays in the list of problems until you end it with `DELETE /api/v1/uploads/{uploadId}`; `GET /api/v1/uploads`
+names the ID. The parts that it had already sent stay in the Telegram channel.
 
 ## Copying folders
 

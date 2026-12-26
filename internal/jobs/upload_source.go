@@ -18,7 +18,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -666,15 +665,6 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	if name == "" || name == "." {
 		return errInvalidUploadSource
 	}
-	if !attempt.UploadID.Valid {
-		probe := job.Args.Source
-		if parsed, _, e := mime.ParseMediaType(probe.MIMEType); e == nil {
-			probe.MIMEType = parsed
-		}
-		if err = w.refuseUnknownDestination(ctx, job.Args.UserID, parentID, name, probe, job.Args.Encryption); err != nil {
-			return err
-		}
-	}
 	hadModTime, inspected := job.Args.Source.HasModTime, job.Args.Source.Validator
 	sourceReader, err := w.openSource(ctx, &job.Args.Source)
 	if err != nil {
@@ -710,9 +700,6 @@ func (w *UploadSourceWorker) Work(ctx context.Context, job *river.Job[UploadSour
 	if attempt.UploadID.Valid {
 		session = selected
 	} else {
-		if err = w.refuseUnknownDestination(ctx, job.Args.UserID, parentID, name, job.Args.Source, job.Args.Encryption); err != nil {
-			return err
-		}
 		existing, resolveErr := w.queries.ResolveActiveChild(ctx, sqlcgen.ResolveActiveChildParams{UserID: job.Args.UserID, ParentID: attempt.ParentID, Name: name})
 		if resolveErr != nil && !errors.Is(resolveErr, pgx.ErrNoRows) {
 			return resolveErr
@@ -1088,29 +1075,6 @@ func normalizeUploadChunkSize(value int64) (int64, error) {
 	}
 	aligned := ((value + uploadChunkBlock/2) / uploadChunkBlock) * uploadChunkBlock
 	return min(aligned, maxUploadChunk), nil
-}
-
-// refuseUnknownDestination stops an import when an upload of the same file lost its destination.
-// Other open uploads are left to the clients that made them.
-func (w *UploadSourceWorker) refuseUnknownDestination(ctx context.Context, userID int64, parentID *uuid.UUID, name string, source UploadFileSource, encryption bool) error {
-	modTime := pgtype.Timestamptz{}
-	if source.HasModTime {
-		modTime = dbtypes.Time(source.ModTime)
-	}
-	sessions, err := w.queries.FindResumableUploadSessions(ctx, sqlcgen.FindResumableUploadSessionsParams{
-		UserID: userID, ParentID: dbtypes.OptionalUUID(parentID), Name: name,
-		ExpectedSize: source.Size, Encryption: encryption, MimeType: dbtypes.OptionalText(optionalString(source.MIMEType)),
-		HasModTime: source.HasModTime, ModTime: modTime,
-	})
-	if err != nil {
-		return fmt.Errorf("find uploads without a destination: %w", err)
-	}
-	if slices.ContainsFunc(sessions, func(session *sqlcgen.UploadSession) bool {
-		return session.TerminalFailureCode.String == "upload_destination_unknown"
-	}) {
-		return uploads.ErrParentUnavailable
-	}
-	return nil
 }
 
 func (t *uploadProgressTracker) finish(ctx context.Context, stage string, fileID *uuid.UUID) error {

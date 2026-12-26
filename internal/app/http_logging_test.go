@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,8 +14,10 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	api "github.com/tgdrive/teldrive/v2/internal/api"
+	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
@@ -327,6 +330,27 @@ func TestHTTPRequestLoggerHeadIsComplete(t *testing.T) {
 	}
 }
 
+func TestHTTPRequestLoggerWarnsOfAFaultBehindAClientCancel(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want slog.Level
+	}{
+		{fmt.Errorf("read: %w", context.Canceled), slog.LevelInfo},
+		{&pgconn.PgError{Code: "57P01"}, slog.LevelWarn},
+	} {
+		handler := &recordHandler{}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		wrapped := httpRequestLogger(slog.New(handler), nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			api.ErrorHandler(r.Context(), w, r, tt.err)
+		}))
+		wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/files", nil).WithContext(ctx))
+		if len(handler.records) != 1 || handler.records[0].Level != tt.want {
+			t.Errorf("%v: records = %v, want one at %v", tt.err, handler.records, tt.want)
+		}
+	}
+}
+
 func TestHTTPRequestLoggerClientCancelIsNotAServerError(t *testing.T) {
 	handler := &recordHandler{}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -336,8 +360,8 @@ func TestHTTPRequestLoggerClientCancelIsNotAServerError(t *testing.T) {
 	}))
 	wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodTrace, "/v1/files", nil).WithContext(ctx))
 
-	if len(handler.records) != 1 || handler.records[0].Level != slog.LevelWarn || recordAttrs(handler.records[0])["completion"] != "client_cancel" {
-		t.Fatalf("records = %v, want one client_cancel at WARN", handler.records)
+	if len(handler.records) != 1 || handler.records[0].Level != slog.LevelInfo || recordAttrs(handler.records[0])["completion"] != "client_cancel" {
+		t.Fatalf("records = %v, want one client_cancel at INFO", handler.records)
 	}
 	scrape := httptest.NewRecorder()
 	metrics.Handler().ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -451,5 +475,43 @@ func TestRequestIDMiddlewareRejectsUnsafeIDs(t *testing.T) {
 				t.Fatalf("response header = %q, want %q", response.Header().Get("X-Request-ID"), got)
 			}
 		})
+	}
+}
+
+type refusingAuth struct{ api.Authenticator }
+
+func (refusingAuth) AuthenticateBearer(context.Context, string) (api.Identity, error) {
+	return api.Identity{}, authn.ErrInvalidCredential
+}
+
+func TestHTTPRequestLoggerWarnsOnlyOfARefusedCredential(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	server, err := api.NewServer(nil, api.NewSecurity(refusingAuth{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		header, credential, reason string
+		level                      slog.Level
+	}{
+		{"Cookie", "theme=dark", "no_credential", slog.LevelInfo},
+		{"Cookie", "teldrive_refresh=ended", "invalid_credential", slog.LevelWarn},
+		{"Authorization", "Bearer expired", "invalid_credential", slog.LevelWarn},
+	} {
+		handler := &recordHandler{}
+		slog.SetDefault(slog.New(handler))
+		request := httptest.NewRequest(http.MethodGet, "/v1/files", nil)
+		request.Header.Set(test.header, test.credential)
+		response := httptest.NewRecorder()
+		httpRequestLogger(slog.New(handler), nil, server)(server).ServeHTTP(response, request)
+		if response.Code != http.StatusUnauthorized || len(handler.records) != 2 || recordAttrs(handler.records[0])["reason"] != test.reason {
+			t.Fatalf("%q: status %d, records %v", test.credential, response.Code, handler.records)
+		}
+		for _, record := range handler.records {
+			if record.Level != test.level {
+				t.Errorf("%q: %s at %s, want %s", test.credential, record.Message, record.Level, test.level)
+			}
+		}
 	}
 }

@@ -352,7 +352,7 @@ type publicationReader struct {
 func (r *publicationReader) Read(p []byte) (int, error) { r.reads++; return r.Reader.Read(p) }
 
 func TestB2LegacyDestinationGuard(t *testing.T) {
-	for _, name := range []string{"zero_byte_before_conflict", "nonempty_evidence_retained", "existing_create_identity", "get_claim_store_renew_put", "compatible_resume_refusal", "legacy_nonroot_active", "completed_legacy_replay", "independent_scope_control"} {
+	for _, name := range []string{"zero_byte_before_conflict", "nonempty_evidence_retained", "existing_create_identity", "get_claim_store_renew_put", "owner_abort", "legacy_nonroot_active", "completed_legacy_replay", "independent_scope_control"} {
 		t.Run(name, func(t *testing.T) {
 			nonempty := name == "nonempty_evidence_retained"
 			f := newPublication(t, !nonempty)
@@ -450,7 +450,6 @@ func TestB2LegacyDestinationGuard(t *testing.T) {
 						_, e := restarted.FailPart(ctx, uploads.FailPartInput{UploadID: f.id, PartNo: 1, LeaseToken: token, ErrorCode: "late_failure"})
 						return e
 					},
-					func() error { _, e := restarted.Abort(ctx, 1001, f.id); return e },
 				}
 				for _, check := range checks {
 					if e := check(); !errors.Is(e, uploads.ErrParentUnavailable) {
@@ -472,10 +471,12 @@ func TestB2LegacyDestinationGuard(t *testing.T) {
 					t.Fatal("unknown reason/session/parts/leases/bytes/events changed")
 				}
 			}
-			if name == "compatible_resume_refusal" {
-				rows, e := sqlcgen.New(f.pool).FindResumableUploadSessions(ctx, sqlcgen.FindResumableUploadSessionsParams{UserID: 1001, Name: "legacy.bin", ExpectedSize: 0})
-				if e != nil || len(rows) != 1 || uuid.UUID(rows[0].ID.Bytes) != f.id {
-					t.Fatalf("unknown candidate filtered away %+v %v", rows, e)
+			if name == "owner_abort" {
+				for range 2 {
+					ended, e := f.uploads.Abort(ctx, 1001, f.id)
+					if e != nil || ended.State != sqlcgen.UploadStateAborted || ended.TerminalFailureCode.String != "upload_destination_unknown" {
+						t.Fatalf("abort = %+v %v", ended, e)
+					}
 				}
 			}
 			if name == "independent_scope_control" {

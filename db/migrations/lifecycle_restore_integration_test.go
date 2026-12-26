@@ -1220,8 +1220,8 @@ func TestB2LegacyDestinationRestore(t *testing.T) {
 				before := restoreRows(t, f.db.Pool, true)
 				for range 2 {
 					worker := jobs.NewUploadCleanupWorker(f.db.Pool, f.policy)
-					if err := worker.Work(ctx, &river.Job[jobs.UploadCleanupSweepArgs]{Args: jobs.UploadCleanupSweepArgs{}}); !errors.Is(err, jobs.ErrUploadCleanupIncomplete) {
-						t.Fatal("unknown sweep did not truthfully report retained evidence")
+					if err := worker.Work(ctx, &river.Job[jobs.UploadCleanupSweepArgs]{Args: jobs.UploadCleanupSweepArgs{}}); err != nil {
+						t.Fatalf("sweep beside unknown uploads = %v", err)
 					}
 					if !equalJSONMaps(before, restoreRows(t, f.db.Pool, true)) {
 						t.Fatal("automatic sweep changed unknown legacy rows/parts/leases/events")

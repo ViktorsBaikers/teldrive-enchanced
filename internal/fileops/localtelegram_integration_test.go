@@ -12,6 +12,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 	"github.com/tgdrive/teldrive/v2/internal/localtelegram"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 	testpostgres "github.com/tgdrive/teldrive/v2/internal/testutil/postgres"
@@ -91,7 +92,7 @@ INSERT INTO upload_sessions (
 		}()
 	}
 	close(start)
-	// A purge that finds the claim of the other one reports the pending work, and its job tries again.
+	// A purge that finds the claim of the other one says so, and its job comes back.
 	incomplete := 0
 	for range 2 {
 		err := <-errs
@@ -99,7 +100,7 @@ INSERT INTO upload_sessions (
 			continue
 		}
 		joined, ok := err.(interface{ Unwrap() []error })
-		if !ok || len(joined.Unwrap()) != 1 || !errors.Is(err, ErrPurgeIncomplete) {
+		if !ok || len(joined.Unwrap()) != 1 || !errors.Is(err, ErrPurgeIncomplete) || !lifecycle.OnlyInFlight(err) {
 			t.Fatalf("concurrent Purge() error = %v", err)
 		}
 		incomplete++

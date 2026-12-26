@@ -15,6 +15,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 const (
@@ -96,7 +97,12 @@ func (w *ReceiptCleanupWorker) Work(ctx context.Context, job *river.Job[ReceiptC
 	if err != nil {
 		return errors.Join(workErr, fmt.Errorf("read receipt recovery outcome: %w", err))
 	}
+	now, err := q.LifecycleDatabaseTime(budget)
+	if err != nil {
+		return errors.Join(workErr, fmt.Errorf("read receipt recovery time: %w", err))
+	}
 	output := receiptCleanupOutput{Receipts: len(rows)}
+	inFlight := 0
 	for _, row := range rows {
 		if output.PrimaryCode == "" {
 			if row.PrimaryCode.Valid {
@@ -117,6 +123,9 @@ func (w *ReceiptCleanupWorker) Work(ctx context.Context, job *river.Job[ReceiptC
 			output.Exhausted++
 		default:
 			output.Pending++
+			if row.State == "deleting" && row.NextAttemptAt.Time.After(now.Time) {
+				inFlight++
+			}
 		}
 	}
 	if job.JobRow != nil {
@@ -125,8 +134,12 @@ func (w *ReceiptCleanupWorker) Work(ctx context.Context, job *river.Job[ReceiptC
 	if output.Unresolved > 0 || output.Exhausted > 0 {
 		return river.JobCancel(errors.Join(workErr, ErrReceiptRetryUnavailable))
 	}
+	if workErr == nil && inFlight > 0 && inFlight == output.Pending {
+		return river.JobSnooze(inFlightPause)
+	}
 	if output.Pending > 0 {
-		return errors.Join(workErr, errReceiptCleanupPending)
+		return errors.Join(workErr, fmt.Errorf("%w: %w", errReceiptCleanupPending, logging.Reason(fmt.Sprintf("receipts=%d completed=%d pending=%d in_flight=%d cleanup_code=%s",
+			output.Receipts, output.Completed, output.Pending, inFlight, output.CleanupCode))))
 	}
 	return workErr
 }

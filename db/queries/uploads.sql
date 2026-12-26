@@ -98,24 +98,6 @@ WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 
--- name: FindResumableUploadSessions :many
-SELECT *
-FROM /* TEMPLATE: schema */upload_sessions
-WHERE user_id = sqlc.arg(user_id)
-  AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
-  AND name = sqlc.arg(name)
-  AND expected_size = sqlc.arg(expected_size)
-  AND encryption = sqlc.arg(encryption)
-  AND conflict_policy = 'replace'
-  AND ((expires_at > now() AND state = 'open')
-       OR terminal_failure_code = 'upload_destination_unknown')
-  AND mime_type IS NOT DISTINCT FROM sqlc.narg(mime_type)::text
-  AND (
-    NOT sqlc.arg(has_mod_time)::boolean
-    OR abs(extract(epoch FROM (mod_time - sqlc.arg(mod_time)::timestamptz))) <= 1
-  )
-ORDER BY created_at DESC, id DESC;
-
 -- name: GetUploadPart :one
 SELECT *
 FROM /* TEMPLATE: schema */upload_parts
@@ -410,7 +392,6 @@ SET state = 'aborted',
 WHERE id = sqlc.arg(upload_id)
   AND user_id = sqlc.arg(user_id)
   AND state IN ('open', 'completing')
-  AND terminal_failure_code IS DISTINCT FROM 'upload_destination_unknown'
 RETURNING *;
 
 -- name: GetCleanupSweepCutoff :one

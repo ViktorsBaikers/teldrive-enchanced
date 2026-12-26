@@ -191,7 +191,7 @@ func (f *importerFixture) snapshot(t *testing.T) string {
 }
 
 func TestB2ImporterTerminalParent(t *testing.T) {
-	for _, name := range []string{"before_source", "ancestor", "legacy_unknown_no_replacement", "selected_unknown_no_replacement", "missing_origin", "independent_unknown_scope", "zero_byte", "multipart"} {
+	for _, name := range []string{"before_source", "ancestor", "legacy_unknown_is_no_obstacle", "selected_unknown_no_replacement", "missing_origin", "independent_unknown_scope", "zero_byte", "multipart"} {
 		t.Run(name, func(t *testing.T) {
 			f := newImporterFixture(t)
 			ctx := context.Background()
@@ -284,7 +284,7 @@ func TestB2ImporterTerminalParent(t *testing.T) {
 				f.preserved(t)
 				return
 			}
-			if name == "legacy_unknown_no_replacement" {
+			if name == "legacy_unknown_is_no_obstacle" {
 				// Supplemental unknown fixture; the genuine old detach/restore oracle belongs to03-12.
 				mime := "text/plain"
 				session, err := f.uploads.Create(ctx, uploads.CreateInput{UserID: 1001, ParentID: &f.parent, Name: "source.txt", ExpectedSize: int64(len(f.payload)), MIMEType: &mime, ModTime: child.Args.Source.ModTime, ConflictPolicy: "replace"})
@@ -294,24 +294,28 @@ func TestB2ImporterTerminalParent(t *testing.T) {
 				if _, err = f.db.Pool.Exec(ctx, "UPDATE upload_sessions SET terminal_failure_code='upload_destination_unknown' WHERE id=$1", session.ID); err != nil {
 					t.Fatal(err)
 				}
-			} else {
-				target := f.parent
-				if name == "ancestor" {
-					folder, err := f.catalog.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "ancestor"})
-					if err != nil {
-						t.Fatal(err)
-					}
-					target = uuid.UUID(folder.ID.Bytes)
-					if _, err = f.catalog.Move(ctx, 1001, f.parent, &target, nil); err != nil {
-						t.Fatal(err)
-					}
+				if err = f.source(child); err != nil {
+					t.Fatalf("an old upload of the same file stopped the import: %v", err)
 				}
-				if _, err := f.catalog.Trash(ctx, 1001, target); err != nil {
+				f.preserved(t)
+				return
+			}
+			target := f.parent
+			if name == "ancestor" {
+				folder, err := f.catalog.CreateFolder(ctx, catalog.CreateFolderInput{UserID: 1001, Name: "ancestor"})
+				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := f.catalog.Restore(ctx, 1001, target); err != nil {
+				target = uuid.UUID(folder.ID.Bytes)
+				if _, err = f.catalog.Move(ctx, 1001, f.parent, &target, nil); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if _, err := f.catalog.Trash(ctx, 1001, target); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.catalog.Restore(ctx, 1001, target); err != nil {
+				t.Fatal(err)
 			}
 			before := f.snapshot(t)
 			for range 2 {
@@ -322,7 +326,7 @@ func TestB2ImporterTerminalParent(t *testing.T) {
 			if f.snapshot(t) != before {
 				t.Fatal("terminal replay changed durable identities or parts")
 			}
-			if err := f.batch(t, batch); name != "legacy_unknown_no_replacement" && !errors.Is(err, uploads.ErrParentUnavailable) {
+			if err := f.batch(t, batch); !errors.Is(err, uploads.ErrParentUnavailable) {
 				t.Fatalf("terminal batch=%v", err)
 			}
 			f.preserved(t)
