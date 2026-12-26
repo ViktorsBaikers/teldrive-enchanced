@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,14 @@ func testCopy(t testing.TB) ([]byte, Manifest, map[string]string) {
 		t.Fatal(err)
 	}
 	return file.Bytes(), manifest, tables
+}
+
+func TestExpensivePasswordCheckIsRefused(t *testing.T) {
+	file, _, _ := testCopy(t)
+	first, rest, _ := bytes.Cut(file, []byte(" 10\n"))
+	if _, _, err := Verify(bytes.NewReader(slices.Concat(first, []byte(" 19\n"), rest)), testPassword); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), "work factor too large") {
+		t.Fatalf("error = %v", err)
+	}
 }
 
 func TestCopyIsReadBackAsItWasWritten(t *testing.T) {

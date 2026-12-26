@@ -235,6 +235,8 @@ func readEntries(src io.Reader, password string, visit visitor) (header Header, 
 	if err != nil {
 		return header, manifest, ErrPassword
 	}
+	// The file names the factor. A higher one than age writes takes gigabytes of memory.
+	identity.SetMaxWorkFactor(18)
 	// scrypt takes 256 MiB, and the writer of a copy that is read back took as much just before.
 	runtime.GC()
 	decrypted, err := age.Decrypt(src, identity)
