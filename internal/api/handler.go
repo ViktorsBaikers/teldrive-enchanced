@@ -6,6 +6,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
+	"github.com/tgdrive/teldrive/v2/internal/backup"
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
@@ -41,6 +42,7 @@ type Handler struct {
 	ActiveEncryptionKeyVersion int32
 	UploadEncryptionRequired   bool
 	Journal                    *logging.Journal
+	Copies                     *backup.Service
 	// StreamReadIdle and StreamWriteIdle bound one read or write on streaming routes.
 	StreamReadIdle  time.Duration
 	StreamWriteIdle time.Duration

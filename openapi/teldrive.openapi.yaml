@@ -35,6 +35,7 @@ tags:
   - name: Periodic Jobs
   - name: Storage
   - name: Problems
+  - name: Database copy
 paths:
   /health/live:
     get:
@@ -7231,6 +7232,247 @@ paths:
       security:
         - BearerAuth: []
         - CookieAuth: []
+  /v1/database-copy:
+    get:
+      operationId: getDatabaseCopy
+      description: Settings, last copies and state. Neither the password nor the
+        private key is returned.
+      parameters: []
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatabaseCopyStatus"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Database copy
+      security:
+        - CookieAuth: []
+    put:
+      operationId: updateDatabaseCopy
+      description: Replace the settings. The copy can be turned on only after a good
+        test of the same machine, user and folder.
+      parameters: []
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatabaseCopySettings"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Database copy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DatabaseCopySettingsUpdate"
+      security:
+        - CookieAuth: []
+  /v1/database-copy/test:
+    post:
+      operationId: testDatabaseCopy
+      description: Log in to the other machine with the stored settings and write,
+        read and remove a small file.
+      parameters: []
+      responses:
+        "200":
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatabaseCopyTestResult"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Database copy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DatabaseCopyTestRequest"
+      security:
+        - CookieAuth: []
+  /v1/database-copy/host-key:
+    delete:
+      operationId: forgetDatabaseCopyHostKey
+      description: Forget the trusted host key, for a machine that was set up anew.
+        This turns the copy off.
+      parameters: []
+      responses:
+        "204":
+          description: "There is no content to send for this request, but the headers may
+            be useful. "
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Database copy
+      security:
+        - CookieAuth: []
+  /v1/database-copy/runs:
+    post:
+      operationId: startDatabaseCopy
+      description: Start a copy to the other machine now.
+      parameters: []
+      responses:
+        "202":
+          description: The request has been accepted for processing, but processing has
+            not yet completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatabaseCopyRun"
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Database copy
+      security:
+        - CookieAuth: []
+  /v1/database-copy/download:
+    get:
+      operationId: downloadDatabaseCopy
+      description: Make a copy and stream it to the browser. A broken transfer is not
+        a usable copy.
+      parameters:
+        - name: Sec-Fetch-Site
+          in: header
+          required: false
+          description: Set by browsers. A request from another site is refused.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The request has succeeded.
+          headers:
+            Content-Disposition:
+              required: true
+              schema:
+                type: string
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+              x-ogen-raw-response: true
+        "401":
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+      tags:
+        - Database copy
+      security:
+        - CookieAuth: []
 components:
   parameters:
     IdempotencyHeader:
@@ -10045,6 +10287,7 @@ components:
         - bot
         - channel
         - login
+        - copy
         - server
     ProblemSeverity:
       type: string
@@ -10164,6 +10407,204 @@ components:
           format: date-time
           description: "Problems of the server log are known from this time on: the start
             of the server."
+    DatabaseCopySettings:
+      type: object
+      required:
+        - enabled
+        - minuteOfDay
+        - host
+        - port
+        - username
+        - folder
+        - passwordSet
+        - publicKey
+      properties:
+        enabled:
+          type: boolean
+          description: Off until the owner turns it on.
+        minuteOfDay:
+          type: integer
+          format: int32
+          description: Time of the daily copy, in minutes after midnight UTC.
+        host:
+          type: string
+        port:
+          type: integer
+          format: int32
+        username:
+          type: string
+        folder:
+          type: string
+        passwordSet:
+          type: boolean
+          description: The password itself is never returned.
+        publicKey:
+          type: string
+          description: For ~/.ssh/authorized_keys on the other machine.
+        hostKeyFingerprint:
+          type: string
+          description: Key type and SHA-256 of the trusted host key.
+        testedAt:
+          type: string
+          format: date-time
+          description: Last good test of these settings. Without one the copy cannot be
+            turned on.
+    DatabaseCopyState:
+      type: string
+      enum:
+        - running
+        - succeeded
+        - failed
+    DatabaseCopyRun:
+      type: object
+      required:
+        - id
+        - scheduled
+        - state
+        - startedAt
+        - fileName
+      properties:
+        id:
+          $ref: "#/components/schemas/Uuid"
+        scheduled:
+          type: boolean
+        state:
+          $ref: "#/components/schemas/DatabaseCopyState"
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        fileName:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        rows:
+          type: integer
+          format: int64
+        errorCode:
+          type: string
+          description: Stable name of the failure.
+        errorMessage:
+          type: string
+          description: Technical detail in English.
+        sentBytes:
+          type: integer
+          format: int64
+          description: Sent so far. Only of a running copy.
+        checkedBytes:
+          type: integer
+          format: int64
+          description: Read back and checked so far. Only of a running copy.
+    DatabaseCopyHold:
+      type: object
+      required:
+        - copiedAt
+        - restoredAt
+      properties:
+        copiedAt:
+          type: string
+          format: date-time
+        restoredAt:
+          type: string
+          format: date-time
+    DatabaseCopyStatus:
+      type: object
+      required:
+        - settings
+        - runs
+        - keptCopies
+      properties:
+        settings:
+          $ref: "#/components/schemas/DatabaseCopySettings"
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/DatabaseCopyRun"
+          description: The last copies, newest first.
+        lastGood:
+          $ref: "#/components/schemas/DatabaseCopyRun"
+        hold:
+          allOf:
+            - $ref: "#/components/schemas/DatabaseCopyHold"
+          description: This database was restored from a copy, and its background workers
+            are still off.
+        keptCopies:
+          type: integer
+          format: int32
+          description: How many copies stay on the other machine.
+    DatabaseCopySettingsUpdate:
+      type: object
+      required:
+        - enabled
+        - minuteOfDay
+        - host
+        - port
+        - username
+        - folder
+      properties:
+        enabled:
+          type: boolean
+        minuteOfDay:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1439
+        host:
+          type: string
+          maxLength: 253
+          description: Name or address, without a scheme and a port.
+        port:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 65535
+        username:
+          type: string
+          maxLength: 255
+        folder:
+          type: string
+          maxLength: 4096
+          description: Folder on the other machine. It must exist.
+        password:
+          type: string
+          maxLength: 1024
+          description: Password of the copies, at least 12 characters. Left out or empty,
+            the stored one stays.
+    DatabaseCopyTestResult:
+      type: object
+      required:
+        - succeeded
+        - trusted
+      properties:
+        succeeded:
+          type: boolean
+        trusted:
+          type: boolean
+          description: The host key is stored, and the copy can be turned on.
+        hostKeyFingerprint:
+          type: string
+          description: Host key that the other machine shows.
+        freeBytes:
+          type: integer
+          format: int64
+          description: Free space of the other machine, if it tells it.
+        errorCode:
+          type: string
+          description: Stable name of the failure.
+        errorMessage:
+          type: string
+          description: Technical detail in English.
+    DatabaseCopyTestRequest:
+      type: object
+      properties:
+        trustFingerprint:
+          type: string
+          maxLength: 200
+          description: Fingerprint of the first test, after the owner has compared it. It
+            makes this host key the trusted one.
   securitySchemes:
     CookieAuth:
       type: apiKey

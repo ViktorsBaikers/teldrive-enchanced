@@ -40,7 +40,7 @@ func (h *Handler) ListProblems(ctx context.Context, params gen.ListProblemsParam
 	now := time.Now()
 	var items []gen.Problem
 	for _, read := range []func(context.Context, int64, time.Time) ([]gen.Problem, error){
-		h.taskProblems, h.fileProblems, h.uploadProblems, h.botProblems, h.channelProblems, h.loginProblems, h.serverProblems,
+		h.taskProblems, h.fileProblems, h.uploadProblems, h.botProblems, h.channelProblems, h.loginProblems, h.copyProblems, h.serverProblems,
 	} {
 		found, err := read(ctx, userID, now)
 		if err != nil {

@@ -13,6 +13,7 @@ import "./shares.tsp";
 import "./jobs.tsp";
 import "./storage.tsp";
 import "./problems.tsp";
+import "./database-copy.tsp";
 
 using TypeSpec.Http;
 using TypeSpec.OpenAPI;

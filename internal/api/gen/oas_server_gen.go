@@ -249,12 +249,24 @@ type Handler interface {
 	//
 	// GET /v1/uploads/guarded
 	DiscoverGuardedUpload(ctx context.Context) (DiscoverGuardedUploadRes, error)
+	// ForgetDatabaseCopyHostKey implements forgetDatabaseCopyHostKey operation.
+	//
+	// Forget the trusted host key, for a machine that was set up anew. This turns the copy off.
+	//
+	// DELETE /v1/database-copy/host-key
+	ForgetDatabaseCopyHostKey(ctx context.Context) (ForgetDatabaseCopyHostKeyRes, error)
 	// GetCurrentUser implements getCurrentUser operation.
 	//
 	// Return the authenticated user profile.
 	//
 	// GET /v1/me
 	GetCurrentUser(ctx context.Context) (GetCurrentUserRes, error)
+	// GetDatabaseCopy implements getDatabaseCopy operation.
+	//
+	// Settings, last copies and state. Neither the password nor the private key is returned.
+	//
+	// GET /v1/database-copy
+	GetDatabaseCopy(ctx context.Context) (GetDatabaseCopyRes, error)
 	// GetDriveStatistics implements getDriveStatistics operation.
 	//
 	// Aggregate drive-level counters for the authenticated user.
@@ -628,6 +640,12 @@ type Handler interface {
 	//
 	// POST /v1/channels/{channelId}/select
 	SelectChannel(ctx context.Context, params SelectChannelParams) (SelectChannelRes, error)
+	// StartDatabaseCopy implements startDatabaseCopy operation.
+	//
+	// Start a copy to the other machine now.
+	//
+	// POST /v1/database-copy/runs
+	StartDatabaseCopy(ctx context.Context) (StartDatabaseCopyRes, error)
 	// SyncChannels implements syncChannels operation.
 	//
 	// Register chosen manageable channels atomically. A blocked physical ID rejects the entire set with
@@ -665,6 +683,12 @@ type Handler interface {
 	//
 	// POST /v1/auth/telegram/qr/start
 	TelegramQRLoginStart(ctx context.Context, params TelegramQRLoginStartParams) (TelegramQRLoginStartRes, error)
+	// TestDatabaseCopy implements testDatabaseCopy operation.
+	//
+	// Log in to the other machine with the stored settings and write, read and remove a small file.
+	//
+	// POST /v1/database-copy/test
+	TestDatabaseCopy(ctx context.Context, req *DatabaseCopyTestRequest) (TestDatabaseCopyRes, error)
 	// TrashFile implements trashFile operation.
 	//
 	// Move a file or folder to trash.
@@ -679,6 +703,13 @@ type Handler interface {
 	//
 	// PATCH /v1/admin/users/{userId}
 	UpdateAdminUser(ctx context.Context, req *UserAdminUpdateRequest, params UpdateAdminUserParams) (UpdateAdminUserRes, error)
+	// UpdateDatabaseCopy implements updateDatabaseCopy operation.
+	//
+	// Replace the settings. The copy can be turned on only after a good test of the same machine, user and
+	// folder.
+	//
+	// PUT /v1/database-copy
+	UpdateDatabaseCopy(ctx context.Context, req *DatabaseCopySettingsUpdate) (UpdateDatabaseCopyRes, error)
 	// UpdateFile implements updateFile operation.
 	//
 	// Rename a file/folder or update its modification time.
@@ -711,6 +742,12 @@ type Handler interface {
 
 // RawHandler handles raw response operations described by OpenAPI v3 specification.
 type RawHandler interface {
+	// DownloadDatabaseCopy implements downloadDatabaseCopy operation.
+	//
+	// Make a copy and stream it to the browser. A broken transfer is not a usable copy.
+	//
+	// GET /v1/database-copy/download
+	DownloadDatabaseCopy(ctx context.Context, params DownloadDatabaseCopyParams, w http.ResponseWriter) error
 	// DownloadFile implements downloadFile operation.
 	//
 	// Stream original content or, with w or h, return a WebP image fitted without cropping or upscaling.

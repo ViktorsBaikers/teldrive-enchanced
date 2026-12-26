@@ -11,6 +11,9 @@ enum ProblemSource {
   channel,
   login,
 
+  /** The copy of the database, for the owner of the installation only. */
+  copy,
+
   /** Warnings and errors of the server log. They are kept in memory only. */
   server,
 }

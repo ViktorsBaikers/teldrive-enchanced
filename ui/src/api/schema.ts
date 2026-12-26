@@ -1826,6 +1826,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/database-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Settings, last copies and state. Neither the password nor the private key is returned. */
+        get: operations["getDatabaseCopy"];
+        /** @description Replace the settings. The copy can be turned on only after a good test of the same machine, user and folder. */
+        put: operations["updateDatabaseCopy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/database-copy/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Log in to the other machine with the stored settings and write, read and remove a small file. */
+        post: operations["testDatabaseCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/database-copy/host-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Forget the trusted host key, for a machine that was set up anew. This turns the copy off. */
+        delete: operations["forgetDatabaseCopyHostKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/database-copy/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start a copy to the other machine now. */
+        post: operations["startDatabaseCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/database-copy/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Make a copy and stream it to the browser. A broken transfer is not a usable copy. */
+        get: operations["downloadDatabaseCopy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2966,7 +3052,7 @@ export interface components {
             items: components["schemas"]["BrokenFile"][];
         };
         /** @enum {string} */
-        ProblemSource: "task" | "file" | "upload" | "bot" | "channel" | "login" | "server";
+        ProblemSource: "task" | "file" | "upload" | "bot" | "channel" | "login" | "copy" | "server";
         /** @enum {string} */
         ProblemSeverity: "warning" | "error";
         /** @description All occurrences of one fault. The other fields are those of the last occurrence. */
@@ -3039,6 +3125,114 @@ export interface components {
              * @description Problems of the server log are known from this time on: the start of the server.
              */
             logSince: string;
+        };
+        DatabaseCopySettings: {
+            /** @description Off until the owner turns it on. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Time of the daily copy, in minutes after midnight UTC.
+             */
+            minuteOfDay: number;
+            host: string;
+            /** Format: int32 */
+            port: number;
+            username: string;
+            folder: string;
+            /** @description The password itself is never returned. */
+            passwordSet: boolean;
+            /** @description For ~/.ssh/authorized_keys on the other machine. */
+            publicKey: string;
+            /** @description Key type and SHA-256 of the trusted host key. */
+            hostKeyFingerprint?: string;
+            /**
+             * Format: date-time
+             * @description Last good test of these settings. Without one the copy cannot be turned on.
+             */
+            testedAt?: string;
+        };
+        /** @enum {string} */
+        DatabaseCopyState: "running" | "succeeded" | "failed";
+        DatabaseCopyRun: {
+            id: components["schemas"]["Uuid"];
+            scheduled: boolean;
+            state: components["schemas"]["DatabaseCopyState"];
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            fileName: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+            /** Format: int64 */
+            rows?: number;
+            /** @description Stable name of the failure. */
+            errorCode?: string;
+            /** @description Technical detail in English. */
+            errorMessage?: string;
+            /**
+             * Format: int64
+             * @description Sent so far. Only of a running copy.
+             */
+            sentBytes?: number;
+            /**
+             * Format: int64
+             * @description Read back and checked so far. Only of a running copy.
+             */
+            checkedBytes?: number;
+        };
+        DatabaseCopyHold: {
+            /** Format: date-time */
+            copiedAt: string;
+            /** Format: date-time */
+            restoredAt: string;
+        };
+        DatabaseCopyStatus: {
+            settings: components["schemas"]["DatabaseCopySettings"];
+            /** @description The last copies, newest first. */
+            runs: components["schemas"]["DatabaseCopyRun"][];
+            lastGood?: components["schemas"]["DatabaseCopyRun"];
+            /** @description This database was restored from a copy, and its background workers are still off. */
+            hold?: components["schemas"]["DatabaseCopyHold"];
+            /**
+             * Format: int32
+             * @description How many copies stay on the other machine.
+             */
+            keptCopies: number;
+        };
+        DatabaseCopySettingsUpdate: {
+            enabled: boolean;
+            /** Format: int32 */
+            minuteOfDay: number;
+            /** @description Name or address, without a scheme and a port. */
+            host: string;
+            /** Format: int32 */
+            port: number;
+            username: string;
+            /** @description Folder on the other machine. It must exist. */
+            folder: string;
+            /** @description Password of the copies, at least 12 characters. Left out or empty, the stored one stays. */
+            password?: string;
+        };
+        DatabaseCopyTestResult: {
+            succeeded: boolean;
+            /** @description The host key is stored, and the copy can be turned on. */
+            trusted: boolean;
+            /** @description Host key that the other machine shows. */
+            hostKeyFingerprint?: string;
+            /**
+             * Format: int64
+             * @description Free space of the other machine, if it tells it.
+             */
+            freeBytes?: number;
+            /** @description Stable name of the failure. */
+            errorCode?: string;
+            /** @description Technical detail in English. */
+            errorMessage?: string;
+        };
+        DatabaseCopyTestRequest: {
+            /** @description Fingerprint of the first test, after the owner has compared it. It makes this host key the trusted one. */
+            trustFingerprint?: string;
         };
     };
     responses: never;
@@ -11098,6 +11292,308 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseCopyStatus"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    updateDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseCopySettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseCopySettings"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    testDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseCopyTestRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseCopyTestResult"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    forgetDatabaseCopyHostKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    startDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has been accepted for processing, but processing has not yet completed. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseCopyRun"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    downloadDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by browsers. A request from another site is refused. */
+                "Sec-Fetch-Site"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    "Content-Disposition": string;
+                    "Cache-Control": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

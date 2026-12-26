@@ -2825,6 +2825,587 @@ func (*CreateUploadUnprocessableEntity) createUploadRes() {}
 
 type Cursor string
 
+// Ref: #/components/schemas/DatabaseCopyHold
+type DatabaseCopyHold struct {
+	CopiedAt   time.Time `json:"copiedAt"`
+	RestoredAt time.Time `json:"restoredAt"`
+}
+
+// GetCopiedAt returns the value of CopiedAt.
+func (s *DatabaseCopyHold) GetCopiedAt() time.Time {
+	return s.CopiedAt
+}
+
+// GetRestoredAt returns the value of RestoredAt.
+func (s *DatabaseCopyHold) GetRestoredAt() time.Time {
+	return s.RestoredAt
+}
+
+// SetCopiedAt sets the value of CopiedAt.
+func (s *DatabaseCopyHold) SetCopiedAt(val time.Time) {
+	s.CopiedAt = val
+}
+
+// SetRestoredAt sets the value of RestoredAt.
+func (s *DatabaseCopyHold) SetRestoredAt(val time.Time) {
+	s.RestoredAt = val
+}
+
+// Ref: #/components/schemas/DatabaseCopyRun
+type DatabaseCopyRun struct {
+	ID         UUID              `json:"id"`
+	Scheduled  bool              `json:"scheduled"`
+	State      DatabaseCopyState `json:"state"`
+	StartedAt  time.Time         `json:"startedAt"`
+	FinishedAt OptDateTime       `json:"finishedAt"`
+	FileName   string            `json:"fileName"`
+	SizeBytes  OptInt64          `json:"sizeBytes"`
+	Rows       OptInt64          `json:"rows"`
+	// Stable name of the failure.
+	ErrorCode OptString `json:"errorCode"`
+	// Technical detail in English.
+	ErrorMessage OptString `json:"errorMessage"`
+	// Sent so far. Only of a running copy.
+	SentBytes OptInt64 `json:"sentBytes"`
+	// Read back and checked so far. Only of a running copy.
+	CheckedBytes OptInt64 `json:"checkedBytes"`
+}
+
+// GetID returns the value of ID.
+func (s *DatabaseCopyRun) GetID() UUID {
+	return s.ID
+}
+
+// GetScheduled returns the value of Scheduled.
+func (s *DatabaseCopyRun) GetScheduled() bool {
+	return s.Scheduled
+}
+
+// GetState returns the value of State.
+func (s *DatabaseCopyRun) GetState() DatabaseCopyState {
+	return s.State
+}
+
+// GetStartedAt returns the value of StartedAt.
+func (s *DatabaseCopyRun) GetStartedAt() time.Time {
+	return s.StartedAt
+}
+
+// GetFinishedAt returns the value of FinishedAt.
+func (s *DatabaseCopyRun) GetFinishedAt() OptDateTime {
+	return s.FinishedAt
+}
+
+// GetFileName returns the value of FileName.
+func (s *DatabaseCopyRun) GetFileName() string {
+	return s.FileName
+}
+
+// GetSizeBytes returns the value of SizeBytes.
+func (s *DatabaseCopyRun) GetSizeBytes() OptInt64 {
+	return s.SizeBytes
+}
+
+// GetRows returns the value of Rows.
+func (s *DatabaseCopyRun) GetRows() OptInt64 {
+	return s.Rows
+}
+
+// GetErrorCode returns the value of ErrorCode.
+func (s *DatabaseCopyRun) GetErrorCode() OptString {
+	return s.ErrorCode
+}
+
+// GetErrorMessage returns the value of ErrorMessage.
+func (s *DatabaseCopyRun) GetErrorMessage() OptString {
+	return s.ErrorMessage
+}
+
+// GetSentBytes returns the value of SentBytes.
+func (s *DatabaseCopyRun) GetSentBytes() OptInt64 {
+	return s.SentBytes
+}
+
+// GetCheckedBytes returns the value of CheckedBytes.
+func (s *DatabaseCopyRun) GetCheckedBytes() OptInt64 {
+	return s.CheckedBytes
+}
+
+// SetID sets the value of ID.
+func (s *DatabaseCopyRun) SetID(val UUID) {
+	s.ID = val
+}
+
+// SetScheduled sets the value of Scheduled.
+func (s *DatabaseCopyRun) SetScheduled(val bool) {
+	s.Scheduled = val
+}
+
+// SetState sets the value of State.
+func (s *DatabaseCopyRun) SetState(val DatabaseCopyState) {
+	s.State = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *DatabaseCopyRun) SetStartedAt(val time.Time) {
+	s.StartedAt = val
+}
+
+// SetFinishedAt sets the value of FinishedAt.
+func (s *DatabaseCopyRun) SetFinishedAt(val OptDateTime) {
+	s.FinishedAt = val
+}
+
+// SetFileName sets the value of FileName.
+func (s *DatabaseCopyRun) SetFileName(val string) {
+	s.FileName = val
+}
+
+// SetSizeBytes sets the value of SizeBytes.
+func (s *DatabaseCopyRun) SetSizeBytes(val OptInt64) {
+	s.SizeBytes = val
+}
+
+// SetRows sets the value of Rows.
+func (s *DatabaseCopyRun) SetRows(val OptInt64) {
+	s.Rows = val
+}
+
+// SetErrorCode sets the value of ErrorCode.
+func (s *DatabaseCopyRun) SetErrorCode(val OptString) {
+	s.ErrorCode = val
+}
+
+// SetErrorMessage sets the value of ErrorMessage.
+func (s *DatabaseCopyRun) SetErrorMessage(val OptString) {
+	s.ErrorMessage = val
+}
+
+// SetSentBytes sets the value of SentBytes.
+func (s *DatabaseCopyRun) SetSentBytes(val OptInt64) {
+	s.SentBytes = val
+}
+
+// SetCheckedBytes sets the value of CheckedBytes.
+func (s *DatabaseCopyRun) SetCheckedBytes(val OptInt64) {
+	s.CheckedBytes = val
+}
+
+func (*DatabaseCopyRun) startDatabaseCopyRes() {}
+
+// Ref: #/components/schemas/DatabaseCopySettings
+type DatabaseCopySettings struct {
+	// Off until the owner turns it on.
+	Enabled bool `json:"enabled"`
+	// Time of the daily copy, in minutes after midnight UTC.
+	MinuteOfDay int32  `json:"minuteOfDay"`
+	Host        string `json:"host"`
+	Port        int32  `json:"port"`
+	Username    string `json:"username"`
+	Folder      string `json:"folder"`
+	// The password itself is never returned.
+	PasswordSet bool `json:"passwordSet"`
+	// For ~/.ssh/authorized_keys on the other machine.
+	PublicKey string `json:"publicKey"`
+	// Key type and SHA-256 of the trusted host key.
+	HostKeyFingerprint OptString `json:"hostKeyFingerprint"`
+	// Last good test of these settings. Without one the copy cannot be turned on.
+	TestedAt OptDateTime `json:"testedAt"`
+}
+
+// GetEnabled returns the value of Enabled.
+func (s *DatabaseCopySettings) GetEnabled() bool {
+	return s.Enabled
+}
+
+// GetMinuteOfDay returns the value of MinuteOfDay.
+func (s *DatabaseCopySettings) GetMinuteOfDay() int32 {
+	return s.MinuteOfDay
+}
+
+// GetHost returns the value of Host.
+func (s *DatabaseCopySettings) GetHost() string {
+	return s.Host
+}
+
+// GetPort returns the value of Port.
+func (s *DatabaseCopySettings) GetPort() int32 {
+	return s.Port
+}
+
+// GetUsername returns the value of Username.
+func (s *DatabaseCopySettings) GetUsername() string {
+	return s.Username
+}
+
+// GetFolder returns the value of Folder.
+func (s *DatabaseCopySettings) GetFolder() string {
+	return s.Folder
+}
+
+// GetPasswordSet returns the value of PasswordSet.
+func (s *DatabaseCopySettings) GetPasswordSet() bool {
+	return s.PasswordSet
+}
+
+// GetPublicKey returns the value of PublicKey.
+func (s *DatabaseCopySettings) GetPublicKey() string {
+	return s.PublicKey
+}
+
+// GetHostKeyFingerprint returns the value of HostKeyFingerprint.
+func (s *DatabaseCopySettings) GetHostKeyFingerprint() OptString {
+	return s.HostKeyFingerprint
+}
+
+// GetTestedAt returns the value of TestedAt.
+func (s *DatabaseCopySettings) GetTestedAt() OptDateTime {
+	return s.TestedAt
+}
+
+// SetEnabled sets the value of Enabled.
+func (s *DatabaseCopySettings) SetEnabled(val bool) {
+	s.Enabled = val
+}
+
+// SetMinuteOfDay sets the value of MinuteOfDay.
+func (s *DatabaseCopySettings) SetMinuteOfDay(val int32) {
+	s.MinuteOfDay = val
+}
+
+// SetHost sets the value of Host.
+func (s *DatabaseCopySettings) SetHost(val string) {
+	s.Host = val
+}
+
+// SetPort sets the value of Port.
+func (s *DatabaseCopySettings) SetPort(val int32) {
+	s.Port = val
+}
+
+// SetUsername sets the value of Username.
+func (s *DatabaseCopySettings) SetUsername(val string) {
+	s.Username = val
+}
+
+// SetFolder sets the value of Folder.
+func (s *DatabaseCopySettings) SetFolder(val string) {
+	s.Folder = val
+}
+
+// SetPasswordSet sets the value of PasswordSet.
+func (s *DatabaseCopySettings) SetPasswordSet(val bool) {
+	s.PasswordSet = val
+}
+
+// SetPublicKey sets the value of PublicKey.
+func (s *DatabaseCopySettings) SetPublicKey(val string) {
+	s.PublicKey = val
+}
+
+// SetHostKeyFingerprint sets the value of HostKeyFingerprint.
+func (s *DatabaseCopySettings) SetHostKeyFingerprint(val OptString) {
+	s.HostKeyFingerprint = val
+}
+
+// SetTestedAt sets the value of TestedAt.
+func (s *DatabaseCopySettings) SetTestedAt(val OptDateTime) {
+	s.TestedAt = val
+}
+
+func (*DatabaseCopySettings) updateDatabaseCopyRes() {}
+
+// Ref: #/components/schemas/DatabaseCopySettingsUpdate
+type DatabaseCopySettingsUpdate struct {
+	Enabled     bool  `json:"enabled"`
+	MinuteOfDay int32 `json:"minuteOfDay"`
+	// Name or address, without a scheme and a port.
+	Host     string `json:"host"`
+	Port     int32  `json:"port"`
+	Username string `json:"username"`
+	// Folder on the other machine. It must exist.
+	Folder string `json:"folder"`
+	// Password of the copies, at least 12 characters. Left out or empty, the stored one stays.
+	Password OptString `json:"password"`
+}
+
+// GetEnabled returns the value of Enabled.
+func (s *DatabaseCopySettingsUpdate) GetEnabled() bool {
+	return s.Enabled
+}
+
+// GetMinuteOfDay returns the value of MinuteOfDay.
+func (s *DatabaseCopySettingsUpdate) GetMinuteOfDay() int32 {
+	return s.MinuteOfDay
+}
+
+// GetHost returns the value of Host.
+func (s *DatabaseCopySettingsUpdate) GetHost() string {
+	return s.Host
+}
+
+// GetPort returns the value of Port.
+func (s *DatabaseCopySettingsUpdate) GetPort() int32 {
+	return s.Port
+}
+
+// GetUsername returns the value of Username.
+func (s *DatabaseCopySettingsUpdate) GetUsername() string {
+	return s.Username
+}
+
+// GetFolder returns the value of Folder.
+func (s *DatabaseCopySettingsUpdate) GetFolder() string {
+	return s.Folder
+}
+
+// GetPassword returns the value of Password.
+func (s *DatabaseCopySettingsUpdate) GetPassword() OptString {
+	return s.Password
+}
+
+// SetEnabled sets the value of Enabled.
+func (s *DatabaseCopySettingsUpdate) SetEnabled(val bool) {
+	s.Enabled = val
+}
+
+// SetMinuteOfDay sets the value of MinuteOfDay.
+func (s *DatabaseCopySettingsUpdate) SetMinuteOfDay(val int32) {
+	s.MinuteOfDay = val
+}
+
+// SetHost sets the value of Host.
+func (s *DatabaseCopySettingsUpdate) SetHost(val string) {
+	s.Host = val
+}
+
+// SetPort sets the value of Port.
+func (s *DatabaseCopySettingsUpdate) SetPort(val int32) {
+	s.Port = val
+}
+
+// SetUsername sets the value of Username.
+func (s *DatabaseCopySettingsUpdate) SetUsername(val string) {
+	s.Username = val
+}
+
+// SetFolder sets the value of Folder.
+func (s *DatabaseCopySettingsUpdate) SetFolder(val string) {
+	s.Folder = val
+}
+
+// SetPassword sets the value of Password.
+func (s *DatabaseCopySettingsUpdate) SetPassword(val OptString) {
+	s.Password = val
+}
+
+// Ref: #/components/schemas/DatabaseCopyState
+type DatabaseCopyState string
+
+const (
+	DatabaseCopyStateRunning   DatabaseCopyState = "running"
+	DatabaseCopyStateSucceeded DatabaseCopyState = "succeeded"
+	DatabaseCopyStateFailed    DatabaseCopyState = "failed"
+)
+
+// AllValues returns all DatabaseCopyState values.
+func (DatabaseCopyState) AllValues() []DatabaseCopyState {
+	return []DatabaseCopyState{
+		DatabaseCopyStateRunning,
+		DatabaseCopyStateSucceeded,
+		DatabaseCopyStateFailed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s DatabaseCopyState) MarshalText() ([]byte, error) {
+	switch s {
+	case DatabaseCopyStateRunning:
+		return []byte(s), nil
+	case DatabaseCopyStateSucceeded:
+		return []byte(s), nil
+	case DatabaseCopyStateFailed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *DatabaseCopyState) UnmarshalText(data []byte) error {
+	switch DatabaseCopyState(data) {
+	case DatabaseCopyStateRunning:
+		*s = DatabaseCopyStateRunning
+		return nil
+	case DatabaseCopyStateSucceeded:
+		*s = DatabaseCopyStateSucceeded
+		return nil
+	case DatabaseCopyStateFailed:
+		*s = DatabaseCopyStateFailed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/DatabaseCopyStatus
+type DatabaseCopyStatus struct {
+	Settings DatabaseCopySettings `json:"settings"`
+	// The last copies, newest first.
+	Runs     []DatabaseCopyRun  `json:"runs"`
+	LastGood OptDatabaseCopyRun `json:"lastGood"`
+	// This database was restored from a copy, and its background workers are still off.
+	Hold OptDatabaseCopyHold `json:"hold"`
+	// How many copies stay on the other machine.
+	KeptCopies int32 `json:"keptCopies"`
+}
+
+// GetSettings returns the value of Settings.
+func (s *DatabaseCopyStatus) GetSettings() DatabaseCopySettings {
+	return s.Settings
+}
+
+// GetRuns returns the value of Runs.
+func (s *DatabaseCopyStatus) GetRuns() []DatabaseCopyRun {
+	return s.Runs
+}
+
+// GetLastGood returns the value of LastGood.
+func (s *DatabaseCopyStatus) GetLastGood() OptDatabaseCopyRun {
+	return s.LastGood
+}
+
+// GetHold returns the value of Hold.
+func (s *DatabaseCopyStatus) GetHold() OptDatabaseCopyHold {
+	return s.Hold
+}
+
+// GetKeptCopies returns the value of KeptCopies.
+func (s *DatabaseCopyStatus) GetKeptCopies() int32 {
+	return s.KeptCopies
+}
+
+// SetSettings sets the value of Settings.
+func (s *DatabaseCopyStatus) SetSettings(val DatabaseCopySettings) {
+	s.Settings = val
+}
+
+// SetRuns sets the value of Runs.
+func (s *DatabaseCopyStatus) SetRuns(val []DatabaseCopyRun) {
+	s.Runs = val
+}
+
+// SetLastGood sets the value of LastGood.
+func (s *DatabaseCopyStatus) SetLastGood(val OptDatabaseCopyRun) {
+	s.LastGood = val
+}
+
+// SetHold sets the value of Hold.
+func (s *DatabaseCopyStatus) SetHold(val OptDatabaseCopyHold) {
+	s.Hold = val
+}
+
+// SetKeptCopies sets the value of KeptCopies.
+func (s *DatabaseCopyStatus) SetKeptCopies(val int32) {
+	s.KeptCopies = val
+}
+
+func (*DatabaseCopyStatus) getDatabaseCopyRes() {}
+
+// Ref: #/components/schemas/DatabaseCopyTestRequest
+type DatabaseCopyTestRequest struct {
+	// Fingerprint of the first test, after the owner has compared it. It makes this host key the trusted
+	// one.
+	TrustFingerprint OptString `json:"trustFingerprint"`
+}
+
+// GetTrustFingerprint returns the value of TrustFingerprint.
+func (s *DatabaseCopyTestRequest) GetTrustFingerprint() OptString {
+	return s.TrustFingerprint
+}
+
+// SetTrustFingerprint sets the value of TrustFingerprint.
+func (s *DatabaseCopyTestRequest) SetTrustFingerprint(val OptString) {
+	s.TrustFingerprint = val
+}
+
+// Ref: #/components/schemas/DatabaseCopyTestResult
+type DatabaseCopyTestResult struct {
+	Succeeded bool `json:"succeeded"`
+	// The host key is stored, and the copy can be turned on.
+	Trusted bool `json:"trusted"`
+	// Host key that the other machine shows.
+	HostKeyFingerprint OptString `json:"hostKeyFingerprint"`
+	// Free space of the other machine, if it tells it.
+	FreeBytes OptInt64 `json:"freeBytes"`
+	// Stable name of the failure.
+	ErrorCode OptString `json:"errorCode"`
+	// Technical detail in English.
+	ErrorMessage OptString `json:"errorMessage"`
+}
+
+// GetSucceeded returns the value of Succeeded.
+func (s *DatabaseCopyTestResult) GetSucceeded() bool {
+	return s.Succeeded
+}
+
+// GetTrusted returns the value of Trusted.
+func (s *DatabaseCopyTestResult) GetTrusted() bool {
+	return s.Trusted
+}
+
+// GetHostKeyFingerprint returns the value of HostKeyFingerprint.
+func (s *DatabaseCopyTestResult) GetHostKeyFingerprint() OptString {
+	return s.HostKeyFingerprint
+}
+
+// GetFreeBytes returns the value of FreeBytes.
+func (s *DatabaseCopyTestResult) GetFreeBytes() OptInt64 {
+	return s.FreeBytes
+}
+
+// GetErrorCode returns the value of ErrorCode.
+func (s *DatabaseCopyTestResult) GetErrorCode() OptString {
+	return s.ErrorCode
+}
+
+// GetErrorMessage returns the value of ErrorMessage.
+func (s *DatabaseCopyTestResult) GetErrorMessage() OptString {
+	return s.ErrorMessage
+}
+
+// SetSucceeded sets the value of Succeeded.
+func (s *DatabaseCopyTestResult) SetSucceeded(val bool) {
+	s.Succeeded = val
+}
+
+// SetTrusted sets the value of Trusted.
+func (s *DatabaseCopyTestResult) SetTrusted(val bool) {
+	s.Trusted = val
+}
+
+// SetHostKeyFingerprint sets the value of HostKeyFingerprint.
+func (s *DatabaseCopyTestResult) SetHostKeyFingerprint(val OptString) {
+	s.HostKeyFingerprint = val
+}
+
+// SetFreeBytes sets the value of FreeBytes.
+func (s *DatabaseCopyTestResult) SetFreeBytes(val OptInt64) {
+	s.FreeBytes = val
+}
+
+// SetErrorCode sets the value of ErrorCode.
+func (s *DatabaseCopyTestResult) SetErrorCode(val OptString) {
+	s.ErrorCode = val
+}
+
+// SetErrorMessage sets the value of ErrorMessage.
+func (s *DatabaseCopyTestResult) SetErrorMessage(val OptString) {
+	s.ErrorMessage = val
+}
+
+func (*DatabaseCopyTestResult) testDatabaseCopyRes() {}
+
 type DeleteBotConflict ErrorEnvelope
 
 func (*DeleteBotConflict) deleteBotRes() {}
@@ -2939,6 +3520,86 @@ func (s *DiscoveredChannel) SetID(val int64) {
 func (s *DiscoveredChannel) SetName(val string) {
 	s.Name = val
 }
+
+type DownloadDatabaseCopyConflict ErrorEnvelope
+
+func (*DownloadDatabaseCopyConflict) downloadDatabaseCopyRes() {}
+
+type DownloadDatabaseCopyForbidden ErrorEnvelope
+
+func (*DownloadDatabaseCopyForbidden) downloadDatabaseCopyRes() {}
+
+type DownloadDatabaseCopyOK struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s DownloadDatabaseCopyOK) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+// DownloadDatabaseCopyOKHeaders wraps DownloadDatabaseCopyOK with response headers.
+type DownloadDatabaseCopyOKHeaders struct {
+	CacheControl       string
+	ContentDisposition string
+	Response           DownloadDatabaseCopyOK
+}
+
+// GetCacheControl returns the value of CacheControl.
+func (s *DownloadDatabaseCopyOKHeaders) GetCacheControl() string {
+	return s.CacheControl
+}
+
+// GetContentDisposition returns the value of ContentDisposition.
+func (s *DownloadDatabaseCopyOKHeaders) GetContentDisposition() string {
+	return s.ContentDisposition
+}
+
+// GetResponse returns the value of Response.
+func (s *DownloadDatabaseCopyOKHeaders) GetResponse() DownloadDatabaseCopyOK {
+	return s.Response
+}
+
+// SetCacheControl sets the value of CacheControl.
+func (s *DownloadDatabaseCopyOKHeaders) SetCacheControl(val string) {
+	s.CacheControl = val
+}
+
+// SetContentDisposition sets the value of ContentDisposition.
+func (s *DownloadDatabaseCopyOKHeaders) SetContentDisposition(val string) {
+	s.ContentDisposition = val
+}
+
+// SetResponse sets the value of Response.
+func (s *DownloadDatabaseCopyOKHeaders) SetResponse(val DownloadDatabaseCopyOK) {
+	s.Response = val
+}
+
+// DownloadDatabaseCopyOKRawApplicationOctetStream represents raw HTTP response for DownloadDatabaseCopy application/octet-stream.
+type DownloadDatabaseCopyOKRawApplicationOctetStream struct {
+	Response *http.Response `json:"-"`
+}
+
+// GetResponse returns the value of Response.
+func (s *DownloadDatabaseCopyOKRawApplicationOctetStream) GetResponse() *http.Response {
+	return s.Response
+}
+
+// SetResponse sets the value of Response.
+func (s *DownloadDatabaseCopyOKRawApplicationOctetStream) SetResponse(val *http.Response) {
+	s.Response = val
+}
+
+func (*DownloadDatabaseCopyOKRawApplicationOctetStream) downloadDatabaseCopyRes() {}
+
+type DownloadDatabaseCopyUnauthorized ErrorEnvelope
+
+func (*DownloadDatabaseCopyUnauthorized) downloadDatabaseCopyRes() {}
 
 type DownloadFileBadRequest ErrorEnvelope
 
@@ -6590,6 +7251,27 @@ func (s *FolderCreateRequestConflictPolicy) UnmarshalText(data []byte) error {
 	}
 }
 
+type ForgetDatabaseCopyHostKeyForbidden ErrorEnvelope
+
+func (*ForgetDatabaseCopyHostKeyForbidden) forgetDatabaseCopyHostKeyRes() {}
+
+// ForgetDatabaseCopyHostKeyNoContent is response for ForgetDatabaseCopyHostKey operation.
+type ForgetDatabaseCopyHostKeyNoContent struct{}
+
+func (*ForgetDatabaseCopyHostKeyNoContent) forgetDatabaseCopyHostKeyRes() {}
+
+type ForgetDatabaseCopyHostKeyUnauthorized ErrorEnvelope
+
+func (*ForgetDatabaseCopyHostKeyUnauthorized) forgetDatabaseCopyHostKeyRes() {}
+
+type GetDatabaseCopyForbidden ErrorEnvelope
+
+func (*GetDatabaseCopyForbidden) getDatabaseCopyRes() {}
+
+type GetDatabaseCopyUnauthorized ErrorEnvelope
+
+func (*GetDatabaseCopyUnauthorized) getDatabaseCopyRes() {}
+
 type GetFileCategoryStatisticsOKApplicationJSON []FileCategoryStatistics
 
 func (*GetFileCategoryStatisticsOKApplicationJSON) getFileCategoryStatisticsRes() {}
@@ -10089,6 +10771,98 @@ func (o OptCursor) Or(d Cursor) Cursor {
 	return d
 }
 
+// NewOptDatabaseCopyHold returns new OptDatabaseCopyHold with value set to v.
+func NewOptDatabaseCopyHold(v DatabaseCopyHold) OptDatabaseCopyHold {
+	return OptDatabaseCopyHold{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptDatabaseCopyHold is optional DatabaseCopyHold.
+type OptDatabaseCopyHold struct {
+	Value DatabaseCopyHold
+	Set   bool
+}
+
+// IsSet returns true if OptDatabaseCopyHold was set.
+func (o OptDatabaseCopyHold) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptDatabaseCopyHold) Reset() {
+	var v DatabaseCopyHold
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptDatabaseCopyHold) SetTo(v DatabaseCopyHold) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptDatabaseCopyHold) Get() (v DatabaseCopyHold, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptDatabaseCopyHold) Or(d DatabaseCopyHold) DatabaseCopyHold {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptDatabaseCopyRun returns new OptDatabaseCopyRun with value set to v.
+func NewOptDatabaseCopyRun(v DatabaseCopyRun) OptDatabaseCopyRun {
+	return OptDatabaseCopyRun{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptDatabaseCopyRun is optional DatabaseCopyRun.
+type OptDatabaseCopyRun struct {
+	Value DatabaseCopyRun
+	Set   bool
+}
+
+// IsSet returns true if OptDatabaseCopyRun was set.
+func (o OptDatabaseCopyRun) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptDatabaseCopyRun) Reset() {
+	var v DatabaseCopyRun
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptDatabaseCopyRun) SetTo(v DatabaseCopyRun) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptDatabaseCopyRun) Get() (v DatabaseCopyRun, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptDatabaseCopyRun) Or(d DatabaseCopyRun) DatabaseCopyRun {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptDateTime returns new OptDateTime with value set to v.
 func NewOptDateTime(v time.Time) OptDateTime {
 	return OptDateTime{
@@ -13080,6 +13854,7 @@ const (
 	ProblemSourceBot     ProblemSource = "bot"
 	ProblemSourceChannel ProblemSource = "channel"
 	ProblemSourceLogin   ProblemSource = "login"
+	ProblemSourceCopy    ProblemSource = "copy"
 	ProblemSourceServer  ProblemSource = "server"
 )
 
@@ -13092,6 +13867,7 @@ func (ProblemSource) AllValues() []ProblemSource {
 		ProblemSourceBot,
 		ProblemSourceChannel,
 		ProblemSourceLogin,
+		ProblemSourceCopy,
 		ProblemSourceServer,
 	}
 }
@@ -13110,6 +13886,8 @@ func (s ProblemSource) MarshalText() ([]byte, error) {
 	case ProblemSourceChannel:
 		return []byte(s), nil
 	case ProblemSourceLogin:
+		return []byte(s), nil
+	case ProblemSourceCopy:
 		return []byte(s), nil
 	case ProblemSourceServer:
 		return []byte(s), nil
@@ -13138,6 +13916,9 @@ func (s *ProblemSource) UnmarshalText(data []byte) error {
 		return nil
 	case ProblemSourceLogin:
 		*s = ProblemSourceLogin
+		return nil
+	case ProblemSourceCopy:
+		*s = ProblemSourceCopy
 		return nil
 	case ProblemSourceServer:
 		*s = ProblemSourceServer
@@ -14253,6 +15034,18 @@ func (s *SortOrder) UnmarshalText(data []byte) error {
 	}
 }
 
+type StartDatabaseCopyConflict ErrorEnvelope
+
+func (*StartDatabaseCopyConflict) startDatabaseCopyRes() {}
+
+type StartDatabaseCopyForbidden ErrorEnvelope
+
+func (*StartDatabaseCopyForbidden) startDatabaseCopyRes() {}
+
+type StartDatabaseCopyUnauthorized ErrorEnvelope
+
+func (*StartDatabaseCopyUnauthorized) startDatabaseCopyRes() {}
+
 // Ref: #/components/schemas/StorageActivity
 type StorageActivity struct {
 	ID           int64     `json:"id"`
@@ -15148,6 +15941,22 @@ func (s *TelegramQRLoginState) UnmarshalText(data []byte) error {
 	}
 }
 
+type TestDatabaseCopyConflict ErrorEnvelope
+
+func (*TestDatabaseCopyConflict) testDatabaseCopyRes() {}
+
+type TestDatabaseCopyForbidden ErrorEnvelope
+
+func (*TestDatabaseCopyForbidden) testDatabaseCopyRes() {}
+
+type TestDatabaseCopyRequestEntityTooLarge ErrorEnvelope
+
+func (*TestDatabaseCopyRequestEntityTooLarge) testDatabaseCopyRes() {}
+
+type TestDatabaseCopyUnauthorized ErrorEnvelope
+
+func (*TestDatabaseCopyUnauthorized) testDatabaseCopyRes() {}
+
 // Ref: #/components/schemas/ThemePreference
 type ThemePreference string
 
@@ -15353,6 +16162,26 @@ func (*UpdateAdminUserUnauthorized) updateAdminUserRes() {}
 type UpdateAdminUserUnprocessableEntity ErrorEnvelope
 
 func (*UpdateAdminUserUnprocessableEntity) updateAdminUserRes() {}
+
+type UpdateDatabaseCopyConflict ErrorEnvelope
+
+func (*UpdateDatabaseCopyConflict) updateDatabaseCopyRes() {}
+
+type UpdateDatabaseCopyForbidden ErrorEnvelope
+
+func (*UpdateDatabaseCopyForbidden) updateDatabaseCopyRes() {}
+
+type UpdateDatabaseCopyRequestEntityTooLarge ErrorEnvelope
+
+func (*UpdateDatabaseCopyRequestEntityTooLarge) updateDatabaseCopyRes() {}
+
+type UpdateDatabaseCopyUnauthorized ErrorEnvelope
+
+func (*UpdateDatabaseCopyUnauthorized) updateDatabaseCopyRes() {}
+
+type UpdateDatabaseCopyUnprocessableEntity ErrorEnvelope
+
+func (*UpdateDatabaseCopyUnprocessableEntity) updateDatabaseCopyRes() {}
 
 type UpdateFileAccessGrantNotFound ErrorEnvelope
 

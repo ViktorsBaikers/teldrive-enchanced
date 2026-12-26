@@ -9,6 +9,7 @@ const rawResponseMedia = new Map([
   ["downloadFileLegacy", [["200", "application/octet-stream"], ["206", "application/octet-stream"]]],
   ["downloadPublicShareLegacy", [["200", "application/octet-stream"], ["206", "application/octet-stream"]]],
   ["downloadPublicShareFileLegacy", [["200", "application/octet-stream"], ["206", "application/octet-stream"]]],
+  ["downloadDatabaseCopy", [["200", "application/octet-stream"]]],
   ["streamEvents", [["200", "text/event-stream"]]],
 ]);
 

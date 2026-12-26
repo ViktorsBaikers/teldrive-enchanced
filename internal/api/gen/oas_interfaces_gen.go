@@ -149,6 +149,10 @@ type DiscoverGuardedUploadRes interface {
 	discoverGuardedUploadRes()
 }
 
+type DownloadDatabaseCopyRes interface {
+	downloadDatabaseCopyRes()
+}
+
 type DownloadFileLegacyRes interface {
 	downloadFileLegacyRes()
 }
@@ -173,8 +177,16 @@ type DownloadPublicShareRes interface {
 	downloadPublicShareRes()
 }
 
+type ForgetDatabaseCopyHostKeyRes interface {
+	forgetDatabaseCopyHostKeyRes()
+}
+
 type GetCurrentUserRes interface {
 	getCurrentUserRes()
+}
+
+type GetDatabaseCopyRes interface {
+	getDatabaseCopyRes()
 }
 
 type GetDriveStatisticsRes interface {
@@ -453,6 +465,10 @@ type SelectChannelRes interface {
 	selectChannelRes()
 }
 
+type StartDatabaseCopyRes interface {
+	startDatabaseCopyRes()
+}
+
 type StreamEventsRes interface {
 	streamEventsRes()
 }
@@ -481,6 +497,10 @@ type TelegramQRLoginStartRes interface {
 	telegramQRLoginStartRes()
 }
 
+type TestDatabaseCopyRes interface {
+	testDatabaseCopyRes()
+}
+
 type TrashFileRes interface {
 	trashFileRes()
 }
@@ -491,6 +511,10 @@ type TrashPublicShareFileRes interface {
 
 type UpdateAdminUserRes interface {
 	updateAdminUserRes()
+}
+
+type UpdateDatabaseCopyRes interface {
+	updateDatabaseCopyRes()
 }
 
 type UpdateFileAccessGrantRes interface {
