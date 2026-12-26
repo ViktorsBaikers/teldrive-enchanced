@@ -61,7 +61,7 @@ func TestRemoteTelegramFactoryMediaOnly(t *testing.T) {
 		if got := factoryConfig.FieldByName("DownloadMediaOnly").Bool(); got != test.want {
 			t.Errorf("client pool %t, option %t: media-only reads = %t, want %t", test.pool, test.option, got, test.want)
 		}
-		if got := factoryConfig.FieldByName("DownloadRate").Int(); got != 15 {
+		if got := factoryConfig.FieldByName("DownloadRate").Int(); got != 10 {
 			t.Errorf("requests of a bot in a second = %d", got)
 		}
 		if got := factoryConfig.FieldByName("UploadMediaOnly").Bool(); got != test.option {

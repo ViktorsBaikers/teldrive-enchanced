@@ -222,7 +222,7 @@ func testPausedStream(t *testing.T, firstWaits time.Duration) {
 
 func TestFactoryPacesTheDownloadsOfBots(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", DownloadRate: 2})
+		factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", DownloadRate: 4})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +236,7 @@ func TestFactoryPacesTheDownloadsOfBots(t *testing.T) {
 			_, _ = api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}})
 		}
 		if !factory.PacesDownloads() || !factory.DownloadBusy(55) || slot.remaining() <= 0 || factory.LookupFlooded(55) {
-			t.Fatal("the bot is not busy after the requests of a second")
+			t.Fatal("the bot is not busy after the requests of half a second")
 		}
 		if slot.owner = true; slot.remaining() > 0 {
 			t.Fatal("the rate of bots holds for the owner's account")

@@ -59,7 +59,7 @@ telegram:
   # Accounts one stream may use when Telegram makes it wait; 1 keeps it on one.
   download-stream-bots: 8
   # File requests a second of one account before another one takes over; 0 sets no rate.
-  download-bot-rate: 15
+  download-bot-rate: 10
   # Telegram limits the speed of file content over the regular addresses of a data center.
   # This needs more than one connection per bot. Uploads use it without download-client-pool too.
   download-media-only: true

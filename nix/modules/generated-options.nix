@@ -254,7 +254,7 @@
     "download-bot-rate" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
       default = null;
-      description = "File requests of up to 1 MiB that one bot sends in a second before a download stream goes on through another one, or waits when there is none; Telegram answers a bot that sends more than about 16 a second with flood waits; zero sets no rate (Default: 15) [validate: min=0,max=1000]";
+      description = "File requests of up to 1 MiB that one bot sends in a second before a download stream goes on through another one, or waits when there is none; Telegram takes about 16 a second from a single bot and fewer from each when many bots read at once, and answers more with flood waits; zero sets no rate (Default: 10) [validate: min=0,max=1000]";
     };
     "download-media-only" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);

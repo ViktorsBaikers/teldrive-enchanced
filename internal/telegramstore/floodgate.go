@@ -88,8 +88,10 @@ func (g *floodGate) recover() {
 	g.since = now
 }
 
-// pause is how long the account should send no upload.getFile to stay within its rate, with
-// the requests of one second as reserve.
+// burst is how many requests may go out at once: those of half a second.
+func (g *floodGate) burst() float64 { return max(1, float64(g.rate)/2) }
+
+// pause is how long the account should send no upload.getFile to stay within its rate.
 func (g *floodGate) pause() time.Duration {
 	if g.rate <= 0 {
 		return 0
@@ -97,7 +99,7 @@ func (g *floodGate) pause() time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.recover()
-	return time.Duration(math.Ceil(max(0, g.spent+1-float64(g.rate)) / float64(g.rate) * float64(time.Second)))
+	return time.Duration(math.Ceil(max(0, g.spent+1-g.burst()) / float64(g.rate) * float64(time.Second)))
 }
 
 // take spends one upload.getFile if the rate allows it now.
@@ -105,7 +107,7 @@ func (g *floodGate) take() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.recover()
-	if g.spent+1 > float64(g.rate) {
+	if g.spent+1 > g.burst() {
 		return false
 	}
 	g.spent++

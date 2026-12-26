@@ -173,7 +173,7 @@ Defaults are runtime values, not production recommendations.
 
 <ConfigOption name={"telegram.dial-timeout"} flag={"--telegram-dial-timeout"} env={"TELDRIVE_TELEGRAM_DIAL_TIMEOUT"} defaultValue={"10s"} description={"Telegram connection timeout"} />
 
-<ConfigOption name={"telegram.download-bot-rate"} flag={"--telegram-download-bot-rate"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_BOT_RATE"} defaultValue={"15"} description={"File requests of up to 1 MiB that one bot sends in a second before a download stream goes on through another one, or waits when there is none; Telegram answers a bot that sends more than about 16 a second with flood waits; zero sets no rate"} />
+<ConfigOption name={"telegram.download-bot-rate"} flag={"--telegram-download-bot-rate"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_BOT_RATE"} defaultValue={"10"} description={"File requests of up to 1 MiB that one bot sends in a second before a download stream goes on through another one, or waits when there is none; Telegram takes about 16 a second from a single bot and fewer from each when many bots read at once, and answers more with flood waits; zero sets no rate"} />
 
 <ConfigOption name={"telegram.download-bots"} flag={"--telegram-download-bots"} env={"TELDRIVE_TELEGRAM_DOWNLOAD_BOTS"} defaultValue={"0"} description={"Maximum enabled bots used for download rotation; zero uses the authenticated user"} />
 
