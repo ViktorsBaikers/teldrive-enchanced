@@ -169,6 +169,7 @@ func confirmLost(ctx context.Context, lister telegramstore.DocumentMessageLister
 		if err != nil {
 			return nil, err
 		}
+		pace.next = time.Now().Add(lookupInterval) // lister may have repeated it
 		for _, id := range ids {
 			if exists, answered := exist[id]; exists {
 				seen[id] = struct{}{}

@@ -26,10 +26,10 @@ import (
 )
 
 type catalogPart struct {
-	channel, message int64
-	file             pgtype.UUID
-	created          time.Time
-	lost             bool
+	user, channel, message int64
+	file                   pgtype.UUID
+	created                time.Time
+	lost                   bool
 }
 
 // memoryCatalog answers the queries of the checks from memory.
@@ -68,7 +68,7 @@ func (m *memoryCatalog) Query(_ context.Context, query string, args ...any) (pgx
 		}
 	case strings.Contains(query, "ListChannelReferencedParts"):
 		for _, part := range m.parts {
-			if part.channel == args[0] {
+			if part.channel == args[0] && part.user == args[1] {
 				result.rows = append(result.rows, []any{part.message, part.file, "private name", pgtype.Int8{}, part.lost})
 			}
 		}
@@ -80,7 +80,7 @@ func (m *memoryCatalog) Query(_ context.Context, query string, args ...any) (pgx
 				if due.After(until) {
 					continue
 				}
-				if part.channel == args[3] && !part.lost && (due.After(since) || due.Equal(since) && part.message > after) {
+				if part.user == args[1] && part.channel == args[3] && !part.lost && (due.After(since) || due.Equal(since) && part.message > after) {
 					result.rows = append(result.rows, []any{part.message, part.file, pgtype.Timestamptz{Time: part.created, Valid: true}, pgtype.Timestamptz{Time: due, Valid: true}})
 				}
 				break
@@ -128,9 +128,15 @@ func (m *memoryCatalog) lost(channel int64) (messages []int64) {
 	return messages
 }
 
+// add gives the messages to the first user of the channel.
 func (m *memoryCatalog) add(channel int64, age time.Duration, messages ...int64) {
+	owner := slices.IndexFunc(m.channels, func(c *sqlcgen.Channel) bool { return c.ChannelID == channel })
+	m.addFor(m.channels[owner].UserID, channel, age, messages...)
+}
+
+func (m *memoryCatalog) addFor(user, channel int64, age time.Duration, messages ...int64) {
 	for _, message := range messages {
-		m.parts = append(m.parts, &catalogPart{channel: channel, message: message, file: pgtype.UUID{Bytes: uuid.New(), Valid: true}, created: time.Now().Add(-age)})
+		m.parts = append(m.parts, &catalogPart{user: user, channel: channel, message: message, file: pgtype.UUID{Bytes: uuid.New(), Valid: true}, created: time.Now().Add(-age)})
 	}
 }
 
@@ -271,7 +277,7 @@ func TestNewFilesAreAskedForWithoutAGap(t *testing.T) {
 			}
 			output, err := (&NewFilesCheckWorker{queries: sqlcgen.New(catalog), lister: telegram}).check(t.Context(), test.last, unsaved)
 			slices.Sort(telegram.asked[1])
-			if err != nil || !slices.Equal(telegram.asked[1], test.want) || output.Checked != len(test.want) || len(output.Behind) != 0 || output.Until.Before(now) {
+			if err != nil || !slices.Equal(telegram.asked[1], test.want) || output.Checked != len(test.want) || len(output.Unfinished) != 0 || output.Until.Before(now) {
 				t.Errorf("%s: asked for %v, want %v; %+v, %v", name, telegram.asked[1], test.want, output, err)
 			}
 		}
@@ -298,8 +304,8 @@ func TestNewFilesCheckMarksOnlyWhatAReadableChannelLost(t *testing.T) {
 			t.Errorf("marked %v after asking for %v; %+v, %v", catalog.lost(1), telegram.asked[1], output, err)
 		}
 		for _, channel := range []int64{2, 3, 4} { // no answer, an answer that shows nothing, known as unreadable
-			if lost := catalog.lost(channel); len(lost) != 0 || !output.Behind[channel].Equal(last.Until) {
-				t.Errorf("channel %d: marked %v, next check starts at %v", channel, lost, output.Behind[channel])
+			if lost := catalog.lost(channel); len(lost) != 0 || !output.Unfinished[newFilesKey(catalog.channels[channel-1])].Since.Equal(last.Until) {
+				t.Errorf("channel %d: marked %v, next check starts at %+v", channel, lost, output.Unfinished)
 			}
 		}
 		if lines := log.String(); strings.Count(lines, "new_files.part_missing") != 1 || strings.Count(lines, "new_files.channel_not_read") != 2 ||
@@ -309,7 +315,7 @@ func TestNewFilesCheckMarksOnlyWhatAReadableChannelLost(t *testing.T) {
 
 		log.Reset()
 		telegram.failure, telegram.there[2] = nil, []int64{10, 11}
-		if output, err = worker.check(t.Context(), output, unsaved); err != nil || len(output.Behind) != 2 || log.Len() != 0 {
+		if output, err = worker.check(t.Context(), output, unsaved); err != nil || len(output.Unfinished) != 2 || log.Len() != 0 {
 			t.Errorf("second check: %+v, %v, log %s", output, err, log.String())
 		}
 	})

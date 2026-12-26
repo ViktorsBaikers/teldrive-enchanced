@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
@@ -33,6 +34,7 @@ const (
 
 var (
 	errChannelShowsNothing = errors.New("Telegram shows no message of this channel")
+	errTooManyMissing      = errors.New("more than 1,000 messages and more than a tenth of the new files are missing")
 	errNewFilesDelayed     = errors.New("the check of new files has not caught up for a day")
 )
 
@@ -45,19 +47,22 @@ func (NewFilesCheckArgs) InsertOpts() river.InsertOpts {
 }
 
 // NewFilesCheckOutput also tells the next check where to start: at Until, and for a channel that is
-// not finished at its own time in Behind, from the place in Progress.
+// not finished at its own place in Unfinished.
 type NewFilesCheckOutput struct {
-	Until    time.Time                  `json:"until"`
-	Channels int                        `json:"channels"`
-	Checked  int                        `json:"checked"`
-	Lost     int                        `json:"lost"`
-	Behind   map[int64]time.Time        `json:"behind"`
-	Progress map[int64]newFilesProgress `json:"progress,omitempty"`
+	Until    time.Time `json:"until"`
+	Channels int       `json:"channels"`
+	Checked  int       `json:"checked"`
+	Lost     int       `json:"lost"`
+	// Unfinished has the keys of newFilesKey.
+	Unfinished map[string]newFilesProgress `json:"unfinished,omitempty"`
+	// Behind is only read: 1.0.4 wrote the start of an unfinished channel here, for all its users.
+	Behind map[int64]time.Time `json:"behind,omitempty"`
 }
 
-// newFilesProgress is what is known since the time in Behind. The parts are asked for in the order of
+// newFilesProgress is what is known since Since. The parts are asked for in the order of
 // ListNewFileParts, so everything up to At and After has an answer.
 type newFilesProgress struct {
+	Since   time.Time `json:"since"`
 	At      time.Time `json:"at,omitzero"`
 	After   int64     `json:"after,omitempty"`
 	Checked int       `json:"checked,omitempty"`
@@ -65,6 +70,11 @@ type newFilesProgress struct {
 	Absent []int64 `json:"absent,omitempty"`
 	// Delayed is since when the channel is not finished. It is zero after a line in the log about that.
 	Delayed time.Time `json:"delayed,omitzero"`
+}
+
+// newFilesKey names the user too: several can have the same channel.
+func newFilesKey(channel *sqlcgen.Channel) string {
+	return fmt.Sprintf("%d/%d", channel.UserID, channel.ChannelID)
 }
 
 // NewFilesCheckWorker asks Telegram whether the messages of new files are still there: about one hour,
@@ -87,29 +97,35 @@ func (*NewFilesCheckWorker) Timeout(*river.Job[NewFilesCheckArgs]) time.Duration
 // lastNewFilesCheck returns the latest output, also of a check that was cut off. It returns nothing if
 // River has deleted the job already, a day after its end.
 func lastNewFilesCheck(ctx context.Context) (NewFilesCheckOutput, error) {
-	var last NewFilesCheckOutput
 	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
 	if err != nil {
-		return last, fmt.Errorf("get River client: %w", err)
+		return NewFilesCheckOutput{}, fmt.Errorf("get River client: %w", err)
 	}
 	found, err := client.JobList(ctx, river.NewJobListParams().Kinds(NewFilesCheckKind).
 		OrderBy(river.JobListOrderByID, river.SortOrderDesc).First(20))
 	if err != nil {
-		return last, fmt.Errorf("find the last check of new files: %w", err)
+		return NewFilesCheckOutput{}, fmt.Errorf("find the last check of new files: %w", err)
 	}
-	for _, job := range found.Jobs {
+	return latestNewFilesOutput(ctx, found.Jobs), nil
+}
+
+// latestNewFilesOutput leaves out what cannot be read, and what was written while the clock was ahead.
+func latestNewFilesOutput(ctx context.Context, found []*rivertype.JobRow) (last NewFilesCheckOutput) {
+	now := time.Now()
+	for _, job := range found {
 		if len(job.Output()) == 0 {
 			continue
 		}
 		var output NewFilesCheckOutput
 		if err := json.Unmarshal(job.Output(), &output); err != nil {
-			return NewFilesCheckOutput{}, fmt.Errorf("read the last check of new files: %w", err)
+			slog.InfoContext(ctx, "output of an earlier check of new files ignored", "job_id", job.ID, "error", err)
+			continue
 		}
-		if output.Until.After(last.Until) {
+		if output.Until.After(last.Until) && !output.Until.After(now) {
 			last = output
 		}
 	}
-	return last, nil
+	return last
 }
 
 func (w *NewFilesCheckWorker) Work(ctx context.Context, job *river.Job[NewFilesCheckArgs]) error {
@@ -141,125 +157,147 @@ func (w *NewFilesCheckWorker) check(ctx context.Context, last NewFilesCheckOutpu
 		return NewFilesCheckOutput{}, fmt.Errorf("list channels for the check of new files: %w", err)
 	}
 	output := NewFilesCheckOutput{
-		Until: time.Now().UTC(), Channels: len(channels), Behind: map[int64]time.Time{}, Progress: map[int64]newFilesProgress{},
+		Until: time.Now().UTC(), Channels: len(channels), Unfinished: map[string]newFilesProgress{},
 	}
 	for _, channel := range channels {
-		since, wasBehind := last.Behind[channel.ChannelID]
-		progress := last.Progress[channel.ChannelID]
-		if !wasBehind {
-			since, progress = last.Until, newFilesProgress{Delayed: output.Until}
+		progress, unfinished := last.Unfinished[newFilesKey(channel)]
+		if !unfinished {
+			progress = newFilesProgress{Since: last.Until, Delayed: output.Until}
+			if since, behind := last.Behind[channel.ChannelID]; behind {
+				progress = newFilesProgress{Since: since}
+			}
 		}
-		if earliest := output.Until.Add(-newFilesMaxGap); since.Before(earliest) {
-			since = earliest
+		if earliest := output.Until.Add(-newFilesMaxGap); progress.Since.Before(earliest) {
+			progress.Since = earliest
 		}
 		if !canBeRead(channel) {
 			progress.Delayed = output.Until // the Problems page tells it already
 		}
-		output.Behind[channel.ChannelID], output.Progress[channel.ChannelID] = since, progress
+		output.Unfinished[newFilesKey(channel)] = progress
 	}
 	pace := &lookupPace{end: output.Until.Add(newFilesRound)}
+	refused := make(map[int64]bool) // users whose account has to wait
 	for _, channel := range channels {
-		if !canBeRead(channel) {
+		if !canBeRead(channel) || refused[channel.UserID] {
 			continue
 		}
+		key := newFilesKey(channel)
 		err := w.checkChannel(ctx, channel, &output, pace, save)
 		if err == nil {
-			delete(output.Behind, channel.ChannelID)
-			delete(output.Progress, channel.ChannelID)
+			delete(output.Unfinished, key)
 			continue
 		}
-		if _, flood := tgerr.AsFloodWait(err); flood || errors.Is(err, errRoundOver) || ctx.Err() != nil {
-			slog.InfoContext(ctx, "check of new files goes on in the next round", "checked", output.Checked, "reason", err)
-			break
+		if errors.Is(err, errTooManyMissing) {
+			delete(output.Unfinished, key) // the same requests would end here again
+			channelNotRead(ctx, channel, err, "none of them is marked; the library check looks through the whole channel")
+			continue
 		}
-		progress := output.Progress[channel.ChannelID]
+		_, flood := tgerr.AsFloodWait(err)
+		over := errors.Is(err, errRoundOver) || ctx.Err() != nil
+		if flood || over {
+			slog.InfoContext(ctx, "check of new files goes on in the next round", "user_id", channel.UserID, "checked", output.Checked, "reason", err)
+			if over {
+				break
+			}
+			refused[channel.UserID] = true
+			continue
+		}
+		progress := output.Unfinished[key]
 		told := progress.Delayed.IsZero()
-		if errors.Is(err, errChannelShowsNothing) {
-			progress = newFilesProgress{} // its answers are worth nothing
-		}
 		progress.Delayed = time.Time{}
-		output.Progress[channel.ChannelID] = progress
+		output.Unfinished[key] = progress
 		if !told && !signedOut(ctx, NewFilesCheckKind, channel.UserID, err) {
-			channelNotRead(ctx, channel, err)
+			channelNotRead(ctx, channel, err, newFilesGoOn)
 		}
 	}
 	for _, channel := range channels {
-		progress, unfinished := output.Progress[channel.ChannelID]
-		if unfinished && !progress.Delayed.IsZero() && output.Until.Sub(progress.Delayed) >= newFilesMaxDelay {
+		progress := output.Unfinished[newFilesKey(channel)]
+		if !progress.Delayed.IsZero() && output.Until.Sub(progress.Delayed) >= newFilesMaxDelay {
 			progress.Delayed = time.Time{}
-			output.Progress[channel.ChannelID] = progress
-			channelNotRead(ctx, channel, errNewFilesDelayed)
+			output.Unfinished[newFilesKey(channel)] = progress
+			channelNotRead(ctx, channel, errNewFilesDelayed, newFilesGoOn)
 		}
 	}
 	return output, ctx.Err()
 }
 
+const newFilesGoOn = "nothing is marked without an answer; each next check goes on with this channel"
+
 func canBeRead(channel *sqlcgen.Channel) bool {
 	return channel.Health != sqlcgen.ChannelHealthDegraded && channel.Health != sqlcgen.ChannelHealthUnavailable
 }
 
-func channelNotRead(ctx context.Context, channel *sqlcgen.Channel, err error) {
+func channelNotRead(ctx context.Context, channel *sqlcgen.Channel, err error, consequence string) {
 	slog.LogAttrs(ctx, slog.LevelWarn, "new_files.channel_not_read", append(logging.ErrorAttrs(err),
 		slog.Int64("user_id", channel.UserID), slog.Int64("channel_id", channel.ChannelID),
-		slog.String("consequence", "nothing is marked without an answer; each next check goes on with this channel"))...)
+		slog.String("consequence", consequence))...)
 }
 
 func (w *NewFilesCheckWorker) checkChannel(ctx context.Context, channel *sqlcgen.Channel, output *NewFilesCheckOutput, pace *lookupPace, save func(NewFilesCheckOutput)) error {
-	progress := output.Progress[channel.ChannelID]
+	progress := output.Unfinished[newFilesKey(channel)]
 	keep := func() {
-		output.Progress[channel.ChannelID] = progress
+		output.Unfinished[newFilesKey(channel)] = progress
 		save(*output)
 	}
-	since := output.Behind[channel.ChannelID]
 	window := sqlcgen.ListNewFilePartsParams{
 		UserID: channel.UserID, ChannelID: channel.ChannelID, AfterID: math.MaxInt64,
-		Since: pgtype.Timestamptz{Time: since, Valid: true}, Until: pgtype.Timestamptz{Time: output.Until, Valid: true},
+		Since: pgtype.Timestamptz{Time: progress.Since, Valid: true}, Until: pgtype.Timestamptz{Time: output.Until, Valid: true},
 	}
 	rest := window
-	if !progress.At.Before(since) {
+	if !progress.At.Before(progress.Since) {
 		rest.Since.Time, rest.AfterID = progress.At, progress.After
 	}
 	parts, err := w.queries.ListNewFileParts(ctx, rest)
 	if err != nil {
 		return fmt.Errorf("list the parts of new files: %w", err)
 	}
-	total, looked := progress.Checked+len(parts), false
+	// An answer in which nothing exists counts only while the channel shows something: it can go dark at any time.
+	ask := func(ids []int64) (map[int64]bool, error) {
+		exist, err := askInTime(ctx, pace, func(ctx context.Context) (map[int64]bool, error) {
+			return w.lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, ids)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("ask for the messages of new files: %w", err)
+		}
+		if slices.ContainsFunc(ids, func(id int64) bool { return exist[id] }) {
+			return exist, nil
+		}
+		listed, err := w.listed(ctx, channel, pace)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if listed[id] {
+				exist[id] = true
+			}
+		}
+		return exist, nil
+	}
+	total := progress.Checked + len(parts)
 	for block := range slices.Chunk(parts, lookupMessages) {
 		ids := make([]int64, 0, len(block))
 		for _, part := range block {
 			ids = append(ids, part.MessageID)
 		}
-		exist, err := askInTime(ctx, pace, func(ctx context.Context) (map[int64]bool, error) {
-			return w.lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, ids)
-		})
+		exist, err := ask(ids)
 		if err != nil {
-			return fmt.Errorf("ask for the messages of new files: %w", err)
+			return err
 		}
 		absent := slices.Concat(progress.Absent, slices.DeleteFunc(ids, func(id int64) bool { return exist[id] }))
-		checked := progress.Checked + len(block)
 		if tooManyAbsent(len(absent), total) {
-			return errChannelShowsNothing
-		}
-		if len(absent) == checked && !looked {
-			listed, err := w.listed(ctx, channel, pace)
-			if err != nil {
-				return err
-			}
-			absent = slices.DeleteFunc(absent, func(id int64) bool { return listed[id] })
-			looked = true
+			return errTooManyMissing
 		}
 		end := block[len(block)-1]
-		progress.At, progress.After, progress.Checked, progress.Absent = end.DueAt.Time, end.MessageID, checked, absent
+		progress.At, progress.After, progress.Absent = end.DueAt.Time, end.MessageID, absent
+		progress.Checked += len(block)
 		output.Checked += len(block)
 		keep()
 	}
 	for len(progress.Absent) > 0 {
 		ids := progress.Absent[:min(len(progress.Absent), lookupMessages)]
-		exist, err := askInTime(ctx, pace, func(ctx context.Context) (map[int64]bool, error) {
-			return w.lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, ids)
-		})
+		exist, err := ask(ids)
 		if err != nil {
-			return fmt.Errorf("confirm missing messages: %w", err)
+			return err
 		}
 		lost, err := w.markMissing(ctx, channel, window, exist)
 		if err != nil {

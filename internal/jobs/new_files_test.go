@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
@@ -33,21 +35,43 @@ type countingTelegram struct {
 	gone     []int64
 	dark     bool
 	answered func()
+	denied   func(user int64) error
+	last     time.Time
+	opens    time.Time // the end of the last flood wait
+	hasty    int       // requests that came before lookupInterval or the flood wait was over
+	patient  int       // requests that would wait out a flood
 }
+
+var floodWaitMark = strings.TrimPrefix(fmt.Sprint(telegramstore.WithoutFloodWait(context.Background())), "context.Background")
 
 func (c *countingTelegram) take(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	now := time.Now()
+	if !c.last.IsZero() && now.Sub(c.last) < lookupInterval || now.Before(c.opens) {
+		c.hasty++
+	}
+	if !strings.Contains(fmt.Sprint(ctx), floodWaitMark) {
+		c.patient++
+	}
+	c.last = now
 	if n := len(c.sent) - c.limit; c.limit == 0 || n >= 0 && time.Since(c.sent[n]) < c.per {
 		c.refused++
+		c.opens = now.Add(31 * time.Second)
 		return fmt.Errorf("run: %w", &tgerr.Error{Code: 420, Type: "FLOOD_WAIT", Argument: 31})
 	}
 	c.sent = append(c.sent, time.Now())
 	return nil
 }
 
-func (c *countingTelegram) DocumentsExist(ctx context.Context, _, _ int64, ids []int64) (map[int64]bool, error) {
+func (c *countingTelegram) DocumentsExist(ctx context.Context, user, _ int64, ids []int64) (map[int64]bool, error) {
+	if c.denied != nil {
+		if err := c.denied(user); err != nil {
+			c.refused++
+			return nil, err
+		}
+	}
 	c.largest = max(c.largest, len(ids))
 	if err := c.take(ctx); err != nil {
 		return nil, err
@@ -81,6 +105,11 @@ func newFilesFixture(t *testing.T, parts int64, limit int, per time.Duration) (*
 		catalog.add(1, 2*time.Hour+time.Duration(id/7)*time.Second, id+1)
 	}
 	telegram := &countingTelegram{limit: limit, per: per, asked: make(map[int64]int)}
+	t.Cleanup(func() {
+		if telegram.hasty != 0 || telegram.patient != 0 {
+			t.Errorf("%d requests came too early, %d would wait out a flood", telegram.hasty, telegram.patient)
+		}
+	})
 	return catalog, telegram, &NewFilesCheckWorker{queries: sqlcgen.New(catalog), lister: telegram}, log
 }
 
@@ -115,9 +144,9 @@ func TestNewFilesCheckGetsThroughThirtyThousandMessages(t *testing.T) {
 				telegram.gone = []int64{17123}
 				var last NewFilesCheckOutput
 				rounds, answers := 0, 0
-				for ; rounds == 0 || len(last.Behind) > 0; rounds++ {
+				for ; rounds == 0 || len(last.Unfinished) > 0; rounds++ {
 					if rounds > test.rounds {
-						t.Fatalf("not through after %d rounds: %+v", rounds, last.Progress[1])
+						t.Fatalf("not through after %d rounds: %+v", rounds, last.Unfinished["7/1"])
 					}
 					saved := last
 					ctx, cancel := context.WithCancel(t.Context())
@@ -169,15 +198,15 @@ func TestNewFilesCheckMarksNothingInAChannelThatGoesDark(t *testing.T) {
 				answers := 0
 				telegram.answered = func() { answers++; telegram.dark = answers >= darkAfter }
 				output, err := worker.check(t.Context(), NewFilesCheckOutput{Until: since}, unsaved)
-				if err != nil || !output.Behind[1].Equal(since) || !output.Progress[1].At.IsZero() || len(output.Progress[1].Absent) != 0 {
-					t.Errorf("the next check does not start over: %+v, %v", output, err)
+				if err != nil || !output.Unfinished["7/1"].Since.Equal(since) || output.Unfinished["7/1"].Checked != darkAfter*100 || len(output.Unfinished["7/1"].Absent) != 0 {
+					t.Errorf("the next check does not go on after the last good answer: %+v, %v", output, err)
 				}
-				if darkAfter == 0 && len(telegram.sent) != 2 {
+				if len(telegram.sent) != darkAfter+2 {
 					t.Errorf("%d requests to a channel that shows nothing", len(telegram.sent))
 				}
 				telegram.answered, telegram.dark = nil, true
 				time.Sleep(30 * time.Minute)
-				if output, err = worker.check(t.Context(), overJSON(t, output), unsaved); err != nil || !output.Behind[1].Equal(since) {
+				if output, err = worker.check(t.Context(), overJSON(t, output), unsaved); err != nil || !output.Unfinished["7/1"].Since.Equal(since) {
 					t.Errorf("second check: %+v, %v", output, err)
 				}
 				if lost := catalog.lost(1); len(lost) != 0 || strings.Count(log.String(), "new_files.channel_not_read") != 1 {
@@ -185,7 +214,7 @@ func TestNewFilesCheckMarksNothingInAChannelThatGoesDark(t *testing.T) {
 				}
 				telegram.dark = false
 				time.Sleep(30 * time.Minute)
-				if output, err = worker.check(t.Context(), overJSON(t, output), unsaved); err != nil || len(output.Behind) != 0 || output.Checked != 8000 {
+				if output, err = worker.check(t.Context(), overJSON(t, output), unsaved); err != nil || len(output.Unfinished) != 0 || output.Checked != 8000-darkAfter*100 {
 					t.Errorf("readable again: %+v, %v", output, err)
 				}
 			})
@@ -202,7 +231,7 @@ func TestNewFilesCheckTellsOnceThatItStaysBehind(t *testing.T) {
 				t.Fatalf("after %v: log %s", time.Duration(round)*30*time.Minute, log)
 			}
 			var err error
-			if last, err = worker.check(t.Context(), overJSON(t, last), unsaved); err != nil || len(last.Behind) != 1 {
+			if last, err = worker.check(t.Context(), overJSON(t, last), unsaved); err != nil || len(last.Unfinished) != 1 {
 				t.Fatalf("%+v, %v", last, err)
 			}
 			time.Sleep(30 * time.Minute)
@@ -259,8 +288,8 @@ func TestLostPartsAreAskedForInPieces(t *testing.T) {
 				if (err != nil) != test.fails || time.Since(started) > lostPartsPatience+5*time.Minute {
 					t.Errorf("recheck = %v after %v", err, time.Since(started))
 				}
-				if len(telegram.sent) != test.requests || telegram.largest != 100 || db.marked != test.requests*100 {
-					t.Errorf("%d requests, the largest for %d messages, %d parts marked", len(telegram.sent), telegram.largest, db.marked)
+				if len(telegram.sent) != test.requests || telegram.largest != 100 || telegram.hasty != 0 || telegram.patient != 0 || db.marked != test.requests*100 {
+					t.Errorf("%d requests, %d too early, %d patient, the largest for %d messages, %d parts marked", len(telegram.sent), telegram.hasty, telegram.patient, telegram.largest, db.marked)
 				}
 			})
 		})
@@ -276,8 +305,173 @@ func TestConfirmingRepeatsOnlyTheRefusedRequest(t *testing.T) {
 		}
 		seen := make(map[int64]struct{})
 		_, err := confirmLost(t.Context(), &repeatingLister{DocumentMessageLister: telegram}, &sqlcgen.Channel{ChannelID: 1, UserID: 7}, seen, nil, absent)
-		if err != nil || len(seen) != 1000 || len(telegram.sent) != 10 || telegram.refused == 0 {
-			t.Errorf("confirmLost() = %v: %d seen, %d requests, %d refused", err, len(seen), len(telegram.sent), telegram.refused)
+		if err != nil || len(seen) != 1000 || len(telegram.sent) != 10 || telegram.refused == 0 || telegram.hasty != 0 {
+			t.Errorf("confirmLost() = %v: %d seen, %d requests, %d refused, %d too early", err, len(seen), len(telegram.sent), telegram.refused, telegram.hasty)
 		}
 	})
+}
+
+// Two users can have the same channel, each with files of their own.
+func TestNewFilesCheckKeepsTheUsersOfAChannelApart(t *testing.T) {
+	for name, fails := range map[string]bool{"both finish": false, "the first one stops halfway": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				catalog, telegram, worker, _ := newFilesFixture(t, 200, 7, time.Minute)
+				catalog.channels = append(catalog.channels, &sqlcgen.Channel{ChannelID: 1, UserID: 8})
+				for id := range int64(200) {
+					catalog.addFor(8, 1, 2*time.Hour+time.Duration(id/7)*time.Second, 1001+id)
+					catalog.addFor(8, 1, 20*time.Hour, 2001+id) // asked for by the check before
+				}
+				telegram.denied = func(user int64) error {
+					if fails && user == 7 && len(telegram.sent) == 1 {
+						return errors.New("connection lost")
+					}
+					return nil
+				}
+				output := NewFilesCheckOutput{Until: time.Now().Add(-10 * time.Hour)}
+				for range 3 {
+					var err error
+					if output, err = worker.check(t.Context(), overJSON(t, output), unsaved); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(30 * time.Minute)
+				}
+				for _, part := range catalog.parts {
+					if want := map[bool]int{true: 1}[part.message <= 2000]; telegram.asked[part.message] != want {
+						t.Fatalf("message %d asked for %d times, want %d", part.message, telegram.asked[part.message], want)
+					}
+				}
+			})
+		})
+	}
+}
+
+// Message 50 is there, but Telegram denies it once. The channel shows nothing any more after some answers,
+// and everything again two rounds later.
+func TestNewFilesCheckMarksNothingWhenTheChannelGoesDarkAfterAnAnswer(t *testing.T) {
+	for name, test := range map[string]struct {
+		parts   int64
+		answers int
+		stops   bool
+	}{
+		"between two rounds, 900 parts":             {900, 5, true},
+		"between two rounds, 1,500 parts":           {1500, 5, true},
+		"between two rounds, before the confirming": {300, 3, true},
+		"within a round":                            {900, 5, false},
+		"within a round, before the confirming":     {300, 3, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				catalog, telegram, worker, _ := newFilesFixture(t, test.parts, 7, time.Minute)
+				telegram.gone = []int64{50}
+				answers := 0
+				telegram.answered = func() {
+					if answers++; answers == test.answers {
+						telegram.dark, telegram.gone = true, nil
+					}
+				}
+				telegram.denied = func(int64) error {
+					if test.stops && answers == test.answers {
+						answers++
+						return &tgerr.Error{Code: 420, Type: "FLOOD_WAIT", Argument: 31}
+					}
+					return nil
+				}
+				output := NewFilesCheckOutput{Until: time.Now().Add(-10 * time.Hour)}
+				for round := range 5 {
+					var err error
+					if output, err = worker.check(t.Context(), overJSON(t, output), unsaved); err != nil {
+						t.Fatal(err)
+					}
+					if lost := catalog.lost(1); len(lost) != 0 {
+						t.Fatalf("round %d marked %d messages that are there", round, len(lost))
+					}
+					telegram.dark = telegram.dark && round < 3
+					time.Sleep(30 * time.Minute)
+				}
+				for id := range test.parts {
+					if telegram.asked[id+1] == 0 {
+						t.Fatalf("never asked for message %d", id+1)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestNewFilesCheckGoesOnWithOtherUsersAfterARefusal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog, telegram, worker, _ := newFilesFixture(t, 1, 7, time.Minute)
+		catalog.channels = append(catalog.channels, &sqlcgen.Channel{ChannelID: 2, UserID: 7}, &sqlcgen.Channel{ChannelID: 3, UserID: 8})
+		catalog.add(2, 2*time.Hour, 2)
+		catalog.add(3, 2*time.Hour, 3)
+		telegram.denied = func(user int64) error {
+			if user == 7 {
+				return &tgerr.Error{Code: 420, Type: "FLOOD_WAIT", Argument: 31}
+			}
+			return nil
+		}
+		if _, err := worker.check(t.Context(), NewFilesCheckOutput{}, unsaved); err != nil || telegram.refused != 1 || telegram.asked[3] != 1 {
+			t.Errorf("check() = %v: %d requests refused, the other user asked %d times", err, telegram.refused, telegram.asked[3])
+		}
+	})
+}
+
+func TestNewFilesCheckLeavesAGreatLossToTheLibraryCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog, telegram, worker, log := newFilesFixture(t, 3000, 7, time.Minute)
+		for id := range int64(1500) {
+			telegram.gone = append(telegram.gone, id+1)
+		}
+		var output NewFilesCheckOutput
+		for range 3 {
+			var err error
+			if output, err = worker.check(t.Context(), overJSON(t, output), unsaved); err != nil || len(output.Unfinished) != 0 {
+				t.Fatalf("%+v, %v", output, err)
+			}
+			time.Sleep(30 * time.Minute)
+		}
+		for id, times := range telegram.asked {
+			if times != 1 {
+				t.Fatalf("message %d asked for %d times", id, times)
+			}
+		}
+		if lost := catalog.lost(1); len(lost) != 0 || strings.Count(log.String(), "new_files.channel_not_read") != 1 {
+			t.Errorf("marked %d, log %s", len(lost), log)
+		}
+	})
+}
+
+func TestNewFilesCheckIsNotLateWhileTheChannelCannotBeRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog, _, worker, log := newFilesFixture(t, 1, 0, 0)
+		catalog.channels[0].Health = sqlcgen.ChannelHealthDegraded
+		var output NewFilesCheckOutput
+		for _, pause := range []time.Duration{30 * time.Hour, 30 * time.Minute} {
+			output, _ = worker.check(t.Context(), overJSON(t, output), unsaved)
+			time.Sleep(pause)
+		}
+		catalog.channels[0].Health = sqlcgen.ChannelHealthHealthy
+		if output, _ = worker.check(t.Context(), overJSON(t, output), unsaved); len(output.Unfinished) != 1 || log.Len() != 0 {
+			t.Errorf("%+v, log %s", output, log)
+		}
+	})
+}
+
+func TestLatestOutputOfTheNewFilesCheck(t *testing.T) {
+	now := time.Now()
+	job := func(output string) *rivertype.JobRow {
+		return &rivertype.JobRow{Metadata: []byte(`{"output":` + output + `}`)}
+	}
+	until := func(age time.Duration) string { return `"until":"` + now.Add(-age).Format(time.RFC3339Nano) + `"` }
+	last := latestNewFilesOutput(t.Context(), []*rivertype.JobRow{
+		{Metadata: []byte(`{}`)},                       // the job that asks
+		job(`{` + until(-10*time.Hour) + `}`),          // the clock was ahead
+		job(`{` + until(time.Minute) + `,"behind":7}`), // cannot be read
+		job(`{` + until(2*time.Hour) + `}`),
+		job(`{` + until(time.Hour) + `,"behind":{"1":"2026-01-01T00:00:00Z"}}`), // a repeated one
+	})
+	if !last.Until.Equal(now.Add(-time.Hour)) || len(last.Behind) != 1 {
+		t.Errorf("latest output = %+v", last)
+	}
 }
