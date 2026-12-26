@@ -141,7 +141,7 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 		return nil, ErrInvalidRequest
 	}
 	if message, ok := ctx.Value(downloadMessageKey{}).(downloadMessage); ok {
-		ctx = withKnowsDocument(ctx, func(accountID int64) bool {
+		ctx = WithKnowsDocument(ctx, func(accountID int64) bool {
 			return p.documents.known(ctx, accountID, message.channelID, message.messageID)
 		})
 	}

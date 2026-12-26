@@ -62,6 +62,41 @@ type floodGate struct {
 	maxWait   time.Duration // zero: no limit
 	mu        sync.Mutex
 	deadlines map[uint32]floodDeadline // only methods whose wait has not passed
+
+	// rate is how many upload.getFile a second the account should send, zero for any number.
+	// Telegram takes a burst and then a steady number a second from each account, and refuses
+	// all requests for a second or two when there are more.
+	rate  int
+	spent float64 // requests that the rate has not made up for yet
+	since time.Time
+}
+
+func (g *floodGate) spend(key uint32) {
+	if key != tg.UploadGetFileRequestTypeID || g.rate <= 0 {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.recover()
+	g.spent++
+}
+
+func (g *floodGate) recover() {
+	now := g.clock.now()
+	g.spent = max(0, g.spent-now.Sub(g.since).Seconds()*float64(g.rate))
+	g.since = now
+}
+
+// pause is how long the account should send no upload.getFile to stay within its rate, with
+// the requests of one second as reserve.
+func (g *floodGate) pause() time.Duration {
+	if g.rate <= 0 {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.recover()
+	return time.Duration(max(0, g.spent+1-float64(g.rate)) / float64(g.rate) * float64(time.Second))
 }
 
 func newFloodGate(accountID int64, clock floodClock, maxWait time.Duration) *floodGate {
@@ -171,6 +206,9 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 				if failFast {
 					return &floodedError{cause: err}
 				}
+				if d > lookupPatience && impatientLookup(ctx, key) {
+					return &notedFlood{err}
+				}
 				if isLifecycleRPC(input) || (maxWait > 0 && d > maxWait) || (maxRetries > 0 && retries >= maxRetries) {
 					return err
 				}
@@ -207,8 +245,22 @@ func failsFast(ctx context.Context, key uint32) bool {
 	return ok && slot.failFast && key == tg.UploadGetFileRequestTypeID
 }
 
+type impatientLookupKey struct{}
+
+// lookupPatience is the longest flood wait of a lookup while another account may know the document.
+const lookupPatience = 2 * time.Second
+
+func impatientLookup(ctx context.Context, key uint32) bool {
+	return key == tg.ChannelsGetMessagesRequestTypeID && ctx.Value(impatientLookupKey{}) != nil
+}
+
 // admit waits until the request may be sent, or refuses it.
 func (g *floodGate) admit(ctx context.Context, key uint32) error {
+	if impatientLookup(ctx, key) {
+		if left, cause := g.remaining(key); left > lookupPatience {
+			return &notedFlood{cause}
+		}
+	}
 	if failsFast(ctx, key) {
 		if left, cause := g.remaining(key); left > 0 {
 			return &floodedError{cause: &notedFlood{cause}}
@@ -225,6 +277,7 @@ func (g *floodGate) again(next tg.Invoker) telegram.InvokeFunc {
 		if err := g.admit(ctx, rpcKey(input)); err != nil {
 			return err
 		}
+		g.spend(rpcKey(input))
 		return next.Invoke(ctx, input, output)
 	}
 }
@@ -254,18 +307,23 @@ type floodedError struct{ cause error }
 func (e *floodedError) Error() string { return e.cause.Error() }
 func (e *floodedError) Unwrap() error { return e.cause }
 
-// remaining is how long the account must still wait before upload.getFile.
+// remaining is how long the account must, or to stay within its rate should, still wait before upload.getFile.
 func (s *floodGateSlot) remaining() time.Duration {
 	g := s.gate.Load()
 	if g == nil {
 		return 0
 	}
 	left, _ := g.remaining(tg.UploadGetFileRequestTypeID)
-	return left
+	return max(left, g.pause())
 }
 
 func (s *floodGateSlot) Wait(ctx context.Context, key uint32) error {
 	if g := s.gate.Load(); g != nil {
+		if pause := g.pause(); pause > 0 && key == tg.UploadGetFileRequestTypeID {
+			if err := g.clock.sleep(ctx, pause); err != nil {
+				return err
+			}
+		}
 		return g.Wait(ctx, key)
 	}
 	return ctx.Err()

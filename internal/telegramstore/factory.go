@@ -70,6 +70,9 @@ type FactoryConfig struct {
 	// while those do not work.
 	DownloadMediaOnly bool
 	UploadMediaOnly   bool
+	// DownloadRate is how many upload.getFile a second an account sends before a read goes on
+	// through another account, or waits when there is none. Zero means any number.
+	DownloadRate int
 	// PublicKeys are those of a test server. Empty means those of Telegram.
 	PublicKeys []telegram.PublicKey
 }
@@ -553,6 +556,7 @@ func (f *Factory) floodGate(accountID int64) *floodGate {
 	gate, ok := f.gates[accountID]
 	if !ok {
 		gate = newFloodGate(accountID, f.floodClock, f.config.FloodWaitMaxWait)
+		gate.rate = f.config.DownloadRate
 		f.gates[accountID] = gate
 	}
 	return gate
@@ -561,6 +565,15 @@ func (f *Factory) floodGate(accountID int64) *floodGate {
 // DownloadFlooded reports whether the account must wait before upload.getFile.
 func (f *Factory) DownloadFlooded(accountID int64) bool {
 	return f.flooded(accountID, tg.UploadGetFileRequestTypeID)
+}
+
+// DownloadBusy reports whether the account must, or to stay within its rate should, wait before
+// upload.getFile.
+func (f *Factory) DownloadBusy(accountID int64) bool {
+	f.limitersMu.Lock()
+	gate := f.gates[accountID]
+	f.limitersMu.Unlock()
+	return gate != nil && gate.pause() > 0 || f.DownloadFlooded(accountID)
 }
 
 // LookupFlooded reports whether the account must wait before it may look up a message.

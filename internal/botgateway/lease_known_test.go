@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/secureblob"
+	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 func TestWithoutLookup(t *testing.T) {
@@ -13,24 +15,27 @@ func TestWithoutLookup(t *testing.T) {
 		known, busy, flooded, limited, used []int64
 		want                                []int64
 	}{
-		"nobody knows it":                       {want: []int64{101, 102, 103, 104}},
-		"one knows it":                          {known: []int64{103}, want: []int64{103}},
-		"all that know it are busy":             {known: []int64{103}, busy: []int64{103}, want: []int64{101, 102, 104}},
-		"busy, and lookups are limited":         {known: []int64{103}, busy: []int64{103}, limited: []int64{101}, want: []int64{103}},
-		"waits for getFile":                     {known: []int64{103}, flooded: []int64{103}, want: []int64{101, 102, 104}},
-		"waits for getFile, lookups limited":    {known: []int64{103}, flooded: []int64{103}, limited: []int64{101}, want: []int64{103}},
-		"nobody knows it, lookups limited":      {limited: []int64{101, 102}, want: []int64{103, 104}},
-		"nobody knows it, all lookups limited":  {limited: []int64{101, 102, 103, 104}, want: []int64{101, 102, 103, 104}},
-		"further one that knows it":             {known: []int64{101, 103}, used: []int64{101}, want: []int64{103}},
-		"further one, lookups limited":          {known: []int64{101}, used: []int64{101}, limited: []int64{102}, want: []int64{none}},
-		"further one after a refused lookup":    {used: []int64{101}, limited: []int64{101}, want: []int64{102, 103, 104}},
-		"further one, all others wait for file": {used: []int64{101}, flooded: []int64{102, 103, 104}, want: []int64{none}},
+		"nobody knows it":                                           {want: []int64{101, 102, 103, 104}},
+		"one knows it":                                              {known: []int64{103}, want: []int64{103}},
+		"all that know it are busy":                                 {known: []int64{103}, busy: []int64{103}, want: []int64{101, 102, 104}},
+		"busy, and lookups are limited":                             {known: []int64{103}, busy: []int64{103}, limited: []int64{101, 102}, want: []int64{103}},
+		"busy, and one other bot may not look up":                   {known: []int64{103}, busy: []int64{103}, limited: []int64{101}, want: []int64{102, 104}},
+		"waits for getFile":                                         {known: []int64{103}, flooded: []int64{103}, want: []int64{101, 102, 104}},
+		"waits for getFile, lookups limited":                        {known: []int64{103}, flooded: []int64{103}, limited: []int64{101, 102}, want: []int64{103}},
+		"nobody knows it, lookups limited":                          {limited: []int64{101, 102}, want: []int64{103, 104}},
+		"nobody knows it, all lookups limited":                      {limited: []int64{101, 102, 103, 104}, want: []int64{101, 102, 103, 104}},
+		"further one that knows it":                                 {known: []int64{101, 103}, used: []int64{101}, want: []int64{103}},
+		"further one, lookups limited, the used one waits":          {known: []int64{101}, used: []int64{101}, flooded: []int64{101}, limited: []int64{102, 103}, want: []int64{none}},
+		"further one, lookups limited, the used one failed":         {known: []int64{101}, used: []int64{101}, limited: []int64{102, 103}, want: []int64{104}},
+		"further one, lookups limited, the one that knows it waits": {known: []int64{103}, used: []int64{102}, flooded: []int64{103}, limited: []int64{101, 102}, want: []int64{103}},
+		"further one after a refused lookup":                        {used: []int64{101}, limited: []int64{101}, want: []int64{102, 103, 104}},
+		"further one, all others wait for file":                     {used: []int64{101}, flooded: []int64{102, 103, 104}, want: []int64{none}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := func(ids []int64) func(int64) bool {
 				return func(id int64) bool { return slices.Contains(ids, id) }
 			}
-			runner := &UploadAwareRunner{lookupFlooded: in(test.limited)}
+			runner := &UploadAwareRunner{lookupFlooded: in(test.limited), flooded: in(test.flooded)}
 			runner.load.connections = map[int64]int{}
 			for _, id := range test.busy {
 				runner.load.connections[id] = 4
@@ -56,5 +61,26 @@ func TestWithoutLookup(t *testing.T) {
 				t.Fatalf("bots = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+// Through the real runner: the bot that knows the document gets each read, whatever the rotation says.
+func TestLeaseTheBotThatKnowsTheDocument(t *testing.T) {
+	factory, err := telegramstore.NewFactory(telegramstore.FactoryConfig{AppID: 1, AppHash: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &UploadAwareRunner{
+		queries: sqlcgen.New(eligibleBots{ids: []int64{101, 102, 103, 104}}), selector: &memoryBotSelector{},
+		cipher: new(secureblob.Cipher), factory: factory, fallback: telegramstore.ClientRunner{}, downloadBots: 4,
+		flooded: factory.DownloadBusy, lookupFlooded: factory.LookupFlooded,
+	}
+	for range 5 {
+		ctx := telegramstore.WithKnowsDocument(t.Context(), func(id int64) bool { return id == 103 })
+		lease, err := runner.LeaseAccount(ctx, 1001, telegramstore.OperationDownload, 4)
+		if err != nil || lease.AccountID() != 103 {
+			t.Fatalf("lease = %v, %v, want bot 103", lease, err)
+		}
+		lease.Release()
 	}
 }

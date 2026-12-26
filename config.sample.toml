@@ -54,7 +54,9 @@ download-read-buffers = 32
 download-read-parallel = 4
 # The four options below need download-client-pool.
 # Accounts one stream may use when Telegram makes it wait; 1 keeps it on one.
-download-stream-bots = 4
+download-stream-bots = 8
+# File requests a second of one account before another one takes over; 0 sets no rate.
+download-account-rate = 15
 # Telegram limits the speed of file content over the regular addresses of a data center.
 # This needs more than one connection per bot. Uploads use it without download-client-pool too.
 download-media-only = true

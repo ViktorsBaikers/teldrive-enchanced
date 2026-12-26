@@ -379,6 +379,12 @@ func (l *documentLookup) known(ctx context.Context, clientID, channelID, message
 	return l.cache != nil && l.cache.Get(ctx, documentKey(clientID, channelID, messageID), &document) == nil
 }
 
+func (l *documentLookup) forget(ctx context.Context, clientID int64, request RangeRequest) {
+	if l != nil && l.cache != nil {
+		_ = l.cache.Delete(ctx, documentKey(clientID, request.ChannelID, request.MessageID))
+	}
+}
+
 // locate also learns the places of the siblings, which the client most likely needs next.
 func (l *documentLookup) locate(ctx context.Context, api *tg.Client, channelID, messageID int64, siblings []int64) (cachedDocumentLocation, error) {
 	clientID, ok := ClientID(ctx)
@@ -392,7 +398,7 @@ func (l *documentLookup) locate(ctx context.Context, api *tg.Client, channelID, 
 	ids := messageBatch(messageID, siblings)
 	var answer singleflight.Result
 	select {
-	case answer = <-l.asking.DoChan(cache.Key(clientID, channelID, ids), func() (any, error) {
+	case answer = <-l.asking.DoChan(cache.Key(clientID, channelID, ids, ctx.Value(impatientLookupKey{}) != nil), func() (any, error) {
 		// Others may wait for the answer when the caller has gone.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTelegramReadTimeout)
 		defer cancel()

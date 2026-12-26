@@ -148,12 +148,8 @@ func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause
 
 // searchLimit is how many accounts a stream may have used before it stops to look for one after
 // cause. A second account without an answer shows that Telegram or the network is at fault.
-// A flood wait is an answer, and another account may know the document already.
 func searchLimit(cause error) int {
 	failure, answered := tgerr.As(cause)
-	if answered && failure.IsOneOf(tgerr.ErrFloodWait, tgerr.ErrPremiumFloodWait) {
-		return maxSearchAccounts
-	}
 	if errors.Is(cause, context.DeadlineExceeded) || answered && (failure.Code >= 500 || failure.Code <= -500) {
 		return 2
 	}
@@ -376,6 +372,9 @@ func (r *accountRange) locate(ctx context.Context, account *streamAccount, limit
 	r.sources[account] = located
 	r.mu.Unlock()
 	defer close(located.ready)
+	if limited {
+		ctx = context.WithValue(ctx, impatientLookupKey{}, true)
+	}
 	session := account.session
 	api, err := session.client()
 	if err != nil {
@@ -409,9 +408,9 @@ func (r *accountRange) locateFor(ctx context.Context, account *streamAccount, li
 }
 
 // forget lets the last account try again without the short limits it had while
-// there was another one. It reports false when err was not a timeout.
+// there was another one. It reports false when err was neither a timeout nor a flood wait.
 func (r *accountRange) forget(account *streamAccount, err error) bool {
-	if !errors.Is(err, context.DeadlineExceeded) {
+	if _, flooded := tgerr.AsFloodWait(err); !flooded && !errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
 	r.mu.Lock()
@@ -452,6 +451,10 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 		cancel()
 		r.accounts.done(account, err == nil)
 		var flood *floodedError
+		if err != nil && located.err == nil && ctx.Err() == nil && !errors.As(err, &flood) && !aboutDocument(err) {
+			// The next reads go to an account that works.
+			account.session.documents.forget(ctx, account.session.clientID, r.request)
+		}
 		switch {
 		case err == nil:
 			return payload, nil

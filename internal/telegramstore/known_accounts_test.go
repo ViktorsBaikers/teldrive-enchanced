@@ -68,12 +68,71 @@ func TestReadsOfAFilmGoToTheBotThatKnowsIt(t *testing.T) {
 // Telegram refuses the lookups of two bots for half a minute; the third may ask.
 func TestStreamAsksAThirdBotWhenLookupsAreLimited(t *testing.T) {
 	inSim(t, 4*telegramReadChunk, 3, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		pool.documents.cache = cache.NewMemoryCache(1 << 20)
 		for _, bot := range sim.bots[:2] {
-			bot.messageErr = tgerr.New(420, "FLOOD_WAIT_29")
+			bot.messageErr = tgerr.New(420, "FLOOD_WAIT_15")
 		}
 		elapsed, err := readSim(t, sim, pool, 0)
 		if err != nil || elapsed > 5*time.Second {
 			t.Fatalf("film after %s, %v; want it from the third bot", elapsed, err)
+		}
+	})
+}
+
+// A stream that keeps to what Telegram takes gets no flood wait and is not slower.
+func TestStreamKeepsToTheRateOfItsAccounts(t *testing.T) {
+	took, floods := map[int]time.Duration{}, map[int]int{}
+	for _, rate := range []int{0, 4} { // Telegram takes 4 a second here
+		inSim(t, 160*telegramReadChunk, 8, DownloadClientPoolConfig{StreamBots: 8}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			for _, bot := range sim.bots {
+				bot.gate.rate = rate
+			}
+			var err error
+			if took[rate], err = readSim(t, sim, pool, 0); err != nil {
+				t.Fatal(err)
+			}
+			for _, bot := range sim.bots {
+				floods[rate] += bot.floods
+			}
+		})
+	}
+	if floods[4] != 0 || floods[0] == 0 || took[4] > took[0]*11/10 {
+		t.Fatalf("flood waits %v, time %v", floods, took)
+	}
+}
+
+// A bot that connects but serves no file must not get each new read of the film.
+func TestReadsLeaveABotThatServesNoFile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newSim(4*telegramReadChunk, 8)
+		pool, err := NewDownloadClientPool(knowingLeaser{sim}, DownloadClientPoolConfig{StreamBots: 4}, cache.NewMemoryCache(1<<20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeDownloadClientPool(t, pool)
+		slow := 0
+		for i := range 6 {
+			if i == 1 {
+				sim.bots[0].hang = "file"
+			}
+			start := time.Now()
+			session, err := pool.OpenDownloadSession(WithDownloadMessage(t.Context(), simChannel, simMessage), 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader := openSimRange(t, session, 0)
+			if got, err := io.ReadAll(reader); err != nil || !slices.Equal(got, sim.source) {
+				t.Fatalf("read %d bytes, %v", len(got), err)
+			}
+			_ = reader.Close()
+			_ = session.Close()
+			if time.Since(start) > 5*time.Second {
+				slow++
+			}
+			time.Sleep(time.Minute)
+		}
+		if slow != 1 {
+			t.Fatalf("%d of 6 reads were slow, want only the first on the bot that fails", slow)
 		}
 	})
 }

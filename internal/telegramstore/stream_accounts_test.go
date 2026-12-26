@@ -141,7 +141,7 @@ func (l *simLease) RunPooled(ctx context.Context, _ int, fn func(context.Context
 		l.bot.coolingDown = true // as the bot runner does
 		return l.bot.connectErr
 	}
-	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(l.bot)))
+	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(l.bot.gate.again(l.bot))))
 }
 
 func (l *simLease) Release() {

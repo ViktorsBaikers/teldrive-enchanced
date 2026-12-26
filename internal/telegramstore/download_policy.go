@@ -22,7 +22,8 @@ func WithDownloadMessage(ctx context.Context, channelID, messageID int64) contex
 
 type knowsDocumentKey struct{}
 
-func withKnowsDocument(ctx context.Context, knows func(accountID int64) bool) context.Context {
+// WithKnowsDocument makes KnowsDocument return knows.
+func WithKnowsDocument(ctx context.Context, knows func(accountID int64) bool) context.Context {
 	return context.WithValue(ctx, knowsDocumentKey{}, knows)
 }
 

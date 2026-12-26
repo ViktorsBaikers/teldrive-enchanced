@@ -60,7 +60,7 @@ type UploadAwareRunner struct {
 	factory       *telegramstore.Factory
 	fallback      telegramstore.Runner
 	downloadBots  int
-	flooded       func(botID int64) bool // must wait before upload.getFile
+	flooded       func(botID int64) bool // must or should wait before upload.getFile
 	uploadFlooded func(botID int64) bool
 	lookupFlooded func(botID int64) bool // must wait before channels.getMessages
 	runBotFunc    func(context.Context, int64, *sqlcgen.Bot, int, func(context.Context, *tg.Client) error) error
@@ -86,7 +86,7 @@ func NewUploadAwareRunner(pool *pgxpool.Pool, cipher *secureblob.Cipher, factory
 	}
 	return &UploadAwareRunner{
 		queries: queries, selector: selector, cipher: cipher, factory: factory, fallback: fallback,
-		downloadBots: downloadBots, flooded: factory.DownloadFlooded, uploadFlooded: factory.UploadFlooded, lookupFlooded: factory.LookupFlooded,
+		downloadBots: downloadBots, flooded: factory.DownloadBusy, uploadFlooded: factory.UploadFlooded, lookupFlooded: factory.LookupFlooded,
 	}, nil
 }
 
@@ -285,17 +285,23 @@ func (r *UploadAwareRunner) withoutLookup(bots, ready []*sqlcgen.Bot, used []int
 	some := func(bots []*sqlcgen.Bot, wanted func(int64) bool) []*sqlcgen.Bot {
 		return slices.DeleteFunc(slices.Clone(bots), func(bot *sqlcgen.Bot) bool { return !wanted(bot.BotID) })
 	}
+	waiting := len(some(bots, r.lookupFlooded))
+	for _, botID := range used {
+		if r.lookupFlooded(botID) {
+			waiting++
+		}
+	}
+	limited := waiting > 1 // a single bot can have a wait of its own
 	known := some(ready, knows)
-	limited := slices.ContainsFunc(bots, func(bot *sqlcgen.Bot) bool { return r.lookupFlooded(bot.BotID) }) || slices.ContainsFunc(used, r.lookupFlooded)
 	if len(known) > 0 && (limited || r.load.anyUnused(known)) {
 		return known
 	}
 	if limited {
-		if len(used) > 0 && slices.ContainsFunc(used, knows) {
-			return nil
+		if known := some(bots, knows); len(known) > 0 {
+			return known
 		}
-		if waiting := some(bots, knows); len(used) == 0 && len(waiting) > 0 {
-			return waiting
+		if slices.ContainsFunc(used, func(botID int64) bool { return knows(botID) && r.flooded(botID) }) {
+			return nil
 		}
 	}
 	if further := some(ready, func(botID int64) bool { return !knows(botID) && !r.lookupFlooded(botID) }); len(further) > 0 {
