@@ -51,7 +51,7 @@ func httpRequestLogger(logger *slog.Logger, security *requestSecurity, routes ap
 				level := slog.LevelInfo
 				if status >= http.StatusInternalServerError && !interrupted {
 					level = slog.LevelError
-				} else if status >= http.StatusBadRequest && (status < http.StatusInternalServerError || completion != api.CompletionClientCancel) {
+				} else if status >= http.StatusBadRequest && !notes.SignedOut && (status < http.StatusInternalServerError || completion != api.CompletionClientCancel) {
 					level = slog.LevelWarn
 				}
 

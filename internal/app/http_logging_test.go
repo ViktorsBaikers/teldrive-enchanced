@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	api "github.com/tgdrive/teldrive/v2/internal/api"
+	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 )
@@ -451,5 +452,43 @@ func TestRequestIDMiddlewareRejectsUnsafeIDs(t *testing.T) {
 				t.Fatalf("response header = %q, want %q", response.Header().Get("X-Request-ID"), got)
 			}
 		})
+	}
+}
+
+type refusingAuth struct{ api.Authenticator }
+
+func (refusingAuth) AuthenticateBearer(context.Context, string) (api.Identity, error) {
+	return api.Identity{}, authn.ErrInvalidCredential
+}
+
+func TestHTTPRequestLoggerWarnsOnlyOfARefusedCredential(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	server, err := api.NewServer(nil, api.NewSecurity(refusingAuth{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		header, credential, reason string
+		level                      slog.Level
+	}{
+		{"Cookie", "theme=dark", "no_credential", slog.LevelInfo},
+		{"Cookie", "teldrive_refresh=ended", "invalid_credential", slog.LevelWarn},
+		{"Authorization", "Bearer expired", "invalid_credential", slog.LevelWarn},
+	} {
+		handler := &recordHandler{}
+		slog.SetDefault(slog.New(handler))
+		request := httptest.NewRequest(http.MethodGet, "/v1/files", nil)
+		request.Header.Set(test.header, test.credential)
+		response := httptest.NewRecorder()
+		httpRequestLogger(slog.New(handler), nil, server)(server).ServeHTTP(response, request)
+		if response.Code != http.StatusUnauthorized || len(handler.records) != 2 || recordAttrs(handler.records[0])["reason"] != test.reason {
+			t.Fatalf("%q: status %d, records %v", test.credential, response.Code, handler.records)
+		}
+		for _, record := range handler.records {
+			if record.Level != test.level {
+				t.Errorf("%q: %s at %s, want %s", test.credential, record.Message, record.Level, test.level)
+			}
+		}
 	}
 }
