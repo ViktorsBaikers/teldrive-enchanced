@@ -505,6 +505,7 @@ export interface paths {
          *     and nondeleted remote-write receipts, including inflight reservations, permit it.
          *     Failed or ambiguous deletion leaves the physical channel closed to new writes.
          *     Admission/selection/deletion refusal uses ordinary 409/conflict, not parent loss.
+         *     Refused with 409/workers_held while a restored database holds its workers.
          */
         delete: operations["deleteChannel"];
         options?: never;
@@ -779,7 +780,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Move every trashed file and folder owned by the authenticated user to deletion pending. */
+        /**
+         * @description Move every trashed file and folder owned by the authenticated user to deletion pending.
+         *     Refused with 409/workers_held while a restored database holds its workers.
+         */
         delete: operations["cleanTrash"];
         options?: never;
         head?: never;
@@ -1902,10 +1906,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Make a copy and stream it to the browser. A broken transfer is not a usable copy. */
-        get: operations["downloadDatabaseCopy"];
+        get?: never;
         put?: never;
-        post?: never;
+        /**
+         * @description Make a copy and stream it to the browser. A broken transfer is not a usable copy.
+         *     It is a POST so that a link on another site cannot start it.
+         */
+        post: operations["downloadDatabaseCopy"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6110,6 +6117,15 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11554,10 +11570,7 @@ export interface operations {
     downloadDatabaseCopy: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Set by browsers. A request from another site is refused. */
-                "Sec-Fetch-Site"?: string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };

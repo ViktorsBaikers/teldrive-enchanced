@@ -1238,7 +1238,8 @@ func (s *Server) handleCancelJobRequest(args [1]string, argsEscaped bool, w http
 
 // handleCleanTrashRequest handles cleanTrash operation.
 //
-// Move every trashed file and folder owned by the authenticated user to deletion pending.
+// Move every trashed file and folder owned by the authenticated user to deletion pending. Refused with
+// 409/workers_held while a restored database holds its workers.
 //
 // DELETE /v1/files/trash
 func (s *Server) handleCleanTrashRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -4770,7 +4771,8 @@ func (s *Server) handleDeleteBotRequest(args [1]string, argsEscaped bool, w http
 // Explicitly delete an owned channel only when all owners' selections, references and nondeleted
 // remote-write receipts, including inflight reservations, permit it. Failed or ambiguous deletion
 // leaves the physical channel closed to new writes. Admission/selection/deletion refusal uses ordinary
-// 409/conflict, not parent loss.
+// 409/conflict, not parent loss. Refused with 409/workers_held while a restored database holds its
+// workers.
 //
 // DELETE /v1/channels/{channelId}
 func (s *Server) handleDeleteChannelRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -5722,9 +5724,10 @@ func (s *Server) handleDiscoverGuardedUploadRequest(args [0]string, argsEscaped 
 
 // handleDownloadDatabaseCopyRequest handles downloadDatabaseCopy operation.
 //
-// Make a copy and stream it to the browser. A broken transfer is not a usable copy.
+// Make a copy and stream it to the browser. A broken transfer is not a usable copy. It is a POST so
+// that a link on another site cannot start it.
 //
-// GET /v1/database-copy/download
+// POST /v1/database-copy/download
 func (s *Server) handleDownloadDatabaseCopyRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
@@ -5781,16 +5784,6 @@ func (s *Server) handleDownloadDatabaseCopyRequest(args [0]string, argsEscaped b
 			return
 		}
 	}
-	params, err := decodeDownloadDatabaseCopyParams(args, argsEscaped, r)
-	if err != nil {
-		err = &ogenerrors.DecodeParamsError{
-			OperationContext: opErrContext,
-			Err:              err,
-		}
-		defer recordError("DecodeParams", err)
-		s.cfg.ErrorHandler(ctx, w, r, err)
-		return
-	}
 
 	var rawBody []byte
 	if m := s.cfg.Middleware; m != nil {
@@ -5801,18 +5794,13 @@ func (s *Server) handleDownloadDatabaseCopyRequest(args [0]string, argsEscaped b
 			OperationID:      "downloadDatabaseCopy",
 			Body:             nil,
 			RawBody:          rawBody,
-			Params: middleware.Parameters{
-				{
-					Name: "Sec-Fetch-Site",
-					In:   "header",
-				}: params.SecFetchSite,
-			},
-			Raw: r,
+			Params:           middleware.Parameters{},
+			Raw:              r,
 		}
 
 		type (
 			Request  = struct{}
-			Params   = DownloadDatabaseCopyParams
+			Params   = struct{}
 			Response = struct{}
 		)
 		_, err = middleware.HookMiddleware[
@@ -5822,14 +5810,14 @@ func (s *Server) handleDownloadDatabaseCopyRequest(args [0]string, argsEscaped b
 		](
 			m,
 			mreq,
-			unpackDownloadDatabaseCopyParams,
+			nil,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				err = s.rh.DownloadDatabaseCopy(ctx, params, w)
+				err = s.rh.DownloadDatabaseCopy(ctx, w)
 				return response, err
 			},
 		)
 	} else {
-		err = s.rh.DownloadDatabaseCopy(ctx, params, w)
+		err = s.rh.DownloadDatabaseCopy(ctx, w)
 	}
 	if err != nil {
 		defer recordError("Internal", err)

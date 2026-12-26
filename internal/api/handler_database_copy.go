@@ -141,17 +141,13 @@ func (h *Handler) StartDatabaseCopy(ctx context.Context) (gen.StartDatabaseCopyR
 	return &response, nil
 }
 
-func (h *RawHandler) DownloadDatabaseCopy(ctx context.Context, params gen.DownloadDatabaseCopyParams, w http.ResponseWriter) error {
+func (h *RawHandler) DownloadDatabaseCopy(ctx context.Context, w http.ResponseWriter) error {
 	if h.handler == nil {
 		return mapServiceError(ErrOperationUnavailable)
 	}
 	copies, err := h.handler.ownerCopies(ctx)
 	if err != nil {
 		return err
-	}
-	// A link of another site brings the cookie along, and each copy is work for the database.
-	if site := params.SecFetchSite.Or("same-origin"); site != "same-origin" && site != "none" {
-		return problem(http.StatusForbidden, "csrf_rejected", "the browser request did not originate from this Teldrive server", nil)
 	}
 	return sendCopy(ctx, idleWriter(ctx, w, h.handler.StreamReadIdle, copyWriteIdle), copies.Write)
 }

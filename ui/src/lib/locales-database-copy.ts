@@ -6,7 +6,7 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "settings.item.databaseCopy": "Database copy",
     "dbCopy.title": "Database copy",
     "dbCopy.desc":
-      "Every day Teldrive sends an encrypted copy of its database to another machine. Without the database, nobody can put the files in Telegram together again.",
+      "Teldrive can send an encrypted copy of its database to another machine every day. Without the database, nobody can put the files in Telegram together again.",
     "dbCopy.ownerOnly": "Only for the owner of this installation",
     "dbCopy.ownerOnlyDesc":
       "A copy holds the data of all users and the keys of the server. Administrators cannot use this page either.",
@@ -95,6 +95,9 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "dbCopy.copyNowDesc": "Sends a copy to the other machine at once.",
     "dbCopy.started": "The copy has started",
     "dbCopy.startFailed": "The copy could not be started",
+    "dbCopy.downloadFailed": "The copy could not be downloaded",
+    "errors.workersHeld":
+      "This database was restored from a copy. Teldrive deletes nothing in Telegram until you have checked your files and run “teldrive resume-workers” on the server.",
     "dbCopy.download": "Download a copy",
     "dbCopy.downloadDesc":
       "A fresh copy for this device, encrypted with the same password. If the download breaks off, the file cannot be used.",
@@ -168,7 +171,7 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "settings.item.databaseCopy": "Copia de la base de datos",
     "dbCopy.title": "Copia de la base de datos",
     "dbCopy.desc":
-      "Teldrive envía cada día una copia cifrada de su base de datos a otra máquina. Sin la base de datos, nadie puede volver a componer los archivos de Telegram.",
+      "Teldrive puede enviar cada día una copia cifrada de su base de datos a otra máquina. Sin la base de datos, nadie puede volver a componer los archivos de Telegram.",
     "dbCopy.ownerOnly": "Solo para el propietario de esta instalación",
     "dbCopy.ownerOnlyDesc":
       "Una copia contiene los datos de todos los usuarios y las claves del servidor. Los administradores tampoco pueden usar esta página.",
@@ -258,6 +261,9 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "dbCopy.copyNowDesc": "Envía una copia a la otra máquina de inmediato.",
     "dbCopy.started": "La copia ha comenzado",
     "dbCopy.startFailed": "No se pudo iniciar la copia",
+    "dbCopy.downloadFailed": "No se pudo descargar la copia",
+    "errors.workersHeld":
+      "Esta base de datos se restauró a partir de una copia. Teldrive no borra nada en Telegram hasta que hayas revisado tus archivos y ejecutado «teldrive resume-workers» en el servidor.",
     "dbCopy.download": "Descargar una copia",
     "dbCopy.downloadDesc":
       "Una copia nueva para este dispositivo, cifrada con la misma contraseña. Si la descarga se interrumpe, el archivo no sirve.",
@@ -331,7 +337,7 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "settings.item.databaseCopy": "Cópia do banco de dados",
     "dbCopy.title": "Cópia do banco de dados",
     "dbCopy.desc":
-      "Todo dia o Teldrive envia uma cópia criptografada do seu banco de dados para outra máquina. Sem o banco de dados, ninguém consegue remontar os arquivos do Telegram.",
+      "O Teldrive pode enviar todo dia uma cópia criptografada do seu banco de dados para outra máquina. Sem o banco de dados, ninguém consegue remontar os arquivos do Telegram.",
     "dbCopy.ownerOnly": "Somente para o proprietário desta instalação",
     "dbCopy.ownerOnlyDesc":
       "Uma cópia contém os dados de todos os usuários e as chaves do servidor. Os administradores também não podem usar esta página.",
@@ -421,6 +427,9 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "dbCopy.copyNowDesc": "Envia uma cópia para a outra máquina na hora.",
     "dbCopy.started": "A cópia começou",
     "dbCopy.startFailed": "Não foi possível iniciar a cópia",
+    "dbCopy.downloadFailed": "Não foi possível baixar a cópia",
+    "errors.workersHeld":
+      "Este banco de dados foi restaurado a partir de uma cópia. O Teldrive não apaga nada no Telegram até que você confira seus arquivos e execute “teldrive resume-workers” no servidor.",
     "dbCopy.download": "Baixar uma cópia",
     "dbCopy.downloadDesc":
       "Uma cópia nova para este dispositivo, criptografada com a mesma senha. Se o download for interrompido, o arquivo não serve.",
@@ -494,7 +503,7 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "settings.item.databaseCopy": "Копия базы",
     "dbCopy.title": "Копия базы",
     "dbCopy.desc":
-      "Каждый день Teldrive отправляет зашифрованную копию своей базы данных на другую машину. Без базы никто не соберёт файлы из Telegram заново.",
+      "Teldrive может каждый день отправлять зашифрованную копию своей базы данных на другую машину. Без базы никто не соберёт файлы из Telegram заново.",
     "dbCopy.ownerOnly": "Только для владельца этой установки",
     "dbCopy.ownerOnlyDesc":
       "В копии лежат данные всех пользователей и ключи сервера. Администраторам эта страница тоже недоступна.",
@@ -583,6 +592,9 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "dbCopy.copyNowDesc": "Сразу отправляет копию на другую машину.",
     "dbCopy.started": "Копирование началось",
     "dbCopy.startFailed": "Не удалось начать копирование",
+    "dbCopy.downloadFailed": "Не удалось скачать копию",
+    "errors.workersHeld":
+      "Эта база восстановлена из копии. Teldrive ничего не удаляет в Telegram, пока вы не проверите файлы и не выполните на сервере «teldrive resume-workers».",
     "dbCopy.download": "Скачать копию",
     "dbCopy.downloadDesc":
       "Свежая копия для этого устройства, зашифрованная тем же паролем. Если скачивание прервётся, файл непригоден.",
@@ -653,7 +665,7 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "settings.item.databaseCopy": "Copie de la base",
     "dbCopy.title": "Copie de la base de données",
     "dbCopy.desc":
-      "Chaque jour, Teldrive envoie une copie chiffrée de sa base de données vers une autre machine. Sans la base, personne ne peut reconstituer les fichiers de Telegram.",
+      "Teldrive peut envoyer chaque jour une copie chiffrée de sa base de données vers une autre machine. Sans la base, personne ne peut reconstituer les fichiers de Telegram.",
     "dbCopy.ownerOnly": "Réservé au propriétaire de cette installation",
     "dbCopy.ownerOnlyDesc":
       "Une copie contient les données de tous les utilisateurs et les clés du serveur. Les administrateurs n’ont pas non plus accès à cette page.",
@@ -745,6 +757,9 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "dbCopy.copyNowDesc": "Envoie tout de suite une copie vers l’autre machine.",
     "dbCopy.started": "La copie a commencé",
     "dbCopy.startFailed": "La copie n’a pas pu démarrer",
+    "dbCopy.downloadFailed": "La copie n’a pas pu être téléchargée",
+    "errors.workersHeld":
+      "Cette base a été restaurée à partir d’une copie. Teldrive ne supprime rien dans Telegram tant que vous n’avez pas vérifié vos fichiers et exécuté « teldrive resume-workers » sur le serveur.",
     "dbCopy.download": "Télécharger une copie",
     "dbCopy.downloadDesc":
       "Une copie fraîche pour cet appareil, chiffrée avec le même mot de passe. Si le téléchargement s’interrompt, le fichier est inutilisable.",
@@ -819,7 +834,7 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "settings.item.databaseCopy": "Datenbankkopie",
     "dbCopy.title": "Kopie der Datenbank",
     "dbCopy.desc":
-      "Teldrive schickt jeden Tag eine verschlüsselte Kopie seiner Datenbank an einen anderen Rechner. Ohne die Datenbank kann niemand die Dateien aus Telegram wieder zusammensetzen.",
+      "Teldrive kann jeden Tag eine verschlüsselte Kopie seiner Datenbank an einen anderen Rechner schicken. Ohne die Datenbank kann niemand die Dateien aus Telegram wieder zusammensetzen.",
     "dbCopy.ownerOnly": "Nur für den Besitzer dieser Installation",
     "dbCopy.ownerOnlyDesc":
       "Eine Kopie enthält die Daten aller Benutzer und die Schlüssel des Servers. Auch Administratoren können diese Seite nicht benutzen.",
@@ -910,6 +925,9 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "dbCopy.copyNowDesc": "Schickt sofort eine Kopie an den anderen Rechner.",
     "dbCopy.started": "Die Kopie hat begonnen",
     "dbCopy.startFailed": "Die Kopie konnte nicht gestartet werden",
+    "dbCopy.downloadFailed": "Die Kopie konnte nicht heruntergeladen werden",
+    "errors.workersHeld":
+      "Diese Datenbank wurde aus einer Kopie wiederhergestellt. Teldrive löscht nichts in Telegram, bis du deine Dateien geprüft und auf dem Server „teldrive resume-workers“ ausgeführt hast.",
     "dbCopy.download": "Kopie herunterladen",
     "dbCopy.downloadDesc":
       "Eine frische Kopie für dieses Gerät, mit demselben Passwort verschlüsselt. Bricht der Download ab, ist die Datei unbrauchbar.",
@@ -984,7 +1002,7 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "settings.item.databaseCopy": "数据库副本",
     "dbCopy.title": "数据库副本",
     "dbCopy.desc":
-      "Teldrive 每天将数据库的加密副本发送到另一台机器。没有数据库，任何人都无法重新拼合 Telegram 中的文件。",
+      "Teldrive 可以每天将数据库的加密副本发送到另一台机器。没有数据库，任何人都无法重新拼合 Telegram 中的文件。",
     "dbCopy.ownerOnly": "仅限此安装的所有者",
     "dbCopy.ownerOnlyDesc": "副本包含所有用户的数据和服务器密钥。管理员也不能使用此页面。",
     "dbCopy.loading": "正在加载数据库副本",
@@ -1067,6 +1085,9 @@ export const DATABASE_COPY_STRINGS: Record<AppLocale, Record<string, string>> = 
     "dbCopy.copyNowDesc": "立即向另一台机器发送副本。",
     "dbCopy.started": "已开始制作副本",
     "dbCopy.startFailed": "无法开始制作副本",
+    "dbCopy.downloadFailed": "无法下载副本",
+    "errors.workersHeld":
+      "此数据库是从副本恢复的。在您检查文件并在服务器上运行“teldrive resume-workers”之前，Teldrive 不会删除 Telegram 中的任何内容。",
     "dbCopy.download": "下载副本",
     "dbCopy.downloadDesc": "为此设备生成的新副本，使用相同密码加密。如果下载中断，文件将无法使用。",
     "dbCopy.running": "正在制作副本",

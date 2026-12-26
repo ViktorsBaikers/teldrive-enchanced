@@ -92,6 +92,7 @@ WHERE r.id = ANY($1::uuid[]) AND r.user_id = $2::bigint
   AND r.state IN ('cleanup_pending','deleting')
   AND (r.next_attempt_at <= clock_timestamp()
     OR (r.state = 'cleanup_pending' AND COALESCE(r.cleanup_code,'') NOT IN ('remote_delete_failed','remote_delete_undecided')))
+  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */restore_hold h WHERE r.created_at <= GREATEST(h.copied_at,h.restored_at))
   AND (SELECT status.origin_eligible AND NOT status.has_references
        FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
 RETURNING r.id, r.row_kind, r.user_id, r.channel_id, r.message_id, r.origin_kind, r.upload_id, r.part_no, r.lease_token, r.operation_id, r.result_file_id, r.destination_parent_id, r.destination_is_root, r.terminal_failure_code, r.terminal_at, r.published_at, r.origin_part_created_at, r.origin_part_updated_at, r.state, r.lease_expires_at, r.next_attempt_at, r.attempts, r.primary_code, r.cleanup_code, r.job_id, r.wakeup_job_id, r.created_at, r.updated_at
@@ -104,6 +105,7 @@ type ClaimReceiptDeletionParams struct {
 
 // next_attempt_at fences an in-flight claim, duplicate discovery and, for every claimer, the wait after a
 // refused or released delete. It does not hold back the first delete of an already admitted cleanup wakeup.
+// While the workers are held after a restore, a message from before it stays: the old catalog can take one that is in use for abandoned.
 func (q *Queries) ClaimReceiptDeletion(ctx context.Context, arg ClaimReceiptDeletionParams) ([]*RemoteWriteReceipt, error) {
 	rows, err := q.db.Query(ctx, claimReceiptDeletion, arg.ReceiptIds, arg.UserID)
 	if err != nil {

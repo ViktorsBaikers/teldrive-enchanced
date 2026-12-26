@@ -166,6 +166,9 @@ func (s *Service) Delete(ctx context.Context, userID, channelID int64) error {
 		return fmt.Errorf("begin channel deletion: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := lifecycle.RequireWorkersReleased(ctx, tx); err != nil {
+		return err
+	}
 	if err := lifecycle.LockOwnerTx(ctx, tx, userID); err != nil {
 		return err
 	}

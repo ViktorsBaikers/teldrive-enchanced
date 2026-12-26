@@ -37,6 +37,7 @@ var (
 	ErrEnqueuerUnavailable        = errors.New("receipt enqueuer is unavailable or already bound")
 	ErrUnresolved                 = errors.New("remote write outcome is unknown")
 	ErrAttemptsExhausted          = errors.New("receipt cleanup attempts are exhausted")
+	ErrWorkersHeld                = errors.New("nothing is deleted while the workers are held after a restore")
 )
 
 // MessageDeleter must acknowledge only confirmed deletion/absence of exact IDs.
@@ -493,6 +494,19 @@ func (s *Service) enqueueTx(ctx context.Context, tx pgx.Tx, userID int64, ids []
 		}
 	}
 	return nil
+}
+
+// RequireWorkersReleased refuses what deletes in Telegram for a request while a restored database
+// holds its workers: its catalog does not know what was stored after the copy.
+func RequireWorkersReleased(ctx context.Context, db sqlcgen.DBTX) error {
+	_, err := sqlcgen.New(db).GetRestoreHold(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read whether the workers are held after a restore: %w", err)
+	}
+	return ErrWorkersHeld
 }
 
 // ClaimDelete commits a conservative invocation reservation before returning.

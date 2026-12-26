@@ -58,7 +58,8 @@ type Handler interface {
 	CancelJob(ctx context.Context, params CancelJobParams) (CancelJobRes, error)
 	// CleanTrash implements cleanTrash operation.
 	//
-	// Move every trashed file and folder owned by the authenticated user to deletion pending.
+	// Move every trashed file and folder owned by the authenticated user to deletion pending. Refused with
+	// 409/workers_held while a restored database holds its workers.
 	//
 	// DELETE /v1/files/trash
 	CleanTrash(ctx context.Context) (CleanTrashRes, error)
@@ -217,7 +218,8 @@ type Handler interface {
 	// Explicitly delete an owned channel only when all owners' selections, references and nondeleted
 	// remote-write receipts, including inflight reservations, permit it. Failed or ambiguous deletion
 	// leaves the physical channel closed to new writes. Admission/selection/deletion refusal uses ordinary
-	// 409/conflict, not parent loss.
+	// 409/conflict, not parent loss. Refused with 409/workers_held while a restored database holds its
+	// workers.
 	//
 	// DELETE /v1/channels/{channelId}
 	DeleteChannel(ctx context.Context, params DeleteChannelParams) (DeleteChannelRes, error)
@@ -744,10 +746,11 @@ type Handler interface {
 type RawHandler interface {
 	// DownloadDatabaseCopy implements downloadDatabaseCopy operation.
 	//
-	// Make a copy and stream it to the browser. A broken transfer is not a usable copy.
+	// Make a copy and stream it to the browser. A broken transfer is not a usable copy. It is a POST so
+	// that a link on another site cannot start it.
 	//
-	// GET /v1/database-copy/download
-	DownloadDatabaseCopy(ctx context.Context, params DownloadDatabaseCopyParams, w http.ResponseWriter) error
+	// POST /v1/database-copy/download
+	DownloadDatabaseCopy(ctx context.Context, w http.ResponseWriter) error
 	// DownloadFile implements downloadFile operation.
 	//
 	// Stream original content or, with w or h, return a WebP image fitted without cropping or upscaling.

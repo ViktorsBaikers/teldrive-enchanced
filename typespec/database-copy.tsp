@@ -200,14 +200,14 @@ namespace DatabaseCopy {
     | ErrorResponse<403>
     | ErrorResponse<409>;
 
-  /** Make a copy and stream it to the browser. A broken transfer is not a usable copy. */
-  @get
+  /**
+   * Make a copy and stream it to the browser. A broken transfer is not a usable copy.
+   * It is a POST so that a link on another site cannot start it.
+   */
+  @post
   @route("/download")
   @operationId("downloadDatabaseCopy")
-  op download(
-    /** Set by browsers. A request from another site is refused. */
-    @header("Sec-Fetch-Site") secFetchSite?: string,
-  ):
+  op download():
     | DatabaseCopyFile
     | ErrorResponse<401>
     | ErrorResponse<403>

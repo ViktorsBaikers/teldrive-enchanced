@@ -4,7 +4,7 @@ import type { components } from "../src/api/schema";
 import { DATABASE_COPY_STRINGS } from "../src/lib/locales-database-copy";
 import { startDownloadServer } from "./fixtures/download-server";
 import type { PreferencesSeed } from "./fixtures/preferences";
-import { failRequest, signIn } from "./fixtures/signed-in";
+import { failRequest, fileEntry, signIn } from "./fixtures/signed-in";
 
 type Status = components["schemas"]["DatabaseCopyStatus"];
 type Settings = Status["settings"];
@@ -281,15 +281,74 @@ test("on with good copies", async ({ page, isMobile }) => {
 test("a copy is downloaded by the browser itself", async ({ page, baseURL }) => {
   const server = await startDownloadServer(baseURL ?? "", "/api/v1/database-copy/download");
   try {
-    await install(page, { settings: READY });
+    await install(page, {
+      settings: READY,
+      answer: (request, route) =>
+        request === "POST /v1/database-copy/download" ? route.continue() : undefined,
+    });
     await page.goto(`${server.origin}/settings/database-copy`);
     const download = page.waitForEvent("download");
     await button(page, "Download a copy").click();
     expect(await (await download).failure()).toBeNull();
     expect(server.requests).toHaveLength(1);
+    // What the server needs to tell its own page from a link on another site, also over plain HTTP.
+    expect(server.requests[0]).toMatchObject({
+      method: "POST",
+      headers: { origin: server.origin },
+    });
+    await expect(page.getByText("The copy could not be downloaded")).toHaveCount(0);
   } finally {
     await server.close();
   }
+});
+
+test("a refused download is explained on the page", async ({ page }) => {
+  await install(page, {
+    settings: READY,
+    answer: (request, route) =>
+      request === "POST /v1/database-copy/download"
+        ? route.fulfill({
+            status: 409,
+            json: { error: { code: "database_copy_running", message: "running" } },
+          })
+        : undefined,
+  });
+  await open(page);
+  await button(page, "Download a copy").click();
+  await expect(page.getByText("The copy could not be downloaded")).toBeVisible();
+  await expect(page).toHaveURL(/settings\/database-copy$/);
+});
+
+test("nothing is deleted in Telegram while the workers are held", async ({ page }) => {
+  const held = {
+    status: 409,
+    json: { error: { code: "workers_held", message: "the text of the server" } },
+  };
+  await signIn(page, (request, route) => {
+    if (request.startsWith("DELETE")) return route.fulfill(held);
+    if (request === "GET /v1/channels")
+      return route.fulfill({
+        json: {
+          items: [
+            { id: 9001, name: "Old", selected: false, partCount: 0, createdAt: good.startedAt },
+          ],
+        },
+      });
+    if (request === "GET /v1/files")
+      return route.fulfill({
+        json: { items: [fileEntry(crypto.randomUUID(), "a.txt", { status: "trashed" })], total: 1 },
+      });
+    return route.fulfill({ json: { items: [], total: 0 } });
+  });
+  const reason = page.getByText(/Teldrive deletes nothing in Telegram until/);
+  await page.goto("/settings/channels");
+  await page.getByRole("button", { name: "Delete Old" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect(reason).toBeVisible();
+  await page.goto("/trash");
+  await button(page, "Clean trash").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Clean trash" }).click();
+  await expect(reason).toBeVisible();
 });
 
 test("a copy that is running shows how far it is", async ({ page }) => {

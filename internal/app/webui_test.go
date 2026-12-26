@@ -62,6 +62,10 @@ func TestWebUIHandlerServesAssetsAndHistoryFallback(t *testing.T) {
 				if !strings.Contains(csp, "'wasm-unsafe-eval'") {
 					t.Fatalf("GET %s CSP lacks 'wasm-unsafe-eval': %q", test.path, csp)
 				}
+				// The download of a database copy answers into a frame of the page.
+				if !strings.Contains(csp, "frame-src 'self'") {
+					t.Fatalf("GET %s CSP refuses its own frames: %q", test.path, csp)
+				}
 				if strings.Contains(strings.ReplaceAll(csp, "'wasm-unsafe-eval'", ""), "'unsafe-eval'") {
 					t.Fatalf("GET %s CSP allows 'unsafe-eval': %q", test.path, csp)
 				}

@@ -92,9 +92,6 @@ var (
 	rn76AllowedHeaders = map[string]string{
 		"PUT": "Content-Type",
 	}
-	rn59AllowedHeaders = map[string]string{
-		"GET": "Sec-Fetch-Site",
-	}
 	rn165AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
@@ -1401,12 +1398,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 							if len(elem) == 0 {
 								// Leaf node.
 								switch r.Method {
-								case "GET":
+								case "POST":
 									s.handleDownloadDatabaseCopyRequest([0]string{}, elemIsEscaped, w, r)
 								default:
 									s.notAllowed(w, r, notAllowedParams{
-										allowedMethods: "GET",
-										allowedHeaders: rn59AllowedHeaders,
+										allowedMethods: "POST",
+										allowedHeaders: nil,
 										acceptPost:     "",
 										acceptPatch:    "",
 									})
@@ -5173,7 +5170,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							if len(elem) == 0 {
 								// Leaf node.
 								switch method {
-								case "GET":
+								case "POST":
 									r.name = DownloadDatabaseCopyOperation
 									r.summary = ""
 									r.operationID = "downloadDatabaseCopy"

@@ -559,11 +559,14 @@ namespace Files {
     | ErrorResponse<404>
     | ErrorResponse<409>;
 
-  /** Move every trashed file and folder owned by the authenticated user to deletion pending. */
+  /**
+   * Move every trashed file and folder owned by the authenticated user to deletion pending.
+   * Refused with 409/workers_held while a restored database holds its workers.
+   */
   @delete
   @route("/trash")
   @operationId("cleanTrash")
-  op cleanTrash(): EmptyResponse<204> | ErrorResponse<401>;
+  op cleanTrash(): EmptyResponse<204> | ErrorResponse<401> | ErrorResponse<409>;
 
   /** Stream original content or, with w or h, return a WebP image fitted without cropping or upscaling. The omitted dimension is capped at 2048. Resizing requires authentication and cannot be combined with range or attachment requests. */
   @get

@@ -274,6 +274,7 @@ namespace Channels {
    * and nondeleted remote-write receipts, including inflight reservations, permit it.
    * Failed or ambiguous deletion leaves the physical channel closed to new writes.
    * Admission/selection/deletion refusal uses ordinary 409/conflict, not parent loss.
+   * Refused with 409/workers_held while a restored database holds its workers.
    */
   @delete
   @route("/{channelId}")

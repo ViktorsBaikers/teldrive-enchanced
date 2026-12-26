@@ -29,6 +29,7 @@ type Querier interface {
 	CaptureCompletedUploadPartOrigins(ctx context.Context, arg CaptureCompletedUploadPartOriginsParams) (int64, error)
 	// next_attempt_at fences an in-flight claim, duplicate discovery and, for every claimer, the wait after a
 	// refused or released delete. It does not hold back the first delete of an already admitted cleanup wakeup.
+	// While the workers are held after a restore, a message from before it stays: the old catalog can take one that is in use for abandoned.
 	ClaimReceiptDeletion(ctx context.Context, arg ClaimReceiptDeletionParams) ([]*RemoteWriteReceipt, error)
 	ClaimUploadPart(ctx context.Context, arg ClaimUploadPartParams) (*UploadPart, error)
 	ClearSelectedChannel(ctx context.Context, userID int64) error

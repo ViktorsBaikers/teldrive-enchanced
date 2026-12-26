@@ -68,7 +68,11 @@ type ledgerFixture struct {
 
 func newLedger(t *testing.T) *ledgerFixture {
 	t.Helper()
-	db := testpostgres.New(t)
+	return ledgerOn(t, testpostgres.New(t))
+}
+
+func ledgerOn(t *testing.T, db *testpostgres.Database) *ledgerFixture {
+	t.Helper()
 	ctx := context.Background()
 	if _, err := db.Pool.Exec(ctx, "CREATE TABLE b2_receipt_jobs(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,user_id bigint NOT NULL,receipt_ids uuid[] NOT NULL)"); err != nil {
 		t.Fatal(err)

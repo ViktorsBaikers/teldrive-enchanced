@@ -2,6 +2,7 @@ import { Button, Chip, ProgressBar, Table } from "@heroui/react";
 import { toast } from "sonner";
 import DownloadIcon from "~icons/gravity-ui/arrow-down-to-line";
 import { $api } from "@/api/client";
+import { normalizeApiError } from "@/api/errors";
 import { SettingsRow, SettingsSection } from "@/components/settings-layout";
 import { useDateTimeFormatter, useFormatBytes } from "@/lib/format";
 import { useAppLocale } from "@/lib/locale";
@@ -116,6 +117,19 @@ function RunsTable({ runs }: { runs: DatabaseCopyRun[] }) {
   );
 }
 
+// The frame gets a document only when the server refuses: a download leaves it empty.
+function refusalIn(frame: HTMLIFrameElement) {
+  const text = frame.contentDocument?.body?.textContent;
+  if (!text) return undefined;
+  let answer: unknown;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    answer = undefined;
+  }
+  return normalizeApiError(answer, new Response(null, { status: 500 }));
+}
+
 export function Copies({ status, blocked }: { status: DatabaseCopyStatus; blocked?: string }) {
   const { t } = useAppLocale();
   const formatDateTime = useDateTimeFormatter();
@@ -155,22 +169,33 @@ export function Copies({ status, blocked }: { status: DatabaseCopyStatus; blocke
         label={t("dbCopy.download")}
         description={<span id="download-hint">{noDownload ?? t("dbCopy.downloadDesc")}</span>}
       >
-        <div className="flex md:justify-end">
+        <form
+          method="post"
+          action="/api/v1/database-copy/download"
+          target="database-copy-download"
+          className="flex md:justify-end"
+        >
           <Button
+            type="submit"
             variant="secondary"
             aria-describedby="download-hint"
             isDisabled={Boolean(noDownload)}
-            onPress={() => {
-              const anchor = document.createElement("a");
-              anchor.href = "/api/v1/database-copy/download";
-              anchor.download = "";
-              anchor.click();
-            }}
           >
             <DownloadIcon className="size-4" />
             {t("dbCopy.download")}
           </Button>
-        </div>
+          <iframe
+            hidden
+            name="database-copy-download"
+            title={t("dbCopy.download")}
+            onLoad={(event) => {
+              const refusal = refusalIn(event.currentTarget);
+              if (!refusal) return;
+              toast.error(t("dbCopy.downloadFailed"), { description: copyErrorText(t, refusal) });
+              void refreshDatabaseCopy();
+            }}
+          />
+        </form>
       </SettingsRow>
       <p role="status" className="px-5 pt-3 pb-1 text-xs text-muted">
         {lastGood

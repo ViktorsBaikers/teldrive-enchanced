@@ -2701,69 +2701,6 @@ func decodeDeletePeriodicJobParams(args [1]string, argsEscaped bool, r *http.Req
 	return params, nil
 }
 
-// DownloadDatabaseCopyParams is parameters of downloadDatabaseCopy operation.
-type DownloadDatabaseCopyParams struct {
-	// Set by browsers. A request from another site is refused.
-	SecFetchSite OptString `json:",omitempty,omitzero"`
-}
-
-func unpackDownloadDatabaseCopyParams(packed middleware.Parameters) (params DownloadDatabaseCopyParams) {
-	{
-		key := middleware.ParameterKey{
-			Name: "Sec-Fetch-Site",
-			In:   "header",
-		}
-		if v, ok := packed[key]; ok {
-			params.SecFetchSite = v.(OptString)
-		}
-	}
-	return params
-}
-
-func decodeDownloadDatabaseCopyParams(args [0]string, argsEscaped bool, r *http.Request) (params DownloadDatabaseCopyParams, _ error) {
-	h := uri.NewHeaderDecoder(r.Header)
-	// Decode header: Sec-Fetch-Site.
-	if err := func() error {
-		cfg := uri.HeaderParameterDecodingConfig{
-			Name:    "Sec-Fetch-Site",
-			Explode: false,
-		}
-		if err := h.HasParam(cfg); err == nil {
-			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
-				var paramsDotSecFetchSiteVal string
-				if err := func() error {
-					val, err := d.DecodeValue()
-					if err != nil {
-						return err
-					}
-
-					c, err := conv.ToString(val)
-					if err != nil {
-						return err
-					}
-
-					paramsDotSecFetchSiteVal = c
-					return nil
-				}(); err != nil {
-					return err
-				}
-				params.SecFetchSite.SetTo(paramsDotSecFetchSiteVal)
-				return nil
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}(); err != nil {
-		return params, &ogenerrors.DecodeParamError{
-			Name: "Sec-Fetch-Site",
-			In:   "header",
-			Err:  err,
-		}
-	}
-	return params, nil
-}
-
 // DownloadFileParams is parameters of downloadFile operation.
 type DownloadFileParams struct {
 	Range       OptString `json:",omitempty,omitzero"`

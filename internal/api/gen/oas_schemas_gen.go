@@ -2142,10 +2142,18 @@ func (s *ChannelSyncRequest) SetChannelIds(val []int64) {
 
 type Checksum string
 
+type CleanTrashConflict ErrorEnvelope
+
+func (*CleanTrashConflict) cleanTrashRes() {}
+
 // CleanTrashNoContent is response for CleanTrash operation.
 type CleanTrashNoContent struct{}
 
 func (*CleanTrashNoContent) cleanTrashRes() {}
+
+type CleanTrashUnauthorized ErrorEnvelope
+
+func (*CleanTrashUnauthorized) cleanTrashRes() {}
 
 type CompleteGuardedUploadBadRequest ErrorEnvelope
 
@@ -5288,7 +5296,6 @@ func (s *ErrorEnvelope) SetError(val ErrorDetail) {
 	s.Error = val
 }
 
-func (*ErrorEnvelope) cleanTrashRes()                {}
 func (*ErrorEnvelope) deleteFileViewStateRes()       {}
 func (*ErrorEnvelope) discoverGuardedUploadRes()     {}
 func (*ErrorEnvelope) getCurrentUserRes()            {}

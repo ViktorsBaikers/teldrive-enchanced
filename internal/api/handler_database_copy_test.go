@@ -129,7 +129,7 @@ func TestDatabaseCopyIsForTheOwnerInABrowser(t *testing.T) {
 		{http.MethodPost, "/test", "{}"},
 		{http.MethodDelete, "/host-key", ""},
 		{http.MethodPost, "/runs", ""},
-		{http.MethodGet, "/download", ""},
+		{http.MethodPost, "/download", ""},
 	} {
 		for name, refused := range map[string]struct {
 			header http.Header
@@ -231,7 +231,7 @@ func TestDatabaseCopyRefusesASecondWork(t *testing.T) {
 	f.row.HostKey = dbtypes.Text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 	f.free = false
 	for _, operation := range []struct{ method, path, body string }{
-		{http.MethodPost, "/runs", ""}, {http.MethodPost, "/test", "{}"}, {http.MethodGet, "/download", ""},
+		{http.MethodPost, "/runs", ""}, {http.MethodPost, "/test", "{}"}, {http.MethodPost, "/download", ""},
 	} {
 		if status, _, body := f.do(t, operation.method, operation.path, operation.body, cookieOf("owner")); status != http.StatusConflict || !strings.Contains(body, "database_copy_running") {
 			t.Errorf("%s during a copy = %d %s", operation.path, status, body)
@@ -261,15 +261,13 @@ func TestDatabaseCopyTestTellsWhyItFailed(t *testing.T) {
 
 func TestDatabaseCopyDownloadIsRefused(t *testing.T) {
 	f := newCopyFixture(t)
-	for _, site := range []string{"cross-site", "same-site"} {
-		header := cookieOf("owner")
-		header.Set("Sec-Fetch-Site", site)
-		if status, _, body := f.do(t, http.MethodGet, "/download", "", header); status != http.StatusForbidden || !strings.Contains(body, "csrf_rejected") {
-			t.Errorf("download from %s = %d %s", site, status, body)
-		}
+	// A link of another site brings the cookie along, and over plain HTTP nothing tells where it came
+	// from. The check of the origin covers only methods that change something.
+	if status, _, body := f.do(t, http.MethodGet, "/download", "", cookieOf("owner")); status != http.StatusMethodNotAllowed {
+		t.Errorf("download by a link = %d %s", status, body)
 	}
 	f.row.PasswordCiphertext = nil
-	if status, header, body := f.do(t, http.MethodGet, "/download", "", cookieOf("owner")); status != http.StatusConflict || !strings.Contains(body, "database_copy_not_configured") || header.Get("Content-Disposition") != "" {
+	if status, header, body := f.do(t, http.MethodPost, "/download", "", cookieOf("owner")); status != http.StatusConflict || !strings.Contains(body, "database_copy_not_configured") || header.Get("Content-Disposition") != "" {
 		t.Errorf("download without a password = %d %v %s", status, header, body)
 	}
 }

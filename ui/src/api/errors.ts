@@ -123,6 +123,8 @@ export function userMessage(error: unknown): string {
       return translate(currentLocale(), "errors.loginExpired");
     case "telegram_login_lost":
       return translate(currentLocale(), "errors.signInExpired");
+    case "workers_held":
+      return translate(currentLocale(), "errors.workersHeld");
     case "request_too_large":
       return translate(currentLocale(), "errors.requestTooLarge");
   }

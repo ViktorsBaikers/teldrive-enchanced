@@ -225,6 +225,7 @@ WHERE user_id = sqlc.arg(user_id)::bigint AND id = ANY(sqlc.arg(receipt_ids)::uu
 
 -- next_attempt_at fences an in-flight claim, duplicate discovery and, for every claimer, the wait after a
 -- refused or released delete. It does not hold back the first delete of an already admitted cleanup wakeup.
+-- While the workers are held after a restore, a message from before it stays: the old catalog can take one that is in use for abandoned.
 -- name: ClaimReceiptDeletion :many
 UPDATE /* TEMPLATE: schema */remote_write_receipts r
 SET state = 'deleting',attempts = r.attempts + 1,
@@ -234,6 +235,7 @@ WHERE r.id = ANY(sqlc.arg(receipt_ids)::uuid[]) AND r.user_id = sqlc.arg(user_id
   AND r.state IN ('cleanup_pending','deleting')
   AND (r.next_attempt_at <= clock_timestamp()
     OR (r.state = 'cleanup_pending' AND COALESCE(r.cleanup_code,'') NOT IN ('remote_delete_failed','remote_delete_undecided')))
+  AND NOT EXISTS (SELECT 1 FROM /* TEMPLATE: schema */restore_hold h WHERE r.created_at <= GREATEST(h.copied_at,h.restored_at))
   AND (SELECT status.origin_eligible AND NOT status.has_references
        FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id = r.id)
 RETURNING r.*;

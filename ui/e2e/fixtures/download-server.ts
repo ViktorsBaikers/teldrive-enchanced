@@ -4,11 +4,11 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 // Keep the app and fixture download on one real origin so tests can observe
 // successful native downloads and the cookies actually sent by the browser.
 export async function startDownloadServer(upstream: string, downloadPath: string) {
-  const requests: { url: string; headers: IncomingHttpHeaders }[] = [];
+  const requests: { method?: string; url: string; headers: IncomingHttpHeaders }[] = [];
   const server = createServer(async (request, response) => {
     try {
       if (request.url === downloadPath) {
-        requests.push({ url: request.url, headers: request.headers });
+        requests.push({ method: request.method, url: request.url, headers: request.headers });
         response.writeHead(200, {
           "Content-Type": "application/octet-stream",
           "Content-Disposition": "attachment",

@@ -1434,6 +1434,9 @@ paths:
 
         Admission/selection/deletion refusal uses ordinary 409/conflict, not
         parent loss.
+
+        Refused with 409/workers_held while a restored database holds its
+        workers.
       parameters:
         - name: channelId
           in: path
@@ -2424,8 +2427,12 @@ paths:
   /v1/files/trash:
     delete:
       operationId: cleanTrash
-      description: Move every trashed file and folder owned by the authenticated user
-        to deletion pending.
+      description: >-
+        Move every trashed file and folder owned by the authenticated user to
+        deletion pending.
+
+        Refused with 409/workers_held while a restored database holds its
+        workers.
       parameters: []
       responses:
         "204":
@@ -2433,6 +2440,12 @@ paths:
             be useful. "
         "401":
           description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The request conflicts with the current state of the server.
           content:
             application/json:
               schema:
@@ -7422,17 +7435,14 @@ paths:
       security:
         - CookieAuth: []
   /v1/database-copy/download:
-    get:
+    post:
       operationId: downloadDatabaseCopy
-      description: Make a copy and stream it to the browser. A broken transfer is not
-        a usable copy.
-      parameters:
-        - name: Sec-Fetch-Site
-          in: header
-          required: false
-          description: Set by browsers. A request from another site is refused.
-          schema:
-            type: string
+      description: >-
+        Make a copy and stream it to the browser. A broken transfer is not a
+        usable copy.
+
+        It is a POST so that a link on another site cannot start it.
+      parameters: []
       responses:
         "200":
           description: The request has succeeded.
