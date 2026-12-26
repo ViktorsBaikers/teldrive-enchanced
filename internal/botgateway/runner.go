@@ -60,8 +60,10 @@ type UploadAwareRunner struct {
 	factory       *telegramstore.Factory
 	fallback      telegramstore.Runner
 	downloadBots  int
-	flooded       func(botID int64) bool // must wait before upload.getFile
+	flooded       func(botID int64) bool // must or should wait before upload.getFile
+	paced         bool                   // flooded also tells which bots have enough to do
 	uploadFlooded func(botID int64) bool
+	lookupFlooded func(botID int64) bool // must wait before channels.getMessages
 	runBotFunc    func(context.Context, int64, *sqlcgen.Bot, int, func(context.Context, *tg.Client) error) error
 }
 
@@ -85,7 +87,7 @@ func NewUploadAwareRunner(pool *pgxpool.Pool, cipher *secureblob.Cipher, factory
 	}
 	return &UploadAwareRunner{
 		queries: queries, selector: selector, cipher: cipher, factory: factory, fallback: fallback,
-		downloadBots: downloadBots, flooded: factory.DownloadFlooded, uploadFlooded: factory.UploadFlooded,
+		downloadBots: downloadBots, flooded: factory.DownloadBusy, paced: factory.PacesDownloads(), uploadFlooded: factory.UploadFlooded, lookupFlooded: factory.LookupFlooded,
 	}, nil
 }
 
@@ -262,7 +264,9 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 		flooded = r.uploadFlooded
 	}
 	ready := slices.DeleteFunc(slices.Clone(bots), func(bot *sqlcgen.Bot) bool { return flooded(bot.BotID) })
-	if len(ready) > 0 || len(used) > 0 && operation == telegramstore.OperationDownload {
+	if knows := telegramstore.KnowsDocument(ctx); knows != nil && operation == telegramstore.OperationDownload {
+		bots = r.withoutLookup(bots, ready, used, knows)
+	} else if len(ready) > 0 || len(used) > 0 && operation == telegramstore.OperationDownload {
 		bots = ready
 	}
 	if len(bots) == 0 {
@@ -273,6 +277,44 @@ func (r *UploadAwareRunner) acquireBot(ctx context.Context, userID int64, operat
 		return nil, false, fmt.Errorf("select %s bot: %w", operation, err)
 	}
 	return r.load.acquire(bots, selection, connections, operation == telegramstore.OperationUpload), len(bots) > 1, nil
+}
+
+// withoutLookup narrows the bots for a download to those that know the document. A further bot
+// joins them while all of them are busy, but not while Telegram limits lookups: that limit
+// holds for all bots together and can last half a minute, a wait before upload.getFile a second or two.
+func (r *UploadAwareRunner) withoutLookup(bots, ready []*sqlcgen.Bot, used []int64, knows func(int64) bool) []*sqlcgen.Bot {
+	some := func(bots []*sqlcgen.Bot, wanted func(int64) bool) []*sqlcgen.Bot {
+		return slices.DeleteFunc(slices.Clone(bots), func(bot *sqlcgen.Bot) bool { return !wanted(bot.BotID) })
+	}
+	waiting := len(some(bots, r.lookupFlooded))
+	for _, botID := range used {
+		if r.lookupFlooded(botID) {
+			waiting++
+		}
+	}
+	limited := waiting > 1 // a single bot can have a wait of its own
+	known := some(ready, knows)
+	if len(known) > 0 && (limited || r.paced || r.load.anyUnused(known)) {
+		return known
+	}
+	if limited {
+		if known := some(bots, knows); len(known) > 0 {
+			return known
+		}
+		if slices.ContainsFunc(used, func(botID int64) bool { return knows(botID) && r.flooded(botID) }) {
+			return nil
+		}
+	}
+	if further := some(ready, func(botID int64) bool { return !knows(botID) && !r.lookupFlooded(botID) }); len(further) > 0 {
+		return further
+	}
+	if len(known) > 0 || len(used) > 0 {
+		return known
+	}
+	if len(ready) > 0 {
+		return ready
+	}
+	return bots
 }
 
 // The listed bots have only what a sign-in needs: their IDs, token and session.
@@ -557,6 +599,12 @@ func (l *botLoad) acquire(bots []*sqlcgen.Bot, rotation uint64, connections int,
 	}
 	l.connections[best.BotID] += connections
 	return best
+}
+
+func (l *botLoad) anyUnused(bots []*sqlcgen.Bot) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.ContainsFunc(bots, func(bot *sqlcgen.Bot) bool { return l.connections[bot.BotID] == 0 })
 }
 
 func (l *botLoad) release(botID int64, connections int) {

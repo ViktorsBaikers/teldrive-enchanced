@@ -383,7 +383,6 @@ func TestB2UploadAdmissionDomain(t *testing.T) {
 						_, e := f.service.FailPart(ctx, FailPartInput{UploadID: id, PartNo: 1, LeaseToken: token, ErrorCode: "late_failure"})
 						return e
 					},
-					func() error { _, e := f.service.Abort(ctx, owner, id); return e },
 					func() error { _, e := f.service.ListParts(ctx, ListPartsInput{UserID: owner, UploadID: id}); return e },
 				}
 				for i, check := range checks {

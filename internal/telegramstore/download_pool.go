@@ -41,6 +41,7 @@ type AccountLease interface {
 // With used accounts it chooses a further one for the same work: a bot that is
 // not used and may send upload.getFile now, never the user's own account, or it
 // returns ErrNoFurtherAccount. OperationManage always gets the user's own account.
+// Accounts for which KnowsDocument of ctx is true come first: Telegram limits lookups.
 type AccountLeaser interface {
 	LeaseAccount(ctx context.Context, userID int64, operation Operation, connections int, used ...int64) (AccountLease, error)
 }
@@ -106,6 +107,7 @@ type downloadClientEntry struct {
 	err      error
 	refs     int
 	lastUsed time.Time
+	slot     *floodGateSlot
 }
 
 func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig, c cache.Cacher) (*DownloadClientPool, error) {
@@ -138,6 +140,11 @@ func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig
 func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
 	if p == nil || userID <= 0 {
 		return nil, ErrInvalidRequest
+	}
+	if message, ok := ctx.Value(downloadMessageKey{}).(downloadMessage); ok {
+		ctx = WithKnowsDocument(ctx, func(accountID int64) bool {
+			return p.documents.known(ctx, accountID, message.channelID, message.messageID)
+		})
 	}
 	session, err := p.leaseSession(ctx, userID)
 	if err != nil {
@@ -238,6 +245,7 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 			downloadReadBuffers:  p.config.ReadBuffers,
 			downloadReadParallel: p.config.ReadParallel,
 			documents:            p.documents,
+			slot:                 entry.slot,
 		}, nil
 	case <-ctx.Done():
 		release()
@@ -282,6 +290,7 @@ func (p *DownloadClientPool) lease(key downloadClientKey) (*downloadClientEntry,
 	entryCtx, cancel := context.WithCancel(p.ctx)
 	entry := &downloadClientEntry{
 		key: key, ctx: entryCtx, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}), refs: 1, lastUsed: time.Now(),
+		slot: &floodGateSlot{failFast: true, owner: key.accountID == key.userID},
 	}
 	p.entries[key] = entry
 	return entry, true, nil

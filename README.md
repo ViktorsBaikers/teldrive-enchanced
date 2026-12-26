@@ -22,9 +22,9 @@ Speed and playback depend on both programs, so we tested them in pairs: Teldrive
 
 | Test | Original | Fork |
 | --- | --- | --- |
-| One reader at full speed, median | 65 and 74 MB/s | 191 MB/s |
-| Seconds in which that reader received nothing | 43 of 300 and 50 of 600 | 0 of 89 |
-| Flood waits (Telegram tells a bot to pause) during that read | 402 and 450 | 0 |
+| One reader at full speed, median | 65 and 74 MB/s | 157 MB/s [^2] |
+| Seconds in which that reader received nothing | 43 of 300 and 50 of 600 | 0 of 59 [^2] |
+| Flood waits (Telegram tells a bot to pause) during that read | 402 and 450 | 0 [^2] |
 | Four viewers while a program keeps asking for four lost files, 8 minutes [^1] | each viewer stopped for 301 to 396 s | no stop |
 | Another film starts while 16 lost files are being read (local emulator) [^1] | 0 of 6 runs | 6 of 6 runs |
 | First 300 MB of two 80 Mbit/s films [^1] | 6 and 9 s | 3 and 3 s |
@@ -36,7 +36,8 @@ The fork did better in eight of the nine tests and the original in one. Most row
 
 A lost file is one whose message no longer exists in Telegram.
 
-[^1]: The fork was tested with a build from 25 December 2026. The other rows were measured on the code of 1.0.0.
+[^1]: The fork was tested with a build from 25 December 2026. The rows without a note were measured on the code of 1.0.0.
+[^2]: Version 1.0.1, one minute. It sends fewer requests through each bot than 1.0.0, so that Telegram refuses none. 1.0.0 reached 191 MB/s in an earlier test and 118 MB/s on the day of this one.
 
 ### Differences in behaviour
 

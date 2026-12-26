@@ -77,7 +77,6 @@ type Querier interface {
 	FenceExpiredUploadReceiptOrigin(ctx context.Context, arg FenceExpiredUploadReceiptOriginParams) (int64, error)
 	FinalizeChannelDeletionIntent(ctx context.Context, arg FinalizeChannelDeletionIntentParams) (int64, error)
 	FinalizeUploadExpectedSize(ctx context.Context, arg FinalizeUploadExpectedSizeParams) (*UploadSession, error)
-	FindResumableUploadSessions(ctx context.Context, arg FindResumableUploadSessionsParams) ([]*UploadSession, error)
 	GetActiveAPIKeyByHash(ctx context.Context, secretHash []byte) (*ApiKey, error)
 	GetActiveAPIKeyWithUser(ctx context.Context, secretHash []byte) (*GetActiveAPIKeyWithUserRow, error)
 	// Plain equality (not IS NOT DISTINCT FROM) keeps files_unique_active_child_name_idx usable, also in generic plans.

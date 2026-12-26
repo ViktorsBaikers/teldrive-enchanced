@@ -443,6 +443,7 @@ SELECT count(*) FILTER (WHERE r.id IS NULL)::bigint AS legacy_unknown,
  count(*) FILTER (WHERE (SELECT status.has_references
   FROM /* TEMPLATE: schema */lifecycle_receipt_status status WHERE status.id=r.id))::bigint AS protected,
  count(*) FILTER (WHERE r.state NOT IN ('deleted','exhausted'))::bigint AS pending,
+ count(*) FILTER (WHERE r.state='deleting' AND r.next_attempt_at>clock_timestamp())::bigint AS in_flight,
  count(*) FILTER (WHERE r.state='exhausted')::bigint AS exhausted
 FROM /* TEMPLATE: schema */file_parts p
 JOIN /* TEMPLATE: schema */files f ON f.id=p.file_id
@@ -461,6 +462,7 @@ type GetPurgeRetentionSummaryRow struct {
 	LegacyUnknown int64 `json:"legacy_unknown"`
 	Protected     int64 `json:"protected"`
 	Pending       int64 `json:"pending"`
+	InFlight      int64 `json:"in_flight"`
 	Exhausted     int64 `json:"exhausted"`
 }
 
@@ -471,6 +473,7 @@ func (q *Queries) GetPurgeRetentionSummary(ctx context.Context, arg GetPurgeRete
 		&i.LegacyUnknown,
 		&i.Protected,
 		&i.Pending,
+		&i.InFlight,
 		&i.Exhausted,
 	)
 	return &i, err

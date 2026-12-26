@@ -60,6 +60,9 @@ func problem(status int, code, message string, cause error) error {
 	return &Problem{Status: status, Code: code, Message: message, Cause: cause}
 }
 
+// noCredential is the reason of a request that names nobody, such as the first one of a signed-out browser.
+const noCredential = "no_credential"
+
 func authFailureReason(err error) string {
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -76,6 +79,8 @@ func authFailureReason(err error) string {
 		return "share_password_required"
 	case errors.Is(err, shares.ErrInvalidPassword):
 		return "share_password_invalid"
+	case errors.Is(err, ogenerrors.ErrSecurityRequirementIsNotSatisfied):
+		return noCredential
 	case errors.Is(err, ErrUnauthenticated):
 		return "unauthenticated"
 	default:
@@ -215,7 +220,7 @@ func isPgxError(err error) bool {
 	return logging.SQLState(err) != "" || errors.As(err, &driverErr)
 }
 
-func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, err error) {
+func ErrorHandler(ctx context.Context, w http.ResponseWriter, r *http.Request, err error) {
 	var p *Problem
 	canceled := errors.Is(ctx.Err(), context.Canceled)
 	interrupted := canceled || errors.Is(err, context.Canceled) && !errors.As(err, &p)
@@ -328,7 +333,7 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	if status >= http.StatusInternalServerError && (failed || !canceled) {
 		attrs := failureAttrs(err)
 		if notes != nil {
-			notes.Attrs = append(notes.Attrs, attrs...)
+			notes.Attrs, notes.Failed = append(notes.Attrs, attrs...), failed
 		} else {
 			level := slog.LevelError
 			if canceled {
@@ -339,8 +344,18 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, e
 	}
 	if status == http.StatusUnauthorized {
 		reason := authFailureReason(err)
+		if reason == noCredential && (r.Header.Get("Authorization") != "" || len(r.CookiesNamed(refreshCookieName)) > 0) {
+			reason = "invalid_credential" // of another form, or the cookie of a session that has ended
+		}
 		metrics.ObserveAuthFailure(reason)
-		slog.WarnContext(ctx, "api.auth_failed", "status", status, "code", code, "request_id", requestID, "reason", reason)
+		level := slog.LevelWarn
+		if reason == noCredential {
+			level = slog.LevelInfo
+			if notes != nil {
+				notes.SignedOut = true
+			}
+		}
+		slog.Log(ctx, level, "api.auth_failed", "status", status, "code", code, "request_id", requestID, "reason", reason)
 	}
 	if responseStarted(w) {
 		return

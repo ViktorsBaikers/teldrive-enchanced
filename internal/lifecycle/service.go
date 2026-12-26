@@ -525,6 +525,22 @@ func (s *Service) ClaimDelete(ctx context.Context, userID int64, ids []uuid.UUID
 	return claimed, nil
 }
 
+// DeleteInFlightError reports messages that another worker is deleting now. Its claim ends after
+// five seconds, and then the messages are gone, refused or free again, so a caller can come back.
+type DeleteInFlightError struct{ Err error }
+
+func (e *DeleteInFlightError) Error() string { return e.Err.Error() }
+func (e *DeleteInFlightError) Unwrap() error { return e.Err }
+
+// OnlyInFlight reports whether every error that err joins is a DeleteInFlightError.
+func OnlyInFlight(err error) bool {
+	if _, ok := err.(*DeleteInFlightError); ok {
+		return true
+	}
+	joined, ok := err.(interface{ Unwrap() []error })
+	return ok && !slices.ContainsFunc(joined.Unwrap(), func(err error) bool { return !OnlyInFlight(err) })
+}
+
 // AcknowledgeDelete accepts only the exact committed claim after positive ACK.
 func (s *Service) AcknowledgeDelete(ctx context.Context, userID int64, claims []*sqlcgen.RemoteWriteReceipt) error {
 	if len(claims) == 0 {

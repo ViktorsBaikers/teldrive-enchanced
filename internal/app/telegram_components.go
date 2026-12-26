@@ -74,6 +74,7 @@ func newRemoteTelegramFactory(cfg config.Config, logger *slog.Logger) (*telegram
 		Logger:        gotdLogger,
 
 		DownloadMediaOnly: cfg.Telegram.DownloadClientPool && cfg.Telegram.DownloadMediaOnly,
+		DownloadRate:      cfg.Telegram.DownloadBotRate,
 		UploadMediaOnly:   cfg.Telegram.DownloadMediaOnly,
 	})
 	if err != nil {

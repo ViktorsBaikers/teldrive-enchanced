@@ -18,7 +18,6 @@ SET state = 'aborted',
 WHERE id = $1
   AND user_id = $2
   AND state IN ('open', 'completing')
-  AND terminal_failure_code IS DISTINCT FROM 'upload_destination_unknown'
 RETURNING id, user_id, parent_id, name, expected_size, expected_hash_algorithm, expected_hash_value, mime_type, mod_time, encryption, encryption_key_version, conflict_policy, part_size, state, file_id, expires_at, created_at, updated_at, completed_at, terminal_failure_code, guarded, guard_conflict_code
 `
 
@@ -612,88 +611,6 @@ func (q *Queries) FinalizeUploadExpectedSize(ctx context.Context, arg FinalizeUp
 		&i.GuardConflictCode,
 	)
 	return &i, err
-}
-
-const findResumableUploadSessions = `-- name: FindResumableUploadSessions :many
-SELECT id, user_id, parent_id, name, expected_size, expected_hash_algorithm, expected_hash_value, mime_type, mod_time, encryption, encryption_key_version, conflict_policy, part_size, state, file_id, expires_at, created_at, updated_at, completed_at, terminal_failure_code, guarded, guard_conflict_code
-FROM /* TEMPLATE: schema */upload_sessions
-WHERE user_id = $1
-  AND parent_id IS NOT DISTINCT FROM $2::uuid
-  AND name = $3
-  AND expected_size = $4
-  AND encryption = $5
-  AND conflict_policy = 'replace'
-  AND ((expires_at > now() AND state = 'open')
-       OR terminal_failure_code = 'upload_destination_unknown')
-  AND mime_type IS NOT DISTINCT FROM $6::text
-  AND (
-    NOT $7::boolean
-    OR abs(extract(epoch FROM (mod_time - $8::timestamptz))) <= 1
-  )
-ORDER BY created_at DESC, id DESC
-`
-
-type FindResumableUploadSessionsParams struct {
-	UserID       int64              `json:"user_id"`
-	ParentID     pgtype.UUID        `json:"parent_id"`
-	Name         string             `json:"name"`
-	ExpectedSize int64              `json:"expected_size"`
-	Encryption   bool               `json:"encryption"`
-	MimeType     pgtype.Text        `json:"mime_type"`
-	HasModTime   bool               `json:"has_mod_time"`
-	ModTime      pgtype.Timestamptz `json:"mod_time"`
-}
-
-func (q *Queries) FindResumableUploadSessions(ctx context.Context, arg FindResumableUploadSessionsParams) ([]*UploadSession, error) {
-	rows, err := q.db.Query(ctx, findResumableUploadSessions,
-		arg.UserID,
-		arg.ParentID,
-		arg.Name,
-		arg.ExpectedSize,
-		arg.Encryption,
-		arg.MimeType,
-		arg.HasModTime,
-		arg.ModTime,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []*UploadSession{}
-	for rows.Next() {
-		var i UploadSession
-		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.ParentID,
-			&i.Name,
-			&i.ExpectedSize,
-			&i.ExpectedHashAlgorithm,
-			&i.ExpectedHashValue,
-			&i.MimeType,
-			&i.ModTime,
-			&i.Encryption,
-			&i.EncryptionKeyVersion,
-			&i.ConflictPolicy,
-			&i.PartSize,
-			&i.State,
-			&i.FileID,
-			&i.ExpiresAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.CompletedAt,
-			&i.TerminalFailureCode,
-			&i.Guarded,
-			&i.GuardConflictCode,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, &i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const getCleanupSweepCutoff = `-- name: GetCleanupSweepCutoff :one

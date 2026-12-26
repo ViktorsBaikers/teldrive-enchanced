@@ -45,7 +45,7 @@ func (h *Handler) PutFileViewState(ctx context.Context, req *gen.FileViewStateUp
 	if err != nil {
 		return nil, mapServiceError(err)
 	}
-	bookmarks, err := json.Marshal(req.Bookmarks)
+	bookmarks, err := json.Marshal(append([]gen.FileViewStateUpdateBookmarksItem{}, req.Bookmarks...)) // never null
 	if err != nil {
 		return nil, mapServiceError(err)
 	}

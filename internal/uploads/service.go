@@ -1891,16 +1891,16 @@ func (s *Service) Abort(ctx context.Context, userID int64, uploadID uuid.UUID) (
 	if err != nil {
 		return nil, fmt.Errorf("lock upload for abort: %w", err)
 	}
-	if session.TerminalFailureCode.Valid && session.TerminalFailureCode.String == "upload_destination_unknown" {
-		return nil, ErrParentUnavailable
-	}
 	switch session.State {
 	case sqlcgen.UploadStateAborted, sqlcgen.UploadStateExpired:
 		return session, nil
 	}
-	// Not the geometry: 2.0.19 also stored part sizes that this version cannot continue.
-	if err := s.requireOpenSession(session); err != nil {
-		return nil, err
+	// An upload from before the receipts has no recorded folder, and ending it is all that is left to do.
+	if session.TerminalFailureCode.String != "upload_destination_unknown" {
+		// Not the geometry: 2.0.19 also stored part sizes that this version cannot continue.
+		if err := s.requireOpenSession(session); err != nil {
+			return nil, err
+		}
 	}
 	aborted, err := q.AbortUploadSession(ctx, sqlcgen.AbortUploadSessionParams{
 		UploadID: dbtypes.UUID(uploadID), UserID: userID,

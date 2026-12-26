@@ -606,8 +606,10 @@ func TestB2UploadSweepContinuation(t *testing.T) {
 			if rows, err := sqlcgen.New(f.pool).ExpireUploadSessions(ctx, cutoff); err != nil || len(rows) != 0 {
 				t.Fatalf("unknown expiry mutated rows: %v %v", rows, err)
 			}
-			if err = f.run(t); !errors.Is(err, jobs.ErrUploadCleanupIncomplete) {
-				t.Fatalf("unknown cleanup outcome=%v", err)
+			raw, err := recordedCleanup(t, f.pool, jobs.NewUploadCleanupWorker(f.pool, f.policy), jobs.UploadCleanupSweepArgs{})
+			var output jobs.UploadCleanupOutput
+			if e := json.Unmarshal(raw, &output); err != nil || e != nil || output.UnknownSessions != 6 || output.UnknownOpen != 2 || output.Incomplete {
+				t.Fatalf("unknown cleanup outcome=%s %v %v", raw, err, e)
 			}
 			if err = jobs.NewOrphanedTelegramPartsCleanupWorker(f.pool, f.policy, f.storage, 0).Work(ctx, &river.Job[jobs.OrphanCleanupArgs]{}); err != nil {
 				t.Fatal(err)
@@ -617,11 +619,11 @@ func TestB2UploadSweepContinuation(t *testing.T) {
 				{"user_id": int64(1001), "upload_id": ids[3], "part_no": 1, "channel_id": int64(9001), "message_id": int64(4004)},
 				{"user_id": int64(1001), "upload_id": ids[5], "part_no": 1, "channel_id": int64(9001), "message_id": int64(4006)},
 			}
-			raw, e := json.Marshal(records)
+			parts, e := json.Marshal(records)
 			if e != nil {
 				t.Fatal(e)
 			}
-			if n, e := sqlcgen.New(f.pool).DeleteUploadPartsForCleanup(ctx, raw); e != nil || n != 0 {
+			if n, e := sqlcgen.New(f.pool).DeleteUploadPartsForCleanup(ctx, parts); e != nil || n != 0 {
 				t.Fatalf("direct unknown ACK erased evidence: %d %v", n, e)
 			}
 			if after := cleanupSnapshot(t, f.pool, ids); after != before {
@@ -743,11 +745,11 @@ func TestMigratedUnknownDestinationSessionIsRetained(t *testing.T) {
 	}
 	before := cleanupSnapshot(t, f.pool, []uuid.UUID{id})
 	raw, err := recordedCleanup(t, f.pool, jobs.NewUploadCleanupWorker(f.pool, f.policy), jobs.UploadCleanupSweepArgs{})
-	if !errors.Is(err, jobs.ErrUploadCleanupIncomplete) {
-		t.Fatalf("cleanup outcome=%v", err)
+	if err != nil {
+		t.Fatalf("an old upload fails the cleanup: %v", err)
 	}
 	var output jobs.UploadCleanupOutput
-	if err = json.Unmarshal(raw, &output); err != nil || output.UnknownSessions != 1 {
+	if err = json.Unmarshal(raw, &output); err != nil || output.UnknownSessions != 1 || output.UnknownOpen != 1 {
 		t.Fatalf("unknown sessions=%d %v", output.UnknownSessions, err)
 	}
 	if after := cleanupSnapshot(t, f.pool, []uuid.UUID{id}); after != before {

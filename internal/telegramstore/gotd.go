@@ -311,7 +311,10 @@ func (s *GotdStorage) OpenRange(ctx context.Context, request RangeRequest) (io.R
 				refreshed, refreshErr := s.documents.refresh(refreshCtx, api, request, document.Location.ID)
 				return refreshed.Location, refreshErr
 			}
-			return fillRangeWithLocation(runCtx, request, reader, document, reader.fetchFrom(newRangeSource(api, document, refresh)))
+			source := newRangeSource(api, document, refresh)
+			account, _ := ClientID(runCtx)
+			source.slot.owner = account == request.UserID
+			return fillRangeWithLocation(runCtx, request, reader, document, reader.fetchFrom(source))
 		})
 		reader.finish(err)
 	}()
@@ -346,6 +349,7 @@ type gotdDownloadSession struct {
 	clientID             int64
 	accountID            int64           // of a pooled session
 	userID               int64           // of a pooled session
+	slot                 *floodGateSlot  // of a pooled session, shared by all sessions of the account
 	accounts             *streamAccounts // nil when the session may use only its own account
 	documents            *documentLookup
 }
@@ -373,6 +377,18 @@ func documentKey(clientID, channelID, messageID int64) string {
 	return cache.Key("telegram", "document", clientID, channelID, messageID)
 }
 
+// known reports whether the account can read the document without a lookup.
+func (l *documentLookup) known(ctx context.Context, clientID, channelID, messageID int64) bool {
+	var document cachedDocumentLocation
+	return l.cache != nil && l.cache.Get(ctx, documentKey(clientID, channelID, messageID), &document) == nil
+}
+
+func (l *documentLookup) forget(ctx context.Context, clientID int64, request RangeRequest) {
+	if l != nil && l.cache != nil {
+		_ = l.cache.Delete(ctx, documentKey(clientID, request.ChannelID, request.MessageID))
+	}
+}
+
 // locate also learns the places of the siblings, which the client most likely needs next.
 func (l *documentLookup) locate(ctx context.Context, api *tg.Client, channelID, messageID int64, siblings []int64) (cachedDocumentLocation, error) {
 	clientID, ok := ClientID(ctx)
@@ -386,7 +402,7 @@ func (l *documentLookup) locate(ctx context.Context, api *tg.Client, channelID, 
 	ids := messageBatch(messageID, siblings)
 	var answer singleflight.Result
 	select {
-	case answer = <-l.asking.DoChan(cache.Key(clientID, channelID, ids), func() (any, error) {
+	case answer = <-l.asking.DoChan(cache.Key(clientID, channelID, ids, ctx.Value(impatientLookupKey{}) != nil), func() (any, error) {
 		// Others may wait for the answer when the caller has gone.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTelegramReadTimeout)
 		defer cancel()
@@ -559,11 +575,15 @@ func (s *gotdDownloadSession) OpenRange(ctx context.Context, request RangeReques
 }
 
 func (s *gotdDownloadSession) rangeSource(api *tg.Client, request RangeRequest, document cachedDocumentLocation) *rangeSource {
-	return newRangeSource(api, document, func(ctx context.Context) (*tg.InputDocumentFileLocation, error) {
+	source := newRangeSource(api, document, func(ctx context.Context) (*tg.InputDocumentFileLocation, error) {
 		refreshed, err := s.documents.refresh(WithClientID(ctx, s.clientID), api, request, document.Location.ID)
 		return refreshed.Location, err
 	})
+	source.slot.owner = s.byOwner()
+	return source
 }
+
+func (s *gotdDownloadSession) byOwner() bool { return s.accountID != 0 && s.accountID == s.userID }
 
 func (s *gotdDownloadSession) documentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64, siblings []int64) (cachedDocumentLocation, error) {
 	return s.documents.locate(WithClientID(ctx, s.clientID), api, channelID, messageID, siblings)

@@ -141,7 +141,11 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	session, err := d.openDownloadSession(ctx, request.UserID)
+	sessionCtx := ctx
+	if segments, _, err := planSegments(parts, file.Size.Int64, request.Offset, request.Length); err == nil && len(segments) > 0 {
+		sessionCtx = telegramstore.WithDownloadMessage(ctx, segments[0].part.ChannelID, segments[0].part.MessageID)
+	}
+	session, err := d.openDownloadSession(sessionCtx, request.UserID)
 	if err != nil {
 		return nil, err
 	}

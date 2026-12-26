@@ -70,6 +70,9 @@ type FactoryConfig struct {
 	// while those do not work.
 	DownloadMediaOnly bool
 	UploadMediaOnly   bool
+	// DownloadRate is how many upload.getFile a second an account sends before a read goes on
+	// through another account, or waits when there is none. Zero means any number.
+	DownloadRate int
 	// PublicKeys are those of a test server. Empty means those of Telegram.
 	PublicKeys []telegram.PublicKey
 }
@@ -411,6 +414,7 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 			},
 			routes:  make(map[int]*mediaRoute),
 			flooded: func() bool { return flooded(accountID) },
+			spend:   func() {},
 			noteFlood: func(ctx context.Context, input bin.Encoder, err error) error {
 				return f.floodGate(accountID).noteAnswer(ctx, input, err, slog.Default())
 			},
@@ -420,6 +424,7 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 	}
 	if f.config.DownloadMediaOnly {
 		router.media = routes("upload.getFile", metrics.AddTelegramDownloadRequest, &f.mediaFailures, f.DownloadFlooded)
+		router.media.spend = func() { f.floodGate(accountID).spend(tg.UploadGetFileRequestTypeID) }
 	}
 	if f.config.UploadMediaOnly {
 		router.saves = routes("upload.saveBigFilePart", metrics.AddTelegramUploadRequest, &f.mediaSaveFailures, f.UploadFlooded)
@@ -553,14 +558,32 @@ func (f *Factory) floodGate(accountID int64) *floodGate {
 	gate, ok := f.gates[accountID]
 	if !ok {
 		gate = newFloodGate(accountID, f.floodClock, f.config.FloodWaitMaxWait)
+		gate.rate = f.config.DownloadRate
 		f.gates[accountID] = gate
 	}
 	return gate
 }
 
+// PacesDownloads reports whether bots have a rate of upload.getFile that DownloadBusy tells of.
+func (f *Factory) PacesDownloads() bool { return f.config.DownloadRate > 0 }
+
 // DownloadFlooded reports whether the account must wait before upload.getFile.
 func (f *Factory) DownloadFlooded(accountID int64) bool {
 	return f.flooded(accountID, tg.UploadGetFileRequestTypeID)
+}
+
+// DownloadBusy reports whether the account must, or to stay within its rate should, wait before
+// upload.getFile.
+func (f *Factory) DownloadBusy(accountID int64) bool {
+	f.limitersMu.Lock()
+	gate := f.gates[accountID]
+	f.limitersMu.Unlock()
+	return gate != nil && gate.pause() > 0 || f.DownloadFlooded(accountID)
+}
+
+// LookupFlooded reports whether the account must wait before it may look up a message.
+func (f *Factory) LookupFlooded(accountID int64) bool {
+	return f.flooded(accountID, tg.ChannelsGetMessagesRequestTypeID)
 }
 
 // UploadFlooded reports whether the account must wait before it may store or publish a file.

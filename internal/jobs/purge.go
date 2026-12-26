@@ -16,12 +16,16 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
 )
 
 const (
 	PurgeSweepKind = "teldrive_purge_pending_files"
 	PurgeQueue     = SweepQueue
 )
+
+// inFlightPause is the wait for another worker that is deleting the same messages.
+const inFlightPause = 2 * time.Second
 
 var ErrPurgeNotConfigured = errors.New("pending-file purge worker is not configured")
 
@@ -37,12 +41,17 @@ type PurgeSweepOutput struct {
 }
 
 type purgeSweepFailure struct {
-	count int
-	first error
-	last  error
+	count    int
+	first    error
+	last     error
+	inFlight bool
 }
 
 func (f *purgeSweepFailure) add(err error) {
+	if lifecycle.OnlyInFlight(err) {
+		f.inFlight = true
+		return
+	}
 	if err != nil {
 		f.count++
 		if f.first == nil {
@@ -60,6 +69,16 @@ func (f *purgeSweepFailure) err() error {
 		return fmt.Errorf("purge sweep incomplete: failed_batches=1: %w", f.first)
 	}
 	return fmt.Errorf("purge sweep incomplete: failed_batches=%d: %w", f.count, errors.Join(f.first, f.last))
+}
+
+// finish ends a complete pass. Without a failure it comes back for the messages that another worker is deleting.
+func (f *purgeSweepFailure) finish(output *PurgeSweepOutput) error {
+	output.FailedBatches = f.count
+	if f.first == nil && f.inFlight {
+		output.Rerun = true
+		return river.JobSnooze(inFlightPause)
+	}
+	return f.err()
 }
 
 func validPurgeCursor(created pgtype.Timestamptz, id pgtype.UUID, cutoff pgtype.Timestamptz, afterCreated pgtype.Timestamptz, afterID pgtype.UUID) bool {
@@ -156,10 +175,8 @@ func (w *PendingFilePurgeWorker) Work(ctx context.Context, job *river.Job[PurgeS
 				return errors.Join(failures.err(), err)
 			}
 			output.OwnerBatches++
-			if err := w.service.PurgeMany(ctx, userID, byUser[userID]); err != nil {
-				output.FailedBatches++
-				failures.add(err)
-			}
+			failures.add(w.service.PurgeMany(ctx, userID, byUser[userID]))
+			output.FailedBatches = failures.count
 		}
 		params.AfterCreatedAt, params.AfterID = created, id
 		if len(rows) < 1000 {
@@ -177,7 +194,7 @@ func (w *PendingFilePurgeWorker) Work(ctx context.Context, job *river.Job[PurgeS
 		output.Rerun = true
 		return river.JobSnooze(0)
 	}
-	return failures.err()
+	return failures.finish(&output)
 }
 
 // workArrived reports a deletion-pending root this pass did not attempt, such as one

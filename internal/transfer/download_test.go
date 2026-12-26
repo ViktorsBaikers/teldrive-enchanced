@@ -743,10 +743,12 @@ func TestLostPartIsRecordedOnlyIfTelegramConfirmsIt(t *testing.T) {
 // messageRecorder keeps the requests for ranges.
 type messageRecorder struct {
 	*downloadStorage
+	first    []context.Context
 	requests []telegramstore.RangeRequest
 }
 
-func (s *messageRecorder) OpenDownloadSession(context.Context, int64) (telegramstore.DownloadSession, error) {
+func (s *messageRecorder) OpenDownloadSession(ctx context.Context, _ int64) (telegramstore.DownloadSession, error) {
+	s.first = append(s.first, ctx)
 	return storageDownloadSession{storage: s}, nil
 }
 
@@ -781,6 +783,9 @@ func TestRangeNamesTheMessagesOfTheFileInItsChannel(t *testing.T) {
 		if !slices.Equal(request.Siblings, siblings[request.ChannelID]) {
 			t.Errorf("channel %d, message %d: siblings %v, want %v", request.ChannelID, request.MessageID, request.Siblings, siblings[request.ChannelID])
 		}
+	}
+	if want := telegramstore.WithDownloadMessage(t.Context(), 12, 101); fmt.Sprint(storage.first[0]) != fmt.Sprint(want) {
+		t.Errorf("session context = %v, want %v", storage.first[0], want)
 	}
 	if len(storage.requests) != 3 {
 		t.Errorf("ranges = %d, want 3", len(storage.requests))

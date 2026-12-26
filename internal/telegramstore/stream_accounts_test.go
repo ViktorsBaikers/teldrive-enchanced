@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -141,7 +142,7 @@ func (l *simLease) RunPooled(ctx context.Context, _ int, fn func(context.Context
 		l.bot.coolingDown = true // as the bot runner does
 		return l.bot.connectErr
 	}
-	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(l.bot)))
+	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(l.bot.gate.again(l.bot))))
 }
 
 func (l *simLease) Release() {
@@ -974,7 +975,7 @@ func TestStreamAccountsLateChunkPrefersATrustedAccount(t *testing.T) {
 			gate.Note(tg.UploadGetFileRequestTypeID, tt.wait)
 			accounts.live[0].slot.gate.Store(gate)
 			start := time.Now()
-			got, _, err := accounts.acquire(t.Context(), nil, nil, tt.late)
+			got, _, err := accounts.acquire(t.Context(), nil, nil, tt.late, new(atomic.Bool))
 			if err != nil {
 				t.Fatalf("wait %s, late %t: %v", tt.wait, tt.late, err)
 			}
@@ -1017,7 +1018,7 @@ func TestStreamAccountsPickTheLeastBusy(t *testing.T) {
 	defer accounts.close()
 	accounts.join(second)
 	for i, want := range []*gotdDownloadSession{first, second, first, second} {
-		if got, _, err := accounts.acquire(t.Context(), nil, nil, false); err != nil || got.session != want {
+		if got, _, err := accounts.acquire(t.Context(), nil, nil, false, new(atomic.Bool)); err != nil || got.session != want {
 			t.Fatalf("request %d did not go to the least busy account: %v", i, err)
 		}
 	}
