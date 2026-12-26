@@ -333,7 +333,7 @@ func ErrorHandler(ctx context.Context, w http.ResponseWriter, r *http.Request, e
 	if status >= http.StatusInternalServerError && (failed || !canceled) {
 		attrs := failureAttrs(err)
 		if notes != nil {
-			notes.Attrs = append(notes.Attrs, attrs...)
+			notes.Attrs, notes.Failed = append(notes.Attrs, attrs...), failed
 		} else {
 			level := slog.LevelError
 			if canceled {

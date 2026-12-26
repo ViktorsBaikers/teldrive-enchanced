@@ -71,7 +71,7 @@ At `info` one event makes one line, and successful routine requests make none:
 
 | Line | Meaning |
 | --- | --- |
-| `http.request` | A finished request. A failed one is `WARN` or `ERROR` and names its `code`, `error_kind` and, for an upload part, the `reason`. It is `INFO` if the client cancelled the request (`completion=client_cancel`) or sent no credential, as a signed-out browser does. Successful content reads and health checks appear only if the first byte took 5 seconds or more. |
+| `http.request` | A finished request. A failed one is `WARN` or `ERROR` and names its `code`, `error_kind` and, for an upload part, the `reason`. It is `INFO` if the client cancelled the request (`completion=client_cancel`) and nothing else failed, or if it sent no credential, as a signed-out browser does. Successful content reads and health checks appear only if the first byte took 5 seconds or more. |
 | `api.content_unavailable` | Telegram did not find a part of the content of this file. Written once per file and 10 minutes; `repeated` counts the failed reads since the last line. See [Troubleshooting](/operations/troubleshooting#a-film-does-not-play-and-the-log-says-content_unavailable). |
 | `api.stream_failed` | A download ended early. `backend_error` and `idle_timeout` are failed reads from Telegram, `server_shutdown` is a restart of Teldrive. A player that skips or closes the file (`client_cancel`) has this line only at `debug`. |
 | `telegram.flood_wait` | Telegram told an account to wait. Written once per wait, with the first `wait_seconds`. |

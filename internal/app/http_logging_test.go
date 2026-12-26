@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	api "github.com/tgdrive/teldrive/v2/internal/api"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
@@ -325,6 +327,27 @@ func TestHTTPRequestLoggerHeadIsComplete(t *testing.T) {
 	attrs := recordAttrs(handler.records[0])
 	if attrs["completion"] != "complete" || attrs["expected_bytes"] != int64(100) {
 		t.Fatalf("attrs = %#v", attrs)
+	}
+}
+
+func TestHTTPRequestLoggerWarnsOfAFaultBehindAClientCancel(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want slog.Level
+	}{
+		{fmt.Errorf("read: %w", context.Canceled), slog.LevelInfo},
+		{&pgconn.PgError{Code: "57P01"}, slog.LevelWarn},
+	} {
+		handler := &recordHandler{}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		wrapped := httpRequestLogger(slog.New(handler), nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			api.ErrorHandler(r.Context(), w, r, tt.err)
+		}))
+		wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/files", nil).WithContext(ctx))
+		if len(handler.records) != 1 || handler.records[0].Level != tt.want {
+			t.Errorf("%v: records = %v, want one at %v", tt.err, handler.records, tt.want)
+		}
 	}
 }
 

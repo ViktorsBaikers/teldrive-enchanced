@@ -53,6 +53,7 @@ type RequestNotes struct {
 	Logged    bool      // another line tells the event
 	Routine   bool      // an event stream ended at the time the server had set for it
 	SignedOut bool      // refused because it carried no credential
+	Failed    bool      // a server error with another cause than a cancellation
 	Attrs     []slog.Attr
 }
 
