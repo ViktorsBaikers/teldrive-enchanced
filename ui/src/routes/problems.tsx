@@ -56,6 +56,8 @@ const LOG_EVENTS: Record<string, Advice> = {
   "images.decoder_not_started": { event: "noPreviews", step: "log" },
   "jobs.purge_not_queued": { event: "deletionLate", step: "auto" },
   "lost_parts.recheck_failed": TELEGRAM_AUTO,
+  "new_files.channel_not_read": TELEGRAM_AUTO,
+  "new_files.part_missing": { event: "partMissing", step: "partMissing", target: STORAGE },
   "orphan_cleanup.listing_interrupted": TELEGRAM_AUTO,
   "orphan_cleanup.signed_out": SIGNED_OUT,
   "telegram.bot_check_inconclusive": { event: "botCheck", step: "auto" },
@@ -167,6 +169,9 @@ function explain(problem: Problem): Advice {
         step: problem.advice === "new_token" ? "new_token" : problem.reason ? undefined : "bot",
         target: problem.reason === "owner_account" ? SESSIONS : BOTS,
       };
+    case "channel_nearly_full":
+    case "channel_nearly_full_auto":
+      return { event: "channel_nearly_full", step: event, target: CHANNELS };
     case "channel_full":
     case "channel_not_selected":
       return { event, step: event, target: CHANNELS };

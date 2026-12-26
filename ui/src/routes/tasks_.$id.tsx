@@ -18,7 +18,7 @@ import { queryClient } from "@/api/query-client";
 import { invalidateTaskQueries } from "@/api/tasks";
 import { downloadJsonFile } from "@/lib/download-json";
 import { useAppLocale } from "@/lib/locale";
-import { useDateTimeFormatter } from "@/lib/format";
+import { useCountFormatter, useDateTimeFormatter } from "@/lib/format";
 
 type TaskOut = components["schemas"]["Job"];
 type TaskAttemptError = components["schemas"]["JobAttemptError"];
@@ -197,6 +197,7 @@ function TaskDetailPage() {
                 {missed || task.message || statusSummary(t, task.status)}
               </div>
               <ImportResult output={task.output} />
+              {task.type === "library_check" ? <LibraryCheckResult output={task.output} /> : null}
             </div>
           </div>
 
@@ -280,6 +281,74 @@ function ImportResult({ output }: { output: TaskOut["output"] }) {
           </ul>
         </>
       ) : null}
+    </div>
+  );
+}
+
+type LibraryCheckOutput = {
+  channels: number;
+  channelsDone: number;
+  failedChannels: number;
+  parts: number;
+  scanned: number;
+  lost: number;
+  found: number;
+  brokenFiles: number;
+  completedAt?: string;
+};
+
+function LibraryCheckResult({ output }: { output: TaskOut["output"] }) {
+  const { t } = useAppLocale();
+  const formatCount = useCountFormatter();
+  if (typeof output?.channelsDone !== "number") return null;
+  const check = output as LibraryCheckOutput;
+  const percent = Math.min(100, Math.floor((check.scanned / Math.max(1, check.parts)) * 100));
+  const text = t("taskDetail.check.progress", {
+    done: check.channelsDone,
+    channels: check.channels,
+    scanned: formatCount.format(check.scanned),
+    parts: formatCount.format(check.parts),
+  });
+  return (
+    <div className="mt-3 space-y-2 text-sm">
+      <p>{text}</p>
+      {check.completedAt ? null : (
+        <div
+          role="progressbar"
+          aria-label={t("storage.check.title")}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          aria-valuetext={text}
+          className="h-2 overflow-hidden rounded-full bg-default/40"
+        >
+          <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
+        </div>
+      )}
+      {check.failedChannels > 0 ? (
+        <p className="text-danger">
+          {t("taskDetail.check.failed", { count: check.failedChannels })}
+        </p>
+      ) : null}
+      {check.found > 0 ? (
+        <p>{t("taskDetail.check.found", { count: formatCount.format(check.found) })}</p>
+      ) : null}
+      {check.lost > 0 ? (
+        <>
+          <p>
+            {t("taskDetail.check.lost", {
+              count: formatCount.format(check.lost),
+              files: formatCount.format(check.brokenFiles),
+            })}
+          </p>
+          <p className="text-muted">{t("taskDetail.check.again")}</p>
+        </>
+      ) : check.completedAt && check.failedChannels === 0 ? (
+        <p>{t("taskDetail.check.ok")}</p>
+      ) : null}
+      <Link to="/storage" className="inline-block text-accent underline">
+        {t("problems.open.storage")}
+      </Link>
     </div>
   );
 }

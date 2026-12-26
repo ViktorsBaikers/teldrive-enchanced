@@ -996,6 +996,32 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.manage": "Manage channels",
     "storage.selected": "Selected",
     "storage.unreadable": "Not readable",
+    "channels.fill": "{used} of {limit} parts · {pct}%",
+    "channels.fillOpen": "{used} parts, no limit",
+    "channels.fillAria": "Fill of {name}",
+    "problems.event.channel_nearly_full": "At least 80% of the upload channel is in use:",
+    "problems.next.channel_nearly_full":
+      "Uploads will stop when it is full. Turn on automatic channel creation or select another channel.",
+    "problems.next.channel_nearly_full_auto":
+      "When it is full, a new channel is created by itself. You do not have to do anything.",
+    "problems.event.partMissing": "Telegram no longer has a part of a new file.",
+    "problems.next.partMissing":
+      "Teldrive asks again, at the earliest after an hour. If the part is still missing then, the Storage page lists the file.",
+    "storage.check.title": "Check the library",
+    "storage.check.desc":
+      "Teldrive lists all your channels in Telegram and compares them with its catalog. It marks lost files and deletes nothing. A large library can take hours.",
+    "storage.check.start": "Start the check",
+    "storage.check.last": "Last check: {date}",
+    "storage.check.failed": "The check did not start",
+    "errors.libraryCheckRunning": "A check of your library is already waiting or running.",
+    "taskDetail.check.progress":
+      "Channels done: {done} of {channels}. Messages listed: {scanned}, parts in the catalog: {parts}.",
+    "taskDetail.check.failed": "Channels that could not be checked completely: {count}.",
+    "taskDetail.check.found": "Parts that are there again: {count}.",
+    "taskDetail.check.lost": "Missing parts: {count}. Files with missing parts: {files}.",
+    "taskDetail.check.again":
+      "Teldrive asks again, at the earliest after an hour, before the Storage page lists these files.",
+    "taskDetail.check.ok": "No part is missing.",
     "storage.parts": "{count} parts · {pct}%",
     "storage.emptyChannels": "No storage channels are configured.",
     "storage.cleanup": "Cleanup opportunities",
@@ -2332,6 +2358,32 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.manage": "Gestionar canales",
     "storage.selected": "Seleccionado",
     "storage.unreadable": "No legible",
+    "channels.fill": "{used} de {limit} partes · {pct} %",
+    "channels.fillOpen": "{used} partes, sin límite",
+    "channels.fillAria": "Ocupación de {name}",
+    "problems.event.channel_nearly_full": "Al menos el 80 % del canal de subida está en uso:",
+    "problems.next.channel_nearly_full":
+      "Las subidas se detendrán cuando esté lleno. Activa la creación automática de canales o selecciona otro canal.",
+    "problems.next.channel_nearly_full_auto":
+      "Cuando esté lleno, se crea un canal nuevo automáticamente. No tienes que hacer nada.",
+    "problems.event.partMissing": "Telegram ya no tiene una parte de un archivo nuevo.",
+    "problems.next.partMissing":
+      "Teldrive vuelve a preguntar, como pronto al cabo de una hora. Si la parte sigue faltando, la página Almacenamiento muestra el archivo.",
+    "storage.check.title": "Comprobar la biblioteca",
+    "storage.check.desc":
+      "Teldrive recorre todos tus canales de Telegram y los compara con su catálogo. Marca los archivos perdidos y no borra nada. Una biblioteca grande puede tardar horas.",
+    "storage.check.start": "Iniciar la comprobación",
+    "storage.check.last": "Última comprobación: {date}",
+    "storage.check.failed": "La comprobación no se inició",
+    "errors.libraryCheckRunning": "Ya hay una comprobación de tu biblioteca en espera o en curso.",
+    "taskDetail.check.progress":
+      "Canales terminados: {done} de {channels}. Mensajes recorridos: {scanned}, partes en el catálogo: {parts}.",
+    "taskDetail.check.failed": "Canales que no se pudieron comprobar por completo: {count}.",
+    "taskDetail.check.found": "Partes que vuelven a estar: {count}.",
+    "taskDetail.check.lost": "Partes que faltan: {count}. Archivos con partes que faltan: {files}.",
+    "taskDetail.check.again":
+      "Teldrive vuelve a preguntar, como pronto al cabo de una hora, antes de que la página Almacenamiento muestre estos archivos.",
+    "taskDetail.check.ok": "No falta ninguna parte.",
     "storage.parts": "{count} partes · {pct} %",
     "storage.emptyChannels": "No hay canales de almacenamiento configurados.",
     "storage.cleanup": "Oportunidades de limpieza",
@@ -3659,6 +3711,33 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.manage": "Gerenciar canais",
     "storage.selected": "Selecionado",
     "storage.unreadable": "Não legível",
+    "channels.fill": "{used} de {limit} partes · {pct}%",
+    "channels.fillOpen": "{used} partes, sem limite",
+    "channels.fillAria": "Ocupação de {name}",
+    "problems.event.channel_nearly_full": "Pelo menos 80% do canal de envio está em uso:",
+    "problems.next.channel_nearly_full":
+      "Os envios vão parar quando ele estiver cheio. Ative a criação automática de canais ou selecione outro canal.",
+    "problems.next.channel_nearly_full_auto":
+      "Quando ele estiver cheio, um novo canal é criado sozinho. Você não precisa fazer nada.",
+    "problems.event.partMissing": "O Telegram não tem mais uma parte de um arquivo novo.",
+    "problems.next.partMissing":
+      "O Teldrive pergunta de novo, no mínimo uma hora depois. Se a parte ainda faltar, a página Armazenamento mostra o arquivo.",
+    "storage.check.title": "Verificar a biblioteca",
+    "storage.check.desc":
+      "O Teldrive percorre todos os seus canais no Telegram e os compara com o catálogo. Ele marca os arquivos perdidos e não apaga nada. Uma biblioteca grande pode levar horas.",
+    "storage.check.start": "Iniciar a verificação",
+    "storage.check.last": "Última verificação: {date}",
+    "storage.check.failed": "A verificação não foi iniciada",
+    "errors.libraryCheckRunning":
+      "Já existe uma verificação da sua biblioteca em espera ou em andamento.",
+    "taskDetail.check.progress":
+      "Canais concluídos: {done} de {channels}. Mensagens percorridas: {scanned}, partes no catálogo: {parts}.",
+    "taskDetail.check.failed": "Canais que não puderam ser verificados por completo: {count}.",
+    "taskDetail.check.found": "Partes que voltaram: {count}.",
+    "taskDetail.check.lost": "Partes que faltam: {count}. Arquivos com partes que faltam: {files}.",
+    "taskDetail.check.again":
+      "O Teldrive pergunta de novo, no mínimo uma hora depois, antes que a página Armazenamento mostre estes arquivos.",
+    "taskDetail.check.ok": "Nenhuma parte está faltando.",
     "storage.parts": "{count} partes · {pct}%",
     "storage.emptyChannels": "Nenhum canal de armazenamento configurado.",
     "storage.cleanup": "Oportunidades de limpeza",
@@ -4981,6 +5060,32 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.manage": "Управление каналами",
     "storage.selected": "Выбран",
     "storage.unreadable": "Не читается",
+    "channels.fill": "Частей: {used} из {limit} · {pct}%",
+    "channels.fillOpen": "Частей: {used}, без предела",
+    "channels.fillAria": "Заполнение канала {name}",
+    "problems.event.channel_nearly_full": "Канал для загрузок заполнен не меньше чем на 80%:",
+    "problems.next.channel_nearly_full":
+      "Когда он заполнится, загрузки остановятся. Включите автоматическое создание каналов или выберите другой канал.",
+    "problems.next.channel_nearly_full_auto":
+      "Когда он заполнится, новый канал создастся сам. Делать ничего не нужно.",
+    "problems.event.partMissing": "В Telegram больше нет части нового файла.",
+    "problems.next.partMissing":
+      "Teldrive спросит ещё раз, не раньше чем через час. Если части по-прежнему не будет, файл появится на странице «Хранилище».",
+    "storage.check.title": "Проверить библиотеку",
+    "storage.check.desc":
+      "Teldrive просматривает все ваши каналы в Telegram и сверяет их со своим каталогом. Он отмечает потерянные файлы и ничего не удаляет. Большая библиотека может занять несколько часов.",
+    "storage.check.start": "Начать проверку",
+    "storage.check.last": "Последняя проверка: {date}",
+    "storage.check.failed": "Проверка не началась",
+    "errors.libraryCheckRunning": "Проверка вашей библиотеки уже ждёт или идёт.",
+    "taskDetail.check.progress":
+      "Каналов готово: {done} из {channels}. Просмотрено сообщений: {scanned}, частей в каталоге: {parts}.",
+    "taskDetail.check.failed": "Каналов, которые не удалось проверить полностью: {count}.",
+    "taskDetail.check.found": "Частей, которые снова на месте: {count}.",
+    "taskDetail.check.lost": "Не хватает частей: {count}. Файлов, которых это касается: {files}.",
+    "taskDetail.check.again":
+      "Teldrive спросит ещё раз, не раньше чем через час, и только потом покажет эти файлы на странице «Хранилище».",
+    "taskDetail.check.ok": "Все части на месте.",
     "storage.parts": "Частей: {count} · {pct}%",
     "storage.emptyChannels": "Каналы хранилища не настроены.",
     "storage.cleanup": "Возможности очистки",
@@ -6316,6 +6421,33 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.manage": "Gérer les canaux",
     "storage.selected": "Sélectionné",
     "storage.unreadable": "Illisible",
+    "channels.fill": "{used} parties sur {limit} · {pct} %",
+    "channels.fillOpen": "{used} parties, sans limite",
+    "channels.fillAria": "Remplissage de {name}",
+    "problems.event.channel_nearly_full": "Au moins 80 % du canal d’envoi est utilisé :",
+    "problems.next.channel_nearly_full":
+      "Les envois s’arrêteront quand il sera plein. Activez la création automatique de canaux ou sélectionnez un autre canal.",
+    "problems.next.channel_nearly_full_auto":
+      "Quand il sera plein, un nouveau canal sera créé tout seul. Vous n’avez rien à faire.",
+    "problems.event.partMissing": "Telegram n’a plus une partie d’un nouveau fichier.",
+    "problems.next.partMissing":
+      "Teldrive redemande, au plus tôt une heure après. Si la partie manque toujours, la page Stockage affiche le fichier.",
+    "storage.check.title": "Vérifier la bibliothèque",
+    "storage.check.desc":
+      "Teldrive parcourt tous vos canaux Telegram et les compare à son catalogue. Il marque les fichiers perdus et ne supprime rien. Une grande bibliothèque peut prendre des heures.",
+    "storage.check.start": "Lancer la vérification",
+    "storage.check.last": "Dernière vérification : {date}",
+    "storage.check.failed": "La vérification n’a pas démarré",
+    "errors.libraryCheckRunning":
+      "Une vérification de votre bibliothèque est déjà en attente ou en cours.",
+    "taskDetail.check.progress":
+      "Canaux terminés : {done} sur {channels}. Messages parcourus : {scanned}, parties au catalogue : {parts}.",
+    "taskDetail.check.failed": "Canaux qui n’ont pas pu être vérifiés entièrement : {count}.",
+    "taskDetail.check.found": "Parties de nouveau présentes : {count}.",
+    "taskDetail.check.lost": "Parties manquantes : {count}. Fichiers concernés : {files}.",
+    "taskDetail.check.again":
+      "Teldrive redemande, au plus tôt une heure après, avant que la page Stockage affiche ces fichiers.",
+    "taskDetail.check.ok": "Aucune partie ne manque.",
     "storage.parts": "{count} parties · {pct} %",
     "storage.emptyChannels": "Aucun canal de stockage configuré.",
     "storage.cleanup": "Opportunités de nettoyage",
@@ -7661,6 +7793,32 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.manage": "Kanäle verwalten",
     "storage.selected": "Ausgewählt",
     "storage.unreadable": "Nicht lesbar",
+    "channels.fill": "{used} von {limit} Teilen · {pct} %",
+    "channels.fillOpen": "{used} Teile, ohne Grenze",
+    "channels.fillAria": "Füllstand von {name}",
+    "problems.event.channel_nearly_full": "Mindestens 80 % des Upload-Kanals sind belegt:",
+    "problems.next.channel_nearly_full":
+      "Wenn er voll ist, stoppen die Uploads. Schalte das automatische Anlegen von Kanälen ein oder wähle einen anderen Kanal.",
+    "problems.next.channel_nearly_full_auto":
+      "Wenn er voll ist, wird von selbst ein neuer Kanal angelegt. Du musst nichts tun.",
+    "problems.event.partMissing": "Telegram hat einen Teil einer neuen Datei nicht mehr.",
+    "problems.next.partMissing":
+      "Teldrive fragt noch einmal, frühestens nach einer Stunde. Fehlt der Teil dann immer noch, zeigt die Seite „Speicher“ die Datei an.",
+    "storage.check.title": "Bibliothek prüfen",
+    "storage.check.desc":
+      "Teldrive geht alle deine Kanäle in Telegram durch und vergleicht sie mit seinem Katalog. Verlorene Dateien werden markiert, gelöscht wird nichts. Bei einer großen Bibliothek kann das Stunden dauern.",
+    "storage.check.start": "Prüfung starten",
+    "storage.check.last": "Letzte Prüfung: {date}",
+    "storage.check.failed": "Die Prüfung wurde nicht gestartet",
+    "errors.libraryCheckRunning": "Eine Prüfung deiner Bibliothek wartet oder läuft bereits.",
+    "taskDetail.check.progress":
+      "Fertige Kanäle: {done} von {channels}. Durchgesehene Nachrichten: {scanned}, Teile im Katalog: {parts}.",
+    "taskDetail.check.failed": "Kanäle, die nicht vollständig geprüft werden konnten: {count}.",
+    "taskDetail.check.found": "Teile, die wieder da sind: {count}.",
+    "taskDetail.check.lost": "Fehlende Teile: {count}. Betroffene Dateien: {files}.",
+    "taskDetail.check.again":
+      "Teldrive fragt noch einmal, frühestens nach einer Stunde, bevor die Seite „Speicher“ diese Dateien anzeigt.",
+    "taskDetail.check.ok": "Es fehlt kein Teil.",
     "storage.parts": "{count} Teile · {pct} %",
     "storage.emptyChannels": "Keine Speicherkanäle konfiguriert.",
     "storage.cleanup": "Bereinigungsmöglichkeiten",
@@ -8947,6 +9105,30 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "storage.manage": "管理频道",
     "storage.selected": "已选择",
     "storage.unreadable": "无法读取",
+    "channels.fill": "{used} / {limit} 个分片 · {pct}%",
+    "channels.fillOpen": "{used} 个分片，无上限",
+    "channels.fillAria": "{name} 的占用情况",
+    "problems.event.channel_nearly_full": "上传频道已使用至少 80%：",
+    "problems.next.channel_nearly_full": "频道满后上传将停止。请开启自动创建频道，或选择其他频道。",
+    "problems.next.channel_nearly_full_auto": "频道满后会自动创建新频道，您无需操作。",
+    "problems.event.partMissing": "Telegram 中已没有某个新文件的一个分片。",
+    "problems.next.partMissing":
+      "Teldrive 会再次询问，最早在一小时之后。如果分片仍然缺失，“存储”页面会列出该文件。",
+    "storage.check.title": "检查文件库",
+    "storage.check.desc":
+      "Teldrive 会遍历您在 Telegram 中的所有频道，并与其目录进行比较。它会标记丢失的文件，不会删除任何内容。大型文件库可能需要数小时。",
+    "storage.check.start": "开始检查",
+    "storage.check.last": "上次检查：{date}",
+    "storage.check.failed": "检查未能开始",
+    "errors.libraryCheckRunning": "您的文件库检查已在等待或运行中。",
+    "taskDetail.check.progress":
+      "已完成频道：{done} / {channels}。已查看消息：{scanned}，目录中的分片：{parts}。",
+    "taskDetail.check.failed": "未能完整检查的频道：{count}。",
+    "taskDetail.check.found": "重新出现的分片：{count}。",
+    "taskDetail.check.lost": "缺失的分片：{count}。涉及的文件：{files}。",
+    "taskDetail.check.again":
+      "Teldrive 会再次询问，最早在一小时之后，然后“存储”页面才会列出这些文件。",
+    "taskDetail.check.ok": "没有缺失的分片。",
     "storage.parts": "{count} 个分片 · {pct}%",
     "storage.emptyChannels": "尚未配置存储频道。",
     "storage.cleanup": "清理机会",
