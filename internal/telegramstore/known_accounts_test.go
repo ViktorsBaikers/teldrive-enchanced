@@ -169,17 +169,30 @@ func TestSessionsShareTheRateOfTheirBot(t *testing.T) {
 	})
 }
 
-// A paused film gives its further bots back, and goes on when it is played again.
+// A paused film gives its further bots back, and goes on when it is played again. It keeps its
+// first bot, also when that one could serve nothing so far.
 func TestPausedStreamGivesItsBotsBack(t *testing.T) {
+	for _, wait := range []time.Duration{0, 30 * time.Second} {
+		testPausedStream(t, wait)
+	}
+}
+
+func testPausedStream(t *testing.T, firstWaits time.Duration) {
 	inSim(t, 160*telegramReadChunk, 8, DownloadClientPoolConfig{StreamBots: 8}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
 		for _, bot := range sim.bots {
 			bot.gate.rate = 4
+		}
+		if _, err := readSim(t, sim, pool, 159*telegramReadChunk); err != nil { // now the waits of the first bot are known
+			t.Fatal(err)
 		}
 		session, err := pool.OpenDownloadSession(t.Context(), 7)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer session.Close()
+		if firstWaits > 0 {
+			sim.bots[0].gate.Note(tg.UploadGetFileRequestTypeID, firstWaits)
+		}
 		reader := openSimRange(t, session, 0)
 		defer reader.Close()
 		leases := func() int {
@@ -196,6 +209,9 @@ func TestPausedStreamGivesItsBotsBack(t *testing.T) {
 		time.Sleep(time.Minute)
 		if after := leases(); before < 3 || after != 1 {
 			t.Fatalf("bots of the stream = %d, after a minute of pause %d", before, after)
+		}
+		if accounts := session.(*gotdDownloadSession).accounts; !accounts.startsWith(session.(*gotdDownloadSession)) {
+			t.Fatal("the stream gave its first bot back")
 		}
 		rest, err := io.ReadAll(reader)
 		if err != nil || !slices.Equal(append(got, rest...), sim.source) {

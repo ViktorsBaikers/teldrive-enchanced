@@ -76,7 +76,9 @@ func (a *streamAccounts) join(session *gotdDownloadSession) {
 	}
 	a.live = append(a.live, account)
 	a.used = append(a.used, session.accountID)
-	a.rest(account)
+	if !account.trusted { // the first one belongs to the session
+		a.rest(account)
+	}
 }
 
 // rest gives a further account back when it, and then the stream, serves nothing for idleRelease.
@@ -502,8 +504,11 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 		var flood *floodedError
 		switch {
 		case err == nil:
-			for _, account := range failed { // the next reads go to an account that works
-				account.session.documents.forget(ctx, account.session.clientID, r.request)
+			for _, other := range failed { // the next reads go to an account that works
+				if other == account {
+					continue
+				}
+				other.session.documents.forget(ctx, other.session.clientID, r.request)
 			}
 			return payload, nil
 		case ctx.Err() != nil:
