@@ -115,3 +115,13 @@ jobs:
             dist/teldrive_checksums.txt
           retention-days: 30
           if-no-files-found: error
+
+  nix:
+    name: Pin the version for Nix
+    needs: publish
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/update-nix-pins.yml
+    with:
+      version: ${{ github.ref_name }}
