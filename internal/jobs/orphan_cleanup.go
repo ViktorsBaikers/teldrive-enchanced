@@ -274,6 +274,16 @@ func (l *repeatingLister) DocumentsExist(ctx context.Context, userID, channelID 
 	})
 }
 
+func signedOut(ctx context.Context, task string, userID int64, err error) bool {
+	if !errors.Is(err, telegramstore.ErrSignedOut) && !tgerr.IsCode(err, 401) {
+		return false
+	}
+	slog.WarnContext(ctx, "orphan_cleanup.signed_out", "task", task, "user_id", userID,
+		"reason", "the Telegram sign-in of this user is no longer valid",
+		"consequence", "the channels of this user are not looked through; the user has to sign in to Teldrive again")
+	return true
+}
+
 func repeatRequest[T any](ctx context.Context, l *repeatingLister, userID int64, request func() (T, error)) (T, error) {
 	for attempt := 0; ; attempt++ {
 		result, err := request()
@@ -281,11 +291,8 @@ func repeatRequest[T any](ctx context.Context, l *repeatingLister, userID int64,
 			l.exhausted = false
 			return result, nil
 		}
-		if errors.Is(err, telegramstore.ErrSignedOut) || tgerr.IsCode(err, 401) {
+		if signedOut(ctx, l.task, userID, err) {
 			l.signedOut = userID
-			slog.WarnContext(ctx, "orphan_cleanup.signed_out", "task", l.task, "user_id", userID,
-				"reason", "the Telegram sign-in of this user is no longer valid",
-				"consequence", "the channels of this user are not looked through; the user has to sign in to Teldrive again")
 			return result, errors.Join(telegramstore.ErrSignedOut, err)
 		}
 		wait, flood := tgerr.AsFloodWait(err)

@@ -124,7 +124,7 @@ func (w *NewFilesCheckWorker) check(ctx context.Context, last NewFilesCheckOutpu
 			continue
 		}
 		output.Behind[channel.ChannelID] = since
-		if !wasBehind {
+		if !wasBehind && !signedOut(ctx, NewFilesCheckKind, channel.UserID, err) {
 			slog.LogAttrs(ctx, slog.LevelWarn, "new_files.channel_not_read", append(logging.ErrorAttrs(err),
 				slog.Int64("user_id", channel.UserID), slog.Int64("channel_id", channel.ChannelID),
 				slog.String("consequence", "nothing is marked; each next check starts at the same place"))...)
