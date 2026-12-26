@@ -206,7 +206,8 @@ const (
 )
 
 // recheckLostParts asks once more for the messages that were missing, 100 in a request, and marks after
-// each: a second loss confirms the first, and a message that is there again takes the mark back.
+// each: a second loss confirms the first, and a message that is there again takes the mark back. A
+// channel that shows nothing leaves all marks as they are.
 func recheckLostParts(ctx context.Context, queries *sqlcgen.Queries, lister telegramstore.DocumentMessageLister) error {
 	channels, err := queries.ListLostParts(ctx)
 	if err != nil {
@@ -216,9 +217,7 @@ func recheckLostParts(ctx context.Context, queries *sqlcgen.Queries, lister tele
 	pace, patience := &lookupPace{}, lostPartsPatience
 	ask := func(channel *sqlcgen.ListLostPartsRow, ids []int64) (map[int64]bool, error) {
 		for {
-			exist, err := askInTime(ctx, pace, func(ctx context.Context) (map[int64]bool, error) {
-				return lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, ids)
-			})
+			exist, err := askForMessages(ctx, pacedLister{lister, pace}, &sqlcgen.Channel{UserID: channel.UserID, ChannelID: channel.ChannelID}, ids)
 			wait, flood := tgerr.AsFloodWait(err)
 			wait = max(wait, lookupInterval)
 			if !flood || wait > patience {

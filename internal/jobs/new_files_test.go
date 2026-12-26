@@ -252,6 +252,7 @@ type manyLostParts struct {
 	lostPartsDB
 	messages []int64
 	marked   int
+	lost     int
 }
 
 type oneLostChannel struct {
@@ -270,6 +271,9 @@ func (db *manyLostParts) Query(context.Context, string, ...any) (pgx.Rows, error
 
 func (db *manyLostParts) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
 	db.marked += len(args[2].([]int64))
+	if args[0].(bool) {
+		db.lost += len(args[2].([]int64))
+	}
 	return pgconn.CommandTag{}, nil
 }
 
@@ -549,6 +553,33 @@ func TestLibraryCheckMarksNothingInAChannelThatGoesDark(t *testing.T) {
 				err := worker.Work(t.Context(), &river.Job[LibraryCheckArgs]{Args: LibraryCheckArgs{UserID: 7}})
 				if lost := catalog.lost(1); err != nil || len(lost) != 0 || catalog.channels[0].Health != test.health {
 					t.Errorf("marked %d messages that are there, health %q, %v", len(lost), catalog.channels[0].Health, err)
+				}
+			})
+		})
+	}
+}
+
+func TestLostPartsStayLostButNotByAChannelThatShowsNothing(t *testing.T) {
+	for name, test := range map[string]struct {
+		darkAfter, lost, requests int
+		err                       error
+	}{
+		"readable":               {darkAfter: 99, lost: 180, requests: 4},
+		"shows nothing":          {darkAfter: 0, lost: 0, requests: 2, err: errChannelShowsNothing},
+		"goes dark in the check": {darkAfter: 1, lost: 100, requests: 4, err: errChannelShowsNothing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				db, telegram := &manyLostParts{}, &countingTelegram{limit: 7, per: time.Minute, asked: make(map[int64]int)}
+				for id := range int64(180) {
+					db.messages = append(db.messages, id+1)
+				}
+				telegram.gone = db.messages
+				answers := 0
+				telegram.answered = func() { answers++; telegram.dark = answers > test.darkAfter }
+				err := recheckLostParts(t.Context(), sqlcgen.New(db), telegram)
+				if !errors.Is(err, test.err) || db.lost != test.lost || db.marked != test.lost || len(telegram.sent) != test.requests || telegram.hasty != 0 || telegram.patient != 0 {
+					t.Errorf("recheck = %v: %d marked as lost, %d marks changed, %d requests, %d too early, %d patient", err, db.lost, db.marked, len(telegram.sent), telegram.hasty, telegram.patient)
 				}
 			})
 		})

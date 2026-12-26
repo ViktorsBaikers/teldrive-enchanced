@@ -53,6 +53,7 @@ type cleanupStorage struct {
 	asked     []int64
 	withheld  []int64 // there, but not in the listing
 	onList    func()
+	dark      bool // shows no message
 }
 
 func (s *cleanupStorage) DeleteMessages(ctx context.Context, owner, channel int64, ids []int64) error {
@@ -74,6 +75,9 @@ func (s *cleanupStorage) ListDocumentMessages(ctx context.Context, in telegramst
 	}
 	if err := s.listError[in.ChannelID]; err != nil {
 		return telegramstore.DocumentMessagePage{}, err
+	}
+	if s.dark {
+		return telegramstore.DocumentMessagePage{Exhausted: true}, nil
 	}
 	pages := s.pages[in.ChannelID]
 	for i, page := range pages {

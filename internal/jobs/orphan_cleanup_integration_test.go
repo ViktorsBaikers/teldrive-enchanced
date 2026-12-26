@@ -364,7 +364,13 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,r
 		t.Fatalf("broken files within the hour = %v", names)
 	}
 	ageMarks(t, f)
+	f.storage.dark = true
 	check([]int64{1, 3}) // 2 was there again
+	if names := brokenNames(t, files, 1001); len(names) != 0 {
+		t.Fatalf("a channel that shows nothing confirmed the loss of %v", names)
+	}
+	f.storage.dark = false
+	check([]int64{1, 3})
 	if names := brokenNames(t, files, 1001); !slices.Equal(names, []string{"/film-1", "/film-3"}) {
 		t.Fatalf("broken files after the second loss = %v", names)
 	}
