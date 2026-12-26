@@ -50,6 +50,18 @@ The schedule can be changed or paused in **Periodic jobs**.
 The same job asks Telegram again for the parts of files that were missing before, with one request per channel
 and 100 parts. See [how Teldrive finds broken files](/operations/troubleshooting#how-teldrive-finds-broken-files).
 
+The **New files check** runs every 30 minutes. It asks Telegram whether the parts of new files are still there, about
+one hour, one day and seven days after the upload, with one request per 100 parts. It reads no content and deletes
+nothing. Each run starts where the last completed one ended, at most eight days back, so a server that was off leaves
+no gap. River forgets a completed run after a day; the next run then goes back eight days as well. A channel that
+cannot be read marks nothing and is asked again from the same place at the next run.
+
+## Library check
+
+**Storage → Start the check** compares all channels of the user who starts it with the catalog. It uses the same
+listing as the orphaned Telegram-part cleanup, but deletes nothing. The job kind is `library_check`. It has a queue of
+its own, `checks`, which runs one check at a time, and no schedule. The task shows the progress and the result.
+
 ## API
 
 Use the [API Reference](/api/) for exact queue/job/periodic-job operations and request schemas.

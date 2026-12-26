@@ -13,7 +13,7 @@ The same fault is one line with a counter. A line shows what happened, what it c
 | File | Files whose content is gone from Telegram |
 | Upload | Uploads that failed, expired, or received nothing for a day |
 | Bot | Bots that are off, were refused by a channel, or failed three times in a row |
-| Channel | A full or missing upload channel while automatic channels are off, and channels that Telegram does not show |
+| Channel | An upload channel that is 80 % full or more, a full or missing one while automatic channels are off, and channels that Telegram does not show |
 | Login | A Telegram login that ended or ends within seven days |
 | Server | Warnings and errors of the server log, such as failed requests and flood waits of a minute or more |
 
@@ -21,7 +21,7 @@ A line of the first six sources disappears when its cause is gone.
 
 A run that failed for one of your bots is part of the line of that bot, which links to the task. It has a line of its own only if it ended before the bot got an answer.
 
-The page counts the parts of the selected channel at most every five minutes, so a line about a full channel can come and go that much later. Uploads count each time.
+The page counts the parts of the selected channel at most every five minutes, so a line about a full or nearly full channel can come and go that much later. Uploads count each time.
 
 ## Who sees what
 

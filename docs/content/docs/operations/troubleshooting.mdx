@@ -234,16 +234,20 @@ A file gets on the list only after Telegram has missed the same message twice, a
 - **A failed read** asks Telegram for the message once more. It asks about two files at a time, so when many are lost, some are noted only at a later read or with the cleanup. The owner of the file sees it on the **Problems** page at once.
 - **The bot health check**, by default every 12 hours, asks again for all messages that were missing before. It confirms the loss or takes the file off the list. A film that stops today is therefore normally on the list tomorrow, but not while this job is paused, the channel is **Not readable**, or its owner is signed out of Telegram.
 - **The orphaned Telegram-part cleanup**, by default every 14 days, looks through all channels and notes all others. An administrator can start it earlier on the **Tasks** page.
+- **The new files check**, by default every 30 minutes, asks for the messages of files that were uploaded about one hour, one day and seven days ago. A first loss is one `new_files.part_missing` line in the log.
+- **The library check** looks through all your channels when you select **Start the check** on the **Storage** page. It deletes nothing, and you do not have to be an administrator. A second one can start when the first has ended.
 - **`teldrive diagnose-content`** prints a list right now, of all users. It only reads, in the database and in Telegram.
 
-The cleanup and the command list every channel completely, with about three Telegram requests per 100 messages, and one more for every 100 missing messages. Run them when nobody watches or uploads.
+The cleanup, the library check and the command list every channel completely, with about three Telegram requests per 100 messages, and one more for every 100 missing messages. Run them when nobody watches or uploads.
 
-Telegram can leave messages out of a listing, so the cleanup asks for exactly the missing ones before it notes a loss. Look for these names in the log if the list seems wrong:
+Telegram can leave messages out of a listing, so the cleanup and the library check ask for exactly the missing ones before they note a loss. Look for these names in the log if the list seems wrong. `task` in a line names the job:
 
 | Event | Meaning |
 |---|---|
 | `orphan_cleanup.channel_not_readable` | More than 1,000 parts and more than a tenth of the channel are missing. Nothing is changed for this channel, and the **Storage** page shows it as **Not readable**. Check in Telegram whether the channel and its messages are still there. |
 | `orphan_cleanup.listing_interrupted` | A request failed. It is sent again up to four times, within about 13 minutes, before the channel counts as failed. |
+| `new_files.part_missing` | A part of a new file is missing for the first time. `age` is the time since the upload, `file_id` the file. Many such lines soon after uploads mean that Telegram drops new messages. |
+| `new_files.channel_not_read` | The new files check could not read a channel, or Telegram showed none of its messages. Nothing is marked. The line comes once; each next check tries again. |
 | `lost_parts.recheck_failed` | The bot health check could not ask again for missing messages. The list stays as it is until the next check. |
 | `orphan_cleanup.signed_out` | The Telegram sign-in of a user is no longer valid, so their channels are left out. The user has to sign in to Teldrive again. |
 
