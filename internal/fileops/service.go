@@ -24,6 +24,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
@@ -1244,7 +1245,11 @@ func (s *Service) finalizePurge(ctx context.Context, userID int64, entries []pur
 		if err != nil {
 			return err
 		}
-		incomplete = fmt.Errorf("%w: retained_catalog_rows=%d legacy_ownership_unknown=%d protected=%d pending=%d exhausted=%d", ErrPurgeIncomplete, int64(len(ids))-deleted, report.LegacyUnknown, report.Protected, report.Pending, report.Exhausted)
+		incomplete = fmt.Errorf("%w: %w", ErrPurgeIncomplete, logging.Reason(fmt.Sprintf("retained_catalog_rows=%d legacy_ownership_unknown=%d protected=%d pending=%d in_flight=%d exhausted=%d",
+			int64(len(ids))-deleted, report.LegacyUnknown, report.Protected, report.Pending, report.InFlight, report.Exhausted)))
+		if report.InFlight > 0 && report.InFlight == report.Pending && report.LegacyUnknown+report.Protected+report.Exhausted == 0 {
+			incomplete = &lifecycle.DeleteInFlightError{Err: incomplete}
+		}
 	}
 	if err = s.catalog.CommitFiles(ctx, tx, userID, ids...); err != nil {
 		return fmt.Errorf("commit purge finalization: %w", err)

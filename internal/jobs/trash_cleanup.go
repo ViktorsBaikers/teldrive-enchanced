@@ -48,7 +48,7 @@ func (w *TrashCleanupWorker) Timeout(*river.Job[TrashCleanupSweepArgs]) time.Dur
 func (w *TrashCleanupWorker) Work(ctx context.Context, job *river.Job[TrashCleanupSweepArgs]) (workErr error) {
 	output := PurgeSweepOutput{}
 	defer func() {
-		output.Incomplete = workErr != nil
+		output.Incomplete = workErr != nil && !output.Rerun
 		workErr = errors.Join(workErr, recordCleanupOutput(ctx, job != nil && job.JobRow != nil, output))
 	}()
 	if w == nil || w.pool == nil || w.service == nil {
@@ -85,7 +85,7 @@ func (w *TrashCleanupWorker) Work(ctx context.Context, job *river.Job[TrashClean
 			return errors.Join(failures.err(), fmt.Errorf("list expired trash roots: %w", err))
 		}
 		if len(rows) == 0 {
-			return failures.err()
+			return failures.finish(&output)
 		}
 		byUser := make(map[int64][]uuid.UUID)
 		created, id := params.AfterCreatedAt, params.AfterID
@@ -102,14 +102,12 @@ func (w *TrashCleanupWorker) Work(ctx context.Context, job *river.Job[TrashClean
 				return errors.Join(failures.err(), err)
 			}
 			output.OwnerBatches++
-			if err := w.service.PurgeExpired(ctx, userID, byUser[userID], params.DeletedBefore.Time); err != nil {
-				output.FailedBatches++
-				failures.add(err)
-			}
+			failures.add(w.service.PurgeExpired(ctx, userID, byUser[userID], params.DeletedBefore.Time))
+			output.FailedBatches = failures.count
 		}
 		params.AfterCreatedAt, params.AfterID = created, id
 		if len(rows) < 1000 {
-			return failures.err()
+			return failures.finish(&output)
 		}
 	}
 }
