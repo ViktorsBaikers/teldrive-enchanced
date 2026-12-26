@@ -1,3 +1,5 @@
+import { DATABASE_COPY_STRINGS } from "./locales-database-copy";
+
 export type AppLocale = "en" | "es" | "pt-BR" | "ru" | "fr" | "de" | "zh-CN";
 
 export const APP_LOCALES: { code: AppLocale; label: string; nativeLabel: string }[] = [
@@ -24,6 +26,7 @@ export function translate(locale: AppLocale, key: string, vars?: Record<string, 
 
 export const STRINGS: Record<AppLocale, Record<string, string>> = {
   en: {
+    ...DATABASE_COPY_STRINGS.en,
     "appearance.thumbnailsTitle": "Image thumbnails",
     "appearance.thumbnailsDescription": "Show image previews in grid view. Saved to your account.",
     "appearance.thumbnailsLabel": "Show thumbnails",
@@ -1347,6 +1350,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "jobs.cronCustom": "Custom schedule: {expr}",
   },
   es: {
+    ...DATABASE_COPY_STRINGS.es,
     "appearance.thumbnailsTitle": "Miniaturas de imágenes",
     "appearance.thumbnailsDescription":
       "Muestra vistas previas en la cuadrícula. Se guarda en tu cuenta.",
@@ -2681,6 +2685,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "jobs.cronCustom": "Programación personalizada: {expr}",
   },
   "pt-BR": {
+    ...DATABASE_COPY_STRINGS["pt-BR"],
     "appearance.thumbnailsTitle": "Miniaturas de imagens",
     "appearance.thumbnailsDescription": "Mostra prévias na grade. Salvo na sua conta.",
     "appearance.thumbnailsLabel": "Mostrar miniaturas",
@@ -4007,6 +4012,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "jobs.cronCustom": "Agendamento personalizado: {expr}",
   },
   ru: {
+    ...DATABASE_COPY_STRINGS.ru,
     "appearance.thumbnailsTitle": "Миниатюры изображений",
     "appearance.thumbnailsDescription": "Показывать превью в режиме сетки. Сохраняется в аккаунте.",
     "appearance.thumbnailsLabel": "Показывать миниатюры",
@@ -5327,6 +5333,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "jobs.cronCustom": "Своё расписание: {expr}",
   },
   fr: {
+    ...DATABASE_COPY_STRINGS.fr,
     "appearance.thumbnailsTitle": "Miniatures des images",
     "appearance.thumbnailsDescription":
       "Afficher les aperçus en mode grille. Enregistré dans votre compte.",
@@ -6669,6 +6676,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "jobs.cronCustom": "Planification perso : {expr}",
   },
   de: {
+    ...DATABASE_COPY_STRINGS.de,
     "appearance.thumbnailsTitle": "Bildminiaturen",
     "appearance.thumbnailsDescription":
       "Bildvorschauen in der Rasteransicht anzeigen. Wird im Konto gespeichert.",
@@ -8013,6 +8021,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "jobs.cronCustom": "Eigener Plan: {expr}",
   },
   "zh-CN": {
+    ...DATABASE_COPY_STRINGS["zh-CN"],
     "appearance.thumbnailsTitle": "图片缩略图",
     "appearance.thumbnailsDescription": "在网格视图中显示图片预览。设置保存在你的账户中。",
     "appearance.thumbnailsLabel": "显示缩略图",
