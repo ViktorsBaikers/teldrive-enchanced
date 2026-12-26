@@ -41,6 +41,7 @@ type AccountLease interface {
 // With used accounts it chooses a further one for the same work: a bot that is
 // not used and may send upload.getFile now, never the user's own account, or it
 // returns ErrNoFurtherAccount. OperationManage always gets the user's own account.
+// Accounts for which KnowsDocument of ctx is true come first: Telegram limits lookups.
 type AccountLeaser interface {
 	LeaseAccount(ctx context.Context, userID int64, operation Operation, connections int, used ...int64) (AccountLease, error)
 }
@@ -138,6 +139,11 @@ func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig
 func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int64) (DownloadSession, error) {
 	if p == nil || userID <= 0 {
 		return nil, ErrInvalidRequest
+	}
+	if message, ok := ctx.Value(downloadMessageKey{}).(downloadMessage); ok {
+		ctx = withKnowsDocument(ctx, func(accountID int64) bool {
+			return p.documents.known(ctx, accountID, message.channelID, message.messageID)
+		})
 	}
 	session, err := p.leaseSession(ctx, userID)
 	if err != nil {

@@ -373,6 +373,12 @@ func documentKey(clientID, channelID, messageID int64) string {
 	return cache.Key("telegram", "document", clientID, channelID, messageID)
 }
 
+// known reports whether the account can read the document without a lookup.
+func (l *documentLookup) known(ctx context.Context, clientID, channelID, messageID int64) bool {
+	var document cachedDocumentLocation
+	return l.cache != nil && l.cache.Get(ctx, documentKey(clientID, channelID, messageID), &document) == nil
+}
+
 // locate also learns the places of the siblings, which the client most likely needs next.
 func (l *documentLookup) locate(ctx context.Context, api *tg.Client, channelID, messageID int64, siblings []int64) (cachedDocumentLocation, error) {
 	clientID, ok := ClientID(ctx)

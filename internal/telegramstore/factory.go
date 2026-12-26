@@ -563,6 +563,11 @@ func (f *Factory) DownloadFlooded(accountID int64) bool {
 	return f.flooded(accountID, tg.UploadGetFileRequestTypeID)
 }
 
+// LookupFlooded reports whether the account must wait before it may look up a message.
+func (f *Factory) LookupFlooded(accountID int64) bool {
+	return f.flooded(accountID, tg.ChannelsGetMessagesRequestTypeID)
+}
+
 // UploadFlooded reports whether the account must wait before it may store or publish a file.
 func (f *Factory) UploadFlooded(accountID int64) bool {
 	return f.flooded(accountID, tg.UploadSaveFilePartRequestTypeID, tg.UploadSaveBigFilePartRequestTypeID, tg.MessagesSendMediaRequestTypeID)

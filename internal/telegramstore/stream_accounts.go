@@ -148,8 +148,12 @@ func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause
 
 // searchLimit is how many accounts a stream may have used before it stops to look for one after
 // cause. A second account without an answer shows that Telegram or the network is at fault.
+// A flood wait is an answer, and another account may know the document already.
 func searchLimit(cause error) int {
 	failure, answered := tgerr.As(cause)
+	if answered && failure.IsOneOf(tgerr.ErrFloodWait, tgerr.ErrPremiumFloodWait) {
+		return maxSearchAccounts
+	}
 	if errors.Is(cause, context.DeadlineExceeded) || answered && (failure.Code >= 500 || failure.Code <= -500) {
 		return 2
 	}
