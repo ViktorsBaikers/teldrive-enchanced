@@ -114,17 +114,17 @@ export function userMessage(error: unknown): string {
     case "restore_too_large":
       return translate(currentLocale(), "files.restoreTooLarge");
     case "content_unavailable":
-      return "The content of this file is no longer available in Telegram.";
+      return translate(currentLocale(), "errors.contentUnavailable");
     case "upload_expired":
-      return "This upload has expired. Add the file again to start over.";
+      return translate(currentLocale(), "errors.uploadExpired");
     case "share_expired":
-      return "This share has expired or reached its download limit.";
+      return translate(currentLocale(), "errors.shareExpired");
     case "login_expired":
-      return "This sign-in attempt has expired. Start again.";
+      return translate(currentLocale(), "errors.loginExpired");
     case "telegram_login_lost":
       return translate(currentLocale(), "errors.signInExpired");
     case "request_too_large":
-      return "The request is larger than the server allows.";
+      return translate(currentLocale(), "errors.requestTooLarge");
   }
   switch (normalized.status) {
     case 0:
