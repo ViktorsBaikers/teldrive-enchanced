@@ -185,7 +185,7 @@ func (a *streamAccounts) drop(ctx context.Context, account *streamAccount, cause
 	}
 	slog.LogAttrs(a.ctx, slog.LevelWarn, "telegram.download_stream_account_dropped", append([]slog.Attr{
 		slog.Int64(kind, account.session.accountID), slog.Int("accounts_left", len(a.live)),
-	}, logging.ErrorAttrs(cause)...)...)
+	}, append(triesOf(ctx).attrs(), logging.ErrorAttrs(cause)...)...)...)
 	return true
 }
 
@@ -492,6 +492,7 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 		if err != nil {
 			return nil, chunkError(plan, err)
 		}
+		triesOf(ctx).account(account.session.accountID)
 		callCtx, cancel := r.limit(ctx, account, shared)
 		located := r.locate(callCtx, account, shared)
 		var payload []byte

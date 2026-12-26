@@ -643,6 +643,7 @@ type telegramRangeReader struct {
 	timeout    time.Duration
 	attempts   int
 	dc         int
+	slowLogged atomic.Bool // one chunk of the range stands for the others
 }
 
 type telegramRangeBuffer struct {
@@ -761,8 +762,8 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 	completed := make(chan readResult, r.parallel)
 
 	// fetchChunk repeats a chunk rejected for its precise limit with power-of-two limits.
-	fetchChunk := func(plan telegramReadPlan) ([]byte, error) {
-		payload, err := fetch(fetchCtx, plan)
+	fetchChunk := func(ctx context.Context, plan telegramReadPlan) ([]byte, error) {
+		payload, err := fetch(ctx, plan)
 		if !tgerr.Is(err, "LIMIT_INVALID", "OFFSET_INVALID") {
 			return payload, err
 		}
@@ -773,7 +774,7 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 		}
 		payload = make([]byte, 0, plan.length)
 		for {
-			bytes, err := fetch(fetchCtx, part)
+			bytes, err := fetch(ctx, part)
 			if err != nil {
 				return nil, err
 			}
@@ -812,7 +813,11 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 		nextRemaining -= int64(plan.length)
 		active++
 		go func() {
-			payload, err := fetchChunk(plan)
+			ctx, tries := noteTries(fetchCtx)
+			payload, err := fetchChunk(ctx, plan)
+			if tries.waited() >= slowChunk && r.slowLogged.CompareAndSwap(false, true) {
+				tries.log(ctx, plan, err)
+			}
 			result := readResult{seq: seq, payload: payload, err: err}
 			select {
 			case completed <- result:
