@@ -119,8 +119,13 @@ func TestNewFilesCheckRecordsItsPlace(t *testing.T) {
 	// Nothing is shown, so the check looks at the listing, and the job ends there.
 	raw, err := recordedCleanup(t, f.pool, cutOffCheck{jobs.NewNewFilesCheckWorker(f.pool, f.storage), f.storage}, jobs.NewFilesCheckArgs{})
 	var output jobs.NewFilesCheckOutput
-	if jsonErr := json.Unmarshal(raw, &output); jsonErr != nil || !errors.Is(err, context.Canceled) || output.Until.IsZero() || len(output.Unfinished) != 1 {
+	if jsonErr := json.Unmarshal(raw, &output); jsonErr != nil || !errors.Is(err, context.Canceled) || output.Until.IsZero() || len(output.Unfinished) != 3 {
 		t.Errorf("a job that is cut off records %s: %v, %v", raw, err, jsonErr)
+	}
+	for _, channel := range []string{"1001/9001", "1002/9002", "1003/9003"} { // the last two were not asked about yet
+		if place := output.Unfinished[channel]; !place.Since.Equal(output.Until.Add(-8*24*time.Hour)) || !place.At.IsZero() || place.Checked != 0 {
+			t.Errorf("channel %s goes on at %+v, want its start", channel, place)
+		}
 	}
 
 	// Without the executor nothing is recorded at the end, only while the check works.
