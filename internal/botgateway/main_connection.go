@@ -20,6 +20,9 @@ const (
 	// to a minute. On a slow link the limit is mainLookupFactor times the last answer time.
 	mainLookupLimit  = 3 * time.Second
 	mainLookupFactor = 3
+	// mainSilentPause is how long the lookups avoid a silent main connection. One that is
+	// still up after it has answered a ping, so only that lookup was lost.
+	mainSilentPause = time.Minute
 )
 
 // mainConnection sends the lookups of a reading client over its main connection. Files
@@ -38,7 +41,12 @@ type mainConnection struct {
 type mainSession struct {
 	up     context.Context
 	lose   context.CancelFunc
-	silent atomic.Bool // a lookup had no answer in time, and none has come since
+	silent atomic.Bool // a lookup had no answer in time, none has come since, and mainSilentPause is not over
+}
+
+func (s *mainSession) avoid() {
+	s.silent.Store(true)
+	time.AfterFunc(mainSilentPause, func() { s.silent.Store(false) })
 }
 
 func newMainConnection(ctx context.Context, observe func(error)) *mainConnection {
@@ -134,7 +142,7 @@ func (m *mainConnection) try(ctx context.Context, session *mainSession, client t
 			defer mu.Unlock()
 			if sending && !abandoned {
 				abandoned = true
-				session.silent.Store(true)
+				session.avoid()
 				close(late)
 			}
 		})

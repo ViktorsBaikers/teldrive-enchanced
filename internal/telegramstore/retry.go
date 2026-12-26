@@ -83,6 +83,31 @@ var limitSaves = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFu
 	}
 })
 
+// lookupAnswerLimit is how long one sent lookup may wait for its answer. A flood wait
+// before it does not count: on the only account of a stream it may be longer.
+const lookupAnswerLimit = 20 * time.Second
+
+var errLookupUnanswered = fmt.Errorf("no answer of Telegram within %s: %w", lookupAnswerLimit, context.DeadlineExceeded)
+
+// limitLookups ends a lookup without an answer. gotd waits for it without end while the
+// server answers pings. Like limitSaves it must stay inside the gate and the rate limiter.
+var limitLookups = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFunc {
+	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		switch input.(type) {
+		case *tg.ChannelsGetMessagesRequest, *tg.ChannelsGetChannelsRequest:
+		default:
+			return next.Invoke(ctx, input, output)
+		}
+		limited, cancel := context.WithTimeoutCause(ctx, lookupAnswerLimit, errLookupUnanswered)
+		defer cancel()
+		err := next.Invoke(limited, input, output)
+		if err != nil && context.Cause(limited) == errLookupUnanswered {
+			return errLookupUnanswered
+		}
+		return err
+	}
+})
+
 var transientTelegramMessages = []string{
 	"timeout",
 	"timedout",

@@ -582,6 +582,10 @@ func (s *gotdDownloadSession) rangeSource(api *tg.Client, request RangeRequest, 
 		return refreshed.Location, err
 	})
 	source.slot.owner = s.byOwner()
+	if s.slot != nil {
+		source.slot.session = s.slot
+		source.slot.gate.Store(s.slot.gate.Load())
+	}
 	return source
 }
 

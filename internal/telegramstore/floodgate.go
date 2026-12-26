@@ -201,6 +201,9 @@ func (g *floodGate) Middleware(maxWait time.Duration, maxRetries int, log *slog.
 			slot, ok := ctx.Value(floodGateSlotKey{}).(*floodGateSlot)
 			if ok {
 				slot.gate.Store(g)
+				if slot.session != nil {
+					slot.session.gate.Store(g)
+				}
 			}
 			key := rpcKey(input)
 			if ok {
@@ -319,7 +322,8 @@ type floodGateSlot struct {
 	// failFast makes upload.getFile return a floodedError instead of waiting, so
 	// that the caller can send it on another account.
 	failFast bool
-	owner    bool // the user's own account, which the rate is not for
+	owner    bool           // the user's own account, which the rate is not for
+	session  *floodGateSlot // learns the gate too, for the next range of the client
 }
 
 // floodedError reports that the account must wait before it may send the request.
@@ -347,6 +351,18 @@ func (s *floodGateSlot) take() (ok, counted bool) {
 	}
 	counted = g.take()
 	return counted, counted
+}
+
+// waitTurn waits until upload.getFile may be sent and, with counted, has spent it.
+func (s *floodGateSlot) waitTurn(ctx context.Context) (counted bool, err error) {
+	for {
+		if err = s.Wait(ctx, tg.UploadGetFileRequestTypeID); err != nil {
+			return false, err
+		}
+		if ok, counted := s.take(); ok {
+			return counted, nil
+		}
+	}
 }
 
 func (s *floodGateSlot) pause(g *floodGate) time.Duration {

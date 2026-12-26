@@ -402,3 +402,26 @@ func TestAccountMiddlewareLimitsSilentSaves(t *testing.T) {
 		})
 	}
 }
+
+// A flood wait before the lookup may last longer than the limit for its answer.
+func TestAccountMiddlewareLimitsSilentLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", MaxRetries: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sent []time.Duration
+		started := time.Now()
+		err = factory.wrapInvoker(1, telegram.InvokeFunc(func(ctx context.Context, _ bin.Encoder, _ bin.Decoder) error {
+			sent = append(sent, time.Since(started))
+			if len(sent) == 1 {
+				return tgerr.New(420, "FLOOD_WAIT_60")
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		})).Invoke(t.Context(), &tg.ChannelsGetMessagesRequest{}, &tg.MessagesMessagesBox{})
+		if !errors.Is(err, context.DeadlineExceeded) || len(sent) != 2 || time.Since(started) != sent[1]+lookupAnswerLimit {
+			t.Fatalf("sent at %s, ended after %s: %v", sent, time.Since(started), err)
+		}
+	})
+}

@@ -147,6 +147,10 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 		})
 	}
 	session, err := p.leaseSession(ctx, userID)
+	// No other account is ready either. On a slow network the first one may only need longer.
+	if _, stuck := errors.AsType[*accountStuckError](err); stuck && ctx.Err() == nil {
+		session, err = p.openWithin(ctx, slowStartTimeout, userID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -185,12 +189,27 @@ func (p *DownloadClientPool) networkGone() bool {
 	return false
 }
 
+// openWithin gives the client of the leased account a limited time to get ready.
+func (p *DownloadClientPool) openWithin(ctx context.Context, limit time.Duration, userID int64, used ...int64) (*gotdDownloadSession, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return p.openDownloadSession(ctx, userID, OperationDownload, used...)
+}
+
 // leaseSession goes on to another account when one is revoked or its client does not start.
+// The search for a further account has its limit in ctx; without one, each has startTimeout.
 func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, used ...int64) (*gotdDownloadSession, error) {
 	started := time.Now()
+	further := len(used) > 0
 	var failure error
 	for tried := 1; ; tried++ {
-		session, err := p.openDownloadSession(ctx, userID, OperationDownload, used...)
+		var session *gotdDownloadSession
+		var err error
+		if further {
+			session, err = p.openDownloadSession(ctx, userID, OperationDownload, used...)
+		} else {
+			session, err = p.openWithin(ctx, startTimeout, userID, used...)
+		}
 		if errors.Is(err, ErrNoFurtherAccount) && failure != nil {
 			return nil, failure
 		}
@@ -198,12 +217,17 @@ func (p *DownloadClientPool) leaseSession(ctx context.Context, userID int64, use
 			tried--
 			continue
 		}
-		failed, ok := errors.AsType[*accountStartError](err)
-		if !ok || ctx.Err() != nil || !MayTryAnotherAccount(tried, started) || p.networkGone() {
+		var accountID int64
+		if failed, ok := errors.AsType[*accountStartError](err); ok {
+			accountID = failed.accountID
+		} else if stuck, ok := errors.AsType[*accountStuckError](err); ok {
+			accountID = stuck.accountID
+		}
+		if accountID == 0 || ctx.Err() != nil || !MayTryAnotherAccount(tried, started) || p.networkGone() {
 			return session, err
 		}
 		failure = err
-		used = append(slices.Clip(used), failed.accountID)
+		used = append(slices.Clip(used), accountID)
 	}
 }
 
