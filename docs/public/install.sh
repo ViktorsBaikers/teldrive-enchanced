@@ -18,10 +18,10 @@ version="${version#v}"
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'The version must look like 1.0.0.' >&2; exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-asset="teldrive-$version-linux-$arch.tar.gz"
+asset="teldrive-enchanced-$version-linux-$arch.tar.gz"
 base="https://github.com/ViktorsBaikers/teldrive-enchanced/releases/download/v$version"
 curl -fsSL "$base/$asset" -o "$work/$asset"
-curl -fsSL "$base/teldrive_checksums.txt" -o "$work/checksums"
+curl -fsSL "$base/teldrive-enchanced_checksums.txt" -o "$work/checksums"
 awk -v name="$asset" '$2 == name { print }' "$work/checksums" > "$work/expected"
 [[ "$(wc -l < "$work/expected")" -eq 1 ]] || { echo 'Missing or ambiguous checksum.' >&2; exit 1; }
 (cd "$work"; sha256sum -c expected)
