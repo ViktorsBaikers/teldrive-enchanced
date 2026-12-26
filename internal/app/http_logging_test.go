@@ -336,8 +336,8 @@ func TestHTTPRequestLoggerClientCancelIsNotAServerError(t *testing.T) {
 	}))
 	wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodTrace, "/v1/files", nil).WithContext(ctx))
 
-	if len(handler.records) != 1 || handler.records[0].Level != slog.LevelWarn || recordAttrs(handler.records[0])["completion"] != "client_cancel" {
-		t.Fatalf("records = %v, want one client_cancel at WARN", handler.records)
+	if len(handler.records) != 1 || handler.records[0].Level != slog.LevelInfo || recordAttrs(handler.records[0])["completion"] != "client_cancel" {
+		t.Fatalf("records = %v, want one client_cancel at INFO", handler.records)
 	}
 	scrape := httptest.NewRecorder()
 	metrics.Handler().ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
