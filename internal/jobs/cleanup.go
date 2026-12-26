@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 const (
@@ -82,6 +84,7 @@ type UploadCleanupOutput struct {
 	ExpiryBatches   int       `json:"expiryBatches"`
 	Sessions        int       `json:"sessions"`
 	UnknownSessions int       `json:"unknownSessions"`
+	UnknownOpen     int       `json:"unknownOpen"` // those of UnknownSessions that the owner can still abort
 	RemovedParts    int64     `json:"removedParts"`
 	FailedGroups    int       `json:"failedGroups"`
 	Incomplete      bool      `json:"incomplete"`
@@ -189,8 +192,14 @@ func (w *UploadCleanupWorker) Work(ctx context.Context, job *river.Job[UploadCle
 			break
 		}
 	}
-	if output.UnknownSessions+output.Unknown+output.Foreign+output.Protected+output.Pending+output.Exhausted+output.Failed > 0 {
-		failures = append(failures, ErrUploadCleanupIncomplete)
+	if output.UnknownOpen > 0 {
+		slog.InfoContext(ctx, "upload_cleanup.destination_unknown", "uploads", output.UnknownOpen,
+			"reason", "an old version did not record the folder of these unfinished uploads",
+			"consequence", "they cannot be continued; upload the files again and end each old upload with DELETE /api/v1/uploads/{uploadId}")
+	}
+	if output.Unknown+output.Foreign+output.Protected+output.Pending+output.Exhausted+output.Failed > 0 {
+		failures = append(failures, fmt.Errorf("%w: %w", ErrUploadCleanupIncomplete, logging.Reason(fmt.Sprintf("unknown=%d foreign=%d protected=%d pending=%d exhausted=%d failed=%d",
+			output.Unknown, output.Foreign, output.Protected, output.Pending, output.Exhausted, output.Failed))))
 	}
 	return errors.Join(failures...)
 }
@@ -225,6 +234,9 @@ func (w *UploadCleanupWorker) cleanupUploads(ctx context.Context, sessions []*sq
 	for _, session := range sessions {
 		if session.TerminalFailureCode.Valid && session.TerminalFailureCode.String == "upload_destination_unknown" {
 			output.UnknownSessions++
+			if session.State != sqlcgen.UploadStateAborted && session.State != sqlcgen.UploadStateExpired {
+				output.UnknownOpen++
+			}
 			continue
 		}
 		id, ok := dbtypes.GoogleUUID(session.ID)
