@@ -1,7 +1,6 @@
 import { Button, Card, Chip, Spinner, Typography } from "@heroui/react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import WarningIcon from "~icons/gravity-ui/triangle-exclamation";
 import { $api } from "@/api/client";
 import type { components } from "@/api/schema";
 import { ChannelFill } from "@/components/channel-fill";
@@ -16,6 +15,7 @@ import {
 } from "@/components/page";
 import { useCountFormatter, useFormatBytes, useFormatDuration } from "@/lib/format";
 import { useAppLocale } from "@/lib/locale";
+import WarningIcon from "~icons/gravity-ui/triangle-exclamation";
 
 type Now = components["schemas"]["Now"];
 type NowStream = components["schemas"]["NowStream"];
