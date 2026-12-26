@@ -456,25 +456,44 @@ func (instantPool) Invoke(ctx context.Context, input bin.Encoder, _ bin.Decoder)
 
 func (instantPool) Close() error { return nil }
 
-// A read is asked for each second, but no longer than max-retries allows, and a write as before.
-func TestRetryMiddlewareAsksOftenForReads(t *testing.T) {
-	refuse := tgerr.New(-503, "Timeout")
+// A chunk that the reader waits for is asked for each second, but no longer than max-retries
+// allows. One behind it, and every other request, keeps the growing delay until it is its turn.
+func TestRetryMiddlewareAsksOftenForAnAwaitedChunk(t *testing.T) {
+	const never = time.Hour
+	at := func(seconds ...float64) (times []time.Duration) {
+		for _, s := range seconds {
+			times = append(times, time.Duration(s*float64(time.Second)))
+		}
+		return times
+	}
+	chunk := &tg.UploadGetFileRequest{}
 	for name, tt := range map[string]struct {
-		input bin.Encoder
-		calls int
+		input   bin.Encoder
+		awaited time.Duration // when the reader starts to wait
+		want    []time.Duration
 	}{
-		"read":  {&tg.UploadGetFileRequest{}, 17},
-		"write": {&tg.UploadSaveBigFilePartRequest{}, 6},
+		"from the start":       {chunk, 0, at(0, .5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5)},
+		"never":                {chunk, never, at(0, .5, 1.5, 3.5, 7.5)},
+		"late in a long delay": {chunk, 6 * time.Second, at(0, .5, 1.5, 3.5, 6, 7, 8)},
+		"early in one":         {chunk, 3700 * time.Millisecond, at(0, .5, 1.5, 3.5, 4.5, 5.5, 6.5, 7.5)},
+		"lookup":               {&tg.ChannelsGetMessagesRequest{}, 0, at(0, .5, 1.5, 3.5, 7.5)},
+		"write":                {&tg.UploadSaveBigFilePartRequest{}, 0, at(0, .5, 1.5, 3.5, 7.5)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				started, calls := time.Now(), 0
-				err := retryMiddleware{max: 5}.Handle(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
-					calls++
-					return refuse
-				}))(t.Context(), tt.input, nil)
-				if took := time.Since(started); !tgerr.Is(err, "Timeout") || calls != tt.calls || took != 15500*time.Millisecond {
-					t.Errorf("%d calls in %s, error %v; want %d in 15.5s", calls, took, err, tt.calls)
+				started, next := time.Now(), make(chan struct{})
+				if tt.awaited != never {
+					time.AfterFunc(tt.awaited, func() { close(next) })
+					synctest.Wait()
+				}
+				ctx, _ := noteTries(t.Context(), next)
+				var asked []time.Duration
+				err := retryMiddleware{max: 4}.Handle(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+					asked = append(asked, time.Since(started))
+					return tgerr.New(-503, "Timeout")
+				}))(ctx, tt.input, nil)
+				if !tgerr.Is(err, "Timeout") || !slices.Equal(asked, tt.want) {
+					t.Errorf("asked at %v, error %v; want %v", asked, err, tt.want)
 				}
 			})
 		})

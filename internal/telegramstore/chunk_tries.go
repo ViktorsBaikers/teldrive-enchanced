@@ -20,9 +20,11 @@ const slowChunk = 10 * time.Second
 
 type chunkTriesKey struct{}
 
-// chunkTries are the requests to Telegram for one chunk, for the log. A nil one notes nothing.
+// chunkTries are the requests to Telegram for one chunk, for the log, and whether its reader
+// waits for it. A nil one notes nothing.
 type chunkTries struct {
 	started time.Time
+	next    <-chan struct{} // closed when the reader has got all chunks before this one
 
 	mu       sync.Mutex
 	accounts []int64
@@ -38,8 +40,8 @@ type chunkAnswer struct {
 	count int
 }
 
-func noteTries(ctx context.Context) (context.Context, *chunkTries) {
-	tries := &chunkTries{started: time.Now()}
+func noteTries(ctx context.Context, next <-chan struct{}) (context.Context, *chunkTries) {
+	tries := &chunkTries{started: time.Now(), next: next}
 	return context.WithValue(ctx, chunkTriesKey{}, tries), tries
 }
 
@@ -91,6 +93,14 @@ func (t *chunkTries) account(id int64) {
 	if !slices.Contains(t.accounts, id) {
 		t.accounts = append(t.accounts, id)
 	}
+}
+
+// awaited is closed when the reader waits for the chunk, and nil if that is not known.
+func (t *chunkTries) awaited() <-chan struct{} {
+	if t == nil {
+		return nil
+	}
+	return t.next
 }
 
 func (t *chunkTries) waited() time.Duration { return time.Since(t.started) }

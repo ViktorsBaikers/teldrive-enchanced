@@ -135,12 +135,13 @@ var transientTelegramMessages = []string{
 	"connection reset by peer",
 }
 
-// maxReadRetryDelay is how late a read may see that Telegram has the bytes again. A player
-// stands still meanwhile, and a read may be repeated as often as needed.
-const maxReadRetryDelay = time.Second
+// awaitedRetryDelay is how late a reader may see that Telegram has its next chunk again: a
+// player stands still meanwhile. The chunks behind it keep the growing delay, as each request
+// counts in the rate of the bot, which other streams need.
+const awaitedRetryDelay = time.Second
 
-// retryMiddleware repeats a request max times with a growing delay. A read is asked for more
-// often, but for no longer than that.
+// retryMiddleware repeats a request max times with a growing delay. A chunk that its reader
+// waits for is asked for more often, but for no longer than that.
 type retryMiddleware struct{ max int }
 
 // The durable lifecycle policy, not either retry loop, owns destructive replay.
@@ -175,7 +176,10 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 		var last error // the transient Telegram error being retried
 		var waited time.Duration
-		_, read := input.(*tg.UploadGetFileRequest)
+		var awaited <-chan struct{}
+		if _, chunk := input.(*tg.UploadGetFileRequest); chunk {
+			awaited = triesOf(ctx).awaited()
+		}
 		for attempt := 0; ; attempt++ {
 			if err := ctx.Err(); err != nil {
 				return deadlineWithCause(err, last)
@@ -209,23 +213,36 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 				return err
 			}
 			delay := telegramRetryDelay(attempt)
-			if read {
-				delay = min(delay, maxReadRetryDelay)
-			}
-			waited += delay
 			log.DebugContext(ctx, "telegram.rpc_retry",
 				"client_id", clientID,
 				"attempt", attempt+1,
 				"delay", delay,
 				"error", err,
 			)
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return deadlineWithCause(ctx.Err(), err)
-			case <-timer.C:
+			paused := time.Now()
+			if err := pauseBeforeRetry(ctx, delay, awaited); err != nil {
+				return deadlineWithCause(err, last)
 			}
+			waited += min(delay, time.Since(paused))
+		}
+	}
+}
+
+// pauseBeforeRetry waits for delay, and from the moment that awaited is closed for no more than
+// awaitedRetryDelay in all.
+func pauseBeforeRetry(ctx context.Context, delay time.Duration, awaited <-chan struct{}) error {
+	started := time.Now()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		case <-awaited:
+			awaited = nil
+			timer.Reset(min(delay, awaitedRetryDelay) - time.Since(started))
 		}
 	}
 }

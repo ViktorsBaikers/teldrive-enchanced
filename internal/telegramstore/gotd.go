@@ -798,6 +798,7 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 	var nextSeq int64
 	var emitSeq int64
 	active := 0
+	awaited := make(map[int64]chan struct{}, r.parallel) // of the chunks behind the next one
 	launchNext := func() bool {
 		if nextRemaining <= 0 || nextSeq-emitSeq >= int64(r.parallel) {
 			return false
@@ -812,8 +813,14 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 		nextOffset += int64(plan.length)
 		nextRemaining -= int64(plan.length)
 		active++
+		next := make(chan struct{})
+		if seq == emitSeq {
+			close(next)
+		} else {
+			awaited[seq] = next
+		}
 		go func() {
-			ctx, tries := noteTries(fetchCtx)
+			ctx, tries := noteTries(fetchCtx, next)
 			payload, err := fetchChunk(ctx, plan)
 			if tries.waited() >= slowChunk && r.slowLogged.CompareAndSwap(false, true) {
 				tries.log(ctx, plan, err)
@@ -853,6 +860,10 @@ func (r *telegramRangeReader) fillFrom(ctx context.Context, fetch rangeFetch, of
 			case r.buffers <- &telegramRangeBuffer{buf: payload}:
 				delete(ready, emitSeq)
 				emitSeq++
+				if next, ok := awaited[emitSeq]; ok {
+					close(next)
+					delete(awaited, emitSeq)
+				}
 			case <-ctx.Done():
 				return ctx.Err()
 			}
