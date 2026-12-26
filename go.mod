@@ -3,6 +3,7 @@ module github.com/tgdrive/teldrive/v2
 go 1.26.4
 
 require (
+	filippo.io/age v1.4.0
 	github.com/cenkalti/backoff/v4 v4.3.0
 	github.com/divyam234/gimg v0.0.0-20261107135025-44488fe2b899
 	github.com/divyam234/riverpro v0.0.0-20261120052308-12d9cba31642
@@ -47,6 +48,7 @@ require (
 )
 
 require (
+	filippo.io/hpke v0.4.0 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/beevik/ntp v1.6.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
