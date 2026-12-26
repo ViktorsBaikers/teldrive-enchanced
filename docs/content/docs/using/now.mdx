@@ -1,0 +1,30 @@
+---
+title: Now
+description: See what is being read, uploaded, and waiting in rclone at this moment.
+---
+
+The **Now** page shows what goes on at this moment. It renews itself every five seconds while you look at it, and not at all while its tab is hidden. It sends no request to Telegram.
+
+| Part | What it shows |
+|---|---|
+| Being read | Each file that a program reads: the program, how long, the position in the file, and the speed over the last five seconds. Several connections of one program to one file are one line. |
+| Being uploaded | Open uploads, with the bytes that are stored in Telegram so far. At most 200 are listed, those that receive a part first. |
+| Waiting in rclone | Files in the cache of an rclone mount that are not uploaded yet, and the free space of the disk with that cache |
+| Bots | How many work, how many have to wait because of a limit of Telegram, and how many are off |
+| Upload channel | How full the selected channel is |
+
+A name links to the folder of the file. Lists show 20 lines first; a button shows the rest.
+
+**Waiting for Telegram** means that the program asked for content and Telegram has not sent any for at least two seconds. A line without this note and without speed belongs to a program that does not ask for more right now, such as a paused player.
+
+You see your own files only. A file that someone reads through a share appears on the page of its owner.
+
+## Reports of rclone
+
+Only rclone knows what waits in its cache, so it reports that to the server. This needs rclone-enchanced 1.0.3 or newer and a mount with a VFS cache (`--vfs-cache-mode writes` or `full`). Each mount reports for itself. Without a report the page says **This rclone does not report**; it does not claim that nothing waits.
+
+- **Held back:** rclone does not upload this file. The line shows the reason that rclone gives.
+- **Silent:** no report for 90 seconds. The computer may be off, or rclone was stopped or restarted. A restarted rclone reports as a new one, so the old one can stay as silent for up to an hour.
+- **Nearly full:** less than 10 % or 50 GB of the cache disk is free. Below 5 % or 20 GB the [Problems](/using/problems) page shows a line too.
+
+A report holds the name of the computer and the paths of up to 500 waiting files. The server keeps it in memory for one hour after the last report, shows it to you alone, and never writes the paths to its log. With several server processes, the page knows the reads and reports of the process that answers.

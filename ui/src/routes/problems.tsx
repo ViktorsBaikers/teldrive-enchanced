@@ -23,6 +23,7 @@ export const Route = createFileRoute("/problems")({ component: ProblemsPage });
 const CHANNELS: Target = { label: "channels", link: linkOptions({ to: "/settings/channels" }) };
 const SESSIONS: Target = { label: "sessions", link: linkOptions({ to: "/settings/sessions" }) };
 const STORAGE: Target = { label: "storage", link: linkOptions({ to: "/storage" }) };
+const NOW: Target = { label: "now", link: linkOptions({ to: "/now" }) };
 const BOTS: Target = { label: "bots", link: linkOptions({ to: "/settings/bots" }) };
 
 type Advice = { event: string; step?: string; target?: Target };
@@ -175,6 +176,8 @@ function explain(problem: Problem): Advice {
     case "channel_full":
     case "channel_not_selected":
       return { event, step: event, target: CHANNELS };
+    case "cache_disk_low":
+      return { event, step: event, target: NOW };
     case "login_ending":
     case "login_ended":
       return { event, step: event, target: SESSIONS };

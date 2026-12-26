@@ -15,9 +15,10 @@ The same fault is one line with a counter. A line shows what happened, what it c
 | Bot | Bots that are off, were refused by a channel, or failed three times in a row |
 | Channel | An upload channel that is 80 % full or more, a full or missing one while automatic channels are off, and channels that Telegram does not show |
 | Login | A Telegram login that ended or ends within seven days |
+| rclone | A disk with the cache of an rclone mount that has less than 5 % or 20 GB free, while that rclone [reports](/using/now#reports-of-rclone) |
 | Server | Warnings and errors of the server log, such as failed requests and flood waits of a minute or more |
 
-A line of the first six sources disappears when its cause is gone.
+A line of the first seven sources disappears when its cause is gone.
 
 A run that failed for one of your bots is part of the line of that bot, which links to the task. It has a line of its own only if it ended before the bot got an answer.
 
