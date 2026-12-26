@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"runtime"
 	"time"
 
 	"filippo.io/age"
@@ -234,6 +235,8 @@ func readEntries(src io.Reader, password string, visit visitor) (header Header, 
 	if err != nil {
 		return header, manifest, ErrPassword
 	}
+	// scrypt takes 256 MiB, and the writer of a copy that is read back took as much just before.
+	runtime.GC()
 	decrypted, err := age.Decrypt(src, identity)
 	if err != nil {
 		if errors.Is(err, age.ErrIncorrectIdentity) {

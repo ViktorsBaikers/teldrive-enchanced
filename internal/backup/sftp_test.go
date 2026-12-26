@@ -274,6 +274,13 @@ func (w faultyWriter) Filewrite(request *sftp.Request) (io.WriterAt, error) {
 	return w.fault(file), nil
 }
 
+// smallDisk answers like OpenSSH, whose errors do not say that the disk is full.
+type smallDisk struct{ sftp.FileCmder }
+
+func (smallDisk) StatVFS(*sftp.Request) (*sftp.StatVFS, error) {
+	return &sftp.StatVFS{Bsize: 4096, Frsize: 4096, Blocks: 1 << 30, Bfree: 1 << 20, Bavail: 3}, nil
+}
+
 type writerAt func([]byte, int64) (int, error)
 
 func (w writerAt) WriteAt(p []byte, off int64) (int, error) { return w(p, off) }
@@ -287,6 +294,14 @@ func TestBadStorageLeavesNoCopy(t *testing.T) {
 			return writerAt(func(p []byte, off int64) (int, error) {
 				if off > 2<<20 {
 					return 0, errors.New("write: no space left on device")
+				}
+				return file.WriteAt(p, off)
+			})
+		}},
+		"full disk without a reason": {ErrDiskFull, func(file io.WriterAt) io.WriterAt {
+			return writerAt(func(p []byte, off int64) (int, error) {
+				if off > 2<<20 {
+					return 0, errors.New("Failure")
 				}
 				return file.WriteAt(p, off)
 			})
@@ -312,6 +327,9 @@ func TestBadStorageLeavesNoCopy(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			handlers := sftp.InMemHandler()
 			handlers.FilePut = faultyWriter{handlers.FilePut, test.fault}
+			if name == "full disk without a reason" {
+				handlers.FileCmd = smallDisk{handlers.FileCmd}
+			}
 			_, to := startServer(t, &testServer{memory: &handlers})
 			r := dialTest(t, to)
 			if _, err := sendTestCopy(t.Context(), t, r, copyName("0123abcd", time.Now())); !errors.Is(err, test.want) {
