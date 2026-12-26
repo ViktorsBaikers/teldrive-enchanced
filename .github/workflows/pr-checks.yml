@@ -132,7 +132,7 @@ jobs:
         with:
           distribution: goreleaser
           version: v2.20.7
-          args: release --snapshot --clean
+          args: release --snapshot --clean --parallelism 2
         env:
           GORELEASER_CURRENT_TAG: v0.0.0-check
 

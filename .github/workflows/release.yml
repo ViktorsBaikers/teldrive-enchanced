@@ -97,7 +97,7 @@ jobs:
         with:
           distribution: goreleaser
           version: v2.20.7
-          args: release --clean --release-notes ${{ runner.temp }}/notes.md
+          args: release --clean --parallelism 2 --release-notes ${{ runner.temp }}/notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
