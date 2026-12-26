@@ -150,14 +150,14 @@ func TestOneLookupFindsAllPartsOfAFilm(t *testing.T) {
 			}
 		}
 		// A viewer who looked before the answer came and asks after it finds the answer.
-		if found, err := lookup.ask(t.Context(), tg.NewClient(film), 101, simChannel, siblings[:100]); err != nil || len(found) != 100 {
+		if found, err := lookup.ask(t.Context(), tg.NewClient(film), 101, simChannel, siblings[:10]); err != nil || len(found) != 10 {
 			t.Errorf("late viewer: %d answers, %v", len(found), err)
 		}
 		var sizes []int
 		for _, ids := range film.asked {
 			sizes = append(sizes, len(ids))
 		}
-		if want := []int{100, 50, 100}; !slices.Equal(sizes, want) {
+		if want := []int{10, 10, 10, 10, 10, 10}; !slices.Equal(sizes, want) {
 			t.Errorf("messages in each request = %v, want %v", sizes, want)
 		}
 	})

@@ -44,7 +44,9 @@ const (
 	defaultTelegramReadTimeout  = 20 * time.Second
 	defaultTelegramReadAttempts = 2
 	deleteBatchSize             = 100
-	messageBatchSize            = 100
+	// Telegram gives each bot about 300 different messages in 30 seconds and then none until they are
+	// over. A start of a film needs places at its begin and end and where the viewer was.
+	messageBatchSize = 10
 )
 
 // Runner owns Telegram authentication, client lifetime, bot selection, retry,
