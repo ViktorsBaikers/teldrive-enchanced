@@ -444,7 +444,7 @@ func (f *Factory) logSessionLimit(config tg.Config) {
 // accountMiddleware returns a fresh invoke middleware chain for one Telegram
 // account. A positive accountID shares its flood gate and limiter with every
 // other client of that account; zero gets its own. observeAttempts and
-// limitSaves stay innermost, so they see only what passes the gate, retries, and limiter.
+// limitAnswers stay innermost, so they see only what passes the gate, retries, and limiter.
 func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 	gate := f.floodGate(accountID)
 	middleware := append([]telegram.Middleware{
@@ -452,10 +452,10 @@ func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 	}, f.middleware...)
 	middleware = append(middleware, telegram.MiddlewareFunc(gate.again))
 	if !f.config.RateLimit {
-		return append(middleware, observeAttempts, limitSaves, tellSends)
+		return append(middleware, observeAttempts, limitAnswers, tellSends)
 	}
 	if accountID <= 0 {
-		return append(middleware, f.newLimiter(), observeAttempts, limitSaves, tellSends)
+		return append(middleware, f.newLimiter(), observeAttempts, limitAnswers, tellSends)
 	}
 	f.limitersMu.Lock()
 	limiter, ok := f.limiters[accountID]
@@ -464,7 +464,7 @@ func (f *Factory) accountMiddleware(accountID int64) []telegram.Middleware {
 		f.limiters[accountID] = limiter
 	}
 	f.limitersMu.Unlock()
-	return append(middleware, limiter, observeAttempts, limitSaves, tellSends)
+	return append(middleware, limiter, observeAttempts, limitAnswers, tellSends)
 }
 
 // observeRPCs records one metrics sample per request. It must be the outermost

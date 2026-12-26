@@ -23,6 +23,11 @@ const (
 	widenRetryDelay = time.Second
 	// searchTimeout ends a search whose account does not become ready.
 	searchTimeout = 10 * time.Second
+	// startTimeout is how long a download waits for its first account before it tries another.
+	// It is longer than the default dial-timeout, so that a failed connection is seen as one.
+	startTimeout = 15 * time.Second
+	// slowStartTimeout ends a download for which no account gets ready.
+	slowStartTimeout = time.Minute
 	// furtherTimeout is how long one chunk may take on a further account,
 	// document lookup included, while the stream has another account.
 	furtherTimeout = 5 * time.Second
@@ -561,6 +566,10 @@ func (s *rangeSource) current() *tg.InputDocumentFileLocation {
 // account, which can then take the chunk. It may have joined during the attempt.
 func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan telegramReadPlan, moveOn func() bool) ([]byte, error) {
 	ctx = withDocumentDC(context.WithValue(ctx, floodGateSlotKey{}, s.slot), s.dc)
+	var taken atomic.Bool
+	if !s.slot.failFast {
+		ctx = context.WithValue(ctx, takenKey{}, &taken)
+	}
 	usedLocation := s.current()
 	download := func(callCtx context.Context, loc *tg.InputDocumentFileLocation) (tg.UploadFileClass, error) {
 		return s.api.UploadGetFile(callCtx, &tg.UploadGetFileRequest{
@@ -577,9 +586,11 @@ func (s *rangeSource) fetch(ctx context.Context, r *telegramRangeReader, plan te
 	for range r.attempts {
 		// A flood wait is not charged to the attempt timeout.
 		if !s.slot.failFast {
-			if err = s.slot.Wait(ctx, tg.UploadGetFileRequestTypeID); err != nil {
+			var counted bool
+			if counted, err = s.slot.waitTurn(ctx); err != nil {
 				break
 			}
+			taken.Store(counted)
 		}
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, r.timeout)
 		response, err = download(attemptCtx, usedLocation)

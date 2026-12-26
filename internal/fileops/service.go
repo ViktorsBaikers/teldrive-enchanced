@@ -322,7 +322,11 @@ func (s *Service) Copy(ctx context.Context, in CopyInput) (*sqlcgen.File, error)
 		if err != nil {
 			return fail(err)
 		}
+		stopRenewal := keepRenewed(ctx, copyLeaseTTL/3, func(ctx context.Context) error {
+			return s.renewCopy(ctx, in.UserID, operationID, token)
+		})
 		stored, remoteErr := s.storage.CopyPart(ctx, in.UserID, part.ChannelID, part.MessageID, destinationChannels[index])
+		stopRenewal()
 		// Only a validated destination identity may enter the ledger, including receipt-plus-error.
 		trusted := stored.ChannelID == destinationChannels[index] && stored.MessageID > 0 &&
 			(stored.ChannelID != part.ChannelID || stored.MessageID != part.MessageID)
@@ -454,6 +458,29 @@ func (s *Service) activeCopyResult(ctx context.Context, userID int64, resultID p
 		}
 	}
 	return file, nil
+}
+
+// keepRenewed renews the lease while one part is copied: a flood wait can take longer than
+// the lease. The next step of the copy finds a lease that is lost. stop waits for the renewal.
+func keepRenewed(ctx context.Context, every time.Duration, renew func(context.Context) error) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if errors.Is(renew(ctx), lifecycle.ErrCopyDestinationUnavailable) {
+					return
+				}
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }
 
 func (s *Service) renewCopy(ctx context.Context, owner int64, operationID, token uuid.UUID) error {

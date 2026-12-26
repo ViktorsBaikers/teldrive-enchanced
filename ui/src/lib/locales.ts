@@ -470,6 +470,11 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Teldrive encountered a server error. If you were changing something, check the result before you try again.",
     "errors.unreachable":
       "Teldrive could not reach the server. Check your connection and try again.",
+    "errors.contentUnavailable": "The content of this file is no longer available in Telegram.",
+    "errors.uploadExpired": "This upload has expired. Add the file again to start over.",
+    "errors.shareExpired": "This share has expired or reached its download limit.",
+    "errors.loginExpired": "This sign-in attempt has expired. Start again.",
+    "errors.requestTooLarge": "The request is larger than the server allows.",
     "errors.signInExpired": "Your sign-in has expired. Sign in again to continue.",
     "errors.forbidden": "You do not have permission to perform this action.",
     "errors.notFound": "The requested item no longer exists.",
@@ -1791,6 +1796,13 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Teldrive encontró un error del servidor. Si estabas cambiando algo, comprueba el resultado antes de volver a intentarlo.",
     "errors.unreachable":
       "Teldrive no pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
+    "errors.contentUnavailable": "El contenido de este archivo ya no está disponible en Telegram.",
+    "errors.uploadExpired":
+      "Esta subida ha caducado. Añade el archivo de nuevo para volver a empezar.",
+    "errors.shareExpired":
+      "Este enlace compartido ha caducado o ha alcanzado su límite de descargas.",
+    "errors.loginExpired": "Este intento de inicio de sesión ha caducado. Empieza de nuevo.",
+    "errors.requestTooLarge": "La solicitud es mayor de lo que permite el servidor.",
     "errors.signInExpired": "Tu sesión ha caducado. Vuelve a iniciar sesión para continuar.",
     "errors.forbidden": "No tienes permiso para realizar esta acción.",
     "errors.notFound": "El elemento solicitado ya no existe.",
@@ -3119,6 +3131,11 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "O Teldrive encontrou um erro no servidor. Se você estava alterando algo, confira o resultado antes de tentar novamente.",
     "errors.unreachable":
       "O Teldrive não conseguiu acessar o servidor. Verifique sua conexão e tente novamente.",
+    "errors.contentUnavailable": "O conteúdo deste arquivo não está mais disponível no Telegram.",
+    "errors.uploadExpired": "Este envio expirou. Adicione o arquivo novamente para recomeçar.",
+    "errors.shareExpired": "Este compartilhamento expirou ou atingiu o limite de downloads.",
+    "errors.loginExpired": "Esta tentativa de login expirou. Comece novamente.",
+    "errors.requestTooLarge": "A solicitação é maior do que o servidor permite.",
     "errors.signInExpired": "Sua sessão expirou. Entre novamente para continuar.",
     "errors.forbidden": "Você não tem permissão para realizar esta ação.",
     "errors.notFound": "O item solicitado não existe mais.",
@@ -4434,6 +4451,11 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "На сервере Teldrive произошла ошибка. Если вы что-то меняли, проверьте результат, прежде чем повторить попытку.",
     "errors.unreachable":
       "Не удалось связаться с сервером Teldrive. Проверьте подключение и повторите попытку.",
+    "errors.contentUnavailable": "Содержимое этого файла больше не доступно в Telegram.",
+    "errors.uploadExpired": "Срок этой загрузки истёк. Добавьте файл снова, чтобы начать заново.",
+    "errors.shareExpired": "Срок действия этой ссылки истёк или достигнут предел скачиваний.",
+    "errors.loginExpired": "Время этой попытки входа истекло. Начните заново.",
+    "errors.requestTooLarge": "Запрос больше, чем разрешает сервер.",
     "errors.signInExpired": "Срок действия входа истёк. Войдите снова, чтобы продолжить.",
     "errors.forbidden": "У вас нет прав на это действие.",
     "errors.notFound": "Запрошенного элемента больше нет.",
@@ -5760,6 +5782,11 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Teldrive a rencontré une erreur du serveur. Si vous modifiiez quelque chose, vérifiez le résultat avant de réessayer.",
     "errors.unreachable":
       "Teldrive n'a pas pu joindre le serveur. Vérifiez votre connexion et réessayez.",
+    "errors.contentUnavailable": "Le contenu de ce fichier n’est plus disponible dans Telegram.",
+    "errors.uploadExpired": "Cet envoi a expiré. Ajoutez de nouveau le fichier pour recommencer.",
+    "errors.shareExpired": "Ce partage a expiré ou a atteint sa limite de téléchargements.",
+    "errors.loginExpired": "Cette tentative de connexion a expiré. Recommencez.",
+    "errors.requestTooLarge": "La requête dépasse la taille autorisée par le serveur.",
     "errors.signInExpired": "Votre session a expiré. Reconnectez-vous pour continuer.",
     "errors.forbidden": "Vous n'avez pas l'autorisation d'effectuer cette action.",
     "errors.notFound": "L'élément demandé n'existe plus.",
@@ -7100,6 +7127,12 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Auf dem Teldrive-Server ist ein Fehler aufgetreten. Falls du etwas ändern wolltest, prüfe das Ergebnis, bevor du es erneut versuchst.",
     "errors.unreachable":
       "Teldrive konnte den Server nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
+    "errors.contentUnavailable": "Der Inhalt dieser Datei ist in Telegram nicht mehr verfügbar.",
+    "errors.uploadExpired":
+      "Dieser Upload ist abgelaufen. Füge die Datei erneut hinzu, um neu zu beginnen.",
+    "errors.shareExpired": "Diese Freigabe ist abgelaufen oder hat ihr Download-Limit erreicht.",
+    "errors.loginExpired": "Dieser Anmeldeversuch ist abgelaufen. Beginne von vorn.",
+    "errors.requestTooLarge": "Die Anfrage ist größer, als der Server erlaubt.",
     "errors.signInExpired":
       "Deine Anmeldung ist abgelaufen. Melde dich erneut an, um fortzufahren.",
     "errors.forbidden": "Du hast keine Berechtigung für diese Aktion.",
@@ -8401,6 +8434,11 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "文件夹已创建",
     "errors.serverResultUnknown": "Teldrive 服务器出错。如果您正在进行更改，请先检查结果再重试。",
     "errors.unreachable": "Teldrive 无法连接到服务器。请检查网络连接后重试。",
+    "errors.contentUnavailable": "此文件的内容在 Telegram 中已不可用。",
+    "errors.uploadExpired": "此上传已过期。请重新添加文件以重新开始。",
+    "errors.shareExpired": "此分享已过期或已达到下载次数上限。",
+    "errors.loginExpired": "此次登录尝试已过期。请重新开始。",
+    "errors.requestTooLarge": "请求大小超过服务器允许的上限。",
     "errors.signInExpired": "登录已过期。请重新登录以继续。",
     "errors.forbidden": "您没有执行此操作的权限。",
     "errors.notFound": "请求的项目已不存在。",

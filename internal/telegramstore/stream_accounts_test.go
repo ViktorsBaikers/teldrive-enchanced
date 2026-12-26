@@ -142,7 +142,7 @@ func (l *simLease) RunPooled(ctx context.Context, _ int, fn func(context.Context
 		l.bot.coolingDown = true // as the bot runner does
 		return l.bot.connectErr
 	}
-	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(l.bot.gate.again(l.bot))))
+	return fn(WithClientID(ctx, l.bot.id), tg.NewClient(l.bot.gate.Middleware(5*time.Minute, l.bot.maxRetries, slog.Default()).Handle(l.bot.gate.again(limitAnswers.Handle(l.bot)))))
 }
 
 func (l *simLease) Release() {
@@ -1262,5 +1262,72 @@ func TestStreamBotsReportWideningOnce(t *testing.T) {
 	}
 	if len(lines) != 1 || strings.Contains(lines[0], "10") && strings.Contains(lines[0], "account") {
 		t.Errorf("log lines = %q, want one without an account", lines)
+	}
+}
+
+// gotd waits without end for the answer to a request that Telegram has acknowledged.
+func TestReadEndsWhenNoBotAnswersALookup(t *testing.T) {
+	for _, bots := range []int{1, 2, 6} {
+		inSim(t, 4*telegramReadChunk, bots, DownloadClientPoolConfig{StreamBots: 8}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			pool.documents.cache = &mapCache{values: map[string]any{}}
+			for _, bot := range sim.bots {
+				bot.hang = "locate"
+			}
+			start := time.Now()
+			if _, err := readSim(t, sim, pool, 0); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Minute {
+				t.Errorf("%d bots: read = %v after %s", bots, err, time.Since(start))
+			}
+		})
+	}
+}
+
+func TestReadLeavesAFirstBotThatDoesNotConnect(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		bots  int
+		hang  string
+		delay time.Duration
+		limit time.Duration
+		works bool
+	}{
+		{"others are free", 4, "connect", 0, startTimeout + 5*time.Second, true},
+		{"the only one needs longer", 1, "", 2 * startTimeout, 2*startTimeout + 5*time.Second, true},
+		{"the other one fails", 2, "", 2 * startTimeout, 2*startTimeout + 5*time.Second, true},
+		{"the other one fails and the first has to wait", 2, "", 2 * startTimeout, 2*startTimeout + 5*time.Second, true},
+		{"the only one never does", 1, "connect", 0, startTimeout + slowStartTimeout + time.Second, false},
+	} {
+		inSim(t, 4*telegramReadChunk, tt.bots, DownloadClientPoolConfig{StreamBots: 8}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			sim.bots[0].hang, sim.bots[0].connectDelay = tt.hang, tt.delay
+			if tt.bots == 2 {
+				sim.bots[1].connectErr = ErrAccountUnreachable
+				sim.bots[0].coolingDown = strings.HasSuffix(tt.name, "has to wait")
+			}
+			start := time.Now()
+			if _, err := readSim(t, sim, pool, 0); (err == nil) != tt.works || time.Since(start) > tt.limit {
+				t.Errorf("%s: read = %v after %s", tt.name, err, time.Since(start))
+			}
+		})
+	}
+}
+
+func TestShortReadsKeepTheRateOfOneBot(t *testing.T) {
+	for _, streamBots := range []int{1, 4} {
+		inSim(t, 4*telegramReadChunk, 1, DownloadClientPoolConfig{StreamBots: streamBots}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+			sim.bots[0].gate.rate = 4
+			for range 10 {
+				var reads sync.WaitGroup
+				for range 6 {
+					reads.Go(func() {
+						if _, err := readSim(t, sim, pool, 0); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				reads.Wait()
+			}
+			if floods := sim.bots[0].floods; floods > 0 {
+				t.Errorf("download-stream-bots %d: %d flood waits", streamBots, floods)
+			}
+		})
 	}
 }

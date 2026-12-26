@@ -48,16 +48,16 @@ func (p *cancelSafePool) Invoke(ctx context.Context, input bin.Encoder, output b
 		output = (*fileAnswer)(box)
 	}
 	p.pacer.wait(true)
-	saveTimer, _ := ctx.Value(saveTimerKey{}).(*time.Timer)
-	if saveTimer != nil {
-		saveTimer.Stop()
+	answerTimer, _ := ctx.Value(answerTimerKey{}).(*time.Timer)
+	if answerTimer != nil {
+		awaitConnection(answerTimer, input)
 	}
 	if err := p.slots.Acquire(ctx, 1); err != nil {
 		p.pacer.wait(false)
 		return fmt.Errorf("acquire connection: %w", err)
 	}
 	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	call := &pooledCall{Context: callCtx, cancel: cancel, caller: ctx, input: input, done: make(chan struct{}), pacer: p.pacer, onReady: p.onReady, saveTimer: saveTimer, waiting: true}
+	call := &pooledCall{Context: callCtx, cancel: cancel, caller: ctx, input: input, done: make(chan struct{}), pacer: p.pacer, onReady: p.onReady, answerTimer: answerTimer, waiting: true}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -141,8 +141,8 @@ type pooledCall struct {
 
 	pacer   *redialPacer
 	onReady func()
-	// saveTimer, if set, runs while the request is on a connection; see limitSaves.
-	saveTimer *time.Timer
+	// answerTimer, if set, runs while the request is on a connection; see limitAnswers.
+	answerTimer *time.Timer
 
 	mu      sync.Mutex
 	sent    bool // the request is on a ready connection
@@ -211,8 +211,9 @@ func (c *pooledCall) Encode(b *bin.Buffer) error {
 		c.mu.Unlock()
 		return errRequestEnded
 	}
-	if c.saveTimer != nil && !c.sent { // gotd encodes again for every resend
-		c.saveTimer.Reset(saveAnswerLimit)
+	if c.answerTimer != nil && !c.sent { // gotd encodes again for every resend
+		limit, _ := answerLimit(c.input)
+		c.answerTimer.Reset(limit)
 	}
 	c.sent = true
 	c.setWaiting(false)
@@ -230,11 +231,11 @@ func (c *pooledCall) Err() error {
 	}
 	err := c.Context.Err()
 	if err == nil {
+		if c.answerTimer != nil && c.sent {
+			awaitConnection(c.answerTimer, c.input)
+		}
 		c.sent = false
 		c.setWaiting(true)
-		if c.saveTimer != nil {
-			c.saveTimer.Stop()
-		}
 	}
 	return err
 }

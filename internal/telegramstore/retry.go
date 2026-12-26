@@ -59,25 +59,66 @@ func isLostFileTransfer(input bin.Encoder, err error) bool {
 	return (read || isFilePartSave(input)) && errors.Is(err, rpc.ErrResultLost)
 }
 
-var errSaveUnanswered = fmt.Errorf("no answer of Telegram within %s: %w", saveAnswerLimit, context.DeadlineExceeded)
+// lookupAnswerLimit is how long a sent lookup may wait for its answer, and
+// lookupConnectLimit how long it may wait for a connection. A flood wait before it does
+// not count: on the only account of a stream it may be longer.
+const (
+	lookupAnswerLimit  = 20 * time.Second
+	lookupConnectLimit = time.Minute
+)
 
-type saveTimerKey struct{}
+func isLookup(input bin.Encoder) bool {
+	switch input.(type) {
+	case *tg.ChannelsGetMessagesRequest, *tg.ChannelsGetChannelsRequest:
+		return true
+	}
+	return false
+}
 
-// limitSaves ends a file part save that waits for saveAnswerLimit for its answer.
-// It must stay inside the rate limiter, and cancelSafePool stops the timer while a
-// call waits for a connection: a queue says nothing about Telegram.
-var limitSaves = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFunc {
+var (
+	errSaveUnanswered   = fmt.Errorf("no answer of Telegram within %s: %w", saveAnswerLimit, context.DeadlineExceeded)
+	errLookupUnanswered = fmt.Errorf("no answer of Telegram to a lookup: %w", context.DeadlineExceeded)
+)
+
+type answerTimerKey struct{}
+
+// answerLimit is zero for a request that may wait without end.
+func answerLimit(input bin.Encoder) (time.Duration, error) {
+	switch {
+	case isFilePartSave(input):
+		return saveAnswerLimit, errSaveUnanswered
+	case isLookup(input):
+		return lookupAnswerLimit, errLookupUnanswered
+	}
+	return 0, nil
+}
+
+// awaitConnection stops the timer of a file part save, for which a queue says nothing
+// about Telegram. Somebody waits for a lookup, so it gets lookupConnectLimit.
+func awaitConnection(timer *time.Timer, input bin.Encoder) {
+	if isLookup(input) {
+		timer.Reset(lookupConnectLimit)
+	} else {
+		timer.Stop()
+	}
+}
+
+// limitAnswers ends a file part save or a lookup that waits too long for its answer: gotd
+// waits without end while the server answers pings. It must stay inside the gate and the
+// rate limiter, and cancelSafePool sets the timer anew while a call waits for a connection.
+var limitAnswers = telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFunc {
 	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
-		if !isFilePartSave(input) {
+		limit, unanswered := answerLimit(input)
+		if limit == 0 {
 			return next.Invoke(ctx, input, output)
 		}
 		limited, cancel := context.WithCancelCause(ctx)
 		defer cancel(nil)
-		timer := time.AfterFunc(saveAnswerLimit, func() { cancel(errSaveUnanswered) })
+		timer := time.AfterFunc(limit, func() { cancel(unanswered) })
 		defer timer.Stop()
-		err := next.Invoke(context.WithValue(limited, saveTimerKey{}, timer), input, output)
-		if err != nil && context.Cause(limited) == errSaveUnanswered {
-			return errSaveUnanswered
+		err := next.Invoke(context.WithValue(limited, answerTimerKey{}, timer), input, output)
+		if err != nil && context.Cause(limited) == unanswered {
+			return unanswered
 		}
 		return err
 	}
