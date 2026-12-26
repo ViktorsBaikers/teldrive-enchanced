@@ -1,4 +1,7 @@
 {
-  "version": null,
-  "hashes": {}
+  "version": "1.0.0",
+  "hashes": {
+    "amd64": "sha256-upDwI1wNyftdIwwf6txpGw2wXjNSm/6g5ty7Qd+BZFU=",
+    "arm64": "sha256-JNR7JoIh9ilXK6HXyDGf+DbgnfpGOFC80/T2ixCeD68="
+  }
 }
