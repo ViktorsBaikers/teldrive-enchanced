@@ -154,7 +154,8 @@ func tooManyAbsent(absent, parts int) bool {
 
 // confirmLost asks Telegram for exactly the absent messages, because it leaves some out of a
 // listing. It adds those that are there to seen, and drops the rows of those without an answer. A
-// request that lister has to repeat is one of lookupMessages, not all of them.
+// request that lister has to repeat is one of lookupMessages, not all of them. The error is
+// errChannelShowsNothing if the channel has gone dark.
 func confirmLost(ctx context.Context, lister telegramstore.DocumentMessageLister, channel *sqlcgen.Channel, seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferencedPartsRow, absent []int64) ([]*sqlcgen.ListChannelReferencedPartsRow, error) {
 	if len(absent) == 0 {
 		return rows, nil
@@ -165,7 +166,7 @@ func confirmLost(ctx context.Context, lister telegramstore.DocumentMessageLister
 		if err := pace.wait(ctx); err != nil {
 			return nil, err
 		}
-		exist, err := lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, ids)
+		exist, err := askForMessages(ctx, lister, channel, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -594,26 +595,30 @@ func (w *channelSweep) run(ctx context.Context, channels []*sqlcgen.Channel) err
 		}
 		after = referencedThroughout(before, after)
 		absent := absentParts(seen, after)
-		health := sqlcgen.ChannelHealthHealthy
-		if tooManyAbsent(len(absent), len(after)) {
+		health, stored := sqlcgen.ChannelHealthHealthy, len(after)
+		unreadable := tooManyAbsent(len(absent), stored)
+		if !unreadable {
+			after, e = confirmLost(ctx, lister, channel, seen, after, absent)
+			unreadable = errors.Is(e, errChannelShowsNothing)
+		}
+		if unreadable {
 			health = sqlcgen.ChannelHealthDegraded
 			slog.WarnContext(ctx, "orphan_cleanup.channel_not_readable",
-				"missing_parts", len(absent), "parts", len(after),
+				"missing_parts", len(absent), "parts", stored,
 				"reason", "Telegram does not show a large share of this channel",
 				"consequence", "its files are not added to the list of broken files; the Storage page shows which channel it is")
 		}
-		if channel.Health != health && (health == sqlcgen.ChannelHealthDegraded || channel.Health == sqlcgen.ChannelHealthDegraded) {
+		if channel.Health != health && (unreadable || channel.Health == sqlcgen.ChannelHealthDegraded) {
 			if _, e := w.queries.UpdateChannelHealth(ctx, sqlcgen.UpdateChannelHealthParams{Health: health, UserID: channel.UserID, ChannelID: channel.ChannelID}); e != nil {
 				failures = append(failures, fmt.Errorf("update channel health: %w", e))
 			}
 		}
-		if health == sqlcgen.ChannelHealthDegraded {
+		if unreadable {
 			if !channelFailed {
 				output.FailedChannels++
 			}
 			continue
 		}
-		after, e = confirmLost(ctx, lister, channel, seen, after, absent)
 		if e != nil {
 			failures = append(failures, fmt.Errorf("confirm missing messages: %w", e))
 			if !channelFailed {

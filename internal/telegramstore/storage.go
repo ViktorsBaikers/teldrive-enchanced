@@ -68,6 +68,7 @@ type ListDocumentMessagesRequest struct {
 
 type DocumentMessagePage struct {
 	Messages  []DocumentMessage
+	Other     bool // has messages without a document, too; an empty one does not count
 	BeforeID  int64
 	Exhausted bool
 }

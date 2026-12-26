@@ -201,8 +201,8 @@ func TestLibraryCheckMarksAndNeverDeletes(t *testing.T) {
 	if lost := append(catalog.lost(2), catalog.lost(4)...); len(lost) != 0 || catalog.channels[1].Health != sqlcgen.ChannelHealthDegraded {
 		t.Errorf("channels that cannot be read: marked %v, health %q", lost, catalog.channels[1].Health)
 	}
-	if want := []int64{1, 2, 4}; !slices.Equal(telegram.listed, want) {
-		t.Errorf("listed the channels %v, want those of the user: %v", telegram.listed, want)
+	if want := []int64{1, 1, 2, 4}; !slices.Equal(telegram.listed, want) {
+		t.Errorf("listed the channels %v, want those of the user, and the one with a loss again: %v", telegram.listed, want)
 	}
 }
 

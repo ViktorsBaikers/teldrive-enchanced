@@ -251,35 +251,14 @@ func (w *NewFilesCheckWorker) checkChannel(ctx context.Context, channel *sqlcgen
 	if err != nil {
 		return fmt.Errorf("list the parts of new files: %w", err)
 	}
-	// An answer in which nothing exists counts only while the channel shows something: it can go dark at any time.
-	ask := func(ids []int64) (map[int64]bool, error) {
-		exist, err := askInTime(ctx, pace, func(ctx context.Context) (map[int64]bool, error) {
-			return w.lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, ids)
-		})
-		if err != nil {
-			return nil, fmt.Errorf("ask for the messages of new files: %w", err)
-		}
-		if slices.ContainsFunc(ids, func(id int64) bool { return exist[id] }) {
-			return exist, nil
-		}
-		listed, err := w.listed(ctx, channel, pace)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			if listed[id] {
-				exist[id] = true
-			}
-		}
-		return exist, nil
-	}
+	lister := pacedLister{w.lister, pace}
 	total := progress.Checked + len(parts)
 	for block := range slices.Chunk(parts, lookupMessages) {
 		ids := make([]int64, 0, len(block))
 		for _, part := range block {
 			ids = append(ids, part.MessageID)
 		}
-		exist, err := ask(ids)
+		exist, err := askForMessages(ctx, lister, channel, ids)
 		if err != nil {
 			return err
 		}
@@ -295,7 +274,7 @@ func (w *NewFilesCheckWorker) checkChannel(ctx context.Context, channel *sqlcgen
 	}
 	for len(progress.Absent) > 0 {
 		ids := progress.Absent[:min(len(progress.Absent), lookupMessages)]
-		exist, err := ask(ids)
+		exist, err := askForMessages(ctx, lister, channel, ids)
 		if err != nil {
 			return err
 		}
@@ -310,24 +289,29 @@ func (w *NewFilesCheckWorker) checkChannel(ctx context.Context, channel *sqlcgen
 	return nil
 }
 
-// listed returns messages that the channel shows in its listing, which has some that Telegram denies.
-func (w *NewFilesCheckWorker) listed(ctx context.Context, channel *sqlcgen.Channel, pace *lookupPace) (map[int64]bool, error) {
-	page, err := askInTime(ctx, pace, func(ctx context.Context) (telegramstore.DocumentMessagePage, error) {
-		return w.lister.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{UserID: channel.UserID, ChannelID: channel.ChannelID, Limit: 100})
-	})
+// askForMessages is DocumentsExist, but an answer in which nothing exists counts only while the channel
+// shows a message: it can go dark at any time. The listing has some documents that Telegram denies.
+func askForMessages(ctx context.Context, lister telegramstore.DocumentMessageLister, channel *sqlcgen.Channel, ids []int64) (map[int64]bool, error) {
+	exist, err := lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("ask for messages: %w", err)
+	}
+	if slices.ContainsFunc(ids, func(id int64) bool { return exist[id] }) {
+		return exist, nil
+	}
+	page, err := lister.ListDocumentMessages(ctx, telegramstore.ListDocumentMessagesRequest{UserID: channel.UserID, ChannelID: channel.ChannelID, Limit: 100})
 	if err != nil {
 		return nil, fmt.Errorf("look whether the channel can be read: %w", err)
 	}
-	listed := make(map[int64]bool)
-	for _, message := range page.Messages {
-		if !message.Empty {
-			listed[message.ID] = true
-		}
-	}
-	if len(listed) == 0 {
+	if len(page.Messages) == 0 && !page.Other {
 		return nil, errChannelShowsNothing
 	}
-	return listed, nil
+	for _, message := range page.Messages {
+		if !message.Empty && slices.Contains(ids, message.ID) {
+			exist[message.ID] = true
+		}
+	}
+	return exist, nil
 }
 
 // markMissing marks the parts of the window for which Telegram answered that they are not there.
@@ -393,4 +377,22 @@ func askInTime[T any](ctx context.Context, pace *lookupPace, ask func(context.Co
 	ctx, cancel := context.WithTimeout(telegramstore.WithoutFloodWait(ctx), lostPartsWait)
 	defer cancel()
 	return ask(ctx)
+}
+
+// pacedLister sends each request with askInTime.
+type pacedLister struct {
+	telegramstore.DocumentMessageLister
+	pace *lookupPace
+}
+
+func (l pacedLister) ListDocumentMessages(ctx context.Context, request telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
+	return askInTime(ctx, l.pace, func(ctx context.Context) (telegramstore.DocumentMessagePage, error) {
+		return l.DocumentMessageLister.ListDocumentMessages(ctx, request)
+	})
+}
+
+func (l pacedLister) DocumentsExist(ctx context.Context, userID, channelID int64, messageIDs []int64) (map[int64]bool, error) {
+	return askInTime(ctx, l.pace, func(ctx context.Context) (map[int64]bool, error) {
+		return l.DocumentMessageLister.DocumentsExist(ctx, userID, channelID, messageIDs)
+	})
 }

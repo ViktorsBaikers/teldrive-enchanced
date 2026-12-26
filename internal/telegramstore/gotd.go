@@ -1116,13 +1116,16 @@ func (s *GotdStorage) ListDocumentMessages(ctx context.Context, request ListDocu
 				page.BeforeID = id
 			}
 			message, ok := item.(*tg.Message)
+			if ok {
+				_, ok = message.Media.(*tg.MessageMediaDocument)
+			}
 			if !ok {
+				_, empty := item.(*tg.MessageEmpty)
+				page.Other = page.Other || !empty
 				continue
 			}
-			if _, ok := message.Media.(*tg.MessageMediaDocument); ok {
-				_, exists := messageDocument(message)
-				page.Messages = append(page.Messages, DocumentMessage{ID: int64(message.ID), CreatedAt: time.Unix(int64(message.Date), 0).UTC(), Empty: !exists})
-			}
+			_, exists := messageDocument(message)
+			page.Messages = append(page.Messages, DocumentMessage{ID: int64(message.ID), CreatedAt: time.Unix(int64(message.Date), 0).UTC(), Empty: !exists})
 		}
 		// A page may be short in the middle: Telegram leaves out messages it does not show. No ID is below 1.
 		page.Exhausted = len(messages) == 0 || page.BeforeID == 1

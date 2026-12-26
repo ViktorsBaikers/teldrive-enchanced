@@ -78,10 +78,11 @@ func (s *cleanupStorage) ListDocumentMessages(ctx context.Context, in telegramst
 	pages := s.pages[in.ChannelID]
 	for i, page := range pages {
 		if (i == 0 && in.BeforeID == 0) || (i > 0 && in.BeforeID == pages[i-1].BeforeID) {
+			page.Other = true // the creation of the channel
 			return page, nil
 		}
 	}
-	return telegramstore.DocumentMessagePage{Exhausted: true}, nil
+	return telegramstore.DocumentMessagePage{Exhausted: true, Other: true}, nil
 }
 
 func (s *cleanupStorage) DocumentsExist(_ context.Context, _, channel int64, ids []int64) (map[int64]bool, error) {

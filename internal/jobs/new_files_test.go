@@ -16,6 +16,7 @@ import (
 	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
@@ -33,6 +34,8 @@ type countingTelegram struct {
 	refused  int
 	asked    map[int64]int
 	gone     []int64
+	silent   []int64 // no answer about these
+	other    bool    // the listing has only messages without a document
 	dark     bool
 	answered func()
 	denied   func(user int64) error
@@ -78,6 +81,9 @@ func (c *countingTelegram) DocumentsExist(ctx context.Context, user, _ int64, id
 	}
 	exist := make(map[int64]bool)
 	for _, id := range ids {
+		if slices.Contains(c.silent, id) {
+			continue
+		}
 		exist[id] = !c.dark && !slices.Contains(c.gone, id)
 		c.asked[id]++
 	}
@@ -89,7 +95,7 @@ func (c *countingTelegram) DocumentsExist(ctx context.Context, user, _ int64, id
 
 func (c *countingTelegram) ListDocumentMessages(ctx context.Context, _ telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
 	page := telegramstore.DocumentMessagePage{Exhausted: true}
-	if !c.dark {
+	if page.Other = c.other && !c.dark; !c.dark && !c.other {
 		page.Messages = []telegramstore.DocumentMessage{{ID: 1 << 30}}
 	}
 	return page, c.take(ctx)
@@ -473,5 +479,78 @@ func TestLatestOutputOfTheNewFilesCheck(t *testing.T) {
 	})
 	if !last.Until.Equal(now.Add(-time.Hour)) || len(last.Behind) != 1 {
 		t.Errorf("latest output = %+v", last)
+	}
+}
+
+func TestNewFilesCheckTakesNoAnswerForNoLossAndAnyMessageForASignOfLife(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog, telegram, worker, _ := newFilesFixture(t, 2, 7, time.Minute)
+		telegram.gone, telegram.silent, telegram.other = []int64{1}, []int64{2}, true
+		if output, err := worker.check(t.Context(), NewFilesCheckOutput{}, unsaved); err != nil || !slices.Equal(catalog.lost(1), telegram.gone) {
+			t.Errorf("marked %v, want only the message that Telegram denies: %+v, %v", catalog.lost(1), output, err)
+		}
+	})
+}
+
+// fadingTelegram has all messages from 1 to size, and leaves those up to withheld out of its listing. It
+// shows nothing any more after pages requests for the listing.
+type fadingTelegram struct {
+	telegramstore.DocumentMessageLister
+	size, withheld int64
+	pages          int
+	silent         bool
+}
+
+func (f *fadingTelegram) ListDocumentMessages(_ context.Context, in telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
+	if f.pages--; f.pages < 0 {
+		return telegramstore.DocumentMessagePage{Exhausted: true}, nil
+	}
+	from := f.size
+	if in.BeforeID > 0 {
+		from = in.BeforeID - 1
+	}
+	page := telegramstore.DocumentMessagePage{BeforeID: max(1, from-99)}
+	page.Exhausted = page.BeforeID == 1
+	for id := from; id >= page.BeforeID; id-- {
+		if id > f.withheld {
+			page.Messages = append(page.Messages, telegramstore.DocumentMessage{ID: id, CreatedAt: time.Now()})
+		}
+	}
+	return page, nil
+}
+
+func (f *fadingTelegram) DocumentsExist(_ context.Context, _, _ int64, ids []int64) (map[int64]bool, error) {
+	exist := make(map[int64]bool)
+	for _, id := range ids {
+		if !f.silent {
+			exist[id] = f.pages > 0
+		}
+	}
+	return exist, nil
+}
+
+func TestLibraryCheckMarksNothingInAChannelThatGoesDark(t *testing.T) {
+	for name, test := range map[string]struct {
+		telegram fadingTelegram
+		health   sqlcgen.ChannelHealth
+	}{
+		"in the middle of the listing": {fadingTelegram{size: 1500, pages: 6}, sqlcgen.ChannelHealthDegraded},
+		"before the confirming":        {fadingTelegram{size: 140, withheld: 40, pages: 2}, sqlcgen.ChannelHealthDegraded},
+		"no answer":                    {fadingTelegram{size: 140, withheld: 40, pages: 9, silent: true}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				catalog := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}}}
+				for id := range test.telegram.size {
+					catalog.add(1, 0, id+1)
+				}
+				worker := NewLibraryCheckWorker(nil, &test.telegram)
+				worker.queries = sqlcgen.New(catalog)
+				err := worker.Work(t.Context(), &river.Job[LibraryCheckArgs]{Args: LibraryCheckArgs{UserID: 7}})
+				if lost := catalog.lost(1); err != nil || len(lost) != 0 || catalog.channels[0].Health != test.health {
+					t.Errorf("marked %d messages that are there, health %q, %v", len(lost), catalog.channels[0].Health, err)
+				}
+			})
+		})
 	}
 }

@@ -160,7 +160,7 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,$
 	}
 }
 
-// Three of 1,000 files are lost. Only their owner gets the names, and the sweep asks Telegram for nothing more.
+// Three of 1,000 files are lost. Only their owner gets the names, and the sweep lists only one page more.
 func TestSweepListsBrokenFilesForTheirOwnerOnly(t *testing.T) {
 	f := newCleanupFixture(t)
 	ctx := context.Background()
@@ -215,8 +215,8 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,$4,$5 
 	}
 	ageMarks(t, f)
 	names, callsWithLoss, output := sweep(17, 500, 999)
-	if !slices.Equal(names, want) || callsWithLoss != calls {
-		t.Fatalf("broken files = %v with %d listing calls, want %v with %d", names, callsWithLoss, want, calls)
+	if !slices.Equal(names, want) || callsWithLoss != calls+1 {
+		t.Fatalf("broken files = %v with %d listing calls, want %v with %d", names, callsWithLoss, want, calls+1)
 	}
 	if strings.Contains(output, "film-") {
 		t.Fatalf("the job output names files: %s", output)
@@ -518,7 +518,7 @@ func TestB2MixedChannelOwnership(t *testing.T) {
 				if shape == "partial_failure" && !errors.Is(err, f.storage.fail[9002]) {
 					t.Fatalf("lost primary channel error: %v", err)
 				}
-				limit := map[string]int{"empty": 3, "singleton": 3, "duplicates": 4, "multipage": 5, "nonadvancing": 4, "partial_failure": 3}[shape]
+				limit := map[string]int{"empty": 4, "singleton": 4, "duplicates": 5, "multipage": 6, "nonadvancing": 4, "partial_failure": 4}[shape]
 				if got := len(f.storage.requests) - start; got != limit {
 					t.Fatalf("pass%d listing calls=%d want%d", pass, got, limit)
 				}
