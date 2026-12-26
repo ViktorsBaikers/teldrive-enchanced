@@ -12,13 +12,14 @@ case "$(uname -m)" in
 esac
 if [[ -z "$version" ]]; then
   command -v python3 >/dev/null || { echo 'Auto-detection requires python3; alternatively pass a version.' >&2; exit 1; }
-  version="$(curl -fsSL https://api.github.com/repos/tgdrive/teldrive/releases/latest | python3 -c 'import json,sys; r=json.load(sys.stdin); assert not r.get("draft") and not r.get("prerelease"); print(r["tag_name"])')"
+  version="$(curl -fsSL https://api.github.com/repos/ViktorsBaikers/teldrive-enchanced/releases/latest | python3 -c 'import json,sys; r=json.load(sys.stdin); assert not r.get("draft") and not r.get("prerelease"); print(r["tag_name"])')"
 fi
-[[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && "$version" != 0.* && "$version" != 1.* ]] || { echo 'A stable Teldrive 2.x or newer release is required.' >&2; exit 1; }
+version="${version#v}"
+[[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'The version must look like 1.0.0.' >&2; exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 asset="teldrive-$version-linux-$arch.tar.gz"
-base="https://github.com/tgdrive/teldrive/releases/download/$version"
+base="https://github.com/ViktorsBaikers/teldrive-enchanced/releases/download/v$version"
 curl -fsSL "$base/$asset" -o "$work/$asset"
 curl -fsSL "$base/teldrive_checksums.txt" -o "$work/checksums"
 awk -v name="$asset" '$2 == name { print }' "$work/checksums" > "$work/expected"
