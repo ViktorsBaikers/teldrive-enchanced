@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -128,6 +131,7 @@ type watchedTelegram struct {
 	telegramstore.Storage
 	t       *testing.T
 	there   map[int64][]int64
+	denied  map[int64][]int64 // listed, but not found when asked for
 	failure map[int64]error
 	listed  []int64
 	asked   map[int64][]int64
@@ -154,7 +158,7 @@ func (s *watchedTelegram) DocumentsExist(_ context.Context, _, channel int64, id
 	s.asked[channel] = append(s.asked[channel], ids...)
 	exist := make(map[int64]bool)
 	for _, id := range ids {
-		exist[id] = slices.Contains(s.there[channel], id)
+		exist[id] = slices.Contains(s.there[channel], id) && !slices.Contains(s.denied[channel], id)
 	}
 	return exist, s.failure[channel]
 }
@@ -184,6 +188,50 @@ func TestLibraryCheckMarksAndNeverDeletes(t *testing.T) {
 	}
 	if want := []int64{1, 2, 4}; !slices.Equal(telegram.listed, want) {
 		t.Errorf("listed the channels %v, want those of the user: %v", telegram.listed, want)
+	}
+}
+
+func TestLibraryCheckIsNotRepeatedAfterARefusal(t *testing.T) {
+	refused, broken := &tgerr.Error{Code: 400, Type: "CHANNEL_INVALID"}, errors.New("connection lost")
+	for name, test := range map[string]struct {
+		failure map[int64]error
+		ends    bool
+	}{
+		"refused":                  {map[int64]error{2: refused}, true},
+		"gone":                     {map[int64]error{2: telegramstore.ErrInvalidChannel}, true},
+		"refused and signed out":   {map[int64]error{2: refused, 3: telegramstore.ErrSignedOut}, true},
+		"refused and broken":       {map[int64]error{2: refused, 3: broken}, false},
+		"flood wait":               {map[int64]error{2: &tgerr.Error{Code: 420, Type: "FLOOD_WAIT", Argument: 5}}, false},
+		"session used elsewhere":   {map[int64]error{2: &tgerr.Error{Code: 406, Type: "AUTH_KEY_DUPLICATED"}}, false},
+		"refused by a wrapped one": {map[int64]error{2: fmt.Errorf("run: %w", refused)}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				catalog := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}, {ChannelID: 2, UserID: 7}, {ChannelID: 3, UserID: 7}}}
+				telegram := &watchedTelegram{t: t, failure: test.failure}
+				worker := NewLibraryCheckWorker(nil, telegram)
+				worker.queries = sqlcgen.New(catalog)
+				err := worker.Work(t.Context(), &river.Job[LibraryCheckArgs]{Args: LibraryCheckArgs{UserID: 7}})
+				if _, ends := errors.AsType[*river.JobCancelError](err); err == nil || ends != test.ends {
+					t.Errorf("Work() = %v, ends for good: %t, want %t", err, ends, test.ends)
+				}
+				sweep := channelSweep{OrphanCleanupOutput: &OrphanCleanupOutput{}, queries: worker.queries, lister: &repeatingLister{DocumentMessageLister: telegram}}
+				if _, ends := errors.AsType[*river.JobCancelError](sweep.run(t.Context(), catalog.channels)); ends {
+					t.Error("the orphan clean-up is not repeated any more")
+				}
+			})
+		})
+	}
+}
+
+func TestNewFilesCheckBelievesTheListing(t *testing.T) {
+	catalog := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}}}
+	catalog.add(1, 70*time.Minute, 10, 11)
+	telegram := &watchedTelegram{t: t, there: map[int64][]int64{1: {10}}, denied: map[int64][]int64{1: {10}}}
+	output, err := (&NewFilesCheckWorker{queries: sqlcgen.New(catalog), lister: telegram}).
+		check(t.Context(), NewFilesCheckOutput{Until: time.Now().Add(-30 * time.Minute)})
+	if err != nil || output.Lost != 1 || !slices.Equal(catalog.lost(1), []int64{11}) {
+		t.Errorf("marked %v, want only the message that is not listed: %+v, %v", catalog.lost(1), output, err)
 	}
 }
 

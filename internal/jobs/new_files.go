@@ -176,9 +176,15 @@ func (w *NewFilesCheckWorker) checkChannel(ctx context.Context, channel *sqlcgen
 		if err != nil {
 			return 0, 0, fmt.Errorf("look whether the channel can be read: %w", err)
 		}
-		if !slices.ContainsFunc(page.Messages, func(message telegramstore.DocumentMessage) bool { return !message.Empty }) {
+		for _, message := range page.Messages {
+			if !message.Empty {
+				seen[message.ID] = struct{}{}
+			}
+		}
+		if len(seen) == 0 {
 			return 0, 0, errChannelShowsNothing
 		}
+		absent = absentParts(seen, rows)
 	}
 	rows, err = askInTime(ctx, func(ctx context.Context) ([]*sqlcgen.ListChannelReferencedPartsRow, error) {
 		return confirmLost(ctx, w.lister, channel, seen, rows, absent)

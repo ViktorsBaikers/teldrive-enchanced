@@ -458,6 +458,13 @@ type channelSweep struct {
 	// clean may delete the listed messages that are older than the cutoff. A check has none.
 	clean    func(ctx context.Context, userID, channelID int64, messageIDs []int64) (lifecycle.CleanupMessageResult, error)
 	progress func() // called after each page and channel
+	// refusalEnds ends the job for good if Telegram refused every channel that failed.
+	refusalEnds bool
+}
+
+// refusedForGood reports an answer about the channel that another attempt would get again.
+func refusedForGood(err error) bool {
+	return telegramstore.ChannelRefused(err) && !tgerr.IsCode(err, 420) && !tgerr.Is(err, "AUTH_KEY_DUPLICATED")
 }
 
 func (w *channelSweep) run(ctx context.Context, channels []*sqlcgen.Channel) error {
@@ -605,7 +612,9 @@ func (w *channelSweep) run(ctx context.Context, channels []*sqlcgen.Channel) err
 		slog.DebugContext(ctx, "orphan cleanup channel scanned", "scanned", len(seen), "broken", len(broken))
 	}
 	w.done = len(channels)
-	if len(failures) > 0 && !slices.ContainsFunc(failures, func(err error) bool { return !errors.Is(err, telegramstore.ErrSignedOut) }) {
+	if len(failures) > 0 && !slices.ContainsFunc(failures, func(err error) bool {
+		return !errors.Is(err, telegramstore.ErrSignedOut) && !(w.refusalEnds && refusedForGood(err))
+	}) {
 		return river.JobCancel(errors.Join(failures...)) // another attempt would list all other channels again for the same end
 	}
 	return errors.Join(failures...)

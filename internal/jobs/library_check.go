@@ -85,7 +85,8 @@ func (w *LibraryCheckWorker) Work(ctx context.Context, job *river.Job[LibraryChe
 	}
 	sweep := channelSweep{
 		OrphanCleanupOutput: &OrphanCleanupOutput{}, queries: w.queries,
-		lister: &repeatingLister{DocumentMessageLister: w.lister, task: LibraryCheckKind},
+		lister:      &repeatingLister{DocumentMessageLister: w.lister, task: LibraryCheckKind},
+		refusalEnds: true,
 	}
 	output := func() LibraryCheckOutput {
 		return LibraryCheckOutput{
