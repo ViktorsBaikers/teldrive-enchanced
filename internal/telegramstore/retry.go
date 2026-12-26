@@ -135,6 +135,17 @@ var transientTelegramMessages = []string{
 	"connection reset by peer",
 }
 
+// awaitedRetryDelay is how late a reader may see that Telegram has its next chunk again: a
+// player stands still meanwhile. aheadRetryDelay is that of the chunks behind it, as each request
+// counts in the rate of the bot, which other streams need.
+const (
+	awaitedRetryDelay = time.Second
+	aheadRetryDelay   = 10 * time.Second
+)
+
+// retryMiddleware repeats a request max times with a growing delay. A chunk of a stream has the
+// delays above from its second repeat on, but for no longer in all. The first comes early for
+// each chunk: most refusals are single ones, and the reader is there soon.
 type retryMiddleware struct{ max int }
 
 // The durable lifecycle policy, not either retry loop, owns destructive replay.
@@ -162,8 +173,17 @@ func isLifecycleRPC(input bin.Encoder) bool {
 }
 
 func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
+	var patience time.Duration
+	for attempt := range m.max {
+		patience += telegramRetryDelay(attempt)
+	}
 	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 		var last error // the transient Telegram error being retried
+		var waited time.Duration
+		var awaited <-chan struct{}
+		if _, chunk := input.(*tg.UploadGetFileRequest); chunk {
+			awaited = triesOf(ctx).awaited()
+		}
 		for attempt := 0; ; attempt++ {
 			if err := ctx.Err(); err != nil {
 				return deadlineWithCause(err, last)
@@ -190,26 +210,47 @@ func (m retryMiddleware) Handle(next tg.Invoker) telegram.InvokeFunc {
 			if id := middleware.GetReqID(ctx); id != "" {
 				log = log.With("request_id", id)
 			}
-			if attempt >= m.max {
+			if waited >= patience {
 				log.LogAttrs(ctx, slog.LevelWarn, "telegram.rpc_retry_exhausted", append([]slog.Attr{
 					slog.Int64("client_id", clientID), slog.Int("attempts", attempt),
 				}, logging.ErrorAttrs(err)...)...)
 				return err
 			}
 			delay := telegramRetryDelay(attempt)
+			if awaited != nil && attempt > 0 {
+				delay = aheadRetryDelay
+			}
+			delay = min(delay, patience-waited)
 			log.DebugContext(ctx, "telegram.rpc_retry",
 				"client_id", clientID,
 				"attempt", attempt+1,
 				"delay", delay,
 				"error", err,
 			)
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return deadlineWithCause(ctx.Err(), err)
-			case <-timer.C:
+			paused := time.Now()
+			if err := pauseBeforeRetry(ctx, delay, awaited); err != nil {
+				return deadlineWithCause(err, last)
 			}
+			waited += min(delay, time.Since(paused))
+		}
+	}
+}
+
+// pauseBeforeRetry waits for delay, and from the moment that awaited is closed for no more than
+// awaitedRetryDelay in all.
+func pauseBeforeRetry(ctx context.Context, delay time.Duration, awaited <-chan struct{}) error {
+	started := time.Now()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		case <-awaited:
+			awaited = nil
+			timer.Reset(min(delay, awaitedRetryDelay) - time.Since(started))
 		}
 	}
 }

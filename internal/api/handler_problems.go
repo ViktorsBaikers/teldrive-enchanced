@@ -40,7 +40,7 @@ func (h *Handler) ListProblems(ctx context.Context, params gen.ListProblemsParam
 	now := time.Now()
 	var items []gen.Problem
 	for _, read := range []func(context.Context, int64, time.Time) ([]gen.Problem, error){
-		h.taskProblems, h.fileProblems, h.uploadProblems, h.botProblems, h.channelProblems, h.loginProblems, h.serverProblems,
+		h.taskProblems, h.fileProblems, h.uploadProblems, h.botProblems, h.channelProblems, h.loginProblems, h.copyProblems, h.clientProblems, h.serverProblems,
 	} {
 		found, err := read(ctx, userID, now)
 		if err != nil {
@@ -219,6 +219,18 @@ func (h *Handler) channelProblems(ctx context.Context, userID int64, _ time.Time
 			item.Subject, item.ChannelId = optionalName(selected.Name), gen.NewOptInt64(selected.ChannelID)
 		}
 		items = append(items, item)
+	} else if full, err := h.Channels.NearlyFull(ctx, userID); err != nil {
+		return nil, err
+	} else if full != nil {
+		item := gen.Problem{
+			Source: gen.ProblemSourceChannel, Severity: gen.ProblemSeverityWarning, Event: "channel_nearly_full",
+			Count: 1, FirstAt: full.Since, LastAt: full.Since,
+			Subject: optionalName(full.Channel.Name), ChannelId: gen.NewOptInt64(full.Channel.ChannelID),
+		}
+		if full.AutoCreate {
+			item.Event = "channel_nearly_full_auto"
+		}
+		items = append(items, item)
 	}
 	unreadable, err := h.Channels.Unreadable(ctx, userID)
 	if err != nil {
@@ -248,6 +260,28 @@ func (h *Handler) loginProblems(ctx context.Context, userID int64, now time.Time
 		item.FirstAt, item.LastAt, item.Until = ends.Add(-notice), ends.Add(-notice), gen.NewOptDateTime(ends)
 	default:
 		item.Severity, item.Event, item.FirstAt, item.LastAt = gen.ProblemSeverityError, "login_ended", ended, ended
+	}
+	return []gen.Problem{item}, nil
+}
+
+// clientProblems is one line for all disks: the ID of a line does not tell two computers apart.
+func (h *Handler) clientProblems(_ context.Context, userID int64, now time.Time) ([]gen.Problem, error) {
+	item := gen.Problem{Source: gen.ProblemSourceClient, Severity: gen.ProblemSeverityWarning, Event: "cache_disk_low"}
+	for _, client := range h.clients.of(userID, now) {
+		if client.diskLowAt.IsZero() || client.silent(now) {
+			continue
+		}
+		if item.Count == 0 {
+			item.FirstAt = client.diskLowAt
+		}
+		item.Count++
+		item.FirstAt = earlier(item.FirstAt, client.diskLowAt)
+		if !client.diskLowAt.Before(item.LastAt) {
+			item.LastAt, item.Subject = client.diskLowAt, optionalName(client.status.Host)
+		}
+	}
+	if item.Count == 0 {
+		return nil, nil
 	}
 	return []gen.Problem{item}, nil
 }

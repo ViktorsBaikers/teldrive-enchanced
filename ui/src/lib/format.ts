@@ -59,6 +59,31 @@ export function useFormatBytes(): (bytes: number) => string {
   }, [locale]);
 }
 
+/** The two largest units, such as "1 hr 5 min". Below an hour one is enough. */
+export function formatDurationWithLocale(locale: string, seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const unit = (value: number, name: string) =>
+    normalizeSpace(
+      new Intl.NumberFormat(locale, { style: "unit", unit: name, unitDisplay: "short" }).format(
+        value,
+      ),
+    );
+  if (whole < 60) return unit(whole, "second");
+  const minutes = Math.floor(whole / 60);
+  if (minutes < 60) return unit(minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  const [large, small] =
+    hours < 24
+      ? [unit(hours, "hour"), minutes % 60 && unit(minutes % 60, "minute")]
+      : [unit(Math.floor(hours / 24), "day"), hours % 24 && unit(hours % 24, "hour")];
+  return small ? `${large} ${small}` : large;
+}
+
+export function useFormatDuration(): (seconds: number) => string {
+  const { locale } = useLocale();
+  return (seconds) => formatDurationWithLocale(locale, seconds);
+}
+
 export function useCountFormatter(): Intl.NumberFormat {
   return useNumberFormatter();
 }

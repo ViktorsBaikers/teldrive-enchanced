@@ -58,7 +58,8 @@ type Handler interface {
 	CancelJob(ctx context.Context, params CancelJobParams) (CancelJobRes, error)
 	// CleanTrash implements cleanTrash operation.
 	//
-	// Move every trashed file and folder owned by the authenticated user to deletion pending.
+	// Move every trashed file and folder owned by the authenticated user to deletion pending. Refused with
+	// 409/workers_held while a restored database holds its workers.
 	//
 	// DELETE /v1/files/trash
 	CleanTrash(ctx context.Context) (CleanTrashRes, error)
@@ -217,7 +218,8 @@ type Handler interface {
 	// Explicitly delete an owned channel only when all owners' selections, references and nondeleted
 	// remote-write receipts, including inflight reservations, permit it. Failed or ambiguous deletion
 	// leaves the physical channel closed to new writes. Admission/selection/deletion refusal uses ordinary
-	// 409/conflict, not parent loss.
+	// 409/conflict, not parent loss. Refused with 409/workers_held while a restored database holds its
+	// workers.
 	//
 	// DELETE /v1/channels/{channelId}
 	DeleteChannel(ctx context.Context, params DeleteChannelParams) (DeleteChannelRes, error)
@@ -249,12 +251,24 @@ type Handler interface {
 	//
 	// GET /v1/uploads/guarded
 	DiscoverGuardedUpload(ctx context.Context) (DiscoverGuardedUploadRes, error)
+	// ForgetDatabaseCopyHostKey implements forgetDatabaseCopyHostKey operation.
+	//
+	// Forget the trusted host key, for a machine that was set up anew. This turns the copy off.
+	//
+	// DELETE /v1/database-copy/host-key
+	ForgetDatabaseCopyHostKey(ctx context.Context) (ForgetDatabaseCopyHostKeyRes, error)
 	// GetCurrentUser implements getCurrentUser operation.
 	//
 	// Return the authenticated user profile.
 	//
 	// GET /v1/me
 	GetCurrentUser(ctx context.Context) (GetCurrentUserRes, error)
+	// GetDatabaseCopy implements getDatabaseCopy operation.
+	//
+	// Settings, last copies and state. Neither the password nor the private key is returned.
+	//
+	// GET /v1/database-copy
+	GetDatabaseCopy(ctx context.Context) (GetDatabaseCopyRes, error)
 	// GetDriveStatistics implements getDriveStatistics operation.
 	//
 	// Aggregate drive-level counters for the authenticated user.
@@ -297,6 +311,12 @@ type Handler interface {
 	//
 	// GET /v1/jobs/statistics
 	GetJobStatistics(ctx context.Context) (GetJobStatisticsRes, error)
+	// GetNow implements getNow operation.
+	//
+	// What goes on right now: reads, uploads, waiting files of the clients, bots and the upload channel.
+	//
+	// GET /v1/now
+	GetNow(ctx context.Context) (GetNowRes, error)
 	// GetPeriodicJobCatalog implements getPeriodicJobCatalog operation.
 	//
 	// GET /v1/periodic-jobs/catalog
@@ -517,6 +537,13 @@ type Handler interface {
 	//
 	// DELETE /v1/jobs/purge
 	PurgeJobs(ctx context.Context, params PurgeJobsParams) (PurgeJobsRes, error)
+	// PutClientStatus implements putClientStatus operation.
+	//
+	// Tell what waits in the cache of a mount, for the page of its owner. The server keeps the last report
+	// of each client in memory for an hour, of at most 16 clients of a user.
+	//
+	// PUT /v1/clients/{clientId}/status
+	PutClientStatus(ctx context.Context, req *ClientStatus, params PutClientStatusParams) (PutClientStatusRes, error)
 	// PutFileViewState implements putFileViewState operation.
 	//
 	// Create or replace the authenticated user's synchronized viewer state.
@@ -628,6 +655,19 @@ type Handler interface {
 	//
 	// POST /v1/channels/{channelId}/select
 	SelectChannel(ctx context.Context, params SelectChannelParams) (SelectChannelRes, error)
+	// StartDatabaseCopy implements startDatabaseCopy operation.
+	//
+	// Start a copy to the other machine now.
+	//
+	// POST /v1/database-copy/runs
+	StartDatabaseCopy(ctx context.Context) (StartDatabaseCopyRes, error)
+	// StartLibraryCheck implements startLibraryCheck operation.
+	//
+	// Compare the authenticated user's channels with the catalog. It marks lost parts and parts that are
+	// there again, and deletes nothing. 409/library_check_running while an earlier check waits or runs.
+	//
+	// POST /v1/storage/check
+	StartLibraryCheck(ctx context.Context) (StartLibraryCheckRes, error)
 	// SyncChannels implements syncChannels operation.
 	//
 	// Register chosen manageable channels atomically. A blocked physical ID rejects the entire set with
@@ -665,6 +705,12 @@ type Handler interface {
 	//
 	// POST /v1/auth/telegram/qr/start
 	TelegramQRLoginStart(ctx context.Context, params TelegramQRLoginStartParams) (TelegramQRLoginStartRes, error)
+	// TestDatabaseCopy implements testDatabaseCopy operation.
+	//
+	// Log in to the other machine with the stored settings and write, read and remove a small file.
+	//
+	// POST /v1/database-copy/test
+	TestDatabaseCopy(ctx context.Context, req *DatabaseCopyTestRequest) (TestDatabaseCopyRes, error)
 	// TrashFile implements trashFile operation.
 	//
 	// Move a file or folder to trash.
@@ -679,6 +725,13 @@ type Handler interface {
 	//
 	// PATCH /v1/admin/users/{userId}
 	UpdateAdminUser(ctx context.Context, req *UserAdminUpdateRequest, params UpdateAdminUserParams) (UpdateAdminUserRes, error)
+	// UpdateDatabaseCopy implements updateDatabaseCopy operation.
+	//
+	// Replace the settings. The copy can be turned on only after a good test of the same machine, user and
+	// folder.
+	//
+	// PUT /v1/database-copy
+	UpdateDatabaseCopy(ctx context.Context, req *DatabaseCopySettingsUpdate) (UpdateDatabaseCopyRes, error)
 	// UpdateFile implements updateFile operation.
 	//
 	// Rename a file/folder or update its modification time.
@@ -711,6 +764,13 @@ type Handler interface {
 
 // RawHandler handles raw response operations described by OpenAPI v3 specification.
 type RawHandler interface {
+	// DownloadDatabaseCopy implements downloadDatabaseCopy operation.
+	//
+	// Make a copy and stream it to the browser. A broken transfer is not a usable copy. It is a POST so
+	// that a link on another site cannot start it.
+	//
+	// POST /v1/database-copy/download
+	DownloadDatabaseCopy(ctx context.Context, w http.ResponseWriter) error
 	// DownloadFile implements downloadFile operation.
 	//
 	// Stream original content or, with w or h, return a WebP image fitted without cropping or upscaling.

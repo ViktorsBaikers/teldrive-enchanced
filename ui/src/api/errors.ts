@@ -113,6 +113,8 @@ export function userMessage(error: unknown): string {
       return translate(currentLocale(), "files.trashTooLarge");
     case "restore_too_large":
       return translate(currentLocale(), "files.restoreTooLarge");
+    case "library_check_running":
+      return translate(currentLocale(), "errors.libraryCheckRunning");
     case "content_unavailable":
       return translate(currentLocale(), "errors.contentUnavailable");
     case "upload_expired":
@@ -123,6 +125,8 @@ export function userMessage(error: unknown): string {
       return translate(currentLocale(), "errors.loginExpired");
     case "telegram_login_lost":
       return translate(currentLocale(), "errors.signInExpired");
+    case "workers_held":
+      return translate(currentLocale(), "errors.workersHeld");
     case "request_too_large":
       return translate(currentLocale(), "errors.requestTooLarge");
   }

@@ -425,6 +425,15 @@ func (s *Service) Stuck(ctx context.Context, userID int64, now time.Time) ([]*sq
 	return rows, nil
 }
 
+// Open returns the uploads that can still be completed, those that move first.
+func (s *Service) Open(ctx context.Context, userID int64, limit int32) ([]*sqlcgen.ListOpenUploadsRow, error) {
+	rows, err := s.queries.ListOpenUploads(ctx, sqlcgen.ListOpenUploadsParams{UserID: userID, PageSize: limit})
+	if err != nil {
+		return nil, fmt.Errorf("list open uploads: %w", err)
+	}
+	return rows, nil
+}
+
 func (s *Service) Get(ctx context.Context, userID int64, uploadID uuid.UUID) (*sqlcgen.UploadSession, error) {
 	if userID <= 0 {
 		return nil, ErrInvalidInput

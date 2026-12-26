@@ -340,6 +340,22 @@ test("a lost login names the bot and opens its row", async ({ page }) => {
 
 /** What each name of the server log says on the page. Only a server that really goes on says so. */
 const logLines: Record<string, { says: string; helps: string }> = {
+  "database_copy.download_failed": {
+    says: "download of a copy of the database broke off",
+    helps: "start it again",
+  },
+  "database_copy.not_started": {
+    says: "daily copy of the database could not be started",
+    helps: "Look in the log",
+  },
+  "database_copy.old_copies_kept": {
+    says: "Older copies of the database could not be removed",
+    helps: "may delete files in the folder",
+  },
+  "database_copy.result_not_recorded": {
+    says: "The database did not answer",
+    helps: "Look in the log",
+  },
   "http.request": { says: "could not carry out a request", helps: "Try it again." },
   "api.request_failed": { says: "could not carry out a request", helps: "Try it again." },
   "api.stream_failed": { says: "transfer broke off", helps: "Try it again." },
@@ -384,6 +400,14 @@ const logLines: Record<string, { says: string; helps: string }> = {
   "lost_parts.recheck_failed": {
     says: "Telegram did not answer a request as expected.",
     helps: "continues by itself",
+  },
+  "new_files.channel_not_read": {
+    says: "Telegram did not answer a request as expected.",
+    helps: "continues by itself",
+  },
+  "new_files.part_missing": {
+    says: "Telegram no longer has a part of a new file.",
+    helps: "Teldrive asks again, at the earliest after an hour.",
   },
   "orphan_cleanup.listing_interrupted": {
     says: "Telegram did not answer a request as expected.",
@@ -436,6 +460,8 @@ const logLines: Record<string, { says: string; helps: string }> = {
 
 /** Lines that this page never gets, and why. */
 const neverShown: Record<string, string> = {
+  "database_copy.failed": "the copy has a line of its own",
+  "jobs.workers_held": "the restored database has a line of its own",
   "job.failed": "the task has a line of its own",
   "job.panicked": "the task has a line of its own",
   "telegram.bot_disabled": "the bot has a line of its own",
@@ -499,6 +525,38 @@ test("each warning and error of the server log says what is true and what helps"
   }
 });
 
+test("a nearly full upload channel says whether something has to be done", async ({ page }) => {
+  await install(
+    page,
+    ["channel_nearly_full", "channel_nearly_full_auto"].map((event, index) => ({
+      id: event,
+      source: "channel",
+      severity: "warning",
+      event,
+      count: 1,
+      firstAt: at(5),
+      lastAt: at(5),
+      subject: `Films ${index}`,
+      channelId: index + 1,
+    })),
+  );
+  await page.goto("/problems");
+  const rows = page.getByRole("list", { name: "Problems" }).locator(":scope > li");
+  for (const [index, helps] of [
+    "Uploads will stop when it is full. Turn on automatic channel creation or select another channel.",
+    "When it is full, a new channel is created by itself. You do not have to do anything.",
+  ].entries()) {
+    await expect(rows.nth(index)).toContainText(
+      `At least 80% of the upload channel is in use: Films ${index}`,
+    );
+    await expect(rows.nth(index)).toContainText(helps);
+    await expect(rows.nth(index).getByRole("link", { name: "Open channels" })).toHaveAttribute(
+      "href",
+      "/settings/channels",
+    );
+  }
+});
+
 test("the navigation counts new problems until the page was open", async ({ page, isMobile }) => {
   const state = await install(page, problems);
   await page.goto("/shared");
@@ -539,4 +597,33 @@ test("problems page shows an empty list and a failed load as different things", 
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByRole("heading", { name: "Nothing went wrong" })).toBeVisible();
   await expect(page.getByText(/keeps the messages of its log in memory only/)).toBeVisible();
+});
+
+test("the copy of the database has its own lines", async ({ page }) => {
+  const line = (id: string, event: string, extra: Partial<Problem> = {}): Problem => ({
+    id,
+    source: "copy",
+    severity: "error",
+    event,
+    count: 1,
+    firstAt: at(5),
+    lastAt: at(5),
+    ...extra,
+  });
+  await install(page, [
+    line("c1", "copy_failed", { reason: "login_refused" }),
+    line("c2", "copy_overdue"),
+    line("c3", "workers_held", { severity: "warning" }),
+  ]);
+  await page.goto("/problems");
+  const rows = page.getByRole("list", { name: "Problems" }).getByRole("listitem");
+  await expect(rows.nth(0)).toContainText("The last copy of the database failed.");
+  await expect(rows.nth(0)).toContainText("Add the key to ~/.ssh/authorized_keys");
+  await expect(rows.nth(1)).toContainText("for more than 48 hours");
+  await expect(rows.nth(2)).toContainText("teldrive resume-workers");
+  for (const index of [0, 1, 2])
+    await expect(rows.nth(index).getByRole("link", { name: "Open database copy" })).toHaveAttribute(
+      "href",
+      "/settings/database-copy",
+    );
 });

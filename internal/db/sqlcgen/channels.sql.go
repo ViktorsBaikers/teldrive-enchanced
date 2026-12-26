@@ -293,6 +293,28 @@ func (q *Queries) GetChannelForUser(ctx context.Context, arg GetChannelForUserPa
 	return &i, err
 }
 
+const getChannelPartTime = `-- name: GetChannelPartTime :one
+SELECT created_at
+FROM /* TEMPLATE: schema */file_parts
+WHERE channel_id = $1
+ORDER BY message_id
+OFFSET $2
+LIMIT 1
+`
+
+type GetChannelPartTimeParams struct {
+	ChannelID int64 `json:"channel_id"`
+	Earlier   int32 `json:"earlier"`
+}
+
+// Message numbers rise with time, so this is when the channel got its part after so many earlier ones.
+func (q *Queries) GetChannelPartTime(ctx context.Context, arg GetChannelPartTimeParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getChannelPartTime, arg.ChannelID, arg.Earlier)
+	var created_at pgtype.Timestamptz
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const getSelectedChannel = `-- name: GetSelectedChannel :one
 SELECT channel_id, user_id, name, selected, health, last_checked_at, created_at, updated_at
 FROM /* TEMPLATE: schema */channels
@@ -846,6 +868,62 @@ func (q *Queries) ListLostParts(ctx context.Context) ([]*ListLostPartsRow, error
 	for rows.Next() {
 		var i ListLostPartsRow
 		if err := rows.Scan(&i.UserID, &i.ChannelID, &i.MessageIds); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNewFileParts = `-- name: ListNewFileParts :many
+SELECT fp.message_id::bigint AS message_id, fp.file_id, fp.created_at
+FROM /* TEMPLATE: schema */file_parts fp
+JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
+WHERE f.kind = 'file'
+  AND f.user_id = $1
+  AND f.updated_at > $2::timestamptz - interval '7 days'
+  AND f.status = 'active'
+  AND fp.channel_id = $3
+  AND fp.lost_at IS NULL
+  AND (fp.created_at > $2::timestamptz - interval '1 hour' AND fp.created_at <= $4::timestamptz - interval '1 hour'
+    OR fp.created_at > $2::timestamptz - interval '1 day' AND fp.created_at <= $4::timestamptz - interval '1 day'
+    OR fp.created_at > $2::timestamptz - interval '7 days' AND fp.created_at <= $4::timestamptz - interval '7 days')
+ORDER BY fp.message_id
+`
+
+type ListNewFilePartsParams struct {
+	UserID    int64              `json:"user_id"`
+	Since     pgtype.Timestamptz `json:"since"`
+	ChannelID int64              `json:"channel_id"`
+	Until     pgtype.Timestamptz `json:"until"`
+}
+
+type ListNewFilePartsRow struct {
+	MessageID int64              `json:"message_id"`
+	FileID    pgtype.UUID        `json:"file_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Parts of files that were completed one hour, one day or seven days before a moment after since, up to
+// until. A file is never older than its parts in updated_at, which has the index.
+func (q *Queries) ListNewFileParts(ctx context.Context, arg ListNewFilePartsParams) ([]*ListNewFilePartsRow, error) {
+	rows, err := q.db.Query(ctx, listNewFileParts,
+		arg.UserID,
+		arg.Since,
+		arg.ChannelID,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListNewFilePartsRow{}
+	for rows.Next() {
+		var i ListNewFilePartsRow
+		if err := rows.Scan(&i.MessageID, &i.FileID, &i.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, &i)

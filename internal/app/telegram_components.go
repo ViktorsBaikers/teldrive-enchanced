@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/gotd/log/logslog"
 	"github.com/gotd/td/telegram"
@@ -26,6 +27,7 @@ type telegramComponents struct {
 	account         telegramstore.Account
 	storage         telegramstore.Storage
 	downloadClients *telegramstore.DownloadClientPool
+	floodWaits      func() map[int64]time.Time
 }
 
 func buildLegacyBotVerifier(cfg config.Config, logger *slog.Logger) (bots.Verifier, error) {
@@ -173,6 +175,7 @@ func buildTelegramComponents(cfg config.Config, pool *pgxpool.Pool, cipher *secu
 		}
 		return telegramComponents{
 			login: login, verifier: verifier, account: account, storage: storage, downloadClients: downloadClients,
+			floodWaits: factory.FloodWaits,
 		}, nil
 
 	default:

@@ -166,6 +166,8 @@ var toldElsewhere = map[string]bool{
 	"api.lost_content_not_recorded":       true, // api.content_unavailable came before it
 	"orphan_cleanup.channel_not_readable": true, // health of the channel
 	"channel.created":                     true, // nothing is wrong
+	"database_copy.failed":                true, // copies of the database
+	"jobs.workers_held":                   true, // the same
 }
 
 // refusals are the answers to a client that are the owner's business. Any other answer below 500

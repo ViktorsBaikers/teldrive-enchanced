@@ -156,6 +156,10 @@ func mapServiceError(err error) error {
 		return problem(http.StatusConflict, "upload_name_conflict", "destination name already exists", err)
 	case errors.Is(err, channels.ErrChannelDeleting):
 		return problem(http.StatusConflict, "channel_deleting", "channel is already being deleted; try again in two minutes if it is still listed", err)
+	case errors.Is(err, lifecycle.ErrWorkersHeld):
+		return problem(http.StatusConflict, "workers_held", "this database was restored from a copy; nothing is deleted in Telegram until its files are checked and \"teldrive resume-workers\" has run on the server", err)
+	case errors.Is(err, jobs.ErrLibraryCheckRunning):
+		return problem(http.StatusConflict, "library_check_running", "a check of your library is already waiting or running", err)
 	case errors.Is(err, channels.ErrNoSelected):
 		return problem(http.StatusConflict, "channel_not_selected", "no storage channel is selected and automatic channel creation is off; select a channel in the settings", err)
 	case errors.Is(err, channels.ErrAutoCreateOff):

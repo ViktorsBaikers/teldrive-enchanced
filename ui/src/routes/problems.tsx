@@ -11,6 +11,7 @@ import {
   StaleHint,
   useLoadRetry,
 } from "@/components/page";
+import { failureText } from "@/features/database-copy/queries";
 import { isNew, useProblems, useProblemsSeen } from "@/features/problems/queries";
 import { useCountFormatter, useDateTimeFormatter } from "@/lib/format";
 import { useAppLocale } from "@/lib/locale";
@@ -23,7 +24,12 @@ export const Route = createFileRoute("/problems")({ component: ProblemsPage });
 const CHANNELS: Target = { label: "channels", link: linkOptions({ to: "/settings/channels" }) };
 const SESSIONS: Target = { label: "sessions", link: linkOptions({ to: "/settings/sessions" }) };
 const STORAGE: Target = { label: "storage", link: linkOptions({ to: "/storage" }) };
+const NOW: Target = { label: "now", link: linkOptions({ to: "/now" }) };
 const BOTS: Target = { label: "bots", link: linkOptions({ to: "/settings/bots" }) };
+const DATABASE_COPY: Target = {
+  label: "databaseCopy",
+  link: linkOptions({ to: "/settings/database-copy" }),
+};
 
 type Advice = { event: string; step?: string; target?: Target };
 
@@ -50,12 +56,18 @@ const LOG_EVENTS: Record<string, Advice> = {
     target: CHANNELS,
   },
   "channels.bot_provision_not_queued": { event: "botsNotQueued", step: "runBots", target: BOTS },
+  "database_copy.download_failed": { event: "copyDownload", step: "again" },
+  "database_copy.not_started": { event: "copyNotStarted", step: "log" },
+  "database_copy.old_copies_kept": { event: "copyOldKept", step: "copyOldKept" },
+  "database_copy.result_not_recorded": { event: "database", step: "log" },
   "download.cache_failed": { event: "downloadCache", step: "downloadCache" },
   "events.listener_disconnected": DATABASE_AUTO,
   "images.decoder_failed": { event: "preview", step: "preview" },
   "images.decoder_not_started": { event: "noPreviews", step: "log" },
   "jobs.purge_not_queued": { event: "deletionLate", step: "auto" },
   "lost_parts.recheck_failed": TELEGRAM_AUTO,
+  "new_files.channel_not_read": TELEGRAM_AUTO,
+  "new_files.part_missing": { event: "partMissing", step: "partMissing", target: STORAGE },
   "orphan_cleanup.listing_interrupted": TELEGRAM_AUTO,
   "orphan_cleanup.signed_out": SIGNED_OUT,
   "telegram.bot_check_inconclusive": { event: "botCheck", step: "auto" },
@@ -167,12 +179,22 @@ function explain(problem: Problem): Advice {
         step: problem.advice === "new_token" ? "new_token" : problem.reason ? undefined : "bot",
         target: problem.reason === "owner_account" ? SESSIONS : BOTS,
       };
+    case "channel_nearly_full":
+    case "channel_nearly_full_auto":
+      return { event: "channel_nearly_full", step: event, target: CHANNELS };
     case "channel_full":
     case "channel_not_selected":
       return { event, step: event, target: CHANNELS };
+    case "cache_disk_low":
+      return { event, step: event, target: NOW };
     case "login_ending":
     case "login_ended":
       return { event, step: event, target: SESSIONS };
+    case "copy_failed":
+      return { event, target: DATABASE_COPY };
+    case "copy_overdue":
+    case "workers_held":
+      return { event, step: event, target: DATABASE_COPY };
     default:
       return { event: "other", step: "log" };
   }
@@ -243,6 +265,9 @@ function ProblemRow({ problem, fresh }: { problem: Problem; fresh: boolean }) {
         ) : null}
         {ofBot && problem.reason ? (
           <p>{t(`${ofImport ? "imports" : "bots"}.reason.${problem.reason}`)}</p>
+        ) : null}
+        {problem.source === "copy" && problem.reason ? (
+          <p>{failureText(t, problem.reason)}</p>
         ) : null}
         {problem.advice || step ? (
           <p className="text-foreground">

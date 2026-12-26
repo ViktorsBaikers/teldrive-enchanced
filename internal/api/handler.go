@@ -6,6 +6,7 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
+	"github.com/tgdrive/teldrive/v2/internal/backup"
 	"github.com/tgdrive/teldrive/v2/internal/bots"
 	"github.com/tgdrive/teldrive/v2/internal/catalog"
 	"github.com/tgdrive/teldrive/v2/internal/channels"
@@ -41,9 +42,15 @@ type Handler struct {
 	ActiveEncryptionKeyVersion int32
 	UploadEncryptionRequired   bool
 	Journal                    *logging.Journal
+	Copies                     *backup.Service
+	// FloodWaits tells until when Telegram makes each account wait. It may be nil.
+	FloodWaits func() map[int64]time.Time
 	// StreamReadIdle and StreamWriteIdle bound one read or write on streaming routes.
 	StreamReadIdle  time.Duration
 	StreamWriteIdle time.Duration
+
+	streams contentStreams
+	clients clientReports
 }
 
 func NewHandler(catalogService *catalog.Service, uploadService *uploads.Service, uploadPipeline *transfer.Pipeline, downloader *transfer.Downloader, healthService *health.Service, activeEncryptionKeyVersion int32, eventService *events.Service) *Handler {

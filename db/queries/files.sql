@@ -466,6 +466,21 @@ FROM ancestors a
 LEFT JOIN /* TEMPLATE: schema */files node ON node.id = a.ancestor_id AND node.user_id = sqlc.arg(user_id)
 GROUP BY a.listed_id;
 
+-- name: ListFolderPaths :many
+WITH RECURSIVE ancestors AS (
+  SELECT f.id AS folder_id, f.parent_id, f.name, 0 AS depth
+  FROM /* TEMPLATE: schema */files f
+  WHERE f.user_id = sqlc.arg(user_id) AND f.id = ANY(sqlc.arg(folder_ids)::uuid[])
+  UNION ALL
+  SELECT a.folder_id, parent.parent_id, parent.name, a.depth + 1
+  FROM ancestors a
+  JOIN /* TEMPLATE: schema */files parent ON parent.id = a.parent_id
+  WHERE parent.user_id = sqlc.arg(user_id)
+)
+SELECT a.folder_id, ('/' || string_agg(a.name, '/' ORDER BY a.depth DESC))::text AS path
+FROM ancestors a
+GROUP BY a.folder_id;
+
 -- name: ListFileCategoryStatistics :many
 SELECT category, count(*)::bigint AS total_files, COALESCE(sum(size), 0)::bigint AS total_size
 FROM (

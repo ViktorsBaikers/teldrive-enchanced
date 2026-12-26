@@ -564,6 +564,19 @@ func (f *Factory) floodGate(accountID int64) *floodGate {
 	return gate
 }
 
+// FloodWaits returns the accounts that Telegram makes wait, and until when.
+func (f *Factory) FloodWaits() map[int64]time.Time {
+	f.limitersMu.Lock()
+	defer f.limitersMu.Unlock()
+	waits := make(map[int64]time.Time)
+	for accountID, gate := range f.gates {
+		if end := gate.end(); !end.IsZero() {
+			waits[accountID] = end
+		}
+	}
+	return waits
+}
+
 // PacesDownloads reports whether bots have a rate of upload.getFile that DownloadBusy tells of.
 func (f *Factory) PacesDownloads() bool { return f.config.DownloadRate > 0 }
 

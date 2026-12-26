@@ -25,6 +25,8 @@ const (
 
 var schemaNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+var riverLines = []string{"main", prodriver.MigrationLinePro}
+
 var ErrLegacySchema = errors.New("legacy TelDrive schema detected")
 
 // Config controls the PostgreSQL connection pool used by TelDrive.
@@ -163,7 +165,7 @@ func Migrate(ctx context.Context, cfg Config) error {
 	}
 	defer pool.Close()
 	driver := riverpropgxv5.New(pool)
-	for _, line := range []string{"main", prodriver.MigrationLinePro} {
+	for _, line := range riverLines {
 		migrator, err := rivermigrate.New(driver, &rivermigrate.Config{Line: line, Schema: cfg.Schema})
 		if err != nil {
 			return fmt.Errorf("create River migration line %q: %w", line, err)

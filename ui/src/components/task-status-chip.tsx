@@ -3,6 +3,8 @@ import { useAppLocale } from "@/lib/locale";
 
 const ACTIVE_STATUSES = new Set(["pending", "scheduled", "available", "running", "retryable"]);
 
+export const isActiveStatus = (status: string) => ACTIVE_STATUSES.has(status);
+
 const KNOWN_STATUSES = new Set([
   "pending",
   "scheduled",

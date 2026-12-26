@@ -14,6 +14,7 @@ import StorageIcon from "~icons/gravity-ui/database";
 import UploadIcon from "~icons/gravity-ui/arrow-up-from-line";
 import CloseIcon from "~icons/gravity-ui/xmark";
 import ClockIcon from "~icons/gravity-ui/clock";
+import ArchiveIcon from "~icons/gravity-ui/archive";
 import { currentUserQueryOptions } from "@/auth/queries";
 import { useAppLocale } from "@/lib/locale";
 
@@ -61,6 +62,12 @@ const SETTINGS_GROUPS = [
         path: "/settings/periodic-jobs",
         icon: ClockIcon,
         capability: "system.maintenance",
+      },
+      {
+        key: "databaseCopy",
+        path: "/settings/database-copy",
+        icon: ArchiveIcon,
+        capability: "system.owner",
       },
     ],
   },

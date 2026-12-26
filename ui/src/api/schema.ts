@@ -505,6 +505,7 @@ export interface paths {
          *     and nondeleted remote-write receipts, including inflight reservations, permit it.
          *     Failed or ambiguous deletion leaves the physical channel closed to new writes.
          *     Admission/selection/deletion refusal uses ordinary 409/conflict, not parent loss.
+         *     Refused with 409/workers_held while a restored database holds its workers.
          */
         delete: operations["deleteChannel"];
         options?: never;
@@ -779,7 +780,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Move every trashed file and folder owned by the authenticated user to deletion pending. */
+        /**
+         * @description Move every trashed file and folder owned by the authenticated user to deletion pending.
+         *     Refused with 409/workers_held while a restored database holds its workers.
+         */
         delete: operations["cleanTrash"];
         options?: never;
         head?: never;
@@ -1806,6 +1810,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/storage/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Compare the authenticated user's channels with the catalog. It marks lost parts and parts that are
+         *     there again, and deletes nothing. 409/library_check_running while an earlier check waits or runs.
+         */
+        post: operations["startLibraryCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/problems": {
         parameters: {
             query?: never;
@@ -1818,6 +1842,132 @@ export interface paths {
          *     Lines of the server log that concern no single user go to administrators only.
          */
         get: operations["listProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/database-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Settings, last copies and state. Neither the password nor the private key is returned. */
+        get: operations["getDatabaseCopy"];
+        /** @description Replace the settings. The copy can be turned on only after a good test of the same machine, user and folder. */
+        put: operations["updateDatabaseCopy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/database-copy/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Log in to the other machine with the stored settings and write, read and remove a small file. */
+        post: operations["testDatabaseCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/database-copy/host-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Forget the trusted host key, for a machine that was set up anew. This turns the copy off. */
+        delete: operations["forgetDatabaseCopyHostKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/database-copy/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start a copy to the other machine now. */
+        post: operations["startDatabaseCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/database-copy/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Make a copy and stream it to the browser. A broken transfer is not a usable copy.
+         *     It is a POST so that a link on another site cannot start it.
+         */
+        post: operations["downloadDatabaseCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientId}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * @description Tell what waits in the cache of a mount, for the page of its owner. The server keeps the last report
+         *     of each client in memory for an hour, of at most 16 clients of a user.
+         */
+        put: operations["putClientStatus"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What goes on right now: reads, uploads, waiting files of the clients, bots and the upload channel. */
+        get: operations["getNow"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2126,6 +2276,32 @@ export interface components {
         };
         /** @enum {string} */
         ChannelHealth: "unknown" | "healthy" | "degraded" | "unavailable";
+        ChannelListItem: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            selected: boolean;
+            health: components["schemas"]["ChannelHealth"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: int64
+             * @description Parts that count toward the limit: those of all files, also in the trash, and of open uploads.
+             */
+            usedParts: number;
+            /**
+             * Format: int64
+             * @description Parts after which uploads leave the channel; 0 is no limit.
+             */
+            partLimit: number;
+            /** @description Whether the server makes a new channel by itself when the selected one is full. */
+            autoCreate: boolean;
+        };
+        DiscoveredChannel: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+        };
         ChannelSummary: {
             /** Format: int64 */
             id: number;
@@ -2134,11 +2310,6 @@ export interface components {
             health: components["schemas"]["ChannelHealth"];
             /** Format: date-time */
             createdAt: string;
-        };
-        DiscoveredChannel: {
-            /** Format: int64 */
-            id: number;
-            name: string;
         };
         ChannelSyncRequest: {
             /** @description Only these discovered broadcast channels will be registered. Existing channels are retained. */
@@ -2911,10 +3082,25 @@ export interface components {
             health: string;
             /** Format: date-time */
             lastCheckedAt?: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Parts of active files.
+             */
             partCount: number;
             /** Format: int64 */
             storedBytes: number;
+            /**
+             * Format: int64
+             * @description Parts that count toward the limit: those of all files, also in the trash, and of open uploads.
+             */
+            usedParts: number;
+            /**
+             * Format: int64
+             * @description Parts after which uploads leave the channel; 0 is no limit.
+             */
+            partLimit: number;
+            /** @description Whether the server makes a new channel by itself when the selected one is full. */
+            autoCreate: boolean;
         };
         StorageCleanupStatistics: {
             /** Format: int64 */
@@ -2953,7 +3139,7 @@ export interface components {
             size: number;
             /**
              * Format: int64
-             * @description Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the orphan cleanup finds all.
+             * @description Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the library check and the orphan cleanup find all.
              */
             missingParts: number;
         };
@@ -2966,7 +3152,7 @@ export interface components {
             items: components["schemas"]["BrokenFile"][];
         };
         /** @enum {string} */
-        ProblemSource: "task" | "file" | "upload" | "bot" | "channel" | "login" | "server";
+        ProblemSource: "task" | "file" | "upload" | "bot" | "channel" | "login" | "copy" | "client" | "server";
         /** @enum {string} */
         ProblemSeverity: "warning" | "error";
         /** @description All occurrences of one fault. The other fields are those of the last occurrence. */
@@ -2983,7 +3169,7 @@ export interface components {
             firstAt: string;
             /** Format: date-time */
             lastAt: string;
-            /** @description Name of the file, upload, bot or channel, for the server log only if it belongs to the user. */
+            /** @description Name of the file, upload, bot, channel or computer, for the server log only if it belongs to the user. */
             subject?: string;
             /** @description Stable name of the cause. */
             reason?: string;
@@ -3039,6 +3225,275 @@ export interface components {
              * @description Problems of the server log are known from this time on: the start of the server.
              */
             logSince: string;
+        };
+        DatabaseCopySettings: {
+            /** @description Off until the owner turns it on. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Time of the daily copy, in minutes after midnight UTC.
+             */
+            minuteOfDay: number;
+            host: string;
+            /** Format: int32 */
+            port: number;
+            username: string;
+            folder: string;
+            /** @description The password itself is never returned. */
+            passwordSet: boolean;
+            /** @description For ~/.ssh/authorized_keys on the other machine. */
+            publicKey: string;
+            /** @description Key type and SHA-256 of the trusted host key. */
+            hostKeyFingerprint?: string;
+            /**
+             * Format: date-time
+             * @description Last good test of these settings. Without one the copy cannot be turned on.
+             */
+            testedAt?: string;
+        };
+        /** @enum {string} */
+        DatabaseCopyState: "running" | "succeeded" | "failed";
+        DatabaseCopyRun: {
+            id: components["schemas"]["Uuid"];
+            scheduled: boolean;
+            state: components["schemas"]["DatabaseCopyState"];
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            fileName: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+            /** Format: int64 */
+            rows?: number;
+            /** @description Stable name of the failure. */
+            errorCode?: string;
+            /** @description Technical detail in English. */
+            errorMessage?: string;
+            /**
+             * Format: int64
+             * @description Sent so far. Only of a running copy.
+             */
+            sentBytes?: number;
+            /**
+             * Format: int64
+             * @description Read back and checked so far. Only of a running copy.
+             */
+            checkedBytes?: number;
+        };
+        DatabaseCopyHold: {
+            /** Format: date-time */
+            copiedAt: string;
+            /** Format: date-time */
+            restoredAt: string;
+        };
+        DatabaseCopyStatus: {
+            settings: components["schemas"]["DatabaseCopySettings"];
+            /** @description The last copies, newest first. */
+            runs: components["schemas"]["DatabaseCopyRun"][];
+            lastGood?: components["schemas"]["DatabaseCopyRun"];
+            /** @description This database was restored from a copy, and its background workers are still off. */
+            hold?: components["schemas"]["DatabaseCopyHold"];
+            /**
+             * Format: int32
+             * @description How many copies stay on the other machine.
+             */
+            keptCopies: number;
+        };
+        DatabaseCopySettingsUpdate: {
+            enabled: boolean;
+            /** Format: int32 */
+            minuteOfDay: number;
+            /** @description Name or address, without a scheme and a port. */
+            host: string;
+            /** Format: int32 */
+            port: number;
+            username: string;
+            /** @description Folder on the other machine. It must exist. */
+            folder: string;
+            /** @description Password of the copies, at least 12 characters. Left out or empty, the stored one stays. */
+            password?: string;
+        };
+        DatabaseCopyTestResult: {
+            succeeded: boolean;
+            /** @description The host key is stored, and the copy can be turned on. */
+            trusted: boolean;
+            /** @description Host key that the other machine shows. */
+            hostKeyFingerprint?: string;
+            /**
+             * Format: int64
+             * @description Free space of the other machine, if it tells it.
+             */
+            freeBytes?: number;
+            /** @description Stable name of the failure. */
+            errorCode?: string;
+            /** @description Technical detail in English. */
+            errorMessage?: string;
+        };
+        DatabaseCopyTestRequest: {
+            /** @description Fingerprint of the first test, after the owner has compared it. It makes this host key the trusted one. */
+            trustFingerprint?: string;
+        };
+        /**
+         * @description 16 bytes in lower hex. It stays the same after a restart of the program, so that the next report
+         *     replaces the last one.
+         */
+        ClientId: string;
+        /** @description A file that a client holds in its cache until the upload. */
+        WaitingFile: {
+            /** @description From the root of the drive. */
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: int64
+             * @description Time from the report to the upload.
+             */
+            dueInSeconds: number;
+            /** Format: int64 */
+            tries: number;
+            uploading: boolean;
+            /** @description Why the file is not uploaded. */
+            held?: string;
+        };
+        ClientStatus: {
+            /** @description Name and version. */
+            program: string;
+            /** @description Name of the computer. */
+            host: string;
+            /**
+             * Format: int64
+             * @description Size of the disk with the cache. It is not known if this and cacheFreeBytes are 0.
+             */
+            cacheTotalBytes: number;
+            /** Format: int64 */
+            cacheFreeBytes: number;
+            /** Format: int64 */
+            cacheUsedBytes: number;
+            /**
+             * Format: int64
+             * @description All waiting files, also those that are not in files.
+             */
+            waitingFiles: number;
+            /** Format: int64 */
+            waitingBytes: number;
+            files: components["schemas"]["WaitingFile"][];
+        };
+        /** @description A request for the content of a file. A program can read one file with several of them. */
+        NowStream: {
+            fileId: components["schemas"]["Uuid"];
+            name: string;
+            parentId?: components["schemas"]["Uuid"];
+            /** @description Missing if the folder is gone. */
+            parentPath?: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: int64
+             * @description Place in the file up to which this request has read.
+             */
+            position: number;
+            /**
+             * Format: int64
+             * @description Average of the last seconds.
+             */
+            bytesPerSecond: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** @description From the User-Agent header. */
+            program?: string;
+            /**
+             * Format: date-time
+             * @description Set while the request has waited for content from Telegram for two seconds or more.
+             */
+            waitingSince?: string;
+        };
+        NowUpload: {
+            uploadId: components["schemas"]["Uuid"];
+            name: string;
+            parentId?: components["schemas"]["Uuid"];
+            /** @description Missing if the folder is gone. */
+            parentPath?: string;
+            /**
+             * Format: int64
+             * @description Bytes of the parts that Telegram has.
+             */
+            storedBytes: number;
+            /**
+             * Format: int64
+             * @description Missing if the client did not tell it.
+             */
+            size?: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** @description Whether a part is on its way. */
+            active: boolean;
+            /**
+             * Format: date-time
+             * @description When the last part arrived, or the start if none has. Missing while the upload is active.
+             */
+            idleSince?: string;
+        };
+        NowClient: {
+            id: components["schemas"]["ClientId"];
+            /** Format: date-time */
+            reportedAt: string;
+            /** @description Whether reports have stopped: the last one is older than 90 seconds. */
+            silent: boolean;
+            status: components["schemas"]["ClientStatus"];
+        };
+        NowBots: {
+            /** Format: int32 */
+            working: number;
+            /**
+             * Format: int32
+             * @description Bots that have to wait, mostly because Telegram told them to.
+             */
+            waiting: number;
+            /** Format: int32 */
+            disabled: number;
+        };
+        /** @description How much of a channel is in use. The count can be five minutes old. */
+        ChannelFill: {
+            /**
+             * Format: int64
+             * @description Parts that count toward the limit: those of all files, also in the trash, and of open uploads.
+             */
+            usedParts: number;
+            /**
+             * Format: int64
+             * @description Parts after which uploads leave the channel; 0 is no limit.
+             */
+            partLimit: number;
+            /** @description Whether the server makes a new channel by itself when the selected one is full. */
+            autoCreate: boolean;
+        };
+        /** @description The channel that takes the uploads. */
+        NowChannel: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @description Missing until its parts are counted, which can take a moment after the start of the server. */
+            fill?: components["schemas"]["ChannelFill"];
+        };
+        Now: {
+            /**
+             * Format: date-time
+             * @description Time of the server, for the age of the other times.
+             */
+            at: string;
+            /** @description Oldest first. */
+            streams: components["schemas"]["NowStream"][];
+            /** @description Those that move first, then those that got a part last. At most 200. */
+            uploads: components["schemas"]["NowUpload"][];
+            /**
+             * Format: int64
+             * @description All open uploads.
+             */
+            uploadsTotal: number;
+            clients: components["schemas"]["NowClient"][];
+            bots: components["schemas"]["NowBots"];
+            channel?: components["schemas"]["NowChannel"];
         };
     };
     responses: never;
@@ -4542,7 +4997,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["ChannelSummary"][];
+                        items: components["schemas"]["ChannelListItem"][];
                         nextCursor?: components["schemas"]["Cursor"];
                     };
                 };
@@ -5916,6 +6371,15 @@ export interface operations {
             };
             /** @description Access is unauthorized. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11076,6 +11540,53 @@ export interface operations {
             };
         };
     };
+    startLibraryCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has been accepted for processing, but processing has not yet completed. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listProblems: {
         parameters: {
             query?: {
@@ -11094,6 +11605,385 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProblemList"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseCopyStatus"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    updateDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseCopySettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseCopySettings"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    testDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseCopyTestRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseCopyTestResult"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    forgetDatabaseCopyHostKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    startDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has been accepted for processing, but processing has not yet completed. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseCopyRun"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    downloadDatabaseCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    "Content-Disposition": string;
+                    "Cache-Control": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putClientStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientId: components["schemas"]["ClientId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientStatus"];
+            };
+        };
+        responses: {
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Now"];
                 };
             };
             /** @description Access is unauthorized. */

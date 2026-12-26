@@ -124,7 +124,7 @@ func encode(answer any) (*pgproto3.RowDescription, *pgproto3.DataRow) {
 			oid, text, null = pgtype.Int4OID, fmt.Sprint(v.Int32), !v.Valid
 		case []byte:
 			oid, text, null = pgtype.ByteaOID, `\x`+hex.EncodeToString(v), v == nil
-		case int64, int32:
+		case int64, int32, int16:
 			oid, text = pgtype.Int8OID, fmt.Sprint(v)
 		case bool:
 			oid, text = pgtype.BoolOID, fmt.Sprint(v)[:1]

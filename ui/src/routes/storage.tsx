@@ -7,9 +7,11 @@ import { $api } from "@/api/client";
 import { userMessage } from "@/api/errors";
 import { queryClient } from "@/api/query-client";
 import type { components } from "@/api/schema";
+import { ChannelFill } from "@/components/channel-fill";
 import { LinkButton } from "@/components/link-button";
 import { Page, PageHeader } from "@/components/page";
 import { BrokenFilesCard } from "@/features/files/broken-files-card";
+import { LibraryCheckCard } from "@/features/files/library-check-card";
 import { useAppLocale } from "@/lib/locale";
 import { useCountFormatter, useDateOnlyFormatter, useFormatBytes } from "@/lib/format";
 
@@ -99,6 +101,8 @@ function StoragePage() {
           {t("taskDetail.broken")}: {userMessage(brokenError)}
         </p>
       )}
+
+      <LibraryCheckCard />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -211,7 +215,7 @@ function StoragePage() {
                       </div>
                     </div>
                   </div>
-                  <ProgressTrack value={percent} label={`${channel.name} storage distribution`} />
+                  <ChannelFill {...channel} />
                 </div>
               );
             })}

@@ -11,6 +11,10 @@ Jobs may be queued, running, completed, failed, cancelled, or scheduled for retr
 
 Open a failed task before retrying. Retry transient failures only after fixing permanent causes such as invalid paths, revoked credentials, missing permissions, or bad configuration.
 
+## Library check
+
+**Start the check** on the **Storage** page creates a `library_check` task. While it runs, the task shows how many channels are done and how many messages were listed; after that, how many parts are missing or there again, and how many channels could not be checked. It deletes nothing. The [Storage page lists a file](/operations/troubleshooting#how-teldrive-finds-broken-files) once the loss is confirmed, at the earliest an hour later.
+
 ## Cancel
 
 Cancellation stops future processing where supported; it does not undo external side effects already completed.

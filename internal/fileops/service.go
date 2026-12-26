@@ -820,6 +820,9 @@ func (s *Service) CleanTrash(ctx context.Context, userID int64) (int64, error) {
 	if s.lifecycle == nil {
 		return 0, ErrLifecycleUnavailable
 	}
+	if err := lifecycle.RequireWorkersReleased(ctx, s.pool); err != nil {
+		return 0, err
+	}
 	rows, err := s.queries.ListTrashedFileIDs(ctx, userID)
 	if err != nil {
 		return 0, err
@@ -837,6 +840,9 @@ func (s *Service) QueuePurge(ctx context.Context, userID int64, fileID uuid.UUID
 	}
 	if s.lifecycle == nil {
 		return ErrLifecycleUnavailable
+	}
+	if err := lifecycle.RequireWorkersReleased(ctx, s.pool); err != nil {
+		return err
 	}
 	_, err := s.queuePurge(ctx, userID, []uuid.UUID{fileID}, true)
 	return err

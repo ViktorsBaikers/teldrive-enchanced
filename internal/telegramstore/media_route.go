@@ -75,6 +75,7 @@ func countRegularRoute(next tg.Invoker) tg.Invoker {
 		switch input.(type) {
 		case *tg.UploadGetFileRequest:
 			metrics.AddTelegramDownloadRequest("regular")
+			return timeAnswer(ctx, "regular", func() error { return next.Invoke(ctx, input, output) })
 		case *tg.UploadSaveBigFilePartRequest, *tg.UploadSaveFilePartRequest:
 			metrics.AddTelegramUploadRequest("regular")
 		}
@@ -713,7 +714,7 @@ func (r *mediaRoute) invokeMedia(ctx context.Context, attempt *mediaAttempt, inp
 			r.spend()
 		}
 		r.count("media_only")
-		err := attempt.pool.Invoke(ctx, input, output)
+		err := timeAnswer(ctx, "media_only", func() error { return attempt.pool.Invoke(ctx, input, output) })
 		if _, answered := tgerr.As(err); err == nil || answered || ctx.Err() != nil {
 			return err
 		}
@@ -735,7 +736,7 @@ func (r *mediaRoute) invokeRegular(ctx context.Context, input bin.Encoder, outpu
 		return hideOpenAnswer(err)
 	}
 	r.count("regular")
-	return regular.Invoke(ctx, input, output)
+	return timeAnswer(ctx, "regular", func() error { return regular.Invoke(ctx, input, output) })
 }
 
 // attempt returns the attempt to use, with the number of its answers so far,

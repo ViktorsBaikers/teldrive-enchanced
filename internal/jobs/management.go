@@ -472,6 +472,12 @@ func (r *Runtime) PeriodicJobCatalog() []PeriodicTemplate {
 			Kind:        OrphanCleanupKind, DefaultArgs: rawArgs(OrphanCleanupArgs{}),
 			DefaultQueue: SweepQueue, DefaultPriority: 3, DefaultMaxAttempts: 3,
 			DefaultCronExpression: orphanCleanupDefaultCron, DefaultCronTimezone: maintenanceTimezone,
+		}, PeriodicTemplate{
+			ID: newFilesPeriodicID, Label: "New files check",
+			Description: "Ask Telegram whether the parts of new files are still there, one hour, one day and seven days after the upload. It reads no content and deletes nothing.",
+			Kind:        NewFilesCheckKind, DefaultArgs: rawArgs(NewFilesCheckArgs{}),
+			DefaultQueue: CleanupQueue, DefaultPriority: 3, DefaultMaxAttempts: 3,
+			DefaultCronExpression: newFilesDefaultCron, DefaultCronTimezone: maintenanceTimezone,
 		})
 	}
 	templates = append(templates, PeriodicTemplate{
@@ -667,7 +673,7 @@ func newRawPeriodicJobArgs(kind string, args map[string]json.RawMessage) (rawPer
 
 func rawPeriodicJobArgsAndJSON(kind string, args map[string]json.RawMessage) (rawPeriodicJobArgs, []byte, error) {
 	kind = strings.TrimSpace(kind)
-	if kind == UploadBatchKind || kind == UploadSourceKind || kind == ReceiptCleanupKind {
+	if kind == UploadBatchKind || kind == UploadSourceKind || kind == ReceiptCleanupKind || kind == LibraryCheckKind {
 		return rawPeriodicJobArgs{}, nil, errors.New("job kind requires its typed transactional producer")
 	}
 	if strings.TrimSpace(kind) == "" {

@@ -249,6 +249,36 @@ func TestUploadsBlockedKeepsTheCountForAWhile(t *testing.T) {
 	}
 }
 
+func TestNearlyFullTellsSinceWhen(t *testing.T) {
+	db := testpostgres.New(t)
+	ctx := context.Background()
+	seedChannelOwner(t, db.Pool, 1001)
+	insertChannel(t, db.Pool, 1001, 9001, true)
+	for message := range int64(3) {
+		insertStoredPart(t, db.Pool, 1001, 9001, message+1)
+	}
+	if full, err := channels.NewService(db.Pool, nil, channels.Config{PartLimit: 5}).NearlyFull(ctx, 1001); full != nil || err != nil {
+		t.Fatalf("60 percent: %+v, %v", full, err)
+	}
+	insertStoredPart(t, db.Pool, 1001, 9001, 4)
+	insertStoredPart(t, db.Pool, 1001, 9001, 5)
+	if _, err := db.Pool.Exec(ctx, "UPDATE file_parts SET created_at = '2026-01-01T00:00:00Z'::timestamptz + message_id * interval '1 day'"); err != nil {
+		t.Fatal(err)
+	}
+	full, err := channels.NewService(db.Pool, nil, channels.Config{PartLimit: 6, AutoCreate: true}).NearlyFull(ctx, 1001)
+	if err != nil || full == nil || full.Channel.ChannelID != 9001 || !full.AutoCreate || full.UsedParts != 5 ||
+		!full.Since.Equal(time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("83 percent: %+v, %v", full, err)
+	}
+	unlimited := channels.NewService(db.Pool, nil, channels.Config{})
+	if full, err := unlimited.NearlyFull(ctx, 1001); full != nil || err != nil {
+		t.Errorf("without a limit: %+v, %v", full, err)
+	}
+	if fill, err := unlimited.Fill(ctx, 9001); err != nil || fill != (channels.Fill{UsedParts: 5}) {
+		t.Errorf("Fill() = %+v, %v", fill, err)
+	}
+}
+
 func TestRolloverCompensatesDatabaseFailure(t *testing.T) {
 	db := testpostgres.New(t)
 	seedChannelOwner(t, db.Pool, 1001)

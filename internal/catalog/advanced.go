@@ -240,6 +240,22 @@ func (s *Service) ParentPaths(ctx context.Context, userID int64, ids []uuid.UUID
 	return paths, nil
 }
 
+// FolderPaths returns the path of each folder that exists.
+func (s *Service) FolderPaths(ctx context.Context, userID int64, folders []pgtype.UUID) (map[pgtype.UUID]string, error) {
+	paths := make(map[pgtype.UUID]string, len(folders))
+	if len(folders) == 0 {
+		return paths, nil
+	}
+	rows, err := s.queries.ListFolderPaths(ctx, sqlcgen.ListFolderPathsParams{UserID: userID, FolderIds: folders})
+	if err != nil {
+		return nil, fmt.Errorf("list folder paths: %w", err)
+	}
+	for _, row := range rows {
+		paths[row.FolderID] = row.Path
+	}
+	return paths, nil
+}
+
 func FileCursorValue(file *sqlcgen.File, sortBy string) string {
 	if file == nil {
 		return ""
