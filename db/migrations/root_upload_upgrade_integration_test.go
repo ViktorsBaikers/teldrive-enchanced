@@ -5,7 +5,6 @@ package migrations_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -94,8 +93,8 @@ func TestUnfinishedRootUploadOfUpstreamIsSentAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := jobs.NewUploadCleanupWorker(db.Pool, f.policy)
-	if err := worker.Work(ctx, &river.Job[jobs.UploadCleanupSweepArgs]{}); !errors.Is(err, jobs.ErrUploadCleanupIncomplete) {
-		t.Fatalf("cleanup = %v, want the old upload reported", err)
+	if err := worker.Work(ctx, &river.Job[jobs.UploadCleanupSweepArgs]{}); err != nil {
+		t.Fatalf("cleanup = %v, want the old upload left alone", err)
 	}
 	var parts int
 	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM teldrive.upload_parts p JOIN teldrive.upload_sessions s ON s.id=p.upload_id
