@@ -369,6 +369,77 @@ func TestCancelledCopyRemovesItsFile(t *testing.T) {
 	}
 }
 
+func (s *testServer) put(t *testing.T, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(s.dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStaleFilesAreRemovedAndCopiesStay(t *testing.T) {
+	server, to := startServer(t, &testServer{})
+	at := time.Date(2026, 1, 1, 3, 0, 0, 0, time.UTC)
+	stale := []string{
+		copyName("0123abcd", at) + tempSuffix, copyName("0123abcd", at.AddDate(1, 0, 0)) + tempSuffix,
+		"teldrive-0123abcd-test-0123456789abcdef.part", "teldrive-0123abcd-test-0123456789abcdef",
+	}
+	keep := []string{"photo.jpg.part", copyName("ffffffff", at) + tempSuffix, "teldrive-0123abcd-test-x.part"}
+	for day := range 20 {
+		keep = append(keep, copyName("0123abcd", at.AddDate(0, 0, day)))
+	}
+	server.put(t, slices.Concat(stale, keep)...)
+	r := dialTest(t, to)
+	names, err := r.list(t.Context(), stalePattern("0123abcd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.remove(names); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(keep)
+	if got := server.names(t); !slices.Equal(got, keep) {
+		t.Fatalf("files left:\n%v\nwant\n%v", got, keep)
+	}
+}
+
+func TestEndlessFolderIsRefused(t *testing.T) {
+	old := listingLimit
+	listingLimit = 64 << 10
+	t.Cleanup(func() { listingLimit = old })
+	server, to := startServer(t, &testServer{})
+	for i := range 2000 {
+		server.put(t, fmt.Sprintf("%0100d", i))
+	}
+	r := dialTest(t, to)
+	if _, err := r.list(t.Context(), stalePattern("0123abcd")); !errors.Is(err, ErrFolder) {
+		t.Fatalf("error = %v", err)
+	}
+	listingLimit = old
+	server.put(t, copyName("0123abcd", time.Now())+tempSuffix)
+	if names, err := r.list(t.Context(), stalePattern("0123abcd")); err != nil || len(names) != 1 {
+		t.Fatalf("the next listing: %v %v", names, err)
+	}
+}
+
+func TestPruneKeepsCorrectCopiesBesideFutureNames(t *testing.T) {
+	server, to := startServer(t, &testServer{})
+	start := time.Date(2026, 1, 1, 3, 0, 0, 0, time.UTC)
+	var past, future []string
+	for day := range 14 {
+		past = append(past, copyName("0123abcd", start.AddDate(0, 0, day)))
+		future = append(future, copyName("0123abcd", start.AddDate(5, 0, day)))
+	}
+	server.put(t, slices.Concat(past, future)...)
+	if err := dialTest(t, to).prune(t.Context(), "0123abcd", past[13], future[3]); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := server.names(t), slices.Concat(past, future[3:4]); !slices.Equal(got, want) {
+		t.Fatalf("files left:\n%v\nwant\n%v", got, want)
+	}
+}
+
 func TestPruneRemovesOnlyOwnOldCopies(t *testing.T) {
 	server, to := startServer(t, &testServer{})
 	start := time.Date(2026, 1, 1, 3, 0, 0, 0, time.UTC)
@@ -391,10 +462,10 @@ func TestPruneRemovesOnlyOwnOldCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := dialTest(t, to)
-	if err := r.prune("0123abcd", own[19]); err != nil {
+	if err := r.prune(t.Context(), "0123abcd", own[19], own[18]); err != nil {
 		t.Fatal(err)
 	}
-	want := slices.Concat(own[6:], foreign, []string{directory})
+	want := slices.Concat(own[6:], foreign, []string{stale, directory})
 	slices.Sort(want)
 	if got := server.names(t); !slices.Equal(got, want) {
 		t.Fatalf("files left:\n%v\nwant\n%v", got, want)
@@ -403,7 +474,7 @@ func TestPruneRemovesOnlyOwnOldCopies(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(server.dir, own[0]), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.prune("0123abcd", own[0]); err != nil {
+	if err := r.prune(t.Context(), "0123abcd", own[0], own[19]); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(server.names(t), own[0]) || slices.Contains(server.names(t), own[6]) {

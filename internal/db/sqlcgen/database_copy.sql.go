@@ -85,9 +85,20 @@ func (q *Queries) GetDatabaseCopySettings(ctx context.Context) (*DatabaseCopySet
 	return &i, err
 }
 
+const getDatabaseTime = `-- name: GetDatabaseTime :one
+SELECT now()::timestamptz AS now
+`
+
+func (q *Queries) GetDatabaseTime(ctx context.Context) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getDatabaseTime)
+	var now pgtype.Timestamptz
+	err := row.Scan(&now)
+	return now, err
+}
+
 const getLastGoodDatabaseCopyRun = `-- name: GetLastGoodDatabaseCopyRun :one
 SELECT id, scheduled, state, started_at, finished_at, file_name, size_bytes, row_count, error_code, error_message FROM /* TEMPLATE: schema */database_copy_runs
-WHERE state = 'succeeded' ORDER BY started_at DESC LIMIT 1
+WHERE state = 'succeeded' ORDER BY started_at > now(), started_at DESC LIMIT 1
 `
 
 func (q *Queries) GetLastGoodDatabaseCopyRun(ctx context.Context) (*DatabaseCopyRun, error) {
@@ -162,9 +173,10 @@ func (q *Queries) InterruptDatabaseCopyRuns(ctx context.Context) error {
 
 const listDatabaseCopyRuns = `-- name: ListDatabaseCopyRuns :many
 SELECT id, scheduled, state, started_at, finished_at, file_name, size_bytes, row_count, error_code, error_message FROM /* TEMPLATE: schema */database_copy_runs
-ORDER BY started_at DESC, id LIMIT $1
+ORDER BY started_at > now(), started_at DESC, id LIMIT $1
 `
 
+// A run in the future was dated by a clock that was wrong. It must not hide the newer ones.
 func (q *Queries) ListDatabaseCopyRuns(ctx context.Context, pageSize int32) ([]*DatabaseCopyRun, error) {
 	rows, err := q.db.Query(ctx, listDatabaseCopyRuns, pageSize)
 	if err != nil {

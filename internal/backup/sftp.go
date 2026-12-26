@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -47,6 +48,10 @@ const (
 // idleTimeout ends a connection that no longer moves. The tests make it shorter.
 var idleTimeout = 2 * time.Minute
 
+// listingLimit is how many bytes the other machine may send as the list of the folder, which is
+// kept in memory. It is enough for some 100,000 files.
+var listingLimit int64 = 16 << 20
+
 type target struct {
 	host     string
 	port     int
@@ -65,6 +70,7 @@ func (e *changedHostKeyError) Unwrap() error { return ErrHostKeyChanged }
 
 type remote struct {
 	files   *sftp.Client
+	conn    *idleConn
 	folder  string
 	hostKey string
 	lost    chan struct{}
@@ -72,14 +78,26 @@ type remote struct {
 }
 
 // idleConn gives every read and write new time, so only silence ends the connection.
-type idleConn struct{ net.Conn }
-
-func (c idleConn) Read(p []byte) (int, error) {
-	_ = c.SetDeadline(time.Now().Add(idleTimeout))
-	return c.Conn.Read(p)
+type idleConn struct {
+	net.Conn
+	listing atomic.Pointer[listing]
 }
 
-func (c idleConn) Write(p []byte) (int, error) {
+type listing struct {
+	left atomic.Int64
+	stop func()
+}
+
+func (c *idleConn) Read(p []byte) (int, error) {
+	_ = c.SetDeadline(time.Now().Add(idleTimeout))
+	n, err := c.Conn.Read(p)
+	if l := c.listing.Load(); l != nil && l.left.Add(-int64(n)) < 0 {
+		l.stop()
+	}
+	return n, err
+}
+
+func (c *idleConn) Write(p []byte) (int, error) {
 	_ = c.SetDeadline(time.Now().Add(idleTimeout))
 	return c.Conn.Write(p)
 }
@@ -119,7 +137,8 @@ func (t target) dial(ctx context.Context) (*remote, error) {
 		return nil, unreachable(ctx, err)
 	}
 	stop := context.AfterFunc(dialCtx, func() { _ = conn.Close() })
-	session, channels, requests, err := ssh.NewClientConn(idleConn{conn}, address, config)
+	result.conn = &idleConn{Conn: conn}
+	session, channels, requests, err := ssh.NewClientConn(result.conn, address, config)
 	if err != nil {
 		stop()
 		_ = conn.Close()
@@ -319,39 +338,66 @@ func copyName(fileID string, at time.Time) string {
 }
 
 func copyPattern(fileID string) *regexp.Regexp {
-	return regexp.MustCompile(`^teldrive-` + regexp.QuoteMeta(fileID) + `-\d{8}T\d{6}Z\.tar\.gz\.age(\.part)?$`)
+	return regexp.MustCompile(`^teldrive-` + regexp.QuoteMeta(fileID) + `-\d{8}T\d{6}Z\.tar\.gz\.age$`)
 }
 
-// prune keeps the newest copies of this installation and removes its older ones, and what stopped
-// copies have left. It touches no other file, and never the copy that was just made.
-func (r *remote) prune(fileID, made string) error {
-	entries, err := r.files.ReadDir(r.folder)
+// stalePattern matches what a copy or a test leaves when its connection is cut.
+func stalePattern(fileID string) *regexp.Regexp {
+	return regexp.MustCompile(`^teldrive-` + regexp.QuoteMeta(fileID) + `-(\d{8}T\d{6}Z\.tar\.gz\.age\.part|test-[0-9a-f]{16}(\.part)?)$`)
+}
+
+func (r *remote) list(ctx context.Context, pattern *regexp.Regexp) ([]string, error) {
+	limited, stop := context.WithCancel(ctx)
+	defer stop()
+	limit := &listing{stop: stop}
+	limit.left.Store(listingLimit)
+	r.conn.listing.Store(limit)
+	entries, err := r.files.ReadDirContext(limited, r.folder)
+	r.conn.listing.Store(nil)
 	if err != nil {
-		return r.explain(fmt.Errorf("list the copies: %w", err))
+		if limit.left.Load() < 0 {
+			return nil, fmt.Errorf("%w: it has too many files, use one for the copies alone", ErrFolder)
+		}
+		return nil, r.explain(fmt.Errorf("%w: list its files: %w", ErrFolder, err))
 	}
-	pattern := copyPattern(fileID)
-	var older, remove []string
+	var names []string
 	for _, entry := range entries {
-		name := entry.Name()
-		if !entry.Mode().IsRegular() || !pattern.MatchString(name) || name == made {
-			continue
-		}
-		if strings.HasSuffix(name, tempSuffix) {
-			remove = append(remove, name)
-		} else {
-			older = append(older, name)
+		if entry.Mode().IsRegular() && pattern.MatchString(entry.Name()) {
+			names = append(names, entry.Name())
 		}
 	}
-	slices.Sort(older)
-	if surplus := len(older) - (KeptCopies - 1); surplus > 0 {
-		remove = append(remove, older[:surplus]...)
-	}
-	for _, name := range remove {
+	return names, nil
+}
+
+func (r *remote) remove(names []string) error {
+	for _, name := range names {
 		if err := r.files.Remove(r.path(name)); err != nil {
-			return r.explain(fmt.Errorf("remove the old copy %s: %w", name, err))
+			return r.explain(fmt.Errorf("remove the old file %s: %w", name, err))
 		}
 	}
 	return nil
+}
+
+// prune keeps the newest copies of this installation and removes its older ones. It touches no other
+// file, and never the copy that was just made or the last good one before it. A name later than that
+// of the new copy comes from a clock that was wrong: its age is not known, so it goes first.
+func (r *remote) prune(ctx context.Context, fileID, made, lastGood string) error {
+	names, err := r.list(ctx, copyPattern(fileID))
+	if err != nil {
+		return err
+	}
+	names = slices.DeleteFunc(names, func(name string) bool { return name == made })
+	slices.SortFunc(names, func(a, b string) int {
+		if later := a > made; later != (b > made) {
+			if later {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	surplus := names[:max(0, len(names)-(KeptCopies-1))]
+	return r.remove(slices.DeleteFunc(surplus, func(name string) bool { return name == lastGood }))
 }
 
 // probe does with a small file all that a copy needs.

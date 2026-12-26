@@ -133,6 +133,7 @@ type Status struct {
 
 // Health is what the Problems page needs. Unlike Status it opens no secret.
 type Health struct {
+	Now            time.Time // of the database, which dates the runs
 	Enabled        bool
 	ChangedAt      time.Time
 	Last, LastGood *Run
@@ -332,17 +333,41 @@ func (s *Service) Save(ctx context.Context, in SettingsInput) (Settings, error) 
 			return Settings{}, ErrNotTested
 		}
 	}
+	before := row
 	if row, err = s.queries.UpdateDatabaseCopySettings(ctx, params); err != nil {
 		return Settings{}, fmt.Errorf("store the settings of the database copy: %w", err)
 	}
+	// Without values: whoever reads the log learns that it happened, not where the copies are.
+	if before.Host != row.Host || before.Port != row.Port || before.Username != row.Username || before.Folder != row.Folder {
+		s.logger.Info("database_copy.target_changed")
+	}
+	if in.Password != nil {
+		s.logger.Info("database_copy.password_changed")
+	}
+	s.logSwitch(before.Enabled, row.Enabled)
 	return s.settings(row)
+}
+
+func (s *Service) logSwitch(before, after bool) {
+	switch {
+	case after && !before:
+		s.logger.Info("database_copy.turned_on")
+	case before && !after:
+		s.logger.Info("database_copy.turned_off")
+	}
 }
 
 // ForgetHostKey is for a machine that was set up anew. The copy is off until the next test.
 func (s *Service) ForgetHostKey(ctx context.Context) error {
+	before, err := s.load(ctx)
+	if err != nil {
+		return err
+	}
 	if err := s.queries.ForgetDatabaseCopyHostKey(ctx); err != nil {
 		return fmt.Errorf("forget the host key: %w", err)
 	}
+	s.logger.Info("database_copy.host_key_forgotten")
+	s.logSwitch(before.Enabled, false)
 	return nil
 }
 
@@ -407,6 +432,9 @@ func (s *Service) Test(ctx context.Context, trust string) (TestResult, error) {
 	if stored == 0 {
 		return result, fmt.Errorf("%w: they changed during the test", ErrNotTested)
 	}
+	if to.hostKey == "" {
+		s.logger.Info("database_copy.host_key_trusted")
+	}
 	result.Trusted = true
 	return result, nil
 }
@@ -444,6 +472,7 @@ func (s *Service) Write(ctx context.Context, dst io.Writer) error {
 	}
 	defer unlock()
 	_, err = s.export(ctx, conn, password, dst)
+	s.logger.Info("database_copy.downloaded", "complete", err == nil)
 	return err
 }
 
@@ -493,7 +522,10 @@ func (s *Service) start(ctx context.Context, scheduled bool) (_ Run, err error) 
 	progress := &progress{id: id}
 	s.current.Store(progress)
 	begun := s.background(func() {
-		defer unlock()
+		defer func() {
+			s.current.Store(nil) // if the end was not recorded, the next lock marks the run as interrupted
+			unlock()
+		}()
 		ctx, cancel := context.WithTimeout(s.base, maxCopyTime)
 		defer cancel()
 		size, rows, err := s.copy(ctx, conn, to, password, row.FileID, stored.FileName, progress)
@@ -546,6 +578,14 @@ func (s *Service) copy(ctx context.Context, conn *pgxpool.Conn, to target, passw
 		return 0, 0, err
 	}
 	defer other.close()
+	// Before the new file, as they can be what fills the disk. Nobody else writes them: the caller has the lock.
+	stale, err := other.list(ctx, stalePattern(fileID))
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := other.remove(stale); err != nil {
+		s.logger.Warn("database_copy.old_copies_kept", "error", err)
+	}
 	size, manifest, err := other.send(ctx, name, func(dst io.Writer) (Manifest, error) {
 		return s.export(ctx, conn, password, io.MultiWriter(dst, counter{&progress.sent}))
 	}, func(src io.Reader) (Manifest, error) {
@@ -555,7 +595,11 @@ func (s *Service) copy(ctx context.Context, conn *pgxpool.Conn, to target, passw
 	if err != nil {
 		return 0, 0, err
 	}
-	if err := other.prune(fileID, name); err != nil {
+	last, err := sqlcgen.New(conn).GetLastGoodDatabaseCopyRun(ctx)
+	if err == nil || errors.Is(err, pgx.ErrNoRows) {
+		err = other.prune(ctx, fileID, name, last.FileName)
+	}
+	if err != nil {
 		s.logger.Warn("database_copy.old_copies_kept", "error", err)
 	}
 	return size, manifest.Rows(), nil
@@ -637,6 +681,11 @@ func (s *Service) Health(ctx context.Context) (Health, error) {
 	if health.LastGood, err = s.lastGood(ctx); err != nil {
 		return Health{}, err
 	}
+	now, err := s.queries.GetDatabaseTime(ctx)
+	if err != nil {
+		return Health{}, fmt.Errorf("read the time of the database: %w", err)
+	}
+	health.Now = now.Time
 	health.Hold, err = WorkersHeld(ctx, s.pool)
 	return health, err
 }
@@ -713,7 +762,7 @@ func (s *Service) Schedule() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
-			if err := s.startIfDue(s.base, time.Now()); err != nil && !errors.Is(err, ErrRunning) && s.base.Err() == nil {
+			if err := s.startIfDue(s.base); err != nil && !errors.Is(err, ErrRunning) && s.base.Err() == nil {
 				s.logger.Error("database_copy.not_started", "error", err)
 			}
 			select {
@@ -725,7 +774,7 @@ func (s *Service) Schedule() {
 	})
 }
 
-func (s *Service) startIfDue(ctx context.Context, now time.Time) error {
+func (s *Service) startIfDue(ctx context.Context) error {
 	row, err := s.queries.GetDatabaseCopySettings(ctx)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !row.Enabled {
 		return nil
@@ -748,7 +797,12 @@ func (s *Service) startIfDue(ctx context.Context, now time.Time) error {
 	if err == nil {
 		lastGood = good.StartedAt.Time
 	}
-	if !due(now, int(row.MinuteOfDay), lastGood, last) {
+	// The database dates the runs, so its clock tells how long ago they were.
+	now, err := s.queries.GetDatabaseTime(ctx)
+	if err != nil {
+		return fmt.Errorf("read the time of the database: %w", err)
+	}
+	if !due(now.Time, int(row.MinuteOfDay), lastGood, last) {
 		return nil
 	}
 	_, err = s.start(ctx, true)
@@ -756,14 +810,15 @@ func (s *Service) startIfDue(ctx context.Context, now time.Time) error {
 }
 
 // due says whether the last time of day has passed without a good copy. A server that was off
-// catches up, and a failed copy is repeated every hour.
+// catches up, and a failed copy is repeated every hour. A time in the future comes from a clock that
+// was wrong and counts as none.
 func due(now time.Time, minuteOfDay int, lastGood, last time.Time) bool {
 	now = now.UTC()
 	slot := time.Date(now.Year(), now.Month(), now.Day(), 0, minuteOfDay, 0, 0, time.UTC)
 	if slot.After(now) {
 		slot = slot.AddDate(0, 0, -1)
 	}
-	return lastGood.Before(slot) && now.Sub(last) >= retryAfter
+	return (lastGood.Before(slot) || lastGood.After(now)) && (now.Sub(last) >= retryAfter || last.After(now))
 }
 
 // WorkersHeld returns nil unless this database was restored and its workers have to stay off.

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"math/rand/v2"
 	"os"
@@ -396,7 +397,15 @@ func checkService(t *testing.T, source string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(pool, cipher, "teldrive", "test", testKeys, nil)
+	var log bytes.Buffer
+	service, err := NewService(pool, cipher, "teldrive", "test", testKeys, slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +482,7 @@ func checkService(t *testing.T, source string) {
 		t.Fatal(err)
 	}
 	// Nothing that was ever copied: the schedule starts at once, and only once.
-	if err := service.startIfDue(ctx, time.Now()); err != nil {
+	if err := service.startIfDue(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.Start(ctx); !errors.Is(err, ErrRunning) {
@@ -489,7 +498,7 @@ func checkService(t *testing.T, source string) {
 	if run.State != "succeeded" || !run.Scheduled || run.SizeBytes == nil || *run.Rows < 40000 {
 		t.Fatalf("run = %+v", run)
 	}
-	if err := service.startIfDue(ctx, time.Now()); err != nil {
+	if err := service.startIfDue(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if status, err = service.Status(ctx); err != nil || len(status.Runs) != 1 || status.LastGood == nil || status.LastGood.ID != run.ID {
@@ -512,6 +521,36 @@ func checkService(t *testing.T, source string) {
 	if err := service.Write(ctx, &fullDisk{100000}); !errors.Is(err, errFull) {
 		t.Fatalf("download that stops: %v", err)
 	}
+	waitForLock(t, service)
+	// The end of a copy that nobody could record: the next look at the runs marks it.
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION teldrive.refuse_end() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the database is away'; END $$;
+CREATE TRIGGER refuse_end BEFORE UPDATE ON teldrive.database_copy_runs FOR EACH ROW WHEN (NEW.state = 'succeeded') EXECUTE FUNCTION teldrive.refuse_end();`); err != nil {
+		t.Fatal(err)
+	}
+	server.put(t, run.FileName+tempSuffix)
+	time.Sleep(time.Second) // the name of a copy has its second
+	unrecorded, err := service.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.runs.Wait()
+	if status, err := service.Status(ctx); err != nil || status.Runs[0].ID != unrecorded.ID || status.Runs[0].State != "failed" || status.Runs[0].ErrorCode != "interrupted" {
+		t.Fatalf("run without a recorded end: %+v %v", status.Runs, err)
+	}
+	if names := server.names(t); !slices.Equal(names, []string{run.FileName, unrecorded.FileName}) {
+		t.Fatalf("files after a cut copy and a new one: %v", names)
+	}
+	if _, err := pool.Exec(ctx, "DROP TRIGGER refuse_end ON teldrive.database_copy_runs; DROP FUNCTION teldrive.refuse_end()"); err != nil {
+		t.Fatal(err)
+	}
+	// A run that a wrong clock dated hides neither the newer ones nor a missing copy.
+	if _, err := pool.Exec(ctx, `INSERT INTO teldrive.database_copy_runs(id, scheduled, file_name, state, started_at, finished_at)
+VALUES (gen_random_uuid(), true, 'from the future', 'succeeded', now() + interval '3 years', now() + interval '3 years')`); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := service.Status(ctx); err != nil || status.Runs[0].ID != unrecorded.ID || status.LastGood.ID != run.ID {
+		t.Fatalf("status with a run in the future: %+v %v", status, err)
+	}
 	other, _ := startServer(t, &testServer{})
 	if _, err := pool.Exec(ctx, "UPDATE teldrive.database_copy_settings SET port = $1", other.port); err != nil {
 		t.Fatal(err)
@@ -522,8 +561,26 @@ func checkService(t *testing.T, source string) {
 	if run := waitForRun(t, service); run.State != "failed" || run.ErrorCode != "host_key_changed" {
 		t.Fatalf("run with another host key = %+v", run)
 	}
-	if health, err := service.Health(ctx); err != nil || !health.Enabled || health.Last.ErrorCode != "host_key_changed" || health.LastGood.ID != run.ID || health.Hold != nil {
+	if health, err := service.Health(ctx); err != nil || !health.Enabled || health.Last.ErrorCode != "host_key_changed" || health.LastGood.ID != run.ID || health.Hold == nil {
 		t.Fatalf("health = %+v %v", health, err)
+	}
+	if _, err := ReleaseWorkers(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if health, err := service.Health(ctx); err != nil || health.Hold != nil {
+		t.Fatalf("health after the release = %+v %v", health, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE teldrive.database_copy_runs SET state = 'failed', error_code = 'failed' WHERE started_at < now()"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE teldrive.database_copy_runs SET started_at = started_at - interval '2 hours' WHERE started_at < now()"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.startIfDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if run := waitForRun(t, service); !run.Scheduled || run.ErrorCode != "host_key_changed" || run.FileName == "from the future" {
+		t.Fatalf("daily copy with only a future good one = %+v", run)
 	}
 	input.Port, input.Enabled = other.port, false
 	if _, err := pool.Exec(ctx, "UPDATE teldrive.database_copy_settings SET port = $1", to.port); err != nil {
@@ -532,10 +589,42 @@ func checkService(t *testing.T, source string) {
 	if settings, err := service.Save(ctx, input); err != nil || settings.HostKeyFingerprint != "" || settings.TestedAt != nil {
 		t.Fatalf("another port keeps the host key: %+v %v", settings, err)
 	}
+	if err := service.ForgetHostKey(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	for line := range strings.Lines(log.String()) {
+		if line = strings.TrimSpace(line); !strings.Contains(line, "database_copy.failed") && !strings.Contains(line, "database_copy.succeeded") {
+			told = append(told, strings.TrimPrefix(line, "level=INFO msg=database_copy."))
+		}
+	}
+	if want := []string{
+		"target_changed", "password_changed", "host_key_trusted", "turned_on", "downloaded complete=true", "downloaded complete=false",
+		`level=ERROR msg=database_copy.result_not_recorded error="ERROR: the database is away (SQLSTATE P0001)"`,
+		"target_changed", "turned_off", "host_key_forgotten",
+	}; !slices.Equal(told, want) {
+		t.Fatalf("log:\n%s", strings.Join(told, "\n"))
+	}
 	var secrets int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM teldrive.database_copy_settings s, teldrive.database_copy_runs r
 WHERE s::text || r::text LIKE '%' || $1 || '%'`, testPassword).Scan(&secrets); err != nil || secrets != 0 {
 		t.Fatalf("the password is readable in %d rows, %v", secrets, err)
+	}
+}
+
+// waitForLock waits for the end of a download that stopped: the database frees the lock of a closed
+// connection a moment later.
+func waitForLock(t *testing.T, service *Service) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		_, unlock, err := service.lock(t.Context())
+		if err == nil {
+			unlock()
+			return
+		}
+		if !errors.Is(err, ErrRunning) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
 	}
 }
 

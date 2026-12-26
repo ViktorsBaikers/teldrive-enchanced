@@ -96,6 +96,7 @@ type Querier interface {
 	GetCompletedUploadPart(ctx context.Context, arg GetCompletedUploadPartParams) (*GetCompletedUploadPartRow, error)
 	GetCompletedUploadPartProof(ctx context.Context, arg GetCompletedUploadPartProofParams) (*GetCompletedUploadPartProofRow, error)
 	GetDatabaseCopySettings(ctx context.Context) (*DatabaseCopySetting, error)
+	GetDatabaseTime(ctx context.Context) (pgtype.Timestamptz, error)
 	GetDriveStatistics(ctx context.Context, userID int64) (*GetDriveStatisticsRow, error)
 	GetEventOwnerIncarnation(ctx context.Context, userID int64) (pgtype.UUID, error)
 	GetEventStreamTicketUser(ctx context.Context, tokenHash []byte) (int64, error)
@@ -190,6 +191,7 @@ type Querier interface {
 	ListCompletedUploadPartProofs(ctx context.Context, arg ListCompletedUploadPartProofsParams) ([]*ListCompletedUploadPartProofsRow, error)
 	ListCopyDestinationOperations(ctx context.Context, arg ListCopyDestinationOperationsParams) ([]*RemoteWriteReceipt, error)
 	ListCopyOperationReceipts(ctx context.Context, arg ListCopyOperationReceiptsParams) ([]*RemoteWriteReceipt, error)
+	// A run in the future was dated by a clock that was wrong. It must not hide the newer ones.
 	ListDatabaseCopyRuns(ctx context.Context, pageSize int32) ([]*DatabaseCopyRun, error)
 	ListDeletionPendingRoots(ctx context.Context, arg ListDeletionPendingRootsParams) ([]*ListDeletionPendingRootsRow, error)
 	// Downloads use the first N enabled bots; a bot that is backing off leaves a

@@ -50,13 +50,17 @@ UPDATE /* TEMPLATE: schema */database_copy_runs
 SET state = 'failed', finished_at = now(), error_code = 'interrupted'
 WHERE state = 'running';
 
+-- name: GetDatabaseTime :one
+SELECT now()::timestamptz AS now;
+
 -- name: ListDatabaseCopyRuns :many
+-- A run in the future was dated by a clock that was wrong. It must not hide the newer ones.
 SELECT * FROM /* TEMPLATE: schema */database_copy_runs
-ORDER BY started_at DESC, id LIMIT sqlc.arg(page_size);
+ORDER BY started_at > now(), started_at DESC, id LIMIT sqlc.arg(page_size);
 
 -- name: GetLastGoodDatabaseCopyRun :one
 SELECT * FROM /* TEMPLATE: schema */database_copy_runs
-WHERE state = 'succeeded' ORDER BY started_at DESC LIMIT 1;
+WHERE state = 'succeeded' ORDER BY started_at > now(), started_at DESC LIMIT 1;
 
 -- name: GetRestoreHold :one
 SELECT * FROM /* TEMPLATE: schema */restore_hold;

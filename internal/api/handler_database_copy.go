@@ -232,7 +232,7 @@ func optionalTime(value *time.Time) gen.OptDateTime {
 }
 
 // copyProblems tells only the owner: nobody else can open the page of the copy.
-func (h *Handler) copyProblems(ctx context.Context, _ int64, now time.Time) ([]gen.Problem, error) {
+func (h *Handler) copyProblems(ctx context.Context, _ int64, _ time.Time) ([]gen.Problem, error) {
 	if h.Copies == nil || !HasRole(ctx, "owner") {
 		return nil, nil
 	}
@@ -240,12 +240,16 @@ func (h *Handler) copyProblems(ctx context.Context, _ int64, now time.Time) ([]g
 	if err != nil {
 		return nil, err
 	}
-	return copyProblemsOf(health, now), nil
+	return copyProblemsOf(health, health.Now), nil
 }
 
+// copyProblemsOf takes a time in the future, which a clock that was wrong has left, as not known.
 func copyProblemsOf(health backup.Health, now time.Time) []gen.Problem {
 	var items []gen.Problem
 	add := func(event string, severity gen.ProblemSeverity, at time.Time) *gen.Problem {
+		if at.After(now) {
+			at = now
+		}
 		items = append(items, gen.Problem{Source: gen.ProblemSourceCopy, Severity: severity, Event: event, Count: 1, FirstAt: at, LastAt: at})
 		return &items[len(items)-1]
 	}
@@ -253,7 +257,7 @@ func copyProblemsOf(health backup.Health, now time.Time) []gen.Problem {
 		add("workers_held", gen.ProblemSeverityWarning, health.Hold.RestoredAt)
 	}
 	// With the daily copy off, a failure of a copy by hand is news for a while and then history.
-	if last := health.Last; last != nil && last.State == "failed" && last.FinishedAt != nil && (health.Enabled || now.Sub(*last.FinishedAt) < copyOverdue) {
+	if last := health.Last; last != nil && last.State == "failed" && last.FinishedAt != nil && (health.Enabled || !last.FinishedAt.After(now) && now.Sub(*last.FinishedAt) < copyOverdue) {
 		add("copy_failed", gen.ProblemSeverityError, *last.FinishedAt).Reason = optionalName(last.ErrorCode)
 	}
 	if health.Enabled {
@@ -261,7 +265,7 @@ func copyProblemsOf(health backup.Health, now time.Time) []gen.Problem {
 		if health.LastGood != nil {
 			since = health.LastGood.StartedAt
 		}
-		if late := since.Add(copyOverdue); late.Before(now) {
+		if late := since.Add(copyOverdue); late.Before(now) || since.After(now) {
 			add("copy_overdue", gen.ProblemSeverityError, late)
 		}
 	}

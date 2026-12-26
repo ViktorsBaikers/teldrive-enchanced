@@ -22,6 +22,8 @@ func TestDueOncePerDayAndAgainAfterFailure(t *testing.T) {
 		"failed an hour ago":            {now: at(10, 4, 0), lastGood: at(9, 3, 0), last: at(10, 3, 0), want: true},
 		"server was off at the time":    {now: at(12, 1, 0), lastGood: at(10, 3, 0), last: at(10, 3, 0), want: true},
 		"failed by hand after good one": {now: at(10, 9, 0), lastGood: at(10, 3, 0), last: at(10, 5, 0)},
+		"good one in the future":        {now: at(10, 9, 0), lastGood: at(20, 3, 0), last: at(10, 3, 0), want: true},
+		"failed one in the future":      {now: at(10, 9, 0), lastGood: at(9, 3, 0), last: at(20, 3, 0), want: true},
 	} {
 		if got := due(test.now, 180, test.lastGood, test.last); got != test.want {
 			t.Errorf("%s: due = %v", name, got)

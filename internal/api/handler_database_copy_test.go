@@ -324,6 +324,10 @@ func TestDatabaseCopyProblems(t *testing.T) {
 		"failed by hand, off":         {backup.Health{Last: run("failed", 2)}, "copy_failed"},
 		"failed by hand long ago":     {backup.Health{Last: run("failed", 49)}, ""},
 		"running after a good one":    {backup.Health{Enabled: true, LastGood: run("succeeded", 24), Last: &backup.Run{State: "running", StartedAt: now}}, ""},
+		"good one in the future":      {backup.Health{Enabled: true, ChangedAt: ago(1), LastGood: run("succeeded", -900), Last: run("succeeded", -900)}, "copy_overdue"},
+		"turned on in the future":     {backup.Health{Enabled: true, ChangedAt: ago(-900)}, "copy_overdue"},
+		"failed in the future":        {backup.Health{Enabled: true, LastGood: run("succeeded", 26), Last: run("failed", -900)}, "copy_failed"},
+		"failed in the future, off":   {backup.Health{Last: run("failed", -900)}, ""},
 		"restored, workers still off": {backup.Health{Hold: &backup.Hold{RestoredAt: ago(1)}}, "workers_held"},
 	} {
 		var events []string
