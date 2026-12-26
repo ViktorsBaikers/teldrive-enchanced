@@ -8,6 +8,7 @@ SELECT * FROM /* TEMPLATE: schema */database_copy_settings;
 
 -- name: UpdateDatabaseCopySettings :one
 -- Another address is another machine: its host key has to be seen by a test first.
+-- Another user or folder needs a test too, but the machine stays known.
 UPDATE /* TEMPLATE: schema */database_copy_settings
 SET enabled = sqlc.arg(enabled),
     minute_of_day = sqlc.arg(minute_of_day),
@@ -16,18 +17,22 @@ SET enabled = sqlc.arg(enabled),
     username = sqlc.arg(username),
     folder = sqlc.arg(folder),
     host_key = CASE WHEN host = sqlc.arg(host) AND port = sqlc.arg(port) THEN host_key END,
+    tested_at = CASE WHEN host = sqlc.arg(host) AND port = sqlc.arg(port)
+        AND username = sqlc.arg(username) AND folder = sqlc.arg(folder) THEN tested_at END,
     password_ciphertext = COALESCE(sqlc.narg(password_ciphertext), password_ciphertext),
     updated_at = now()
 RETURNING *;
 
--- name: PinDatabaseCopyHostKey :execrows
+-- name: RecordDatabaseCopyTest :execrows
+-- Changes nothing if the settings are no longer those that were tested.
 UPDATE /* TEMPLATE: schema */database_copy_settings
-SET host_key = sqlc.arg(host_key), updated_at = now()
-WHERE host = sqlc.arg(host) AND port = sqlc.arg(port) AND host_key IS NULL;
+SET host_key = sqlc.arg(host_key), tested_at = now()
+WHERE host = sqlc.arg(host) AND port = sqlc.arg(port) AND username = sqlc.arg(username) AND folder = sqlc.arg(folder)
+    AND (host_key IS NULL OR host_key = sqlc.arg(host_key));
 
 -- name: ForgetDatabaseCopyHostKey :exec
 UPDATE /* TEMPLATE: schema */database_copy_settings
-SET host_key = NULL, enabled = FALSE, updated_at = now();
+SET host_key = NULL, tested_at = NULL, enabled = FALSE, updated_at = now();
 
 -- name: InsertDatabaseCopyRun :one
 INSERT INTO /* TEMPLATE: schema */database_copy_runs (id, scheduled, file_name)

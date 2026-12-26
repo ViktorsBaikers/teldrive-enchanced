@@ -59,7 +59,7 @@ func TestErrorCodePrefersTheRootCause(t *testing.T) {
 		"connection_lost": errors.Join(nil, fmt.Errorf("%w: %w", ErrConnectionLost, ErrFolder)),
 		"failed":          errors.New("other"),
 	} {
-		if got := errorCode(err); got != want {
+		if got := ErrorCode(err); got != want {
 			t.Errorf("code of %v = %s, want %s", err, got, want)
 		}
 	}

@@ -488,6 +488,7 @@ type DatabaseCopySetting struct {
 	Username             string             `json:"username"`
 	Folder               string             `json:"folder"`
 	HostKey              pgtype.Text        `json:"host_key"`
+	TestedAt             pgtype.Timestamptz `json:"tested_at"`
 	PrivateKeyCiphertext []byte             `json:"private_key_ciphertext"`
 	PasswordCiphertext   []byte             `json:"password_ciphertext"`
 	FileID               string             `json:"file_id"`

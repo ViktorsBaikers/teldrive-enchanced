@@ -12,12 +12,13 @@ CREATE TABLE /* TEMPLATE: schema */database_copy_settings (
     username TEXT NOT NULL DEFAULT '',
     folder TEXT NOT NULL DEFAULT '',
     host_key TEXT,
+    tested_at TIMESTAMPTZ, -- the last good test of this machine and folder, with a trusted host key
     private_key_ciphertext BYTEA NOT NULL,
     password_ciphertext BYTEA,
     file_id TEXT NOT NULL DEFAULT left(gen_random_uuid()::text, 8) CHECK (file_id ~ '^[0-9a-f]{8}$'),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (NOT enabled OR (host <> '' AND username <> '' AND folder <> ''
-        AND host_key IS NOT NULL AND password_ciphertext IS NOT NULL))
+        AND host_key IS NOT NULL AND tested_at IS NOT NULL AND password_ciphertext IS NOT NULL))
 );
 
 CREATE TABLE /* TEMPLATE: schema */database_copy_runs (

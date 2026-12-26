@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -41,6 +42,7 @@ var (
 	ErrInvalidSettings = errors.New("the settings of the database copy are not valid")
 	ErrNotConfigured   = errors.New("the database copy is not set up completely")
 	ErrRunning         = errors.New("a database copy is running already")
+	ErrNotTested       = errors.New("the settings of the database copy have not been tested yet")
 
 	hostPattern = regexp.MustCompile(`^[A-Za-z0-9._:%-]{1,253}$`)
 )
@@ -65,7 +67,8 @@ var errorCodes = []struct {
 	{ErrNotConfigured, "not_configured"},
 }
 
-func errorCode(err error) string {
+// ErrorCode returns the name of a failure, or "failed" for one without a name.
+func ErrorCode(err error) string {
 	for _, known := range errorCodes {
 		if errors.Is(err, known.err) {
 			return known.code
@@ -85,6 +88,7 @@ type Settings struct {
 	PasswordSet        bool
 	PublicKey          string
 	HostKeyFingerprint string
+	TestedAt           *time.Time // nil after a change of what was tested
 }
 
 // SettingsInput replaces all settings. Without a password the stored one stays.
@@ -109,7 +113,10 @@ type Run struct {
 	Rows         *int64
 	ErrorCode    string
 	ErrorMessage string
+	Progress     *Progress // only of a copy that this process makes
 }
+
+type Progress struct{ SentBytes, CheckedBytes int64 }
 
 // Hold says that this database came from a copy and that its workers are still off.
 type Hold struct {
@@ -124,8 +131,17 @@ type Status struct {
 	Hold     *Hold
 }
 
+// Health is what the Problems page needs. Unlike Status it opens no secret.
+type Health struct {
+	Enabled        bool
+	ChangedAt      time.Time
+	Last, LastGood *Run
+	Hold           *Hold
+}
+
 type TestResult struct {
 	HostKeyFingerprint string
+	Trusted            bool    // the host key is stored, and the copy can be turned on
 	FreeBytes          *uint64 // not every server tells it
 }
 
@@ -151,6 +167,13 @@ type Service struct {
 	base   context.Context
 	cancel context.CancelFunc
 	runs   sync.WaitGroup
+
+	current atomic.Pointer[progress]
+}
+
+type progress struct {
+	id            uuid.UUID
+	sent, checked atomic.Int64
 }
 
 func NewService(pool *pgxpool.Pool, cipher *secureblob.Cipher, schema, version string, keys Keys, logger *slog.Logger) (*Service, error) {
@@ -243,6 +266,9 @@ func (s *Service) settings(row *sqlcgen.DatabaseCopySetting) (Settings, error) {
 	if row.HostKey.Valid {
 		settings.HostKeyFingerprint, err = fingerprint(row.HostKey.String)
 	}
+	if row.TestedAt.Valid {
+		settings.TestedAt = &row.TestedAt.Time
+	}
 	return settings, err
 }
 
@@ -280,7 +306,8 @@ func (in *SettingsInput) normalize() error {
 
 func isControl(r rune) bool { return r < ' ' || r == 0x7f || r == utf8.RuneError }
 
-// Save stores the settings. The copy can be turned on only after a test of the same host and port.
+// Save stores the settings. The copy can be turned on only after a good test of the same machine,
+// user and folder.
 func (s *Service) Save(ctx context.Context, in SettingsInput) (Settings, error) {
 	if err := in.normalize(); err != nil {
 		return Settings{}, err
@@ -301,8 +328,8 @@ func (s *Service) Save(ctx context.Context, in SettingsInput) (Settings, error) 
 		switch {
 		case in.Host == "" || in.Username == "" || in.Folder == "" || in.Password == nil && row.PasswordCiphertext == nil:
 			return Settings{}, ErrNotConfigured
-		case !row.HostKey.Valid || row.Host != in.Host || int(row.Port) != in.Port:
-			return Settings{}, ErrHostKeyUnknown
+		case !row.TestedAt.Valid || row.Host != in.Host || int(row.Port) != in.Port || row.Username != in.Username || row.Folder != in.Folder:
+			return Settings{}, ErrNotTested
 		}
 	}
 	if row, err = s.queries.UpdateDatabaseCopySettings(ctx, params); err != nil {
@@ -330,9 +357,10 @@ func (s *Service) target(row *sqlcgen.DatabaseCopySetting) (target, error) {
 	return target{host: row.Host, port: int(row.Port), username: row.Username, folder: row.Folder, key: key, hostKey: row.HostKey.String}, nil
 }
 
-// Test logs in and does with a small file what a copy does. The first successful login stores the
-// host key; from then on only a machine with this key gets a copy.
-func (s *Service) Test(ctx context.Context) (TestResult, error) {
+// Test logs in and does with a small file what a copy does. A host key that is not known yet is
+// stored only if trust is its fingerprint; from then on only a machine with this key gets a copy.
+// The fingerprint in the result is that of the key that the machine shows, also after an error.
+func (s *Service) Test(ctx context.Context, trust string) (TestResult, error) {
 	row, err := s.load(ctx)
 	if err != nil {
 		return TestResult{}, err
@@ -341,33 +369,51 @@ func (s *Service) Test(ctx context.Context) (TestResult, error) {
 	if err != nil {
 		return TestResult{}, err
 	}
-	other, err := to.dial(ctx)
+	conn, unlock, err := s.lock(ctx)
 	if err != nil {
 		return TestResult{}, err
 	}
-	defer other.close()
+	defer unlock()
 	var result TestResult
+	other, err := to.dial(ctx)
+	if err != nil {
+		if changed, ok := errors.AsType[*changedHostKeyError](err); ok {
+			result.HostKeyFingerprint = changed.shown
+		}
+		return result, err
+	}
+	defer other.close()
 	if result.HostKeyFingerprint, err = fingerprint(other.hostKey); err != nil {
 		return TestResult{}, err
 	}
-	if to.hostKey == "" {
-		stored, err := s.queries.PinDatabaseCopyHostKey(ctx, sqlcgen.PinDatabaseCopyHostKeyParams{
-			HostKey: dbtypes.Text(other.hostKey), Host: row.Host, Port: row.Port,
-		})
-		if err != nil {
-			return TestResult{}, fmt.Errorf("store the host key: %w", err)
-		}
-		if stored == 0 {
-			return TestResult{}, fmt.Errorf("%w: they changed during the test", ErrInvalidSettings)
-		}
+	if to.hostKey == "" && trust != "" && trust != result.HostKeyFingerprint {
+		return result, &changedHostKeyError{shown: result.HostKeyFingerprint}
 	}
 	if err := other.probe(row.FileID); err != nil {
-		return result, err
+		return result, errors.Join(ctx.Err(), err)
 	}
 	if free, err := other.freeBytes(); err == nil {
 		result.FreeBytes = &free
 	}
+	if to.hostKey == "" && trust == "" {
+		return result, nil
+	}
+	stored, err := sqlcgen.New(conn).RecordDatabaseCopyTest(ctx, sqlcgen.RecordDatabaseCopyTestParams{
+		HostKey: dbtypes.Text(other.hostKey), Host: row.Host, Port: row.Port, Username: row.Username, Folder: row.Folder,
+	})
+	if err != nil {
+		return result, fmt.Errorf("record the test: %w", err)
+	}
+	if stored == 0 {
+		return result, fmt.Errorf("%w: they changed during the test", ErrNotTested)
+	}
+	result.Trusted = true
 	return result, nil
+}
+
+// DownloadName is no name that prune knows, so a download may lie in the folder of the copies.
+func DownloadName(at time.Time) string {
+	return "teldrive-" + at.UTC().Format(stampLayout) + copySuffix
 }
 
 func (s *Service) password(row *sqlcgen.DatabaseCopySetting) (string, error) {
@@ -392,11 +438,11 @@ func (s *Service) Write(ctx context.Context, dst io.Writer) error {
 	if err != nil {
 		return err
 	}
-	conn, err := s.pool.Acquire(ctx)
+	conn, unlock, err := s.lock(ctx)
 	if err != nil {
-		return fmt.Errorf("connect to the database: %w", err)
+		return err
 	}
-	defer conn.Release()
+	defer unlock()
 	_, err = s.export(ctx, conn, password, dst)
 	return err
 }
@@ -438,21 +484,23 @@ func (s *Service) start(ctx context.Context, scheduled bool) (_ Run, err error) 
 		}
 	}()
 	id := uuid.New()
-	stored, err := s.queries.InsertDatabaseCopyRun(ctx, sqlcgen.InsertDatabaseCopyRunParams{
+	stored, err := sqlcgen.New(conn).InsertDatabaseCopyRun(ctx, sqlcgen.InsertDatabaseCopyRunParams{
 		ID: dbtypes.UUID(id), Scheduled: scheduled, FileName: copyName(row.FileID, time.Now()),
 	})
 	if err != nil {
 		return Run{}, fmt.Errorf("record the database copy: %w", err)
 	}
+	progress := &progress{id: id}
+	s.current.Store(progress)
 	begun := s.background(func() {
 		defer unlock()
 		ctx, cancel := context.WithTimeout(s.base, maxCopyTime)
 		defer cancel()
-		size, rows, err := s.copy(ctx, conn, to, password, row.FileID, stored.FileName)
+		size, rows, err := s.copy(ctx, conn, to, password, row.FileID, stored.FileName, progress)
 		if err != nil {
 			err = errors.Join(ctx.Err(), err)
 		}
-		s.finish(context.WithoutCancel(ctx), stored, size, rows, err)
+		s.finish(context.WithoutCancel(ctx), conn, stored, size, rows, err)
 	})
 	if !begun {
 		return Run{}, fmt.Errorf("start the database copy: %w", context.Canceled)
@@ -485,23 +533,23 @@ func (s *Service) lock(ctx context.Context) (*pgxpool.Conn, func(), error) {
 		}
 		conn.Release()
 	}
-	if err := s.queries.InterruptDatabaseCopyRuns(ctx); err != nil {
+	if err := sqlcgen.New(conn).InterruptDatabaseCopyRuns(ctx); err != nil {
 		unlock()
 		return nil, nil, fmt.Errorf("record the database copy: %w", err)
 	}
 	return conn, unlock, nil
 }
 
-func (s *Service) copy(ctx context.Context, conn *pgxpool.Conn, to target, password, fileID, name string) (size, rows int64, err error) {
+func (s *Service) copy(ctx context.Context, conn *pgxpool.Conn, to target, password, fileID, name string, progress *progress) (size, rows int64, err error) {
 	other, err := to.dial(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer other.close()
 	size, manifest, err := other.send(ctx, name, func(dst io.Writer) (Manifest, error) {
-		return s.export(ctx, conn, password, dst)
+		return s.export(ctx, conn, password, io.MultiWriter(dst, counter{&progress.sent}))
 	}, func(src io.Reader) (Manifest, error) {
-		_, manifest, err := Verify(src, password)
+		_, manifest, err := Verify(io.TeeReader(src, counter{&progress.checked}), password)
 		return manifest, err
 	})
 	if err != nil {
@@ -513,7 +561,14 @@ func (s *Service) copy(ctx context.Context, conn *pgxpool.Conn, to target, passw
 	return size, manifest.Rows(), nil
 }
 
-func (s *Service) finish(ctx context.Context, run *sqlcgen.DatabaseCopyRun, size, rows int64, err error) {
+type counter struct{ *atomic.Int64 }
+
+func (c counter) Write(p []byte) (int, error) {
+	c.Add(int64(len(p)))
+	return len(p), nil
+}
+
+func (s *Service) finish(ctx context.Context, conn *pgxpool.Conn, run *sqlcgen.DatabaseCopyRun, size, rows int64, err error) {
 	ctx, cancel := context.WithTimeout(ctx, cleanupTime)
 	defer cancel()
 	params := sqlcgen.FinishDatabaseCopyRunParams{ID: run.ID, State: "succeeded"}
@@ -522,16 +577,22 @@ func (s *Service) finish(ctx context.Context, run *sqlcgen.DatabaseCopyRun, size
 		s.logger.Info("database_copy.succeeded", "file", run.FileName, "bytes", size, "rows", rows)
 	} else {
 		params.State = "failed"
-		params.ErrorCode, params.ErrorMessage = dbtypes.Text(errorCode(err)), dbtypes.Text(shorten(err.Error()))
-		s.logger.Error("database_copy.failed", "code", errorCode(err), "error", err)
+		params.ErrorCode, params.ErrorMessage = dbtypes.Text(ErrorCode(err)), dbtypes.Text(ErrorText(err))
+		s.logger.Error("database_copy.failed", "code", ErrorCode(err), "error", err)
 	}
-	if err := s.queries.FinishDatabaseCopyRun(ctx, params); err != nil {
+	queries := s.queries
+	if !conn.Conn().IsClosed() {
+		queries = sqlcgen.New(conn)
+	}
+	if err := queries.FinishDatabaseCopyRun(ctx, params); err != nil {
 		s.logger.Error("database_copy.result_not_recorded", "error", err)
 	}
 }
 
-func shorten(text string) string {
+// ErrorText is the detail of a failure, which can hold words of the other machine.
+func ErrorText(err error) string {
 	const limit = 1000
+	text := err.Error()
 	if len(text) > limit {
 		text = text[:limit]
 	}
@@ -547,23 +608,86 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if status.Settings, err = s.settings(row); err != nil {
 		return Status{}, err
 	}
-	runs, err := s.queries.ListDatabaseCopyRuns(ctx, shownRuns)
-	if err != nil {
-		return Status{}, fmt.Errorf("list database copies: %w", err)
+	if status.Runs, err = s.lastRuns(ctx, shownRuns); err != nil {
+		return Status{}, err
 	}
-	status.Runs = make([]Run, len(runs))
-	for i, run := range runs {
-		status.Runs[i] = runFromRow(run)
-	}
-	switch good, err := s.queries.GetLastGoodDatabaseCopyRun(ctx); {
-	case err == nil:
-		run := runFromRow(good)
-		status.LastGood = &run
-	case !errors.Is(err, pgx.ErrNoRows):
-		return Status{}, fmt.Errorf("find the last good database copy: %w", err)
+	if status.LastGood, err = s.lastGood(ctx); err != nil {
+		return Status{}, err
 	}
 	status.Hold, err = WorkersHeld(ctx, s.pool)
 	return status, err
+}
+
+func (s *Service) Health(ctx context.Context) (Health, error) {
+	var health Health
+	row, err := s.queries.GetDatabaseCopySettings(ctx)
+	switch {
+	case err == nil:
+		health.Enabled, health.ChangedAt = row.Enabled, row.UpdatedAt.Time
+	case !errors.Is(err, pgx.ErrNoRows):
+		return Health{}, fmt.Errorf("read the settings of the database copy: %w", err)
+	}
+	runs, err := s.lastRuns(ctx, 1)
+	if err != nil {
+		return Health{}, err
+	}
+	if len(runs) > 0 {
+		health.Last = &runs[0]
+	}
+	if health.LastGood, err = s.lastGood(ctx); err != nil {
+		return Health{}, err
+	}
+	health.Hold, err = WorkersHeld(ctx, s.pool)
+	return health, err
+}
+
+func (s *Service) lastRuns(ctx context.Context, limit int32) ([]Run, error) {
+	current := s.current.Load() // before the rows: a copy that starts now is not one that was left
+	rows, err := s.queries.ListDatabaseCopyRuns(ctx, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list database copies: %w", err)
+	}
+	runs := runsFromRows(rows)
+	if len(runs) == 0 || runs[0].State != "running" {
+		return runs, nil
+	}
+	if current != nil && current.id == runs[0].ID {
+		runs[0].Progress = &Progress{SentBytes: current.sent.Load(), CheckedBytes: current.checked.Load()}
+		return runs, nil
+	}
+	// Another server makes this copy and has the lock, or the process ended and nobody has it.
+	_, unlock, err := s.lock(ctx)
+	if errors.Is(err, ErrRunning) {
+		return runs, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	unlock()
+	if rows, err = s.queries.ListDatabaseCopyRuns(ctx, limit); err != nil {
+		return nil, fmt.Errorf("list database copies: %w", err)
+	}
+	return runsFromRows(rows), nil
+}
+
+func (s *Service) lastGood(ctx context.Context) (*Run, error) {
+	row, err := s.queries.GetLastGoodDatabaseCopyRun(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find the last good database copy: %w", err)
+	}
+	run := runFromRow(row)
+	return &run, nil
+}
+
+func runsFromRows(rows []*sqlcgen.DatabaseCopyRun) []Run {
+	runs := make([]Run, len(rows))
+	for i, row := range rows {
+		runs[i] = runFromRow(row)
+	}
+	return runs
 }
 
 func runFromRow(row *sqlcgen.DatabaseCopyRun) Run {

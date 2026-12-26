@@ -52,7 +52,7 @@ func (q *Queries) FinishDatabaseCopyRun(ctx context.Context, arg FinishDatabaseC
 
 const forgetDatabaseCopyHostKey = `-- name: ForgetDatabaseCopyHostKey :exec
 UPDATE /* TEMPLATE: schema */database_copy_settings
-SET host_key = NULL, enabled = FALSE, updated_at = now()
+SET host_key = NULL, tested_at = NULL, enabled = FALSE, updated_at = now()
 `
 
 func (q *Queries) ForgetDatabaseCopyHostKey(ctx context.Context) error {
@@ -61,7 +61,7 @@ func (q *Queries) ForgetDatabaseCopyHostKey(ctx context.Context) error {
 }
 
 const getDatabaseCopySettings = `-- name: GetDatabaseCopySettings :one
-SELECT singleton, enabled, minute_of_day, host, port, username, folder, host_key, private_key_ciphertext, password_ciphertext, file_id, updated_at FROM /* TEMPLATE: schema */database_copy_settings
+SELECT singleton, enabled, minute_of_day, host, port, username, folder, host_key, tested_at, private_key_ciphertext, password_ciphertext, file_id, updated_at FROM /* TEMPLATE: schema */database_copy_settings
 `
 
 func (q *Queries) GetDatabaseCopySettings(ctx context.Context) (*DatabaseCopySetting, error) {
@@ -76,6 +76,7 @@ func (q *Queries) GetDatabaseCopySettings(ctx context.Context) (*DatabaseCopySet
 		&i.Username,
 		&i.Folder,
 		&i.HostKey,
+		&i.TestedAt,
 		&i.PrivateKeyCiphertext,
 		&i.PasswordCiphertext,
 		&i.FileID,
@@ -195,20 +196,30 @@ func (q *Queries) ListDatabaseCopyRuns(ctx context.Context, pageSize int32) ([]*
 	return items, nil
 }
 
-const pinDatabaseCopyHostKey = `-- name: PinDatabaseCopyHostKey :execrows
+const recordDatabaseCopyTest = `-- name: RecordDatabaseCopyTest :execrows
 UPDATE /* TEMPLATE: schema */database_copy_settings
-SET host_key = $1, updated_at = now()
-WHERE host = $2 AND port = $3 AND host_key IS NULL
+SET host_key = $1, tested_at = now()
+WHERE host = $2 AND port = $3 AND username = $4 AND folder = $5
+    AND (host_key IS NULL OR host_key = $1)
 `
 
-type PinDatabaseCopyHostKeyParams struct {
-	HostKey pgtype.Text `json:"host_key"`
-	Host    string      `json:"host"`
-	Port    int32       `json:"port"`
+type RecordDatabaseCopyTestParams struct {
+	HostKey  pgtype.Text `json:"host_key"`
+	Host     string      `json:"host"`
+	Port     int32       `json:"port"`
+	Username string      `json:"username"`
+	Folder   string      `json:"folder"`
 }
 
-func (q *Queries) PinDatabaseCopyHostKey(ctx context.Context, arg PinDatabaseCopyHostKeyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, pinDatabaseCopyHostKey, arg.HostKey, arg.Host, arg.Port)
+// Changes nothing if the settings are no longer those that were tested.
+func (q *Queries) RecordDatabaseCopyTest(ctx context.Context, arg RecordDatabaseCopyTestParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordDatabaseCopyTest,
+		arg.HostKey,
+		arg.Host,
+		arg.Port,
+		arg.Username,
+		arg.Folder,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -235,9 +246,11 @@ SET enabled = $1,
     username = $5,
     folder = $6,
     host_key = CASE WHEN host = $3 AND port = $4 THEN host_key END,
+    tested_at = CASE WHEN host = $3 AND port = $4
+        AND username = $5 AND folder = $6 THEN tested_at END,
     password_ciphertext = COALESCE($7, password_ciphertext),
     updated_at = now()
-RETURNING singleton, enabled, minute_of_day, host, port, username, folder, host_key, private_key_ciphertext, password_ciphertext, file_id, updated_at
+RETURNING singleton, enabled, minute_of_day, host, port, username, folder, host_key, tested_at, private_key_ciphertext, password_ciphertext, file_id, updated_at
 `
 
 type UpdateDatabaseCopySettingsParams struct {
@@ -251,6 +264,7 @@ type UpdateDatabaseCopySettingsParams struct {
 }
 
 // Another address is another machine: its host key has to be seen by a test first.
+// Another user or folder needs a test too, but the machine stays known.
 func (q *Queries) UpdateDatabaseCopySettings(ctx context.Context, arg UpdateDatabaseCopySettingsParams) (*DatabaseCopySetting, error) {
 	row := q.db.QueryRow(ctx, updateDatabaseCopySettings,
 		arg.Enabled,
@@ -271,6 +285,7 @@ func (q *Queries) UpdateDatabaseCopySettings(ctx context.Context, arg UpdateData
 		&i.Username,
 		&i.Folder,
 		&i.HostKey,
+		&i.TestedAt,
 		&i.PrivateKeyCiphertext,
 		&i.PasswordCiphertext,
 		&i.FileID,

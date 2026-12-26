@@ -5,7 +5,7 @@ bots bot_id user_id username token_ciphertext enabled session consecutive_failur
 channel_deletion_intents channel_id intent_id requested_by state failure_code created_at updated_at
 channels channel_id user_id name selected health last_checked_at created_at updated_at
 database_copy_runs id scheduled state started_at finished_at file_name size_bytes row_count error_code error_message
-database_copy_settings singleton enabled minute_of_day host port username folder host_key private_key_ciphertext password_ciphertext file_id updated_at
+database_copy_settings singleton enabled minute_of_day host port username folder host_key tested_at private_key_ciphertext password_ciphertext file_id updated_at
 event_owner_incarnations user_id incarnation created_at
 event_owner_stream_state owner_incarnation high floor updated_at
 event_stream_allocator id stream_epoch last_position

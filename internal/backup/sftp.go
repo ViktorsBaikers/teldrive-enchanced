@@ -34,7 +34,7 @@ var (
 )
 
 const (
-	keptCopies   = 14
+	KeptCopies   = 14
 	copySuffix   = ".tar.gz.age"
 	tempSuffix   = ".part"
 	stampLayout  = "20060102T150405Z"
@@ -55,6 +55,13 @@ type target struct {
 	key      ed25519.PrivateKey
 	hostKey  string // in the form of authorized_keys; empty accepts any key once
 }
+
+type changedHostKeyError struct{ shown string }
+
+func (e *changedHostKeyError) Error() string {
+	return ErrHostKeyChanged.Error() + ": it shows " + e.shown
+}
+func (e *changedHostKeyError) Unwrap() error { return ErrHostKeyChanged }
 
 type remote struct {
 	files   *sftp.Client
@@ -99,7 +106,7 @@ func (t target) dial(ctx context.Context) (*remote, error) {
 	config.HostKeyCallback = func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		result.hostKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
 		if t.hostKey != "" && result.hostKey != t.hostKey {
-			refused = fmt.Errorf("%w: it shows %s", ErrHostKeyChanged, ssh.FingerprintSHA256(key))
+			refused = &changedHostKeyError{shown: key.Type() + " " + ssh.FingerprintSHA256(key)}
 			return refused
 		}
 		return nil
@@ -336,7 +343,7 @@ func (r *remote) prune(fileID, made string) error {
 		}
 	}
 	slices.Sort(older)
-	if surplus := len(older) - (keptCopies - 1); surplus > 0 {
+	if surplus := len(older) - (KeptCopies - 1); surplus > 0 {
 		remove = append(remove, older[:surplus]...)
 	}
 	for _, name := range remove {

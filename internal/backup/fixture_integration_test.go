@@ -44,8 +44,8 @@ INSERT INTO bot_selection_counters(user_id, operation, next_value) VALUES (1, 'u
 INSERT INTO bots(bot_id, user_id, username, token_ciphertext, session, provision_report) VALUES (10, 1, 'bot', '\x00', NULL, '[]'), (11, 1, NULL, '\x', '\x', 'null');
 INSERT INTO channel_deletion_intents(channel_id, intent_id, requested_by) VALUES (99, gen_random_uuid(), 1);
 INSERT INTO channels(channel_id, user_id, name, selected, health) VALUES (100, 1, 'Канал 📼', true, 'healthy'), (101, 1, 'old', false, 'unknown');
-INSERT INTO database_copy_settings(private_key_ciphertext, enabled, host, username, folder, host_key, password_ciphertext)
- VALUES ('\x01', true, 'nas', 'u', '/copies', 'ssh-ed25519 AAAA', '\x02');
+INSERT INTO database_copy_settings(private_key_ciphertext, enabled, host, username, folder, host_key, tested_at, password_ciphertext)
+ VALUES ('\x01', true, 'nas', 'u', '/copies', 'ssh-ed25519 AAAA', now(), '\x02');
 INSERT INTO database_copy_runs(id, scheduled, state, finished_at, file_name, size_bytes, row_count) VALUES
  (gen_random_uuid(), true, 'running', NULL, 'b', NULL, NULL), (gen_random_uuid(), true, 'succeeded', now(), 'a', 1, 2);
 INSERT INTO event_owner_incarnations(user_id) VALUES (1), (2), (3);
@@ -434,19 +434,43 @@ func checkService(t *testing.T, source string) {
 		t.Fatal(err)
 	}
 	input.Enabled, input.Password = true, nil
-	if _, err := service.Save(ctx, input); !errors.Is(err, ErrHostKeyUnknown) {
+	if _, err := service.Save(ctx, input); !errors.Is(err, ErrNotTested) {
 		t.Fatalf("turn on before a test: %v", err)
 	}
+	seen, err := service.Test(ctx, "")
+	if err != nil || seen.Trusted || !strings.Contains(seen.HostKeyFingerprint, "SHA256:") {
+		t.Fatalf("test: %+v %v", seen, err)
+	}
+	if _, err := service.Save(ctx, input); !errors.Is(err, ErrNotTested) {
+		t.Fatalf("turn on before the host key is trusted: %v", err)
+	}
 	if _, err := service.Start(ctx); !errors.Is(err, ErrHostKeyUnknown) {
-		t.Fatalf("start before a test: %v", err)
+		t.Fatalf("start before the host key is trusted: %v", err)
 	}
-	tested, err := service.Test(ctx)
-	if err != nil || !strings.Contains(tested.HostKeyFingerprint, "SHA256:") {
-		t.Fatalf("test: %+v %v", tested, err)
+	if result, err := service.Test(ctx, "ssh-ed25519 SHA256:other"); !errors.Is(err, ErrHostKeyChanged) || result.HostKeyFingerprint != seen.HostKeyFingerprint {
+		t.Fatalf("trust another host key: %+v %v", result, err)
 	}
+	if tested, err := service.Test(ctx, seen.HostKeyFingerprint); err != nil || !tested.Trusted {
+		t.Fatalf("trust the host key: %+v %v", tested, err)
+	}
+	folder := input.Folder
+	input.Folder = folder + "/other"
+	if _, err := service.Save(ctx, input); !errors.Is(err, ErrNotTested) {
+		t.Fatalf("turn on with another folder: %v", err)
+	}
+	input.Folder = folder
 	settings, err := service.Save(ctx, input)
-	if err != nil || !settings.Enabled || !settings.PasswordSet || settings.HostKeyFingerprint != tested.HostKeyFingerprint {
+	if err != nil || !settings.Enabled || !settings.PasswordSet || settings.HostKeyFingerprint != seen.HostKeyFingerprint || settings.TestedAt == nil {
 		t.Fatalf("turn on: %+v %v", settings, err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO teldrive.database_copy_runs(id, scheduled, file_name) VALUES (gen_random_uuid(), true, 'left by a crash')"); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := service.Status(ctx); err != nil || status.Runs[0].State != "failed" || status.Runs[0].ErrorCode != "interrupted" {
+		t.Fatalf("run of a process that ended: %+v %v", status.Runs, err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM teldrive.database_copy_runs"); err != nil {
+		t.Fatal(err)
 	}
 	// Nothing that was ever copied: the schedule starts at once, and only once.
 	if err := service.startIfDue(ctx, time.Now()); err != nil {
@@ -454,6 +478,12 @@ func checkService(t *testing.T, source string) {
 	}
 	if _, err := service.Start(ctx); !errors.Is(err, ErrRunning) {
 		t.Errorf("second start: %v", err)
+	}
+	if _, err := service.Test(ctx, ""); !errors.Is(err, ErrRunning) {
+		t.Errorf("test during a copy: %v", err)
+	}
+	if err := service.Write(ctx, io.Discard); !errors.Is(err, ErrRunning) {
+		t.Errorf("download during a copy: %v", err)
 	}
 	run := waitForRun(t, service)
 	if run.State != "succeeded" || !run.Scheduled || run.SizeBytes == nil || *run.Rows < 40000 {
@@ -492,11 +522,14 @@ func checkService(t *testing.T, source string) {
 	if run := waitForRun(t, service); run.State != "failed" || run.ErrorCode != "host_key_changed" {
 		t.Fatalf("run with another host key = %+v", run)
 	}
+	if health, err := service.Health(ctx); err != nil || !health.Enabled || health.Last.ErrorCode != "host_key_changed" || health.LastGood.ID != run.ID || health.Hold != nil {
+		t.Fatalf("health = %+v %v", health, err)
+	}
 	input.Port, input.Enabled = other.port, false
 	if _, err := pool.Exec(ctx, "UPDATE teldrive.database_copy_settings SET port = $1", to.port); err != nil {
 		t.Fatal(err)
 	}
-	if settings, err := service.Save(ctx, input); err != nil || settings.HostKeyFingerprint != "" {
+	if settings, err := service.Save(ctx, input); err != nil || settings.HostKeyFingerprint != "" || settings.TestedAt != nil {
 		t.Fatalf("another port keeps the host key: %+v %v", settings, err)
 	}
 	var secrets int
