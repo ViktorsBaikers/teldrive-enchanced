@@ -1,8 +1,11 @@
 package botgateway
 
 import (
+	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
@@ -13,11 +16,13 @@ func TestWithoutLookup(t *testing.T) {
 	const none = 0
 	for name, test := range map[string]struct {
 		known, busy, flooded, limited, used []int64
+		paced                               bool
 		want                                []int64
 	}{
 		"nobody knows it":                                           {want: []int64{101, 102, 103, 104}},
 		"one knows it":                                              {known: []int64{103}, want: []int64{103}},
 		"all that know it are busy":                                 {known: []int64{103}, busy: []int64{103}, want: []int64{101, 102, 104}},
+		"leased to paused films, with a rate":                       {known: []int64{103}, busy: []int64{103}, paced: true, want: []int64{103}},
 		"busy, and lookups are limited":                             {known: []int64{103}, busy: []int64{103}, limited: []int64{101, 102}, want: []int64{103}},
 		"busy, and one other bot may not look up":                   {known: []int64{103}, busy: []int64{103}, limited: []int64{101}, want: []int64{102, 104}},
 		"waits for getFile":                                         {known: []int64{103}, flooded: []int64{103}, want: []int64{101, 102, 104}},
@@ -35,7 +40,7 @@ func TestWithoutLookup(t *testing.T) {
 			in := func(ids []int64) func(int64) bool {
 				return func(id int64) bool { return slices.Contains(ids, id) }
 			}
-			runner := &UploadAwareRunner{lookupFlooded: in(test.limited), flooded: in(test.flooded)}
+			runner := &UploadAwareRunner{lookupFlooded: in(test.limited), flooded: in(test.flooded), paced: test.paced}
 			runner.load.connections = map[int64]int{}
 			for _, id := range test.busy {
 				runner.load.connections[id] = 4
@@ -82,5 +87,27 @@ func TestLeaseTheBotThatKnowsTheDocument(t *testing.T) {
 			t.Fatalf("lease = %v, %v, want bot 103", lease, err)
 		}
 		lease.Release()
+	}
+}
+
+func TestNewRunnerAsksTheFactoryForWaits(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), "postgres://test@127.0.0.1:1/test?sslmode=disable") // connects lazily
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	factory, err := telegramstore.NewFactory(telegramstore.FactoryConfig{AppID: 1, AppHash: "test", DownloadRate: 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewUploadAwareRunner(pool, new(secureblob.Cipher), factory, telegramstore.ClientRunner{}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := func(a, b func(int64) bool) bool {
+		return a != nil && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
+	}
+	if !runner.paced || !same(runner.flooded, factory.DownloadBusy) || !same(runner.lookupFlooded, factory.LookupFlooded) || !same(runner.uploadFlooded, factory.UploadFlooded) {
+		t.Fatal("the runner does not ask the factory which bots must wait")
 	}
 }

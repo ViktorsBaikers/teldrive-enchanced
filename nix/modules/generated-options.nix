@@ -249,12 +249,12 @@
     "download-stream-bots" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
       default = null;
-      description = "Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while the others have sent download-account-rate requests a second or wait out a flood wait, or when its last account fails; 1 keeps every stream on one account; applies only with download-client-pool (Default: 8) [validate: min=1,max=32]";
+      description = "Maximum Telegram accounts one download stream uses at a time; a stream starts on one and leases a further download bot only while the others have sent download-bot-rate requests a second or wait out a flood wait, or when its last account fails; 1 keeps every stream on one account; applies only with download-client-pool (Default: 8) [validate: min=1,max=32]";
     };
-    "download-account-rate" = lib.mkOption {
+    "download-bot-rate" = lib.mkOption {
       type = lib.types.nullOr (lib.types.int);
       default = null;
-      description = "File requests of up to 1 MiB that one Telegram account sends in a second before a download stream goes on through another account, or waits when there is none; Telegram answers a bot that sends more than about 16 a second with flood waits; zero sets no rate (Default: 15) [validate: min=0,max=1000]";
+      description = "File requests of up to 1 MiB that one bot sends in a second before a download stream goes on through another one, or waits when there is none; Telegram answers a bot that sends more than about 16 a second with flood waits; zero sets no rate (Default: 15) [validate: min=0,max=1000]";
     };
     "download-media-only" = lib.mkOption {
       type = lib.types.nullOr (lib.types.bool);

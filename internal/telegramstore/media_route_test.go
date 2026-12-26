@@ -1003,6 +1003,29 @@ func TestMediaRouteResendsAskTheFloodGate(t *testing.T) {
 	})
 }
 
+// The rate of the bot counts what Telegram gets, not what the reader asked for.
+func TestMediaRouteCountsEachSendInTheRate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sim := newMediaSim(t, true)
+		api, closePool := sim.client(4)
+		defer closePool()
+		sim.warm(api, 2)
+		gate := sim.factory.floodGate(42)
+		gate.rate = 1
+		sim.answer = func(context.Context, *fakeConn, bin.Decoder) error { return rpc.ErrResultLost }
+		_, _ = readFrom(t.Context(), api, 2)
+		if gate.spent != mediaResends+1 {
+			t.Errorf("counted %v of %d sends", gate.spent, mediaResends+1)
+		}
+		time.Sleep(time.Minute)
+		sim.answer = answerAfter(3 * time.Second)
+		sim.expect(api, 2, 2, mediaAnswerLimit)
+		if gate.pause() == 0 { // the first has been made up for
+			t.Error("the second request is not counted")
+		}
+	})
+}
+
 func TestMediaRouteCountsTimeoutsNotCancels(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sim := newMediaSim(t, true)

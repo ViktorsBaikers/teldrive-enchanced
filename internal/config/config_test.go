@@ -277,8 +277,8 @@ func TestValidateAllowsMoreThan32DownloadBots(t *testing.T) {
 
 func TestTelegramPoolOptionsValidate(t *testing.T) {
 	t.Parallel()
-	if cfg := Default(); cfg.Telegram.DownloadPoolConnections != 0 || cfg.Telegram.DownloadClientIdleTimeout != 5*time.Minute || cfg.Telegram.DownloadStreamBots != 8 || cfg.Telegram.DownloadAccountRate != 15 || !cfg.Telegram.DownloadMediaOnly {
-		t.Fatalf("pool defaults = %d connections, %s idle, %d stream bots, rate %d, media-only %t", cfg.Telegram.DownloadPoolConnections, cfg.Telegram.DownloadClientIdleTimeout, cfg.Telegram.DownloadStreamBots, cfg.Telegram.DownloadAccountRate, cfg.Telegram.DownloadMediaOnly)
+	if cfg := Default(); cfg.Telegram.DownloadPoolConnections != 0 || cfg.Telegram.DownloadClientIdleTimeout != 5*time.Minute || cfg.Telegram.DownloadStreamBots != 8 || cfg.Telegram.DownloadBotRate != 15 || !cfg.Telegram.DownloadMediaOnly {
+		t.Fatalf("pool defaults = %d connections, %s idle, %d stream bots, rate %d, media-only %t", cfg.Telegram.DownloadPoolConnections, cfg.Telegram.DownloadClientIdleTimeout, cfg.Telegram.DownloadStreamBots, cfg.Telegram.DownloadBotRate, cfg.Telegram.DownloadMediaOnly)
 	}
 	for _, test := range []struct {
 		connections int

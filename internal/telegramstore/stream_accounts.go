@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gotd/td/tg"
@@ -27,6 +28,9 @@ const (
 	furtherTimeout = 5 * time.Second
 	// maxSearchAccounts is how many accounts may fail before the work of one request fails.
 	maxSearchAccounts = 4
+	// idleRelease is how long a further account may serve nothing before a stream that waits for
+	// no chunk gives it back. A paused film would otherwise keep its bots from other films and from uploads.
+	idleRelease = 10 * time.Second
 )
 
 // streamAccounts are the Telegram accounts of one download session. It starts
@@ -54,7 +58,8 @@ type streamAccount struct {
 	session *gotdDownloadSession
 	slot    *floodGateSlot
 	active  int
-	trusted bool // the first account, or one that has served a chunk
+	idle    *time.Timer // gives a further account back; nil while it is active
+	trusted bool        // the first account, or one that has served a chunk
 }
 
 func newStreamAccounts(ctx context.Context, first *gotdDownloadSession, limit int, lease func(context.Context, []int64) (*gotdDownloadSession, error)) *streamAccounts {
@@ -65,8 +70,36 @@ func newStreamAccounts(ctx context.Context, first *gotdDownloadSession, limit in
 }
 
 func (a *streamAccounts) join(session *gotdDownloadSession) {
-	a.live = append(a.live, &streamAccount{session: session, slot: &floodGateSlot{failFast: true}, trusted: len(a.used) == 0})
+	account := &streamAccount{session: session, slot: session.slot, trusted: len(a.used) == 0}
+	if account.slot == nil {
+		account.slot = &floodGateSlot{failFast: true}
+	}
+	a.live = append(a.live, account)
 	a.used = append(a.used, session.accountID)
+	a.rest(account)
+}
+
+// rest gives a further account back when it, and then the stream, serves nothing for idleRelease.
+// The caller holds the lock.
+func (a *streamAccounts) rest(account *streamAccount) {
+	if account.session.accounts == a {
+		return
+	}
+	account.idle = time.AfterFunc(idleRelease, func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		index := slices.Index(a.live, account)
+		if a.closed || account.active > 0 || index < 0 || len(a.live) == 1 {
+			return
+		}
+		if slices.ContainsFunc(a.live, func(other *streamAccount) bool { return other.active > 0 }) {
+			a.rest(account) // it may have to take over a chunk
+			return
+		}
+		a.live = slices.Delete(a.live, index, index+1)
+		a.used = slices.DeleteFunc(a.used, func(id int64) bool { return id == account.session.accountID })
+		a.leave(account)
+	})
 }
 
 // close releases the further accounts. The first one belongs to the session.
@@ -82,6 +115,9 @@ func (a *streamAccounts) close() {
 
 // leave gives back a further account; Close of a pooled session does not block.
 func (a *streamAccounts) leave(account *streamAccount) {
+	if account.idle != nil {
+		account.idle.Stop()
+	}
 	if account.session.accounts != a {
 		_ = account.session.Close()
 	}
@@ -167,7 +203,9 @@ func (a *streamAccounts) done(account *streamAccount, served bool) {
 		a.answered()
 	}
 	a.mu.Lock()
-	account.active--
+	if account.active--; account.active == 0 && !a.closed && slices.Contains(a.live, account) {
+		a.rest(account)
+	}
 	account.trusted = account.trusted || served
 	report := served && !a.widened && account.session.accounts != a
 	a.widened = a.widened || report
@@ -184,8 +222,9 @@ func (a *streamAccounts) done(account *streamAccount, served bool) {
 // flood waits this chunk was answered with; last is the latest of them.
 // A late chunk has already timed out on an account: it does not try an untested
 // one when a trusted one is free within furtherTimeout, so delays do not add up.
-// shared reports that the stream has another account to turn to.
-func (a *streamAccounts) acquire(ctx context.Context, floods map[*streamAccount]int, last error, late bool) (account *streamAccount, shared bool, err error) {
+// shared reports that the stream has another account to turn to, taken that the request
+// is counted already in the rate of the account.
+func (a *streamAccounts) acquire(ctx context.Context, floods map[*streamAccount]int, last error, late bool, taken *atomic.Bool) (account *streamAccount, shared bool, err error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
@@ -211,7 +250,15 @@ func (a *streamAccounts) acquire(ctx context.Context, floods map[*streamAccount]
 			}
 		}
 		if free != nil {
-			free.active++
+			ok, counted := free.slot.take()
+			if !ok { // another stream was faster
+				a.mu.Unlock()
+				continue
+			}
+			taken.Store(counted)
+			if free.active++; free.idle != nil {
+				free.idle.Stop()
+			}
 			shared = len(a.live) > 1
 			a.mu.Unlock()
 			return free, shared, nil
@@ -429,10 +476,12 @@ func (r *accountRange) forget(account *streamAccount, err error) bool {
 
 func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte, error) {
 	floods := make(map[*streamAccount]int)
+	var failed []*streamAccount
 	var last error
 	late := false
 	for {
-		account, shared, err := r.accounts.acquire(ctx, floods, last, late)
+		var taken atomic.Bool
+		account, shared, err := r.accounts.acquire(ctx, floods, last, late, &taken)
 		if err != nil {
 			return nil, chunkError(plan, err)
 		}
@@ -446,17 +495,16 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 			err = errDocumentReplaced
 		}
 		if err == nil {
-			payload, err = located.source.fetch(callCtx, r.reader, plan, func() bool { return r.accounts.others(account) })
+			payload, err = located.source.fetch(context.WithValue(callCtx, takenKey{}, &taken), r.reader, plan, func() bool { return r.accounts.others(account) })
 		}
 		cancel()
 		r.accounts.done(account, err == nil)
 		var flood *floodedError
-		if err != nil && located.err == nil && ctx.Err() == nil && !errors.As(err, &flood) && !aboutDocument(err) {
-			// The next reads go to an account that works.
-			account.session.documents.forget(ctx, account.session.clientID, r.request)
-		}
 		switch {
 		case err == nil:
+			for _, account := range failed { // the next reads go to an account that works
+				account.session.documents.forget(ctx, account.session.clientID, r.request)
+			}
 			return payload, nil
 		case ctx.Err() != nil:
 			return nil, err
@@ -469,6 +517,9 @@ func (r *accountRange) fetch(ctx context.Context, plan telegramReadPlan) ([]byte
 			return nil, err
 		default:
 			late = late || errors.Is(err, context.DeadlineExceeded)
+			if located.err == nil && !aboutDocument(err) {
+				failed = append(failed, account)
+			}
 		}
 	}
 }

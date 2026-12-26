@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"sync"
 	"sync/atomic"
@@ -63,8 +64,8 @@ type floodGate struct {
 	mu        sync.Mutex
 	deadlines map[uint32]floodDeadline // only methods whose wait has not passed
 
-	// rate is how many upload.getFile a second the account should send, zero for any number.
-	// Telegram takes a burst and then a steady number a second from each account, and refuses
+	// rate is how many upload.getFile a second a bot should send, zero for any number.
+	// Telegram takes a burst and then a steady number a second from each bot, and refuses
 	// all requests for a second or two when there are more.
 	rate  int
 	spent float64 // requests that the rate has not made up for yet
@@ -96,7 +97,19 @@ func (g *floodGate) pause() time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.recover()
-	return time.Duration(max(0, g.spent+1-float64(g.rate)) / float64(g.rate) * float64(time.Second))
+	return time.Duration(math.Ceil(max(0, g.spent+1-float64(g.rate)) / float64(g.rate) * float64(time.Second)))
+}
+
+// take spends one upload.getFile if the rate allows it now.
+func (g *floodGate) take() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.recover()
+	if g.spent+1 > float64(g.rate) {
+		return false
+	}
+	g.spent++
+	return true
 }
 
 func newFloodGate(accountID int64, clock floodClock, maxWait time.Duration) *floodGate {
@@ -277,7 +290,9 @@ func (g *floodGate) again(next tg.Invoker) telegram.InvokeFunc {
 		if err := g.admit(ctx, rpcKey(input)); err != nil {
 			return err
 		}
-		g.spend(rpcKey(input))
+		if taken, ok := ctx.Value(takenKey{}).(*atomic.Bool); !ok || !taken.CompareAndSwap(true, false) {
+			g.spend(rpcKey(input))
+		}
 		return next.Invoke(ctx, input, output)
 	}
 }
@@ -291,6 +306,9 @@ func rpcType(input bin.Encoder) string {
 
 type floodGateSlotKey struct{}
 
+// takenKey holds whether the next upload.getFile of the context is counted already.
+type takenKey struct{}
+
 // floodGateSlot learns the gate of the account that served a request, so a
 // caller can wait for a method's flood outside its per-attempt timeout.
 type floodGateSlot struct {
@@ -299,6 +317,7 @@ type floodGateSlot struct {
 	// failFast makes upload.getFile return a floodedError instead of waiting, so
 	// that the caller can send it on another account.
 	failFast bool
+	owner    bool // the user's own account, which the rate is not for
 }
 
 // floodedError reports that the account must wait before it may send the request.
@@ -314,12 +333,30 @@ func (s *floodGateSlot) remaining() time.Duration {
 		return 0
 	}
 	left, _ := g.remaining(tg.UploadGetFileRequestTypeID)
-	return max(left, g.pause())
+	return max(left, s.pause(g))
+}
+
+// take spends one request of the account's rate. It reports false when the account should wait
+// first, and counted when the request must not be counted again.
+func (s *floodGateSlot) take() (ok, counted bool) {
+	g := s.gate.Load()
+	if g == nil || g.rate <= 0 || s.owner {
+		return true, false
+	}
+	counted = g.take()
+	return counted, counted
+}
+
+func (s *floodGateSlot) pause(g *floodGate) time.Duration {
+	if s.owner {
+		return 0
+	}
+	return g.pause()
 }
 
 func (s *floodGateSlot) Wait(ctx context.Context, key uint32) error {
 	if g := s.gate.Load(); g != nil {
-		if pause := g.pause(); pause > 0 && key == tg.UploadGetFileRequestTypeID {
+		if pause := s.pause(g); pause > 0 && key == tg.UploadGetFileRequestTypeID {
 			if err := g.clock.sleep(ctx, pause); err != nil {
 				return err
 			}

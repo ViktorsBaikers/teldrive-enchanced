@@ -294,6 +294,7 @@ type mediaRoutes struct {
 	regular  func(ctx context.Context, dc int) (tg.Invoker, error)
 	wrap     func(tg.Invoker) tg.Invoker
 	flooded  func() bool // the account must wait before the method
+	spend    func()      // counts a request that the account sends besides the one of the caller
 	// noteFlood makes the account wait after a flood of the media-only addresses.
 	noteFlood func(ctx context.Context, input bin.Encoder, err error) error
 
@@ -626,6 +627,7 @@ func (r *mediaRoute) race(ctx context.Context, attempt *mediaAttempt, seen int, 
 						<-r.seconds
 					}
 				}()
+				r.spend()
 				return r.invokeRegular(raceCtx, encodedRequest(request.Buf), box)
 			})
 		case <-ctx.Done():
@@ -707,6 +709,9 @@ func (r *mediaRoute) invokeMedia(ctx context.Context, attempt *mediaAttempt, inp
 		return errMediaRouteEnded
 	}
 	for resends := 0; ; resends++ {
+		if resends > 0 {
+			r.spend()
+		}
 		r.count("media_only")
 		err := attempt.pool.Invoke(ctx, input, output)
 		if _, answered := tgerr.As(err); err == nil || answered || ctx.Err() != nil {

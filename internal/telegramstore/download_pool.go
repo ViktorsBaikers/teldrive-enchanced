@@ -107,6 +107,7 @@ type downloadClientEntry struct {
 	err      error
 	refs     int
 	lastUsed time.Time
+	slot     *floodGateSlot
 }
 
 func NewDownloadClientPool(leaser AccountLeaser, config DownloadClientPoolConfig, c cache.Cacher) (*DownloadClientPool, error) {
@@ -244,6 +245,7 @@ func (p *DownloadClientPool) openDownloadSession(ctx context.Context, userID int
 			downloadReadBuffers:  p.config.ReadBuffers,
 			downloadReadParallel: p.config.ReadParallel,
 			documents:            p.documents,
+			slot:                 entry.slot,
 		}, nil
 	case <-ctx.Done():
 		release()
@@ -288,6 +290,7 @@ func (p *DownloadClientPool) lease(key downloadClientKey) (*downloadClientEntry,
 	entryCtx, cancel := context.WithCancel(p.ctx)
 	entry := &downloadClientEntry{
 		key: key, ctx: entryCtx, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}), refs: 1, lastUsed: time.Now(),
+		slot: &floodGateSlot{failFast: true, owner: key.accountID == key.userID},
 	}
 	p.entries[key] = entry
 	return entry, true, nil

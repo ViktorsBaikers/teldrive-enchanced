@@ -61,6 +61,7 @@ type UploadAwareRunner struct {
 	fallback      telegramstore.Runner
 	downloadBots  int
 	flooded       func(botID int64) bool // must or should wait before upload.getFile
+	paced         bool                   // flooded also tells which bots have enough to do
 	uploadFlooded func(botID int64) bool
 	lookupFlooded func(botID int64) bool // must wait before channels.getMessages
 	runBotFunc    func(context.Context, int64, *sqlcgen.Bot, int, func(context.Context, *tg.Client) error) error
@@ -86,7 +87,7 @@ func NewUploadAwareRunner(pool *pgxpool.Pool, cipher *secureblob.Cipher, factory
 	}
 	return &UploadAwareRunner{
 		queries: queries, selector: selector, cipher: cipher, factory: factory, fallback: fallback,
-		downloadBots: downloadBots, flooded: factory.DownloadBusy, uploadFlooded: factory.UploadFlooded, lookupFlooded: factory.LookupFlooded,
+		downloadBots: downloadBots, flooded: factory.DownloadBusy, paced: factory.PacesDownloads(), uploadFlooded: factory.UploadFlooded, lookupFlooded: factory.LookupFlooded,
 	}, nil
 }
 
@@ -293,7 +294,7 @@ func (r *UploadAwareRunner) withoutLookup(bots, ready []*sqlcgen.Bot, used []int
 	}
 	limited := waiting > 1 // a single bot can have a wait of its own
 	known := some(ready, knows)
-	if len(known) > 0 && (limited || r.load.anyUnused(known)) {
+	if len(known) > 0 && (limited || r.paced || r.load.anyUnused(known)) {
 		return known
 	}
 	if limited {

@@ -4,10 +4,14 @@ import (
 	"context"
 	"io"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
@@ -133,6 +137,93 @@ func TestReadsLeaveABotThatServesNoFile(t *testing.T) {
 		}
 		if slow != 1 {
 			t.Fatalf("%d of 6 reads were slow, want only the first on the bot that fails", slow)
+		}
+	})
+}
+
+// The short reads of a mount are sessions of their own: together they keep to the rate too.
+func TestSessionsShareTheRateOfTheirBot(t *testing.T) {
+	inSim(t, 4*telegramReadChunk, 4, DownloadClientPoolConfig{StreamBots: 4}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		for _, bot := range sim.bots {
+			bot.gate.rate = 4
+		}
+		if _, err := readSim(t, sim, pool, 0); err != nil {
+			t.Fatal(err)
+		}
+		for range 10 {
+			var reads sync.WaitGroup
+			for range 6 {
+				reads.Go(func() {
+					if _, err := readSim(t, sim, pool, 0); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			reads.Wait()
+		}
+		for _, bot := range sim.bots {
+			if bot.floods > 0 {
+				t.Errorf("bot %d met %d flood waits", bot.id, bot.floods)
+			}
+		}
+	})
+}
+
+// A paused film gives its further bots back, and goes on when it is played again.
+func TestPausedStreamGivesItsBotsBack(t *testing.T) {
+	inSim(t, 160*telegramReadChunk, 8, DownloadClientPoolConfig{StreamBots: 8}, func(t *testing.T, sim *simTelegram, pool *DownloadClientPool) {
+		for _, bot := range sim.bots {
+			bot.gate.rate = 4
+		}
+		session, err := pool.OpenDownloadSession(t.Context(), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		reader := openSimRange(t, session, 0)
+		defer reader.Close()
+		leases := func() int {
+			synctest.Wait()
+			sim.mu.Lock()
+			defer sim.mu.Unlock()
+			return sim.leases
+		}
+		got := make([]byte, 80*telegramReadChunk)
+		if _, err := io.ReadFull(reader, got); err != nil {
+			t.Fatal(err)
+		}
+		before := leases()
+		time.Sleep(time.Minute)
+		if after := leases(); before < 3 || after != 1 {
+			t.Fatalf("bots of the stream = %d, after a minute of pause %d", before, after)
+		}
+		rest, err := io.ReadAll(reader)
+		if err != nil || !slices.Equal(append(got, rest...), sim.source) {
+			t.Fatalf("read %d bytes more, %v", len(rest), err)
+		}
+	})
+}
+
+func TestFactoryPacesTheDownloadsOfBots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		factory, err := NewFactory(FactoryConfig{AppID: 1, AppHash: "test", DownloadRate: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		api := tg.NewClient(factory.wrapInvoker(55, telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error { return nil })))
+		slot := &floodGateSlot{failFast: true}
+		ctx := context.WithValue(t.Context(), floodGateSlotKey{}, slot)
+		for i := range 2 {
+			if factory.DownloadBusy(55) {
+				t.Fatalf("busy after %d requests", i)
+			}
+			_, _ = api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputDocumentFileLocation{}})
+		}
+		if !factory.PacesDownloads() || !factory.DownloadBusy(55) || slot.remaining() <= 0 || factory.LookupFlooded(55) {
+			t.Fatal("the bot is not busy after the requests of a second")
+		}
+		if slot.owner = true; slot.remaining() > 0 {
+			t.Fatal("the rate of bots holds for the owner's account")
 		}
 	})
 }

@@ -414,6 +414,7 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 			},
 			routes:  make(map[int]*mediaRoute),
 			flooded: func() bool { return flooded(accountID) },
+			spend:   func() {},
 			noteFlood: func(ctx context.Context, input bin.Encoder, err error) error {
 				return f.floodGate(accountID).noteAnswer(ctx, input, err, slog.Default())
 			},
@@ -423,6 +424,7 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 	}
 	if f.config.DownloadMediaOnly {
 		router.media = routes("upload.getFile", metrics.AddTelegramDownloadRequest, &f.mediaFailures, f.DownloadFlooded)
+		router.media.spend = func() { f.floodGate(accountID).spend(tg.UploadGetFileRequestTypeID) }
 	}
 	if f.config.UploadMediaOnly {
 		router.saves = routes("upload.saveBigFilePart", metrics.AddTelegramUploadRequest, &f.mediaSaveFailures, f.UploadFlooded)
@@ -561,6 +563,9 @@ func (f *Factory) floodGate(accountID int64) *floodGate {
 	}
 	return gate
 }
+
+// PacesDownloads reports whether bots have a rate of upload.getFile that DownloadBusy tells of.
+func (f *Factory) PacesDownloads() bool { return f.config.DownloadRate > 0 }
 
 // DownloadFlooded reports whether the account must wait before upload.getFile.
 func (f *Factory) DownloadFlooded(accountID int64) bool {
