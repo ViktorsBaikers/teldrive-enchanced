@@ -147,6 +147,7 @@ type watchedTelegram struct {
 	t       *testing.T
 	there   map[int64][]int64
 	denied  map[int64][]int64 // listed, but not found when asked for
+	empty   []int64           // listed with a document that has no content
 	failure map[int64]error
 	listed  []int64
 	asked   map[int64][]int64
@@ -161,7 +162,7 @@ func (s *watchedTelegram) ListDocumentMessages(_ context.Context, in telegramsto
 	s.listed = append(s.listed, in.ChannelID)
 	page := telegramstore.DocumentMessagePage{Exhausted: true}
 	for _, id := range s.there[in.ChannelID] {
-		page.Messages = append(page.Messages, telegramstore.DocumentMessage{ID: id, CreatedAt: time.Unix(0, 0)})
+		page.Messages = append(page.Messages, telegramstore.DocumentMessage{ID: id, CreatedAt: time.Unix(0, 0), Empty: slices.Contains(s.empty, id)})
 	}
 	return page, s.failure[in.ChannelID]
 }
@@ -173,21 +174,21 @@ func (s *watchedTelegram) DocumentsExist(_ context.Context, _, channel int64, id
 	s.asked[channel] = append(s.asked[channel], ids...)
 	exist := make(map[int64]bool)
 	for _, id := range ids {
-		exist[id] = slices.Contains(s.there[channel], id) && !slices.Contains(s.denied[channel], id)
+		exist[id] = slices.Contains(s.there[channel], id) && !slices.Contains(s.denied[channel], id) && !slices.Contains(s.empty, id)
 	}
 	return exist, s.failure[channel]
 }
 
 func TestLibraryCheckMarksAndNeverDeletes(t *testing.T) {
 	catalog := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}, {ChannelID: 2, UserID: 7}, {ChannelID: 3, UserID: 8}, {ChannelID: 4, UserID: 7}}}
-	catalog.add(1, 0, 10, 11, 12)
+	catalog.add(1, 0, 10, 11, 12, 13)
 	catalog.parts[1].lost = true // there again
 	for message := range int64(1200) {
 		catalog.add(2, 0, message+1)
 	}
 	catalog.add(3, 0, 30)
 	catalog.add(4, 0, 40)
-	telegram := &watchedTelegram{t: t, there: map[int64][]int64{1: {10, 11, 99}, 2: {1}}, failure: map[int64]error{4: telegramstore.ErrInvalidRequest}}
+	telegram := &watchedTelegram{t: t, there: map[int64][]int64{1: {10, 11, 13, 99}, 2: {1}}, empty: []int64{13}, failure: map[int64]error{4: telegramstore.ErrInvalidRequest}}
 	worker := NewLibraryCheckWorker(nil, telegram)
 	worker.queries = sqlcgen.New(catalog)
 
@@ -195,8 +196,8 @@ func TestLibraryCheckMarksAndNeverDeletes(t *testing.T) {
 	if !errors.Is(err, telegramstore.ErrInvalidRequest) {
 		t.Errorf("Work() = %v, want the error of the channel that did not answer", err)
 	}
-	if got := catalog.lost(1); !slices.Equal(got, []int64{12}) {
-		t.Errorf("lost parts of the readable channel = %v, want [12]", got)
+	if got := catalog.lost(1); !slices.Equal(got, []int64{12, 13}) {
+		t.Errorf("lost parts of the readable channel = %v, want [12 13]", got)
 	}
 	if lost := append(catalog.lost(2), catalog.lost(4)...); len(lost) != 0 || catalog.channels[1].Health != sqlcgen.ChannelHealthDegraded {
 		t.Errorf("channels that cannot be read: marked %v, health %q", lost, catalog.channels[1].Health)

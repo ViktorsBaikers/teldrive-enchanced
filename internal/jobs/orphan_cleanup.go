@@ -644,9 +644,13 @@ func (w *channelSweep) run(ctx context.Context, channels []*sqlcgen.Channel) err
 		}
 		if unreadable {
 			health = sqlcgen.ChannelHealthDegraded
+			reason := "Telegram does not show a large share of this channel"
+			if e != nil {
+				reason = e.Error()
+			}
 			slog.WarnContext(ctx, "orphan_cleanup.channel_not_readable",
 				"missing_parts", len(absent), "parts", stored,
-				"reason", "Telegram does not show a large share of this channel",
+				"reason", reason,
 				"consequence", "its files are not added to the list of broken files; the Storage page shows which channel it is")
 		}
 		if channel.Health != health && (unreadable || channel.Health == sqlcgen.ChannelHealthDegraded) {
