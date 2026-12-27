@@ -39,6 +39,8 @@ type mediaSim struct {
 	// answer replaces the answer of the media-only pools.
 	answer func(ctx context.Context, conn *fakeConn, output bin.Decoder) error
 	media  *fakeDC
+	// probed, if set, answers the media-only reads instead, by their size.
+	probed func(limit int) error
 	// before, if set, runs before a regular pool answers a getFile.
 	before func(ctx context.Context) error
 	// refuseRegular is the error of DC, if any.
@@ -191,6 +193,15 @@ func (c mediaConn) Invoke(ctx context.Context, input bin.Encoder, output bin.Dec
 		return c.sim.save("media_only", &request, output)
 	}
 	if _, ok := output.(*fileAnswer); ok && c.sim.answer == nil {
+		if c.sim.probed != nil {
+			var read tg.UploadGetFileRequest
+			if err := read.Decode(&request); err != nil {
+				return err
+			}
+			if err := c.sim.probed(read.Limit); err != nil {
+				return err
+			}
+		}
 		answerFile(output, &tg.UploadFile{Bytes: []byte{byte(10 * c.at)}})
 		return nil
 	}
@@ -820,7 +831,7 @@ func TestMediaRouteSilentConnections(t *testing.T) {
 		other, closeOther := sim.client(2)
 		defer closeOther()
 		sim.expect(other, 2, 20, fakeOpenTime) // only this client failed
-		time.Sleep(mediaRetry - time.Second)
+		time.Sleep(9 * time.Second)
 		sim.expect(api, 2, 2, 0)
 		time.Sleep(time.Second)
 		sim.expect(api, 2, 2, 0)

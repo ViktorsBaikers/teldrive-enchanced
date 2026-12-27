@@ -407,7 +407,7 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 	router.homeDC = client.Config().ThisDC
 	routes := func(method string, count func(string), failures *mediaFailures, flooded func(int64) bool) *mediaRoutes {
 		media := &mediaRoutes{
-			method: method, count: count,
+			method: method, count: count, account: accountID,
 			home: router.homeDC, limit: min(f.config.DialTimeout, mediaOpenLimit),
 			pacer: pacer, failures: failures, regular: router.regular, wrap: wrap,
 			open: func(ctx context.Context, dc int) (*cancelSafePool, error) {
