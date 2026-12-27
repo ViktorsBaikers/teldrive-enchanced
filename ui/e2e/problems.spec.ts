@@ -164,7 +164,7 @@ test("problems say what happened, how often, what it concerns and what helps", a
   await expect(request).toContainText(
     "http.request · uploadPart · service_unavailable · HTTP 500 · SQLSTATE 42P01",
   );
-  await expect(lost).toContainText("gone from Telegram. Last file: holiday.mkv");
+  await expect(lost).toContainText("gone from Telegram or damaged there. Last file: holiday.mkv");
   await expect(lost).toContainText("Count: 12");
   await expect(lost.getByRole("link", { name: "Open storage" })).toHaveAttribute(
     "href",
