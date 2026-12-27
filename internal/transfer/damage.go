@@ -18,16 +18,17 @@ import (
 const (
 	// damageProofTime bounds the second read of a block, for which a client waits.
 	damageProofTime = 30 * time.Second
-	// damageProofAge is how long a proof stands for the next failures of its block: the download
-	// cache repeats a failed read ten times.
+	// damageProofAge is how long the outcome of a proof stands for the next failures of its block: the
+	// download cache repeats a failed read ten times.
 	damageProofAge = time.Minute
 )
 
 // DamagedBlockError reports an encrypted block that Telegram gave completely twice, the second time to
 // another account if one was free, and that decrypted neither time, while another block of its part does.
 type DamagedBlockError struct {
-	Offset int64 // of the block in the content of the part
-	err    error
+	Offset     int64 // of the block in the content of the part
+	start, end int64 // of the block in the file
+	err        error
 }
 
 func (e *DamagedBlockError) Error() string { return "damaged in Telegram: " + e.err.Error() }
@@ -61,50 +62,91 @@ func (b *blockReader) read(ctx context.Context, block int64) error {
 
 // proveDamage returns err as a DamagedBlockError if the block is damaged in Telegram. A wrong key, a
 // broken connection or a short answer leaves err as it is.
-func (r *downloadReader) proveDamage(part *sqlcgen.FilePart, err error) error {
+func (r *downloadReader) proveDamage(segment downloadSegment, err error) error {
+	part := segment.part
 	failed, ok := errors.AsType[*contentcrypto.BlockError](err)
 	if !ok || !failed.Complete(part.StoredSize.Int64) {
 		return err
 	}
-	damaged := &DamagedBlockError{Offset: failed.Block * contentcrypto.BlockDataSize, err: err}
-	proofKey, proven := cache.Key("crypto", "damaged", part.ChannelID, part.MessageID, failed.Block), false
-	if r.headers != nil && r.headers.Get(r.ctx, proofKey, &proven) == nil && proven {
-		return damaged
-	}
-	ctx, cancel := context.WithTimeout(r.ctx, damageProofTime)
-	defer cancel()
-	cipher, cipherErr := r.partCipher(part.Salt.String)
-	if cipherErr != nil {
-		return err
-	}
+	ctx := context.WithoutCancel(r.ctx) // other readers of the block wait for the same proof
 	if session, ok := r.session.(telegramstore.AccountSession); ok {
 		ctx = telegramstore.WithAvoidedAccounts(ctx, session.Accounts())
 	}
-	session, openErr := r.openSession(ctx, r.userID)
-	if openErr != nil {
+	proofKey := cache.Key("crypto", "damaged", part.ChannelID, part.MessageID, failed.Block)
+	proven, known := r.knownProof(proofKey)
+	if !known {
+		select {
+		case answer := <-r.proofs.DoChan(proofKey, func() (any, error) {
+			// A proof that ended after the check above is remembered.
+			if proven, known := r.knownProof(proofKey); known {
+				return proven, nil
+			}
+			proven := r.failsAgain(ctx, part, failed.Block)
+			if r.headers != nil {
+				_ = r.headers.Set(ctx, proofKey, proven, damageProofAge)
+			}
+			return proven, nil
+		}):
+			proven = answer.Val.(bool)
+		case <-r.ctx.Done():
+		}
+	}
+	if !proven {
 		return err
+	}
+	offset := failed.Block * contentcrypto.BlockDataSize
+	return &DamagedBlockError{
+		Offset: offset, start: segment.start + offset,
+		end: segment.start + min(offset+contentcrypto.BlockDataSize, part.PlainSize.Int64), err: err,
+	}
+}
+
+func (r *downloadReader) knownProof(proofKey string) (proven, known bool) {
+	known = r.headers != nil && r.headers.Get(r.ctx, proofKey, &proven) == nil
+	return proven, known
+}
+
+// failsAgain reports whether the block arrives completely and does not decrypt, while another block of its part does.
+func (r *downloadReader) failsAgain(ctx context.Context, part *sqlcgen.FilePart, block int64) bool {
+	ctx, cancel := context.WithTimeout(ctx, damageProofTime)
+	defer cancel()
+	cipher, err := r.partCipher(part.Salt.String)
+	if err != nil {
+		return false
+	}
+	session, err := r.openSession(ctx, r.userID)
+	if err != nil {
+		return false
 	}
 	defer session.Close()
 
 	blocks := &blockReader{session: session, cipher: cipher, userID: r.userID, part: part}
 	first := blocks.read(ctx, 0)
 	again := first
-	if failed.Block != 0 {
-		again = blocks.read(ctx, failed.Block)
+	if block != 0 {
+		again = blocks.read(ctx, block)
 	}
 	if same, ok := errors.AsType[*contentcrypto.BlockError](again); !ok || !same.Complete(part.StoredSize.Int64) {
+		return false
+	}
+	last := (part.PlainSize.Int64 - 1) / contentcrypto.BlockDataSize
+	return first == nil || last != block && blocks.read(ctx, last) == nil
+}
+
+// damageWithin returns err without its DamagedBlockError if that block has no byte from start to end of
+// the file: readers that share a fetch of the download cache get its error for blocks that are good.
+func damageWithin(err error, start, end int64) error {
+	damaged, ok := errors.AsType[*DamagedBlockError](err)
+	if !ok || damaged.start < end && start < damaged.end {
 		return err
 	}
-	if first != nil {
-		last := (part.PlainSize.Int64 - 1) / contentcrypto.BlockDataSize
-		if last == failed.Block || blocks.read(ctx, last) != nil {
-			return err
-		}
+	part, ok := errors.AsType[*StoredPartError](err)
+	if !ok {
+		return damaged.err
 	}
-	if r.headers != nil {
-		_ = r.headers.Set(ctx, proofKey, true, damageProofAge)
-	}
-	return damaged
+	other := *part
+	other.err = damaged.err
+	return &other
 }
 
 // BlockReads reads the block at offset of an encrypted part from Telegram and reports whether it decrypts.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	varccache "github.com/tgdrive/varc/cache"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
@@ -53,6 +54,7 @@ type Downloader struct {
 	keys    KeyProvider
 	cache   *varccache.Cache
 	headers cache.Cacher
+	proofs  singleflight.Group // of damaged blocks
 	// cachePause is the time in nanoseconds until which reads pass the cache by.
 	cachePause atomic.Int64
 }
@@ -198,6 +200,7 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 			key:          encryptionKey,
 			headers:      d.headers,
 			openSession:  d.openDownloadSession,
+			proofs:       &d.proofs,
 		}, File: file,
 		Offset: request.Offset, Length: length, TotalSize: file.Size.Int64,
 		ContentType: contentType, ETag: etag,
@@ -262,14 +265,14 @@ func (d *Downloader) RecordLostPart(ctx context.Context, part *StoredPartError) 
 // and a block decrypts only then.
 type partReader struct {
 	io.ReadCloser
-	stream *downloadReader
-	part   *sqlcgen.FilePart
+	stream  *downloadReader
+	segment downloadSegment
 }
 
 func (r partReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
 	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) || errors.Is(err, contentcrypto.ErrorAuthentication) {
-		err = partError(r.stream.userID, r.part, "read", r.stream.proveDamage(r.part, err))
+		err = partError(r.stream.userID, r.segment.part, "read", r.stream.proveDamage(r.segment, err))
 	}
 	return n, err
 }
@@ -348,6 +351,7 @@ func (storageDownloadSession) Close() error { return nil }
 
 type downloadSegment struct {
 	part   *sqlcgen.FilePart
+	start  int64 // of the part in the file
 	offset int64
 	length int64
 }
@@ -364,6 +368,7 @@ type downloadReader struct {
 	key          string
 	headers      cache.Cacher
 	openSession  func(context.Context, int64) (telegramstore.DownloadSession, error)
+	proofs       *singleflight.Group
 
 	mu       sync.Mutex
 	pos      int64
@@ -596,9 +601,9 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 		})
 	}
 	if err != nil {
-		return nil, partError(r.userID, segment.part, "open", r.proveDamage(segment.part, err))
+		return nil, partError(r.userID, segment.part, "open", r.proveDamage(segment, err))
 	}
-	return partReader{reader, r, segment.part}, nil
+	return partReader{reader, r, segment}, nil
 }
 
 // openEncryptedPart reads the header of a part once and keeps it for later seeks. A wrong header
@@ -669,7 +674,7 @@ func planSegments(parts []*sqlcgen.FilePart, totalSize, offset, requestedLength 
 			segmentStart := max(offset, partStart)
 			segmentEnd := min(end, partEnd)
 			segments = append(segments, downloadSegment{
-				part: part, offset: segmentStart - partStart, length: segmentEnd - segmentStart,
+				part: part, start: partStart, offset: segmentStart - partStart, length: segmentEnd - segmentStart,
 			})
 		}
 		partStart = partEnd

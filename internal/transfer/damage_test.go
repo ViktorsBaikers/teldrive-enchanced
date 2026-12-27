@@ -9,10 +9,12 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	varccache "github.com/tgdrive/varc/cache"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
@@ -69,6 +71,7 @@ type botStorage struct {
 
 	mu            sync.Mutex
 	bots          int64
+	silent        bool    // second sessions do not answer
 	avoid         []int64 // by the last second read
 	seconds, open int
 }
@@ -102,7 +105,11 @@ func (s *botSession) Close() error {
 	return nil
 }
 
-func (s *botSession) OpenRange(_ context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+func (s *botSession) OpenRange(ctx context.Context, request telegramstore.RangeRequest) (io.ReadCloser, error) {
+	if s.second && s.storage.silent {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	content := s.storage.data[request.MessageID]
 	end := int64(len(content))
 	if request.Length >= 0 {
@@ -110,7 +117,8 @@ func (s *botSession) OpenRange(_ context.Context, request telegramstore.RangeReq
 	}
 	content = content[min(request.Offset, end):end]
 	if s.storage.answer != nil {
-		return s.storage.answer(s.second, request, content)
+		answer, err := s.storage.answer(s.second, request, content)
+		return answer, errors.Join(err, ctx.Err())
 	}
 	return io.NopCloser(bytes.NewReader(content)), nil
 }
@@ -179,13 +187,41 @@ func TestDamagedBlockIsProven(t *testing.T) {
 			return io.NopCloser(bytes.NewReader(content)), nil
 		}
 	}
+	// cut damages block 2 and ends the answers for it to one of the sessions early, with the block incomplete.
+	cut := func(cutSecond bool) func(*botStorage) {
+		return func(s *botStorage) {
+			damage(102, 2)(s)
+			s.answer = func(second bool, request telegramstore.RangeRequest, content []byte) (io.ReadCloser, error) {
+				if end := int64(stored(2)) + 100 - request.Offset; second == cutSecond && request.MessageID == 102 && end > 0 {
+					content = content[:min(end, int64(len(content)))]
+				}
+				return io.NopCloser(bytes.NewReader(content)), nil
+			}
+		}
+	}
+	// readsTheThirdTime damages the first and the last block, the last one only in the first two answers.
+	readsTheThirdTime := func(s *botStorage) {
+		damage(102, 0)(s)
+		var asked bool
+		s.answer = func(second bool, request telegramstore.RangeRequest, content []byte) (io.ReadCloser, error) {
+			if at := int64(stored(5)) - request.Offset; request.MessageID == 102 && at >= 0 && at < int64(len(content)) && !(second && asked) {
+				asked = asked || second
+				content = slices.Clone(content)
+				content[at] ^= 1
+			}
+			return io.NopCloser(bytes.NewReader(content)), nil
+		}
+	}
 	second := int64(sizes[0])
 	for name, tc := range map[string]struct {
 		change  func(*botStorage)
 		key     string
 		offset  int64
-		damaged int64 // offset in the second part; -1 without proof
+		damaged int64 // offset in the second part; -1 without proof, -2 without a second read
 	}{
+		"the first answer is not complete":  {cut(false), "the key", second + 2*testBlock, -2},
+		"the second answer is not complete": {cut(true), "the key", second + 2*testBlock, -1},
+		"the last block is no other block":  {readsTheThirdTime, "the key", second + 5*testBlock, -1},
 		"sought":                            {damage(102, 2), "the key", second + 2*testBlock + 5, 2 * testBlock},
 		"read from the start of the file":   {damage(102, 2), "the key", 0, 2 * testBlock},
 		"first block":                       {damage(102, 0), "the key", second + 10, 0},
@@ -195,7 +231,7 @@ func TestDamagedBlockIsProven(t *testing.T) {
 		"another key":                       {func(*botStorage) {}, "a wrong key", second + 2*testBlock, -1},
 		"another bot gives the right bytes": {firstBotOnly, "the key", second + 2*testBlock, -1},
 		"the message ends before the block does": {func(s *botStorage) { s.data[102] = s.data[102][:stored(5)] }, "the key",
-			second + 5*testBlock, -1},
+			second + 5*testBlock, -2},
 		"no connection for the second read": {func(s *botStorage) {
 			damage(102, 2)(s)
 			s.answer = func(second bool, _ telegramstore.RangeRequest, content []byte) (io.ReadCloser, error) {
@@ -239,6 +275,9 @@ func TestDamagedBlockIsProven(t *testing.T) {
 				defer storage.mu.Unlock()
 				if storage.open != 0 {
 					t.Errorf("%d sessions stay open", storage.open)
+				}
+				if tc.damaged == -1 && storage.seconds != 1 || tc.damaged == -2 && storage.seconds != 0 {
+					t.Errorf("%d second reads", storage.seconds)
 				}
 				if ok && (storage.seconds != 1 || len(storage.avoid) != 1 || storage.avoid[0] >= storage.bots) {
 					t.Errorf("%d second reads, avoiding %v, want one that avoids the bot before it", storage.seconds, storage.avoid)
@@ -341,7 +380,182 @@ func TestDamagedPartIsRecordedWithItsPlace(t *testing.T) {
 	if _, err := downloader.BlockReads(t.Context(), 7, request.FileID, 2, 0); err == nil {
 		t.Error("a part that does not exist reads")
 	}
+	files.file.Encryption = false
+	check(false, ErrCorruptPartLayout)
 	if storage.open != 0 {
 		t.Errorf("%d sessions stay open", storage.open)
+	}
+}
+
+func readFrom(ctx context.Context, downloader *Downloader, request DownloadRequest, offset int64) error {
+	request.Offset = offset
+	download, err := downloader.Open(ctx, request)
+	if err != nil {
+		return err
+	}
+	defer download.Reader.Close()
+	_, err = io.Copy(io.Discard, download.Reader)
+	return err
+}
+
+func isDamaged(err error) bool {
+	_, ok := errors.AsType[*DamagedBlockError](err)
+	return ok
+}
+
+func TestOutcomeOfAProofStandsForAMinuteForItsBlock(t *testing.T) {
+	for key, damaged := range map[string]bool{"the key": true, "a wrong key": false} {
+		synctest.Test(t, func(t *testing.T) {
+			catalog, storage, _, request := encryptedFile(t, 4*testBlock, 4*testBlock)
+			elsewhere := *catalog.parts[0]
+			elsewhere.PartNo, elsewhere.ChannelID = 3, 12
+			catalog.parts = append(catalog.parts, &elsewhere)
+			catalog.file.Size.Int64 += 4 * testBlock
+			for _, message := range []int64{101, 102} {
+				for _, block := range []int64{1, 2} {
+					storage.data[message][contentcrypto.EncryptedSize(block*testBlock)+20] ^= 1
+				}
+			}
+			downloader := NewDownloader(catalog, storage, StaticKeyProvider{1: key}).WithHeaderCache(cache.NewMemoryCache(1 << 20))
+			for i, step := range []struct {
+				after   time.Duration
+				block   int64
+				seconds int
+			}{{0, 1, 1}, {0, 1, 1}, {0, 2, 2}, {0, 5, 3}, {0, 9, 4}, {59 * time.Second, 1, 4}, {2 * time.Second, 1, 5}, {0, 2, 6}} {
+				time.Sleep(step.after)
+				err := readFrom(t.Context(), downloader, request, step.block*testBlock)
+				if !errors.Is(err, contentcrypto.ErrorAuthentication) || isDamaged(err) != damaged || storage.seconds != step.seconds {
+					t.Errorf("%s, step %d: error %v after %d proofs, want %d", key, i, err, storage.seconds, step.seconds)
+				}
+			}
+		})
+	}
+}
+
+func TestProofEndsAfterHalfAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog, storage, _, request := encryptedFile(t, 4*testBlock)
+		storage.data[101][contentcrypto.EncryptedSize(testBlock)+20] ^= 1
+		storage.silent = true
+		started := time.Now()
+		err := readFrom(t.Context(), NewDownloader(catalog, storage, StaticKeyProvider{1: "the key"}), request, testBlock)
+		if waited := time.Since(started); !errors.Is(err, contentcrypto.ErrorAuthentication) || isDamaged(err) || waited != 30*time.Second {
+			t.Fatalf("error %v after %v", err, waited)
+		}
+	})
+}
+
+func TestReadersOfABlockShareItsProof(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog, storage, _, request := encryptedFile(t, 4*testBlock)
+		storage.data[101][contentcrypto.EncryptedSize(testBlock)+20] ^= 1
+		storage.answer = func(second bool, _ telegramstore.RangeRequest, content []byte) (io.ReadCloser, error) {
+			if second {
+				time.Sleep(time.Second)
+			}
+			return io.NopCloser(bytes.NewReader(content)), nil
+		}
+		downloader := NewDownloader(catalog, storage, StaticKeyProvider{1: "the key"})
+		first, leave := context.WithCancel(t.Context())
+		left := make(chan error, 1)
+		go func() { left <- readFrom(first, downloader, request, testBlock) }()
+		synctest.Wait()
+		answers := make(chan error, 49)
+		for range cap(answers) {
+			go func() { answers <- readFrom(t.Context(), downloader, request, testBlock) }()
+		}
+		synctest.Wait()
+		leave()
+		if err := <-left; !errors.Is(err, context.Canceled) {
+			t.Errorf("the reader that left has the error %v", err)
+		}
+		for range cap(answers) {
+			if err := <-answers; !isDamaged(err) {
+				t.Errorf("error = %v, want the proof", err)
+			}
+		}
+		if storage.seconds != 1 || storage.open != 0 {
+			t.Errorf("%d proofs, %d open sessions", storage.seconds, storage.open)
+		}
+	})
+}
+
+// sharedFetch gives content and then err, as a fetch that other readers share.
+type sharedFetch struct {
+	*bytes.Reader
+	err error
+}
+
+func (r sharedFetch) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err == io.EOF {
+		err = r.err
+	}
+	return n, err
+}
+
+func (sharedFetch) Close() error { return nil }
+
+func TestDamageCountsOnlyInWhatIsStillToRead(t *testing.T) {
+	const first = 3*testBlock + 100
+	catalog, storage, _, request := encryptedFile(t, first, 2*testBlock+100, testBlock)
+	storage.data[102][contentcrypto.EncryptedSize(2*testBlock)+20] ^= 1
+	downloader := NewDownloader(catalog, storage, StaticKeyProvider{1: "the key"})
+	const from, to = first + 2*testBlock, first + 2*testBlock + 100
+	damage := readFrom(t.Context(), downloader, request, from)
+	for _, tc := range []struct {
+		start, end int64
+		got        int
+		damaged    bool
+	}{
+		{0, to + 10, 0, true}, {from, to, 0, true}, {to - 1, to + 10, 0, true}, {from - 10, from + 1, 10, true},
+		{from - 10, from, 0, false}, {0, 10, 0, false}, {to, to + 10, 0, false}, {to - 5, to + 10, 5, false}, {to - 5, to + 10, 4, true},
+	} {
+		reader := &cachedDownloadReader{
+			DownloadReader: sharedFetch{bytes.NewReader(make([]byte, tc.got)), fmt.Errorf("cache reader: %w", damage)},
+			diskFailed:     downloader.cacheDiskFailed, origin: func() (DownloadReader, error) { return nil, io.ErrClosedPipe },
+			start: tc.start, end: tc.end,
+		}
+		got, err := io.ReadAll(reader)
+		part, named := errors.AsType[*StoredPartError](err)
+		if len(got) != tc.got || isDamaged(err) != tc.damaged || !errors.Is(err, contentcrypto.ErrorAuthentication) || !named || part.MessageID != 102 {
+			t.Errorf("%d to %d after %d bytes: %v, want damage %t", tc.start, tc.end, tc.got, err, tc.damaged)
+		}
+	}
+}
+
+// The fetch of a damaged block fails while a reader of good blocks behind it waits for the same fetch.
+func TestDamageBelongsToTheReadersOfItsBlock(t *testing.T) {
+	catalog, storage, _, request := encryptedFile(t, 8*testBlock)
+	storage.data[101][contentcrypto.EncryptedSize(2*testBlock)+20] ^= 1
+	asked, answer := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	storage.answer = func(second bool, _ telegramstore.RangeRequest, content []byte) (io.ReadCloser, error) {
+		if second {
+			once.Do(func() { close(asked) })
+			<-answer
+		}
+		return io.NopCloser(bytes.NewReader(content)), nil
+	}
+	options := varccache.DefaultOptions()
+	options.LowLevelRetries = 1
+	disk, err := varccache.New(t.Context(), t.TempDir(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disk.Close()
+	downloader := NewDownloader(catalog, storage, StaticKeyProvider{1: "the key"}).WithHeaderCache(cache.NewMemoryCache(1 << 20)).WithCache(disk)
+	damaged, good := make(chan error, 1), make(chan error, 1)
+	go func() { damaged <- readFrom(t.Context(), downloader, request, 2*testBlock) }()
+	<-asked
+	go func() { good <- readFrom(t.Context(), downloader, request, 5*testBlock) }()
+	time.Sleep(200 * time.Millisecond)
+	close(answer)
+	if err := <-damaged; !isDamaged(err) {
+		t.Errorf("reader of the damaged block: %v", err)
+	}
+	err = <-good
+	if isDamaged(err) {
+		t.Errorf("reader of good blocks: %v", err)
 	}
 }

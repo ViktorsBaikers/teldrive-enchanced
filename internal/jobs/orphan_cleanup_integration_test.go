@@ -451,6 +451,26 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id,plain_size,stored_s
 	if names := brokenNames(t, files, 1001); len(names) != 0 {
 		t.Fatalf("broken files after the block read = %v", names)
 	}
+
+	if err := files.MarkPartDamaged(ctx, 9001, 2, 65536); err != nil {
+		t.Fatal(err)
+	}
+	damaged(165536)
+	// Version 1.0.4 takes the mark back without the offset. The message is lost afterwards.
+	if _, err := f.pool.Exec(ctx, `UPDATE file_parts SET lost_at=NULL, lost_confirmed=false WHERE message_id=2`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := files.MarkPartLost(ctx, 9001, 2, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(ctx, `UPDATE file_parts SET lost_at=lost_at - interval '2 hours' WHERE message_id=2`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if broken, _, err := files.BrokenFiles(ctx, 1001); err != nil || len(broken) != 1 || broken[0].MissingParts != 1 || broken[0].DamagedAt != -1 {
+		t.Fatalf("broken files after the loss = %+v, %v, want one missing part", broken, err)
+	}
 }
 
 func ageMarks(t *testing.T, f *cleanupFixture) {

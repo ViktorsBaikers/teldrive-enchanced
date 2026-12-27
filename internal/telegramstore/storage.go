@@ -123,13 +123,13 @@ type BatchMetadataStorage interface {
 	BatchMetadata(ctx context.Context, userID, channelID int64, messageIDs []int64) (map[int64]int64, error)
 }
 
-// DownloadSessionOpener is implemented by production storage. Storage fakes and
-// local implementations can continue using the base methods through an adapter.
 // AccountSession is a DownloadSession that knows the Telegram accounts it has read with.
 type AccountSession interface {
 	Accounts() []int64
 }
 
+// DownloadSessionOpener is implemented by production storage. Storage fakes and
+// local implementations can continue using the base methods through an adapter.
 type DownloadSessionOpener interface {
 	OpenDownloadSession(context.Context, int64) (DownloadSession, error)
 }

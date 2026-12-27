@@ -195,6 +195,7 @@ type Querier interface {
 	ListCompletedUploadPartProofs(ctx context.Context, arg ListCompletedUploadPartProofsParams) ([]*ListCompletedUploadPartProofsRow, error)
 	ListCopyDestinationOperations(ctx context.Context, arg ListCopyDestinationOperationsParams) ([]*RemoteWriteReceipt, error)
 	ListCopyOperationReceipts(ctx context.Context, arg ListCopyOperationReceiptsParams) ([]*RemoteWriteReceipt, error)
+	// In random order: one check may not have the time for all of them.
 	ListDamagedParts(ctx context.Context) ([]*ListDamagedPartsRow, error)
 	// A run in the future was dated by a clock that was wrong. It must not hide the newer ones.
 	ListDatabaseCopyRuns(ctx context.Context, pageSize int32) ([]*DatabaseCopyRun, error)
@@ -380,7 +381,8 @@ type Querier interface {
 	// One failed read has proven the damage, so the file is on the list at once. The first damaged place counts.
 	SetPartDamaged(ctx context.Context, arg SetPartDamagedParams) error
 	// The first loss of a part sets lost_at, one at least an hour later confirms it. A message that is
-	// there again takes both back, unless its content is damaged.
+	// there again takes both back, unless its content is damaged. Damage is always confirmed: an offset
+	// without that is left over from version 1.0.4, which does not know it, and goes with the next change.
 	SetPartsLost(ctx context.Context, arg SetPartsLostParams) error
 	SetUploadGuardConflict(ctx context.Context, arg SetUploadGuardConflictParams) (int64, error)
 	SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) (*User, error)
