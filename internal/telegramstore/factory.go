@@ -407,7 +407,7 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 	router.homeDC = client.Config().ThisDC
 	routes := func(method string, count func(string), failures *mediaFailures, flooded func(int64) bool) *mediaRoutes {
 		media := &mediaRoutes{
-			method: method, count: count,
+			method: method, count: count, account: accountID,
 			home: router.homeDC, limit: min(f.config.DialTimeout, mediaOpenLimit),
 			pacer: pacer, failures: failures, regular: router.regular, wrap: wrap,
 			open: func(ctx context.Context, dc int) (*cancelSafePool, error) {
@@ -425,6 +425,10 @@ func (f *Factory) pooledAPI(client dcPoolClient, accountID int64, size int, pace
 	}
 	if f.config.DownloadMediaOnly {
 		router.media = routes("upload.getFile", metrics.AddTelegramDownloadRequest, &f.mediaFailures, f.DownloadFlooded)
+		router.media.floodLeft = func() time.Duration {
+			left, _ := f.floodGate(accountID).remaining(tg.UploadGetFileRequestTypeID)
+			return left
+		}
 		router.media.spend = func() { f.floodGate(accountID).spend(tg.UploadGetFileRequestTypeID) }
 	}
 	if f.config.UploadMediaOnly {

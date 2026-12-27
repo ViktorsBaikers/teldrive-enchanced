@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,7 @@ type countingTelegram struct {
 	gone     []int64
 	silent   []int64 // no answer about these
 	other    bool    // the listing has only messages without a document
+	empty    int64   // the listing has only this message, and its document has no content
 	dark     bool
 	answered func()
 	denied   func(user int64) error
@@ -96,16 +98,21 @@ func (c *countingTelegram) DocumentsExist(ctx context.Context, user, _ int64, id
 func (c *countingTelegram) ListDocumentMessages(ctx context.Context, _ telegramstore.ListDocumentMessagesRequest) (telegramstore.DocumentMessagePage, error) {
 	page := telegramstore.DocumentMessagePage{Exhausted: true}
 	if page.Other = c.other && !c.dark; !c.dark && !c.other {
-		page.Messages = []telegramstore.DocumentMessage{{ID: 1 << 30}}
+		page.Messages = []telegramstore.DocumentMessage{{ID: cmp.Or(c.empty, 1<<30), Empty: c.empty != 0}}
 	}
 	return page, c.take(ctx)
 }
 
-func newFilesFixture(t *testing.T, parts int64, limit int, per time.Duration) (*memoryCatalog, *countingTelegram, *NewFilesCheckWorker, *bytes.Buffer) {
+func captureWarnings(t *testing.T) *bytes.Buffer {
 	log := &bytes.Buffer{}
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	t.Cleanup(func() { slog.SetDefault(before) })
+	return log
+}
+
+func newFilesFixture(t *testing.T, parts int64, limit int, per time.Duration) (*memoryCatalog, *countingTelegram, *NewFilesCheckWorker, *bytes.Buffer) {
+	log := captureWarnings(t)
 	catalog := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}}}
 	for id := range parts {
 		catalog.add(1, 2*time.Hour+time.Duration(id/7)*time.Second, id+1)
@@ -487,13 +494,15 @@ func TestLatestOutputOfTheNewFilesCheck(t *testing.T) {
 }
 
 func TestNewFilesCheckTakesNoAnswerForNoLossAndAnyMessageForASignOfLife(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		catalog, telegram, worker, _ := newFilesFixture(t, 2, 7, time.Minute)
-		telegram.gone, telegram.silent, telegram.other = []int64{1}, []int64{2}, true
-		if output, err := worker.check(t.Context(), NewFilesCheckOutput{}, unsaved); err != nil || !slices.Equal(catalog.lost(1), telegram.gone) {
-			t.Errorf("marked %v, want only the message that Telegram denies: %+v, %v", catalog.lost(1), output, err)
-		}
-	})
+	for _, empty := range []int64{0, 1} {
+		synctest.Test(t, func(t *testing.T) {
+			catalog, telegram, worker, _ := newFilesFixture(t, 2, 7, time.Minute)
+			telegram.gone, telegram.silent, telegram.other, telegram.empty = []int64{1}, []int64{2}, empty == 0, empty
+			if output, err := worker.check(t.Context(), NewFilesCheckOutput{}, unsaved); err != nil || !slices.Equal(catalog.lost(1), telegram.gone) {
+				t.Errorf("marked %v, want only the message that Telegram denies: %+v, %v", catalog.lost(1), output, err)
+			}
+		})
+	}
 }
 
 // fadingTelegram has all messages from 1 to size, and leaves those up to withheld out of its listing. It
@@ -537,13 +546,16 @@ func TestLibraryCheckMarksNothingInAChannelThatGoesDark(t *testing.T) {
 	for name, test := range map[string]struct {
 		telegram fadingTelegram
 		health   sqlcgen.ChannelHealth
+		reason   string
 	}{
-		"in the middle of the listing": {fadingTelegram{size: 1500, pages: 6}, sqlcgen.ChannelHealthDegraded},
-		"before the confirming":        {fadingTelegram{size: 140, withheld: 40, pages: 2}, sqlcgen.ChannelHealthDegraded},
-		"no answer":                    {fadingTelegram{size: 140, withheld: 40, pages: 9, silent: true}, ""},
+		"in the middle of the listing": {fadingTelegram{size: 1500, pages: 6}, sqlcgen.ChannelHealthDegraded, "shows no message"},
+		"before the confirming":        {fadingTelegram{size: 140, withheld: 40, pages: 2}, sqlcgen.ChannelHealthDegraded, "shows no message"},
+		"most of a large channel":      {fadingTelegram{size: 3000, pages: 6}, sqlcgen.ChannelHealthDegraded, "a large share"},
+		"no answer":                    {fadingTelegram{size: 140, withheld: 40, pages: 9, silent: true}, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				log := captureWarnings(t)
 				catalog := &memoryCatalog{channels: []*sqlcgen.Channel{{ChannelID: 1, UserID: 7}}}
 				for id := range test.telegram.size {
 					catalog.add(1, 0, id+1)
@@ -553,6 +565,9 @@ func TestLibraryCheckMarksNothingInAChannelThatGoesDark(t *testing.T) {
 				err := worker.Work(t.Context(), &river.Job[LibraryCheckArgs]{Args: LibraryCheckArgs{UserID: 7}})
 				if lost := catalog.lost(1); err != nil || len(lost) != 0 || catalog.channels[0].Health != test.health {
 					t.Errorf("marked %d messages that are there, health %q, %v", len(lost), catalog.channels[0].Health, err)
+				}
+				if got := log.String(); strings.Contains(got, "channel_not_readable") != (test.reason != "") || !strings.Contains(got, test.reason) {
+					t.Errorf("log = %s", got)
 				}
 			})
 		})

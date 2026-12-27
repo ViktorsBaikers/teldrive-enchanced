@@ -25,6 +25,9 @@ const (
 	// mediaRetry is how long the media-only addresses of a DC are left alone
 	// after they failed, as in gotd.
 	mediaRetry = 5 * time.Minute
+	// mediaSilenceRetry is that time for one account after its connections fell silent. It
+	// doubles up to mediaRetry with each failure, until the connections have worked for mediaRetry.
+	mediaSilenceRetry = 10 * time.Second
 	// mediaOpenLimit leaves the regular addresses the other half of a read attempt.
 	mediaOpenLimit = defaultTelegramReadTimeout / 2
 	// mediaPoolLimit is for the opening of a pool with everything that it asks
@@ -287,7 +290,8 @@ func (c *watchedConn) Close() error {
 type mediaRoutes struct {
 	method   string // for the log
 	count    func(route string)
-	home     int // DC of the account, zero if unknown
+	account  int64 // for the log
+	home     int   // DC of the account, zero if unknown
 	limit    time.Duration
 	pacer    *redialPacer
 	failures *mediaFailures
@@ -295,7 +299,9 @@ type mediaRoutes struct {
 	regular  func(ctx context.Context, dc int) (tg.Invoker, error)
 	wrap     func(tg.Invoker) tg.Invoker
 	flooded  func() bool // the account must wait before the method
-	spend    func()      // counts a request that the account sends besides the one of the caller
+	// floodLeft is how long the account must still wait before upload.getFile.
+	floodLeft func() time.Duration
+	spend     func() // counts a request that the account sends besides the one of the caller
 	// noteFlood makes the account wait after a flood of the media-only addresses.
 	noteFlood func(ctx context.Context, input bin.Encoder, err error) error
 
@@ -347,7 +353,7 @@ func (m *mediaRoutes) openAhead(connections int) {
 	}
 	route := m.routes[m.home]
 	m.requests.Go(func() {
-		attempt, _ := route.attempt()
+		attempt, _ := route.attempt(nil)
 		if attempt == nil {
 			return
 		}
@@ -386,7 +392,8 @@ type mediaRoute struct {
 
 	mu      sync.Mutex
 	current *mediaAttempt
-	retry   time.Time // zero unless the route failed for this client
+	retry   time.Time     // zero unless the route failed for this client
+	wait    time.Duration // the last one after silence
 }
 
 // mediaAttempt is one pool to the media-only addresses, from its opening until
@@ -400,8 +407,9 @@ type mediaAttempt struct {
 	watch  *mediaWatch
 	ready  atomic.Bool // a connection has got ready
 
-	answers    int // of Telegram; guarded by the mutex of the route, like the rest
-	silent     int // requests in a row without an answer in time
+	restored   time.Time // zero unless again
+	answers    int       // of Telegram; guarded by the mutex of the route, like the rest
+	silent     int       // requests in a row without an answer in time
 	answeredAt time.Time
 	times      []time.Duration // of the last answers to chunks, including the wait for a connection
 
@@ -432,7 +440,8 @@ func (m *mediaRoutes) invoke(ctx context.Context, dc int, input bin.Encoder, out
 // Invoke is innermost in the middleware chain, so that a request that changes
 // to the regular addresses is still one attempt.
 func (r *mediaRoute) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
-	attempt, seen := r.attempt()
+	read, _ := input.(*tg.UploadGetFileRequest)
+	attempt, seen := r.attempt(read)
 	if attempt == nil {
 		return r.invokeRegular(ctx, input, output)
 	}
@@ -741,13 +750,13 @@ func (r *mediaRoute) invokeRegular(ctx context.Context, input bin.Encoder, outpu
 
 // attempt returns the attempt to use, with the number of its answers so far,
 // or nil for the regular addresses. Before the first connection is ready the
-// number is -1.
-func (r *mediaRoute) attempt() (*mediaAttempt, int) {
+// number is -1. A try after a failure asks for the start of read, if there is one.
+func (r *mediaRoute) attempt(read *tg.UploadGetFileRequest) (*mediaAttempt, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	attempt := r.current
 	if attempt == nil {
-		attempt = r.start()
+		attempt = r.start(read)
 	}
 	if attempt == nil {
 		return nil, 0
@@ -835,7 +844,7 @@ func (r *mediaRoute) unanswered(attempt *mediaAttempt, seen int) {
 
 // start opens the media-only addresses unless they failed lately. It does not
 // depend on the request that needs them first. The caller must hold r.mu.
-func (r *mediaRoute) start() *mediaAttempt {
+func (r *mediaRoute) start(read *tg.UploadGetFileRequest) *mediaAttempt {
 	if time.Now().Before(r.retry) {
 		return nil
 	}
@@ -855,11 +864,18 @@ func (r *mediaRoute) start() *mediaAttempt {
 		fail: func(err error) { r.fail(attempt, err, true) },
 	}
 	r.current = attempt
-	r.attempts.Go(func() { r.run(attempt) })
+	var probe bin.Encoder = &tg.HelpGetConfigRequest{}
+	if read != nil {
+		// A server can answer other requests, but no file reads. The caller's own request is written to when it is sent.
+		small := *read
+		small.Limit = telegramReadAlign
+		probe = &small
+	}
+	r.attempts.Go(func() { r.run(attempt, probe) })
 	return attempt
 }
 
-func (r *mediaRoute) run(attempt *mediaAttempt) {
+func (r *mediaRoute) run(attempt *mediaAttempt, probe bin.Encoder) {
 	defer attempt.watch.stop()
 	defer r.pacer.watchMedia(r.dc, attempt.watch)()
 	opening, opened := context.WithTimeout(attempt.ctx, mediaPoolLimit)
@@ -876,7 +892,7 @@ func (r *mediaRoute) run(attempt *mediaAttempt) {
 	}
 	if attempt.again {
 		// The home DC and a DC with a stored key open without a connection.
-		err := pool.Invoke(opening, &tg.HelpGetConfigRequest{}, &tg.Config{})
+		err := r.probe(attempt.ctx, pool, probe)
 		if _, answered := tgerr.As(err); err != nil && !answered {
 			r.fail(attempt, err, false)
 		} else {
@@ -893,15 +909,56 @@ func (r *mediaRoute) run(attempt *mediaAttempt) {
 	}
 }
 
+// probe sends request as soon as the account may.
+func (r *mediaRoute) probe(ctx context.Context, pool *cancelSafePool, request bin.Encoder) error {
+	var answer bin.Decoder = &tg.Config{}
+	limited, cancel := context.WithCancel(ctx)
+	defer cancel()
+	limit := time.AfterFunc(mediaPoolLimit, cancel) // without the time of a flood wait
+	defer limit.Stop()
+	_, read := request.(*tg.UploadGetFileRequest)
+	if read {
+		answer = &tg.UploadFileBox{}
+		for {
+			_ = pool.Invoke(limited, endedRequest{}, nil) // a flood wait can begin while the connection opens
+			left := r.floodLeft()
+			if left <= 0 {
+				break
+			}
+			limit.Stop()
+			select {
+			case <-time.After(left):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			limit.Reset(mediaPoolLimit)
+		}
+		r.spend()
+		r.count("media_only")
+	}
+	// A request on a silent connection outlives its context, until the pool closes.
+	answered := make(chan error, 1)
+	go func() { answered <- pool.Invoke(limited, request, answer) }()
+	select {
+	case err := <-answered:
+		if read {
+			err = r.noteFlood(ctx, request, err)
+		}
+		return err
+	case <-limited.Done():
+		return limited.Err()
+	}
+}
+
 func (r *mediaRoute) restored(attempt *mediaAttempt) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.current != attempt || attempt.ctx.Err() != nil {
 		return
 	}
-	r.retry = time.Time{}
+	r.retry, attempt.restored = time.Time{}, time.Now()
 	r.failures.clear(r.dc)
-	slog.Info("telegram.media_only_restored", "method", r.method, "dc", r.dc)
+	slog.Info("telegram.media_only_restored", "method", r.method, "dc", r.dc, "account_id", r.account)
 }
 
 // fail ends the attempt, and its requests change to the regular addresses. A
@@ -918,8 +975,16 @@ func (r *mediaRoute) fail(attempt *mediaAttempt, err error, shared bool) {
 	if flood && !attempt.again || r.ctx.Err() != nil {
 		return // the account has to wait, or the client closes
 	}
-	known := !r.retry.IsZero()
-	r.retry = time.Now().Add(mediaRetry)
+	known, wait := !r.retry.IsZero(), mediaRetry
+	shared = shared && !known // a failed retry of one account says nothing about the others
+	if !shared && (attempt.silent >= mediaSilentRequests || r.wait > 0) {
+		if r.wait = min(2*r.wait, mediaRetry); r.wait == 0 || attempt.answeredAt.Sub(attempt.restored) >= mediaRetry {
+			r.wait = mediaSilenceRetry
+		}
+		// Many accounts fall silent together: up to a quarter less keeps their tries apart.
+		wait = r.wait - r.wait*time.Duration(r.account%25)/100
+	}
+	r.retry = time.Now().Add(wait)
 	switch {
 	case errors.Is(err, telegram.ErrNoMediaOnly):
 		if r.failures.addMissing(r.dc) {
@@ -931,8 +996,8 @@ func (r *mediaRoute) fail(attempt *mediaAttempt, err error, shared bool) {
 	}
 	if !known {
 		slog.LogAttrs(r.ctx, slog.LevelWarn, "telegram.media_only_failed", append([]slog.Attr{
-			slog.String("method", r.method), slog.Int("dc", r.dc), slog.Duration("retry_in", mediaRetry),
-			slog.String("consequence", "these requests use the regular connections until then"),
+			slog.String("method", r.method), slog.Int("dc", r.dc), slog.Int64("account_id", r.account), slog.Duration("retry_in", wait),
+			slog.String("consequence", "these requests use the regular connections until a retry gets an answer"),
 		}, logging.ErrorAttrs(err)...)...)
 	}
 }

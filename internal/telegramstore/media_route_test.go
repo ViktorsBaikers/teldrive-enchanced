@@ -1,6 +1,7 @@
 package telegramstore
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -39,6 +40,10 @@ type mediaSim struct {
 	// answer replaces the answer of the media-only pools.
 	answer func(ctx context.Context, conn *fakeConn, output bin.Decoder) error
 	media  *fakeDC
+	// probed, if set, answers the media-only reads instead.
+	probed func(ctx context.Context, conn *fakeConn, read *tg.UploadGetFileRequest) error
+	// account is 42 if not set.
+	account int64
 	// before, if set, runs before a regular pool answers a getFile.
 	before func(ctx context.Context) error
 	// refuseRegular is the error of DC, if any.
@@ -191,6 +196,15 @@ func (c mediaConn) Invoke(ctx context.Context, input bin.Encoder, output bin.Dec
 		return c.sim.save("media_only", &request, output)
 	}
 	if _, ok := output.(*fileAnswer); ok && c.sim.answer == nil {
+		if c.sim.probed != nil {
+			var read tg.UploadGetFileRequest
+			if err := read.Decode(&request); err != nil {
+				return err
+			}
+			if err := c.sim.probed(ctx, c.fakeConn, &read); err != nil {
+				return err
+			}
+		}
 		answerFile(output, &tg.UploadFile{Bytes: []byte{byte(10 * c.at)}})
 		return nil
 	}
@@ -248,7 +262,7 @@ func (s *mediaSim) client(size int) (*tg.Client, func()) {
 			}, pool.DCOptions{MaxOpenConnections: size}), &s.closed}, nil
 		},
 	}
-	api, closePool, err := s.factory.pooledAPI(client, 42, size, pacer)
+	api, closePool, err := s.factory.pooledAPI(client, cmp.Or(s.account, 42), size, pacer)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -820,7 +834,7 @@ func TestMediaRouteSilentConnections(t *testing.T) {
 		other, closeOther := sim.client(2)
 		defer closeOther()
 		sim.expect(other, 2, 20, fakeOpenTime) // only this client failed
-		time.Sleep(mediaRetry - time.Second)
+		time.Sleep(8 * time.Second)
 		sim.expect(api, 2, 2, 0)
 		time.Sleep(time.Second)
 		sim.expect(api, 2, 2, 0)
