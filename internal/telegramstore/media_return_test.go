@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -143,6 +144,7 @@ func TestMediaRouteProbeIsSmallAndAnyAnswerCounts(t *testing.T) {
 				var probes []int
 				var sent float64
 				sim.probed = func(_ context.Context, _ *fakeConn, read *tg.UploadGetFileRequest) error {
+					gate.recover()
 					probes, sent = append(probes, read.Limit), gate.spent
 					return answer
 				}
@@ -162,7 +164,7 @@ func TestMediaRouteProbeIsSmallAndAnyAnswerCounts(t *testing.T) {
 				if got := metricSamples(t, "teldrive_telegram_download_requests_total")[counted] - before[counted]; got != 2 {
 					t.Errorf("media-only requests = %v, want the probe and the read", got)
 				}
-				if !slices.Equal(probes, []int{telegramReadAlign}) || sent != 2 { // with the read that starts the try
+				if !slices.Equal(probes, []int{telegramReadAlign}) || sent != 1 {
 					t.Errorf("probes of %v bytes, %v counted in the rate", probes, sent)
 				}
 			})
@@ -232,6 +234,56 @@ func TestMediaRouteProbeWaitsForTheFlood(t *testing.T) {
 		}
 		sim.expect(api, 2, 20, 0)
 	})
+}
+
+// The pool opens at once, but its first connection takes two seconds.
+func TestMediaRouteProbeWaitsForAFloodDuringTheDial(t *testing.T) {
+	for _, end := range []string{"answer", "silence", "close"} {
+		synctest.Test(t, func(t *testing.T) {
+			sim := newMediaSim(t, true)
+			api, closePool := sim.client(4)
+			sim.warm(api, 2)
+			sim.fallSilent(api)
+			sim.answer = nil
+			sim.dial = func(context.Context, int) error { time.Sleep(2 * time.Second); return nil }
+			var probed atomic.Int32
+			sim.probed = func(ctx context.Context, conn *fakeConn, _ *tg.UploadGetFileRequest) error {
+				if probed.Add(1); end == "silence" {
+					return silentConn(ctx, conn, nil)
+				}
+				return nil
+			}
+			time.Sleep(10 * time.Second)
+			sim.expect(api, 2, 2, 0)
+			time.Sleep(100 * time.Millisecond)
+			sim.factory.floodGate(42).Note(tg.UploadGetFileRequestTypeID, 30*time.Second)
+			time.Sleep(29 * time.Second)
+			synctest.Wait()
+			if probed.Load() != 0 {
+				t.Error("the probe did not wait for the end of the flood wait")
+			}
+			if end == "close" {
+				started := time.Now()
+				if closePool(); time.Since(started) != 0 || probed.Load() != 0 {
+					t.Errorf("Close() took %s, %d probes", time.Since(started), probed.Load())
+				}
+				return
+			}
+			defer closePool()
+			time.Sleep(2 * time.Second)
+			if probed.Load() != 1 {
+				t.Errorf("%d probes after the flood wait", probed.Load())
+			}
+			if end == "silence" {
+				time.Sleep(mediaPoolLimit)
+				if synctest.Wait(); sim.closed.Load() != 2 {
+					t.Error("the pool of a try without an answer stays open")
+				}
+				return
+			}
+			sim.expect(api, 2, 20, 0)
+		})
+	}
 }
 
 // A time without reads is no good time.

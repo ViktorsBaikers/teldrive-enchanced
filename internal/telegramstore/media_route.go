@@ -912,32 +912,41 @@ func (r *mediaRoute) run(attempt *mediaAttempt, probe bin.Encoder) {
 // probe sends request as soon as the account may.
 func (r *mediaRoute) probe(ctx context.Context, pool *cancelSafePool, request bin.Encoder) error {
 	var answer bin.Decoder = &tg.Config{}
+	limited, cancel := context.WithCancel(ctx)
+	defer cancel()
+	limit := time.AfterFunc(mediaPoolLimit, cancel) // without the time of a flood wait
+	defer limit.Stop()
 	_, read := request.(*tg.UploadGetFileRequest)
 	if read {
 		answer = &tg.UploadFileBox{}
-		for left := r.floodLeft(); left > 0; left = r.floodLeft() {
+		for {
+			_ = pool.Invoke(limited, endedRequest{}, nil) // a flood wait can begin while the connection opens
+			left := r.floodLeft()
+			if left <= 0 {
+				break
+			}
+			limit.Stop()
 			select {
 			case <-time.After(left):
 			case <-ctx.Done():
 				return ctx.Err()
 			}
+			limit.Reset(mediaPoolLimit)
 		}
 		r.spend()
 		r.count("media_only")
 	}
-	ctx, cancel := context.WithTimeout(ctx, mediaPoolLimit)
-	defer cancel()
 	// A request on a silent connection outlives its context, until the pool closes.
 	answered := make(chan error, 1)
-	go func() { answered <- pool.Invoke(ctx, request, answer) }()
+	go func() { answered <- pool.Invoke(limited, request, answer) }()
 	select {
 	case err := <-answered:
 		if read {
 			err = r.noteFlood(ctx, request, err)
 		}
 		return err
-	case <-ctx.Done():
-		return ctx.Err()
+	case <-limited.Done():
+		return limited.Err()
 	}
 }
 
