@@ -27,14 +27,14 @@ import (
 )
 
 var (
-	ErrInvalidUpload       = errors.New("invalid upload request")
-	ErrBodyTooShort        = errors.New("upload body is shorter than Content-Length")
-	ErrBodyTooLong         = errors.New("upload body is longer than Content-Length")
-	ErrChecksumMismatch    = errors.New("plaintext part checksum mismatch")
-	ErrEncryptionKey       = errors.New("encryption key is unavailable")
-	ErrStoredSizeMismatch  = errors.New("stored Telegram part size mismatch")
-	ErrUploadNotConfigured = errors.New("upload pipeline is not configured")
-	errLeaseRenewDeadline  = errors.New("upload part lease renewal deadline passed")
+	ErrInvalidUpload       = error(logging.Reason("invalid upload request"))
+	ErrBodyTooShort        = error(logging.Reason("upload body is shorter than Content-Length"))
+	ErrBodyTooLong         = error(logging.Reason("upload body is longer than Content-Length"))
+	ErrChecksumMismatch    = error(logging.Reason("plaintext part checksum mismatch"))
+	ErrEncryptionKey       = error(logging.Reason("encryption key is unavailable"))
+	ErrStoredSizeMismatch  = error(logging.Reason("stored Telegram part size mismatch"))
+	ErrUploadNotConfigured = error(logging.Reason("upload pipeline is not configured"))
+	errLeaseRenewDeadline  = error(logging.Reason("upload part lease renewal deadline passed"))
 )
 
 const partCleanupTimeout = 5 * time.Second

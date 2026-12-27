@@ -164,7 +164,7 @@ test("problems say what happened, how often, what it concerns and what helps", a
   await expect(request).toContainText(
     "http.request · uploadPart · service_unavailable · HTTP 500 · SQLSTATE 42P01",
   );
-  await expect(lost).toContainText("gone from Telegram. Last file: holiday.mkv");
+  await expect(lost).toContainText("gone from Telegram or damaged there. Last file: holiday.mkv");
   await expect(lost).toContainText("Count: 12");
   await expect(lost.getByRole("link", { name: "Open storage" })).toHaveAttribute(
     "href",
@@ -361,6 +361,10 @@ const logLines: Record<string, { says: string; helps: string }> = {
   "api.stream_failed": { says: "transfer broke off", helps: "Try it again." },
   "api.image_write_failed": { says: "transfer broke off", helps: "start it again" },
   "api.event_list_failed": { says: "The database did not answer", helps: "continues by itself" },
+  "api.content_damaged": {
+    says: "content of a file is damaged in Telegram",
+    helps: "Upload the file again",
+  },
   "api.content_unavailable": {
     says: "did not find a part of the content of a file",
     helps: "If it plays, leave it.",

@@ -1263,6 +1263,8 @@ type BrokenFile struct {
 	// Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the library check
 	// and the orphan cleanup find all.
 	MissingParts int64 `json:"missingParts"`
+	// The first byte that is damaged in Telegram: a failed read found that this place does not decrypt.
+	DamagedAt OptInt64 `json:"damagedAt"`
 }
 
 // GetFileId returns the value of FileId.
@@ -1295,6 +1297,11 @@ func (s *BrokenFile) GetMissingParts() int64 {
 	return s.MissingParts
 }
 
+// GetDamagedAt returns the value of DamagedAt.
+func (s *BrokenFile) GetDamagedAt() OptInt64 {
+	return s.DamagedAt
+}
+
 // SetFileId sets the value of FileId.
 func (s *BrokenFile) SetFileId(val UUID) {
 	s.FileId = val
@@ -1323,6 +1330,11 @@ func (s *BrokenFile) SetSize(val int64) {
 // SetMissingParts sets the value of MissingParts.
 func (s *BrokenFile) SetMissingParts(val int64) {
 	s.MissingParts = val
+}
+
+// SetDamagedAt sets the value of DamagedAt.
+func (s *BrokenFile) SetDamagedAt(val OptInt64) {
+	s.DamagedAt = val
 }
 
 // Ref: #/components/schemas/BrokenFileList

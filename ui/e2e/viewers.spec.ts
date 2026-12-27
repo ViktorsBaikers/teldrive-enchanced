@@ -803,7 +803,7 @@ const failed = {
   json: { error: { code: "telegram_read_failed", message: "failed" } },
 };
 const cannotPlay = "This browser cannot play the format of this video.";
-const gone = "The content of this video is no longer available in Telegram.";
+const gone = "The content of this video is missing or damaged in Telegram.";
 // `tail` answers each request that starts in the last 2 KB, where index-at-end.mp4 has its index.
 for (const { name, clip, first, tail, text } of [
   { name: "HEVC, which this browser does not know", clip: clipOf("hevc.mp4"), text: cannotPlay },

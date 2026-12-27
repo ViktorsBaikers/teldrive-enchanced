@@ -573,6 +573,7 @@ type FilePart struct {
 	BlockHashes   []byte             `json:"block_hashes"`
 	LostAt        pgtype.Timestamptz `json:"lost_at"`
 	LostConfirmed bool               `json:"lost_confirmed"`
+	DamagedOffset pgtype.Int8        `json:"damaged_offset"`
 }
 
 type FileShare struct {

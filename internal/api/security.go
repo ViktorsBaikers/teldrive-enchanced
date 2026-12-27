@@ -12,13 +12,14 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
 	"github.com/tgdrive/teldrive/v2/internal/authn"
 	"github.com/tgdrive/teldrive/v2/internal/events"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
 )
 
 var (
 	ErrUnauthenticated = errors.New("authentication failed")
-	ErrInvalidIdentity = errors.New("authenticated identity is invalid")
-	ErrAuthUnavailable = errors.New("authentication unavailable")
+	ErrInvalidIdentity = error(logging.Reason("authenticated identity is invalid"))
+	ErrAuthUnavailable = error(logging.Reason("authentication unavailable"))
 )
 
 // classifyAuthError keeps 401 for rejected credentials only; store or network

@@ -3142,6 +3142,11 @@ export interface components {
              * @description Parts that Telegram missed twice, at least an hour apart. A failed read finds one, the library check and the orphan cleanup find all.
              */
             missingParts: number;
+            /**
+             * Format: int64
+             * @description The first byte that is damaged in Telegram: a failed read found that this place does not decrypt.
+             */
+            damagedAt?: number;
         };
         BrokenFileList: {
             /**

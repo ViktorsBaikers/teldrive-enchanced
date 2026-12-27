@@ -33,7 +33,7 @@ const minRedialInterval = 5 * time.Millisecond
 const sendLimit = 60 * time.Second
 
 // errSendTimeout is transient for retryMiddleware, which looks for "timeout".
-var errSendTimeout = errors.New("Telegram send timeout")
+var errSendTimeout = error(logging.Reason("Telegram send timeout"))
 
 // redialPacer paces the dials of one client. A gotd pool replaces a connection
 // that died while opening at once and without end, also when no caller waits for

@@ -67,6 +67,7 @@ func (d *Downloader) openCached(ctx context.Context, request DownloadRequest) (*
 			DownloadReader: cachedSection{io.NewSectionReader(reader, request.Offset, length), reader},
 			diskFailed:     d.cacheDiskFailed,
 			origin:         func() (DownloadReader, error) { return object.open(ctx, request) },
+			start:          request.Offset, end: request.Offset + length,
 		},
 		File: file, Offset: request.Offset, Length: length, TotalSize: file.Size.Int64,
 		ContentType: fileContentType(file), ETag: fileETag(file),
@@ -138,16 +139,20 @@ type cachedDownloadReader struct {
 	DownloadReader
 	diskFailed func(error) bool
 	origin     func() (DownloadReader, error) // nil once it is in use
+	start, end int64                          // of the request in the file
 }
 
 func (r *cachedDownloadReader) Read(p []byte) (int, error) {
 	n, err := r.DownloadReader.Read(p)
-	if err == nil || r.origin == nil || !r.diskFailed(err) {
+	if err == nil || r.origin == nil {
 		return n, err
 	}
 	position, seekErr := r.Seek(0, io.SeekCurrent)
 	if seekErr != nil {
 		return n, errors.Join(err, seekErr)
+	}
+	if !r.diskFailed(err) {
+		return n, damageWithin(err, r.start+position, r.end)
 	}
 	origin, openErr := r.origin()
 	if openErr != nil {

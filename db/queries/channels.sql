@@ -280,7 +280,7 @@ ORDER BY user_id, channel_id;
 
 -- name: ListChannelReferencedParts :many
 SELECT fp.message_id::bigint AS message_id, f.id AS file_id, f.name AS file_name, f.size AS file_size,
-    (fp.lost_at IS NOT NULL)::boolean AS lost
+    (fp.lost_at IS NOT NULL AND (fp.damaged_offset IS NULL OR NOT fp.lost_confirmed))::boolean AS lost
 FROM /* TEMPLATE: schema */file_parts fp
 JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
 WHERE fp.channel_id = sqlc.arg(target_channel_id)
@@ -289,16 +289,47 @@ WHERE fp.channel_id = sqlc.arg(target_channel_id)
 ORDER BY f.name, fp.message_id;
 
 -- The first loss of a part sets lost_at, one at least an hour later confirms it. A message that is
--- there again takes both back.
+-- there again takes both back, unless its content is damaged. Damage is always confirmed: an offset
+-- without that is left over from version 1.0.4, which does not know it, and goes with the next change.
 -- name: SetPartsLost :exec
 UPDATE /* TEMPLATE: schema */file_parts
 SET lost_at = CASE WHEN sqlc.arg(lost)::boolean THEN COALESCE(lost_at, now()) END,
-    lost_confirmed = sqlc.arg(lost)::boolean AND lost_at IS NOT NULL
+    lost_confirmed = sqlc.arg(lost)::boolean AND lost_at IS NOT NULL,
+    damaged_offset = NULL
 WHERE channel_id = sqlc.arg(channel_id)
   AND message_id = ANY(sqlc.arg(message_ids)::bigint[])
+  AND (damaged_offset IS NULL OR NOT lost_confirmed)
   AND CASE WHEN sqlc.arg(lost)::boolean
       THEN lost_at IS NULL OR (NOT lost_confirmed AND lost_at <= now() - interval '1 hour')
       ELSE lost_at IS NOT NULL END;
+
+-- One failed read has proven the damage, so the file is on the list at once. The first damaged place counts.
+-- name: SetPartDamaged :exec
+UPDATE /* TEMPLATE: schema */file_parts
+SET lost_at = COALESCE(lost_at, now()),
+    lost_confirmed = true,
+    damaged_offset = LEAST(CASE WHEN lost_confirmed THEN damaged_offset END, sqlc.arg(damaged_offset)::bigint)
+WHERE channel_id = sqlc.arg(channel_id)
+  AND message_id = sqlc.arg(message_id)
+  AND (damaged_offset IS NULL OR damaged_offset > sqlc.arg(damaged_offset)::bigint OR lost_at IS NULL OR NOT lost_confirmed);
+
+-- name: ClearPartDamaged :exec
+UPDATE /* TEMPLATE: schema */file_parts
+SET lost_at = NULL, lost_confirmed = false, damaged_offset = NULL
+WHERE file_id = sqlc.arg(file_id)
+  AND part_no = sqlc.arg(part_no)
+  AND damaged_offset = sqlc.arg(damaged_offset)::bigint;
+
+-- In random order: one check may not have the time for all of them.
+-- name: ListDamagedParts :many
+SELECT f.user_id, p.file_id, p.part_no, p.damaged_offset::bigint AS damaged_offset
+FROM /* TEMPLATE: schema */file_parts p
+JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
+WHERE p.lost_at IS NOT NULL -- for the index
+  AND p.lost_confirmed
+  AND p.damaged_offset IS NOT NULL
+  AND f.status = 'active'
+ORDER BY random();
 
 -- A channel that cannot be read says nothing about its messages.
 -- name: ListLostParts :many
@@ -307,27 +338,34 @@ FROM /* TEMPLATE: schema */file_parts p
 JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
 JOIN /* TEMPLATE: schema */channels c ON c.user_id = f.user_id AND c.channel_id = p.channel_id
 WHERE p.lost_at IS NOT NULL
+  AND (p.damaged_offset IS NULL OR NOT p.lost_confirmed)
   AND f.status = 'active'
   AND c.health <> 'degraded'
 GROUP BY f.user_id, p.channel_id
 ORDER BY f.user_id, p.channel_id;
 
 -- Parts of files that were completed one hour, one day or seven days before a moment after since, up to
--- until. A file is never older than its parts in updated_at, which has the index.
+-- until. due_at is that moment, the last one if there are several. Those due at since itself come only
+-- with a message above after_id. A file is never older than its parts in updated_at, which has the index.
 -- name: ListNewFileParts :many
-SELECT fp.message_id::bigint AS message_id, fp.file_id, fp.created_at
+SELECT fp.message_id::bigint AS message_id, fp.file_id, fp.created_at, due.at::timestamptz AS due_at
 FROM /* TEMPLATE: schema */file_parts fp
 JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
+CROSS JOIN LATERAL (
+    SELECT fp.created_at + CASE
+        WHEN fp.created_at <= sqlc.arg(until)::timestamptz - interval '168 hours' THEN interval '168 hours'
+        WHEN fp.created_at <= sqlc.arg(until)::timestamptz - interval '24 hours' THEN interval '24 hours'
+        ELSE interval '1 hour' END AS at
+) due
 WHERE f.kind = 'file'
   AND f.user_id = sqlc.arg(user_id)
-  AND f.updated_at > sqlc.arg(since)::timestamptz - interval '7 days'
+  AND f.updated_at >= sqlc.arg(since)::timestamptz - interval '168 hours'
   AND f.status = 'active'
   AND fp.channel_id = sqlc.arg(channel_id)
   AND fp.lost_at IS NULL
-  AND (fp.created_at > sqlc.arg(since)::timestamptz - interval '1 hour' AND fp.created_at <= sqlc.arg(until)::timestamptz - interval '1 hour'
-    OR fp.created_at > sqlc.arg(since)::timestamptz - interval '1 day' AND fp.created_at <= sqlc.arg(until)::timestamptz - interval '1 day'
-    OR fp.created_at > sqlc.arg(since)::timestamptz - interval '7 days' AND fp.created_at <= sqlc.arg(until)::timestamptz - interval '7 days')
-ORDER BY fp.message_id;
+  AND fp.created_at <= sqlc.arg(until)::timestamptz - interval '1 hour'
+  AND (due.at, fp.message_id) > (sqlc.arg(since)::timestamptz, sqlc.arg(after_id)::bigint)
+ORDER BY due.at, fp.message_id;
 
 -- name: UpsertDiscoveredChannels :many
 INSERT INTO /* TEMPLATE: schema */channels AS channel (

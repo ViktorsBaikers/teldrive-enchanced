@@ -32,13 +32,13 @@ var (
 	ErrInvalidInput         = errors.New("invalid file operation input")
 	ErrNotFound             = errors.New("file not found")
 	ErrNotTrashed           = errors.New("file must be trashed before permanent deletion")
-	ErrLifecycleUnavailable = errors.New("file operation lifecycle is not configured")
-	ErrPurgeIncomplete      = errors.New("physical purge is incomplete")
-	ErrCopyTooLarge         = errors.New("copy is too large to be published in one transaction")
+	ErrLifecycleUnavailable = error(logging.Reason("file operation lifecycle is not configured"))
+	ErrPurgeIncomplete      = error(logging.Reason("physical purge is incomplete"))
+	ErrCopyTooLarge         = error(logging.Reason("copy is too large to be published in one transaction"))
 	ErrCopyReplacesSource   = fmt.Errorf("copy would replace its source or an entry of another kind: %w", catalog.ErrConflict)
 	// Stored results of a copy: its key can never succeed. The database forbids that such an
 	// operation is published.
-	ErrCopyFailed   = errors.New("the original copy failed")
+	ErrCopyFailed   = error(logging.Reason("the original copy failed"))
 	ErrCopyConflict = fmt.Errorf("the original copy ended in a conflict: %w", catalog.ErrConflict)
 )
 

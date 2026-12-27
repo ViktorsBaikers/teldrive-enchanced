@@ -30,11 +30,13 @@ type BotHealthWorker struct {
 	queries *sqlcgen.Queries
 	bots    *bots.Service
 	lister  telegramstore.DocumentMessageLister
+	blocks  BlockChecker
 }
 
-// NewBotHealthWorker also asks again for lost messages; without a lister it only checks the bots.
-func NewBotHealthWorker(pool *pgxpool.Pool, service *bots.Service, lister telegramstore.DocumentMessageLister) *BotHealthWorker {
-	return &BotHealthWorker{queries: sqlcgen.New(pool), bots: service, lister: lister}
+// NewBotHealthWorker also asks again for lost messages and damaged blocks; without a lister and blocks it
+// only checks the bots.
+func NewBotHealthWorker(pool *pgxpool.Pool, service *bots.Service, lister telegramstore.DocumentMessageLister, blocks BlockChecker) *BotHealthWorker {
+	return &BotHealthWorker{queries: sqlcgen.New(pool), bots: service, lister: lister, blocks: blocks}
 }
 
 func (*BotHealthWorker) Timeout(*river.Job[BotHealthArgs]) time.Duration {
@@ -72,6 +74,11 @@ func (w *BotHealthWorker) Work(ctx context.Context, _ *river.Job[BotHealthArgs])
 	}
 	if w.lister != nil {
 		if err := recheckLostParts(ctx, w.queries, w.lister); err != nil {
+			slog.LogAttrs(ctx, slog.LevelWarn, "lost_parts.recheck_failed", logging.ErrorAttrs(err)...)
+		}
+	}
+	if w.blocks != nil {
+		if err := recheckDamagedParts(ctx, w.queries, w.blocks); err != nil {
 			slog.LogAttrs(ctx, slog.LevelWarn, "lost_parts.recheck_failed", logging.ErrorAttrs(err)...)
 		}
 	}

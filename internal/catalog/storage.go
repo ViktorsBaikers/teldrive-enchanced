@@ -148,9 +148,10 @@ type BrokenFile struct {
 	Name         string
 	Size         int64
 	MissingParts int64
+	DamagedAt    int64 // offset in the file; -1 when nothing is damaged
 }
 
-// BrokenFiles returns the first active files of the user with parts that are gone from Telegram,
+// BrokenFiles returns the first active files of the user with parts that are gone from Telegram or damaged,
 // and how many there are.
 func (s *Service) BrokenFiles(ctx context.Context, userID int64) ([]BrokenFile, int64, error) {
 	if userID <= 0 {
@@ -172,7 +173,7 @@ func (s *Service) BrokenFiles(ctx context.Context, userID int64) ([]BrokenFile, 
 	files := make([]BrokenFile, 0, len(rows))
 	for i, row := range rows {
 		total = row.Total
-		file := BrokenFile{ID: ids[i], ParentPath: paths[ids[i]], Name: row.Name, Size: row.Size.Int64, MissingParts: row.MissingParts}
+		file := BrokenFile{ID: ids[i], ParentPath: paths[ids[i]], Name: row.Name, Size: row.Size.Int64, MissingParts: row.MissingParts, DamagedAt: row.DamagedAt}
 		if parent, ok := dbtypes.GoogleUUID(row.ParentID); ok {
 			file.ParentID = &parent
 		}
@@ -206,6 +207,15 @@ func (s *Service) ProblemNames(ctx context.Context, userID int64, uploads, files
 func (s *Service) MarkPartLost(ctx context.Context, channelID, messageID int64, lost bool) error {
 	if err := s.queries.SetPartsLost(ctx, sqlcgen.SetPartsLostParams{Lost: lost, ChannelID: channelID, MessageIds: []int64{messageID}}); err != nil {
 		return fmt.Errorf("mark lost part: %w", err)
+	}
+	return nil
+}
+
+// MarkPartDamaged records the offset in the content of a part from which on it does not decrypt. Its file
+// is on the list of BrokenFiles at once.
+func (s *Service) MarkPartDamaged(ctx context.Context, channelID, messageID, offset int64) error {
+	if err := s.queries.SetPartDamaged(ctx, sqlcgen.SetPartDamagedParams{DamagedOffset: offset, ChannelID: channelID, MessageID: messageID}); err != nil {
+		return fmt.Errorf("mark damaged part: %w", err)
 	}
 	return nil
 }

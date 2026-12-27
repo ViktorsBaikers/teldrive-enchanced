@@ -11,6 +11,7 @@ import (
 	"github.com/gotd/td/tg"
 
 	"github.com/tgdrive/teldrive/v2/internal/cache"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 const (
@@ -19,9 +20,9 @@ const (
 )
 
 var (
-	ErrDownloadClientPoolClosed = errors.New("Telegram download client pool is closed")
+	ErrDownloadClientPoolClosed = error(logging.Reason("Telegram download client pool is closed"))
 	// ErrNoFurtherAccount reports that no account can join a stream right now.
-	ErrNoFurtherAccount = errors.New("no further Telegram account is free")
+	ErrNoFurtherAccount = error(logging.Reason("no further Telegram account is free"))
 )
 
 // AccountLease reserves active load on the Telegram account chosen for one unit
@@ -146,7 +147,11 @@ func (p *DownloadClientPool) OpenDownloadSession(ctx context.Context, userID int
 			return p.documents.known(ctx, accountID, message.channelID, message.messageID)
 		})
 	}
-	session, err := p.leaseSession(ctx, userID)
+	avoided := AvoidedAccounts(ctx)
+	session, err := p.leaseSession(ctx, userID, avoided...)
+	if len(avoided) > 0 && errors.Is(err, ErrNoFurtherAccount) {
+		session, err = p.leaseSession(ctx, userID)
+	}
 	if err != nil {
 		return nil, err
 	}

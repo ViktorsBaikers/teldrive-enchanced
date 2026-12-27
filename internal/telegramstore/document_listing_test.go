@@ -119,6 +119,22 @@ func TestMessageWithoutItsDocumentIsMarkedInTheListing(t *testing.T) {
 	}
 }
 
+func TestListingTellsOtherMessagesFromEmptyOnes(t *testing.T) {
+	for want, message := range map[bool][]tg.MessageClass{
+		true:  {&tg.Message{ID: 1, Message: "text"}, &tg.MessageService{ID: 1}, &tg.Message{ID: 1, Media: &tg.MessageMediaPhoto{}}},
+		false: {&tg.MessageEmpty{ID: 1}, film(1)},
+	} {
+		for _, message := range message {
+			history := &channelHistory{size: 1, message: func(int) tg.MessageClass { return message }}
+			storage := &GotdStorage{runner: channelSelectionRunner{api: tg.NewClient(history)}}
+			page, err := storage.ListDocumentMessages(t.Context(), ListDocumentMessagesRequest{UserID: 1, ChannelID: 9, Limit: 100})
+			if err != nil || page.Other != want {
+				t.Errorf("%T: other messages %t, %v; want %t", message, page.Other, err, want)
+			}
+		}
+	}
+}
+
 func TestDocumentsExist(t *testing.T) {
 	history := &channelHistory{message: func(id int) tg.MessageClass {
 		switch id {

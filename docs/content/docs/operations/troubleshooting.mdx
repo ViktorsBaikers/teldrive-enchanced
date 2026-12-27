@@ -227,6 +227,20 @@ The file leaves the list as soon as it is deleted or replaced.
 
 The line returns in the log at most every 10 minutes for the same file. `repeated` is the number of failed reads since the last line.
 
+### The log says `content_damaged`
+
+```text
+WARN  api.content_damaged  file_id=…  name=…  reason="a block of the content of this file is damaged in Telegram: …"  part=3  message_id=…  block=1207
+```
+
+The message is there, but the bytes in it are not the ones that were uploaded. Teldrive says so only for encrypted files, and only with proof: the block arrived completely, it did not decrypt when it was read a second time through another bot, if one was free, and another block of the same part did decrypt with the same key. The client gets `410 content_unavailable`. A wrong key, a lost connection or a short answer is not reported as damage.
+
+The file is on the list of **Broken files** at once, with the place of the first damaged block, for example **Damaged at 39.3%**. It plays up to that place each time, and nothing can restore the block: get the file again and replace it as described above. `part`, `message_id` and `block` name the part of the file, its message in the channel, and the block of 64 KiB in that part, counted from 0.
+
+The bot health check reads just this block again, at most one block every ten seconds, and takes the file off the list only if the block decrypts.
+
+If a read fails without this proof, `http.request` or `api.stream_failed` names the same `part`, `message_id` and `block`, and an `error_reason`.
+
 ### How Teldrive finds broken files
 
 A file gets on the list only after Telegram has missed the same message twice, at least an hour apart, because a single answer can be wrong. It leaves the list by itself when the message is there again.
@@ -234,7 +248,7 @@ A file gets on the list only after Telegram has missed the same message twice, a
 - **A failed read** asks Telegram for the message once more. It asks about two files at a time, so when many are lost, some are noted only at a later read or with the cleanup. The owner of the file sees it on the **Problems** page at once.
 - **The bot health check**, by default every 12 hours, asks again for all messages that were missing before. It confirms the loss or takes the file off the list. A film that stops today is therefore normally on the list tomorrow, but not while this job is paused, the channel is **Not readable**, or its owner is signed out of Telegram.
 - **The orphaned Telegram-part cleanup**, by default every 14 days, looks through all channels and notes all others. An administrator can start it earlier on the **Tasks** page.
-- **The new files check**, by default every 30 minutes, asks for the messages of files that were uploaded about one hour, one day and seven days ago. A first loss is one `new_files.part_missing` line in the log.
+- **The new files check**, by default every 30 minutes, asks for the messages of files that were uploaded about one hour, one day and seven days ago. A first loss is one `new_files.part_missing` line in the log. It asks for 100 messages every ten seconds and for at most 20 minutes, so that films keep their share of the requests that Telegram allows. When Telegram refuses a request, it stops. The next check goes on from there, also after a restart.
 - **The library check** looks through all your channels when you select **Start the check** on the **Storage** page. It deletes nothing, and you do not have to be an administrator. A second one can start when the first has ended.
 - **`teldrive diagnose-content`** prints a list right now, of all users. It only reads, in the database and in Telegram.
 
@@ -244,11 +258,11 @@ Telegram can leave messages out of a listing, so the cleanup and the library che
 
 | Event | Meaning |
 |---|---|
-| `orphan_cleanup.channel_not_readable` | More than 1,000 parts and more than a tenth of the channel are missing. Nothing is changed for this channel, and the **Storage** page shows it as **Not readable**. Check in Telegram whether the channel and its messages are still there. |
+| `orphan_cleanup.channel_not_readable` | More than 1,000 parts and more than a tenth of the channel are missing, or Telegram shows no message of the channel when the check asks again. Nothing is changed for this channel, and the **Storage** page shows it as **Not readable**. Check in Telegram whether the channel and its messages are still there. |
 | `orphan_cleanup.listing_interrupted` | A request failed. It is sent again up to four times, within about 13 minutes, before the channel counts as failed. |
 | `new_files.part_missing` | A part of a new file is missing for the first time. `age` is the time since the upload, `file_id` the file. Many such lines soon after uploads mean that Telegram drops new messages. |
-| `new_files.channel_not_read` | The new files check could not read a channel, or Telegram showed none of its messages. Nothing is marked. The line comes once; each next check tries again. |
-| `lost_parts.recheck_failed` | The bot health check could not ask again for missing messages. The list stays as it is until the next check. |
+| `new_files.channel_not_read` | The new files check could not read a channel, or Telegram showed none of its messages. Or the check has not caught up with the new files for a day, for example because Telegram refuses its requests. Nothing is marked without an answer. The line comes once; each next check tries again. If more than 1,000 messages and more than a tenth of the new files are missing at once, the check notes none of them and goes on with newer files: start the library check to look through the whole channel. |
+| `lost_parts.recheck_failed` | The bot health check could not ask again for missing messages, or Telegram showed none of the messages of a channel. The list stays as it is until the next check. |
 | `orphan_cleanup.signed_out` | The Telegram sign-in of a user is no longer valid, so their channels are left out. The user has to sign in to Teldrive again. |
 
 If one channel cannot be listed, `diagnose-content` ends with the error and prints no list.

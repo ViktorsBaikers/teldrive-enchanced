@@ -625,7 +625,7 @@ func (q *Queries) GetCleanupSweepCutoff(ctx context.Context) (pgtype.Timestamptz
 }
 
 const getCompletedUploadPart = `-- name: GetCompletedUploadPart :one
-SELECT p.file_id, p.part_no, p.channel_id, p.message_id, p.plain_size, p.stored_size, p.checksum, p.salt, p.created_at, p.block_hashes, p.lost_at, p.lost_confirmed
+SELECT p.file_id, p.part_no, p.channel_id, p.message_id, p.plain_size, p.stored_size, p.checksum, p.salt, p.created_at, p.block_hashes, p.lost_at, p.lost_confirmed, p.damaged_offset
 FROM /* TEMPLATE: schema */upload_completion_receipts r
 JOIN /* TEMPLATE: schema */files f ON f.id = r.file_id
 JOIN /* TEMPLATE: schema */file_parts p ON p.file_id = f.id
@@ -660,6 +660,7 @@ func (q *Queries) GetCompletedUploadPart(ctx context.Context, arg GetCompletedUp
 		&i.FilePart.BlockHashes,
 		&i.FilePart.LostAt,
 		&i.FilePart.LostConfirmed,
+		&i.FilePart.DamagedOffset,
 	)
 	return &i, err
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/treehash"
 )
 
@@ -43,7 +44,7 @@ var (
 	ErrInvalidState              = errors.New("invalid upload state")
 	ErrPartConflict              = errors.New("upload part conflicts with stored metadata")
 	ErrPartBusy                  = errors.New("upload part is currently leased")
-	ErrLeaseLost                 = errors.New("upload part lease was lost")
+	ErrLeaseLost                 = error(logging.Reason("upload part lease was lost"))
 	ErrIncomplete                = errors.New("upload parts are incomplete")
 	ErrNameConflict              = errors.New("destination name already exists")
 	ErrInvalidParent             = errors.New("invalid parent folder")
@@ -51,10 +52,10 @@ var (
 	ErrHashMismatch              = errors.New("upload hash does not match expected hash")
 	ErrUnsupportedConflictPolicy = errors.New("upload conflict policy is not implemented")
 	ErrParentUnavailable         = errors.New("upload destination folder is unavailable")
-	ErrLifecycleUnavailable      = errors.New("upload lifecycle is not configured")
+	ErrLifecycleUnavailable      = error(logging.Reason("upload lifecycle is not configured"))
 	ErrGuardedRouteRequired      = errors.New("guarded uploads require the guarded route")
-	ErrRecoveryChanged           = errors.New("upload recovery incarnation changed")
-	ErrGuardConflict             = errors.New("guarded upload destination changed")
+	ErrRecoveryChanged           = error(logging.Reason("upload recovery incarnation changed"))
+	ErrGuardConflict             = error(logging.Reason("guarded upload destination changed"))
 )
 
 type CatalogCacheInvalidator interface {

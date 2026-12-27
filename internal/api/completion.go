@@ -10,8 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
+	"github.com/tgdrive/teldrive/v2/internal/transfer"
 )
 
 // Completion categories describe how much of the declared body the handler
@@ -136,11 +138,14 @@ func ClassifyStream(ctx context.Context, written, expected int64, err error) str
 func failureAttrs(err error) []slog.Attr {
 	attrs := logging.ErrorAttrs(err)
 	attrs[0] = slog.String("error_kind", ErrorKind(err))
-	return attrs
+	return append(attrs, placeAttrs(err)...)
 }
 
-// ErrorKindMessageMissing extends the closed set of logging.ErrorKind.
-const ErrorKindMessageMissing = "telegram_message_missing"
+// These extend the closed set of logging.ErrorKind.
+const (
+	ErrorKindMessageMissing = "telegram_message_missing"
+	ErrorKindContentDamaged = "content_damaged"
+)
 
 // ErrorKind maps err into a closed set without exposing its message.
 func ErrorKind(err error) string {
@@ -149,5 +154,20 @@ func ErrorKind(err error) string {
 	if missing && (kind == logging.ErrorKindUpstream || kind == logging.ErrorKindStreamTruncated) {
 		return ErrorKindMessageMissing
 	}
+	if _, damaged := errors.AsType[*transfer.DamagedBlockError](err); damaged {
+		return ErrorKindContentDamaged
+	}
 	return kind
+}
+
+// placeAttrs says which message holds the content that could not be read, and which block of it failed.
+func placeAttrs(err error) []slog.Attr {
+	var attrs []slog.Attr
+	if part, ok := errors.AsType[*transfer.StoredPartError](err); ok {
+		attrs = append(attrs, slog.Int64("part", int64(part.PartNo)), slog.Int64("message_id", part.MessageID))
+	}
+	if block, ok := errors.AsType[*contentcrypto.BlockError](err); ok {
+		attrs = append(attrs, slog.Int64("block", block.Block))
+	}
+	return attrs
 }

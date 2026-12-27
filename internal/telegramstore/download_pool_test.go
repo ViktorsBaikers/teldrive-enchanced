@@ -2,6 +2,7 @@ package telegramstore
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -423,5 +424,43 @@ func closeDownloadClientPool(t *testing.T, pool *DownloadClientPool) {
 	defer cancel()
 	if err := pool.Close(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// pickyLeaser leases the first account that is not used, as the bot service does.
+type pickyLeaser struct{ *accountLeaserStub }
+
+func (r pickyLeaser) LeaseAccount(_ context.Context, _ int64, _ Operation, connections int, used ...int64) (AccountLease, error) {
+	for _, account := range r.accounts {
+		if !slices.Contains(used, account) {
+			return &accountLeaseStub{leaser: r.accountLeaserStub, account: account, connections: connections}, nil
+		}
+	}
+	return nil, ErrNoFurtherAccount
+}
+
+func TestDownloadSessionAvoidsAccounts(t *testing.T) {
+	for _, streamBots := range []int{0, 4} {
+		for name, tc := range map[string]struct {
+			accounts, avoided []int64
+			want              int64
+		}{
+			"another bot is free": {[]int64{1, 2}, []int64{1}, 2},
+			"there is no other":   {[]int64{1}, []int64{1}, 1},
+			"all are avoided":     {[]int64{1, 2}, []int64{1, 2}, 1},
+			"nothing is avoided":  {[]int64{1, 2}, nil, 1},
+		} {
+			leaser := pickyLeaser{newAccountLeaserStub(tc.accounts...)}
+			pool := newTestDownloadClientPool(t, leaser, DownloadClientPoolConfig{StreamBots: streamBots})
+			session, err := pool.OpenDownloadSession(WithAvoidedAccounts(t.Context(), tc.avoided), 42)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if got := session.(AccountSession).Accounts(); !slices.Equal(got, []int64{tc.want}) {
+				t.Errorf("%s: accounts %v, want %d", name, got, tc.want)
+			}
+			_ = session.Close()
+			closeDownloadClientPool(t, pool)
+		}
 	}
 }

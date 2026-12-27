@@ -1,15 +1,16 @@
 import { Button, Card } from "@heroui/react";
 import { Link } from "@tanstack/react-router";
-import DownloadIcon from "~icons/gravity-ui/arrow-down-to-line";
 import type { components } from "@/api/schema";
 import { downloadJsonFile } from "@/lib/download-json";
-import { useCountFormatter, useFormatBytes } from "@/lib/format";
+import { useCountFormatter, useFormatBytes, usePercentFormatter } from "@/lib/format";
 import { useAppLocale } from "@/lib/locale";
+import DownloadIcon from "~icons/gravity-ui/arrow-down-to-line";
 
 export function BrokenFilesCard({ items: files, total }: components["schemas"]["BrokenFileList"]) {
   const { t } = useAppLocale();
   const formatBytes = useFormatBytes();
   const formatCount = useCountFormatter();
+  const formatPercent = usePercentFormatter();
   return (
     <Card className="overflow-hidden p-0">
       <div className="flex flex-wrap items-center justify-between gap-2 border-border border-b px-5 py-3.5">
@@ -45,11 +46,20 @@ export function BrokenFilesCard({ items: files, total }: components["schemas"]["
               <span className="block text-xs font-normal text-muted">{file.parentPath}</span>
             </Link>
             <span className="text-xs text-muted">{formatBytes(file.size)}</span>
-            <span className="text-xs text-muted">
-              {t(file.missingParts === 1 ? "taskDetail.missingOne" : "taskDetail.missingMany", {
-                count: formatCount.format(file.missingParts),
-              })}
-            </span>
+            {file.damagedAt === undefined ? null : (
+              <span className="text-xs text-danger">
+                {t("taskDetail.damagedAt", {
+                  percent: formatPercent.format(file.damagedAt / file.size),
+                })}
+              </span>
+            )}
+            {file.missingParts > 0 ? (
+              <span className="text-xs text-muted">
+                {t(file.missingParts === 1 ? "taskDetail.missingOne" : "taskDetail.missingMany", {
+                  count: formatCount.format(file.missingParts),
+                })}
+              </span>
+            ) : null}
           </li>
         ))}
       </ul>

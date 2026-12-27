@@ -51,6 +51,25 @@ func (q *Queries) ActivateBot(ctx context.Context, arg ActivateBotParams) (*Bot,
 	return &i, err
 }
 
+const clearPartDamaged = `-- name: ClearPartDamaged :exec
+UPDATE /* TEMPLATE: schema */file_parts
+SET lost_at = NULL, lost_confirmed = false, damaged_offset = NULL
+WHERE file_id = $1
+  AND part_no = $2
+  AND damaged_offset = $3::bigint
+`
+
+type ClearPartDamagedParams struct {
+	FileID        pgtype.UUID `json:"file_id"`
+	PartNo        int32       `json:"part_no"`
+	DamagedOffset int64       `json:"damaged_offset"`
+}
+
+func (q *Queries) ClearPartDamaged(ctx context.Context, arg ClearPartDamagedParams) error {
+	_, err := q.db.Exec(ctx, clearPartDamaged, arg.FileID, arg.PartNo, arg.DamagedOffset)
+	return err
+}
+
 const clearSelectedChannel = `-- name: ClearSelectedChannel :exec
 UPDATE /* TEMPLATE: schema */channels
 SET selected = FALSE,
@@ -605,7 +624,7 @@ func (q *Queries) ListBotsForHealthCheck(ctx context.Context, arg ListBotsForHea
 
 const listChannelReferencedParts = `-- name: ListChannelReferencedParts :many
 SELECT fp.message_id::bigint AS message_id, f.id AS file_id, f.name AS file_name, f.size AS file_size,
-    (fp.lost_at IS NOT NULL)::boolean AS lost
+    (fp.lost_at IS NOT NULL AND (fp.damaged_offset IS NULL OR NOT fp.lost_confirmed))::boolean AS lost
 FROM /* TEMPLATE: schema */file_parts fp
 JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
 WHERE fp.channel_id = $1
@@ -744,6 +763,50 @@ func (q *Queries) ListChannelsForOrphanCleanup(ctx context.Context) ([]*Channel,
 	return items, nil
 }
 
+const listDamagedParts = `-- name: ListDamagedParts :many
+SELECT f.user_id, p.file_id, p.part_no, p.damaged_offset::bigint AS damaged_offset
+FROM /* TEMPLATE: schema */file_parts p
+JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
+WHERE p.lost_at IS NOT NULL -- for the index
+  AND p.lost_confirmed
+  AND p.damaged_offset IS NOT NULL
+  AND f.status = 'active'
+ORDER BY random()
+`
+
+type ListDamagedPartsRow struct {
+	UserID        int64       `json:"user_id"`
+	FileID        pgtype.UUID `json:"file_id"`
+	PartNo        int32       `json:"part_no"`
+	DamagedOffset int64       `json:"damaged_offset"`
+}
+
+// In random order: one check may not have the time for all of them.
+func (q *Queries) ListDamagedParts(ctx context.Context) ([]*ListDamagedPartsRow, error) {
+	rows, err := q.db.Query(ctx, listDamagedParts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListDamagedPartsRow{}
+	for rows.Next() {
+		var i ListDamagedPartsRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.FileID,
+			&i.PartNo,
+			&i.DamagedOffset,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDownloadEligibleBots = `-- name: ListDownloadEligibleBots :many
 SELECT download_bot.bot_id, download_bot.user_id, download_bot.token_ciphertext, download_bot.session
 FROM (
@@ -845,6 +908,7 @@ FROM /* TEMPLATE: schema */file_parts p
 JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
 JOIN /* TEMPLATE: schema */channels c ON c.user_id = f.user_id AND c.channel_id = p.channel_id
 WHERE p.lost_at IS NOT NULL
+  AND (p.damaged_offset IS NULL OR NOT p.lost_confirmed)
   AND f.status = 'active'
   AND c.health <> 'degraded'
 GROUP BY f.user_id, p.channel_id
@@ -879,42 +943,51 @@ func (q *Queries) ListLostParts(ctx context.Context) ([]*ListLostPartsRow, error
 }
 
 const listNewFileParts = `-- name: ListNewFileParts :many
-SELECT fp.message_id::bigint AS message_id, fp.file_id, fp.created_at
+SELECT fp.message_id::bigint AS message_id, fp.file_id, fp.created_at, due.at::timestamptz AS due_at
 FROM /* TEMPLATE: schema */file_parts fp
 JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
+CROSS JOIN LATERAL (
+    SELECT fp.created_at + CASE
+        WHEN fp.created_at <= $1::timestamptz - interval '168 hours' THEN interval '168 hours'
+        WHEN fp.created_at <= $1::timestamptz - interval '24 hours' THEN interval '24 hours'
+        ELSE interval '1 hour' END AS at
+) due
 WHERE f.kind = 'file'
-  AND f.user_id = $1
-  AND f.updated_at > $2::timestamptz - interval '7 days'
+  AND f.user_id = $2
+  AND f.updated_at >= $3::timestamptz - interval '168 hours'
   AND f.status = 'active'
-  AND fp.channel_id = $3
+  AND fp.channel_id = $4
   AND fp.lost_at IS NULL
-  AND (fp.created_at > $2::timestamptz - interval '1 hour' AND fp.created_at <= $4::timestamptz - interval '1 hour'
-    OR fp.created_at > $2::timestamptz - interval '1 day' AND fp.created_at <= $4::timestamptz - interval '1 day'
-    OR fp.created_at > $2::timestamptz - interval '7 days' AND fp.created_at <= $4::timestamptz - interval '7 days')
-ORDER BY fp.message_id
+  AND fp.created_at <= $1::timestamptz - interval '1 hour'
+  AND (due.at, fp.message_id) > ($3::timestamptz, $5::bigint)
+ORDER BY due.at, fp.message_id
 `
 
 type ListNewFilePartsParams struct {
+	Until     pgtype.Timestamptz `json:"until"`
 	UserID    int64              `json:"user_id"`
 	Since     pgtype.Timestamptz `json:"since"`
 	ChannelID int64              `json:"channel_id"`
-	Until     pgtype.Timestamptz `json:"until"`
+	AfterID   int64              `json:"after_id"`
 }
 
 type ListNewFilePartsRow struct {
 	MessageID int64              `json:"message_id"`
 	FileID    pgtype.UUID        `json:"file_id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	DueAt     pgtype.Timestamptz `json:"due_at"`
 }
 
 // Parts of files that were completed one hour, one day or seven days before a moment after since, up to
-// until. A file is never older than its parts in updated_at, which has the index.
+// until. due_at is that moment, the last one if there are several. Those due at since itself come only
+// with a message above after_id. A file is never older than its parts in updated_at, which has the index.
 func (q *Queries) ListNewFileParts(ctx context.Context, arg ListNewFilePartsParams) ([]*ListNewFilePartsRow, error) {
 	rows, err := q.db.Query(ctx, listNewFileParts,
+		arg.Until,
 		arg.UserID,
 		arg.Since,
 		arg.ChannelID,
-		arg.Until,
+		arg.AfterID,
 	)
 	if err != nil {
 		return nil, err
@@ -923,7 +996,12 @@ func (q *Queries) ListNewFileParts(ctx context.Context, arg ListNewFilePartsPara
 	items := []*ListNewFilePartsRow{}
 	for rows.Next() {
 		var i ListNewFilePartsRow
-		if err := rows.Scan(&i.MessageID, &i.FileID, &i.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.FileID,
+			&i.CreatedAt,
+			&i.DueAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, &i)
@@ -1166,12 +1244,36 @@ func (q *Queries) SelectChannel(ctx context.Context, arg SelectChannelParams) (*
 	return &i, err
 }
 
+const setPartDamaged = `-- name: SetPartDamaged :exec
+UPDATE /* TEMPLATE: schema */file_parts
+SET lost_at = COALESCE(lost_at, now()),
+    lost_confirmed = true,
+    damaged_offset = LEAST(CASE WHEN lost_confirmed THEN damaged_offset END, $1::bigint)
+WHERE channel_id = $2
+  AND message_id = $3
+  AND (damaged_offset IS NULL OR damaged_offset > $1::bigint OR lost_at IS NULL OR NOT lost_confirmed)
+`
+
+type SetPartDamagedParams struct {
+	DamagedOffset int64 `json:"damaged_offset"`
+	ChannelID     int64 `json:"channel_id"`
+	MessageID     int64 `json:"message_id"`
+}
+
+// One failed read has proven the damage, so the file is on the list at once. The first damaged place counts.
+func (q *Queries) SetPartDamaged(ctx context.Context, arg SetPartDamagedParams) error {
+	_, err := q.db.Exec(ctx, setPartDamaged, arg.DamagedOffset, arg.ChannelID, arg.MessageID)
+	return err
+}
+
 const setPartsLost = `-- name: SetPartsLost :exec
 UPDATE /* TEMPLATE: schema */file_parts
 SET lost_at = CASE WHEN $1::boolean THEN COALESCE(lost_at, now()) END,
-    lost_confirmed = $1::boolean AND lost_at IS NOT NULL
+    lost_confirmed = $1::boolean AND lost_at IS NOT NULL,
+    damaged_offset = NULL
 WHERE channel_id = $2
   AND message_id = ANY($3::bigint[])
+  AND (damaged_offset IS NULL OR NOT lost_confirmed)
   AND CASE WHEN $1::boolean
       THEN lost_at IS NULL OR (NOT lost_confirmed AND lost_at <= now() - interval '1 hour')
       ELSE lost_at IS NOT NULL END
@@ -1184,7 +1286,8 @@ type SetPartsLostParams struct {
 }
 
 // The first loss of a part sets lost_at, one at least an hour later confirms it. A message that is
-// there again takes both back.
+// there again takes both back, unless its content is damaged. Damage is always confirmed: an offset
+// without that is left over from version 1.0.4, which does not know it, and goes with the next change.
 func (q *Queries) SetPartsLost(ctx context.Context, arg SetPartsLostParams) error {
 	_, err := q.db.Exec(ctx, setPartsLost, arg.Lost, arg.ChannelID, arg.MessageIds)
 	return err

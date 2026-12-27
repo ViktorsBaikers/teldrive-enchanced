@@ -427,7 +427,7 @@ func (r *accountRange) locate(ctx context.Context, account *streamAccount, limit
 	r.mu.Unlock()
 	defer close(located.ready)
 	if limited {
-		ctx = context.WithValue(ctx, impatientLookupKey{}, true)
+		ctx = WithoutFloodWait(ctx)
 	}
 	session := account.session
 	api, err := session.client()

@@ -843,7 +843,7 @@ func (q *Queries) ListFileParentPaths(ctx context.Context, arg ListFileParentPat
 
 const listFileParts = `-- name: ListFileParts :many
 
-SELECT file_id, part_no, channel_id, message_id, plain_size, stored_size, checksum, salt, created_at, block_hashes, lost_at, lost_confirmed
+SELECT file_id, part_no, channel_id, message_id, plain_size, stored_size, checksum, salt, created_at, block_hashes, lost_at, lost_confirmed, damaged_offset
 FROM /* TEMPLATE: schema */file_parts
 WHERE file_id = $1
 ORDER BY part_no
@@ -872,6 +872,7 @@ func (q *Queries) ListFileParts(ctx context.Context, fileID pgtype.UUID) ([]*Fil
 			&i.BlockHashes,
 			&i.LostAt,
 			&i.LostConfirmed,
+			&i.DamagedOffset,
 		); err != nil {
 			return nil, err
 		}
@@ -884,7 +885,7 @@ func (q *Queries) ListFileParts(ctx context.Context, fileID pgtype.UUID) ([]*Fil
 }
 
 const listFilePartsByFileIDs = `-- name: ListFilePartsByFileIDs :many
-SELECT file_id, part_no, channel_id, message_id, plain_size, stored_size, checksum, salt, created_at, block_hashes, lost_at, lost_confirmed
+SELECT file_id, part_no, channel_id, message_id, plain_size, stored_size, checksum, salt, created_at, block_hashes, lost_at, lost_confirmed, damaged_offset
 FROM /* TEMPLATE: schema */file_parts
 WHERE file_id = ANY($1::uuid[])
 ORDER BY file_id, part_no
@@ -912,6 +913,7 @@ func (q *Queries) ListFilePartsByFileIDs(ctx context.Context, fileIds []pgtype.U
 			&i.BlockHashes,
 			&i.LostAt,
 			&i.LostConfirmed,
+			&i.DamagedOffset,
 		); err != nil {
 			return nil, err
 		}

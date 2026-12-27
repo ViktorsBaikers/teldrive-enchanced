@@ -244,7 +244,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	healthService := health.NewService(dependencies.Version, pool)
 	jobRuntime, err := jobs.NewRuntimeWithServices(
 		pool, storage, cfg.Database.Schema, botService, secureCipher, cfg.Uploads.SessionTTL,
-		jobs.UploaderServices{Catalog: catalogService, Uploads: uploadService, Pipeline: uploadPipeline, ActiveKeyVersion: cfg.Encryption.ActiveKeyVersion, EncryptionRequired: cfg.Uploads.EncryptionRequired, LocalImportRoots: cfg.Uploads.LocalImportRoots},
+		jobs.UploaderServices{Catalog: catalogService, Uploads: uploadService, Pipeline: uploadPipeline, Blocks: downloader, ActiveKeyVersion: cfg.Encryption.ActiveKeyVersion, EncryptionRequired: cfg.Uploads.EncryptionRequired, LocalImportRoots: cfg.Uploads.LocalImportRoots},
 		receiptPolicy, fileService,
 	)
 	if err != nil {

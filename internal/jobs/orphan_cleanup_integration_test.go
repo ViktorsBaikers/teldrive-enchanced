@@ -160,7 +160,7 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,$
 	}
 }
 
-// Three of 1,000 files are lost. Only their owner gets the names, and the sweep asks Telegram for nothing more.
+// Three of 1,000 files are lost. Only their owner gets the names, and the sweep lists only one page more.
 func TestSweepListsBrokenFilesForTheirOwnerOnly(t *testing.T) {
 	f := newCleanupFixture(t)
 	ctx := context.Background()
@@ -215,8 +215,8 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,$4,$5 
 	}
 	ageMarks(t, f)
 	names, callsWithLoss, output := sweep(17, 500, 999)
-	if !slices.Equal(names, want) || callsWithLoss != calls {
-		t.Fatalf("broken files = %v with %d listing calls, want %v with %d", names, callsWithLoss, want, calls)
+	if !slices.Equal(names, want) || callsWithLoss != calls+1 {
+		t.Fatalf("broken files = %v with %d listing calls, want %v with %d", names, callsWithLoss, want, calls+1)
 	}
 	if strings.Contains(output, "film-") {
 		t.Fatalf("the job output names files: %s", output)
@@ -345,7 +345,7 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,r
 	check := func(want []int64) {
 		t.Helper()
 		f.storage.asked = nil
-		if err := jobs.NewBotHealthWorker(f.pool, service, f.storage).Work(ctx, nil); err != nil {
+		if err := jobs.NewBotHealthWorker(f.pool, service, f.storage, nil).Work(ctx, nil); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(f.storage.asked, want) {
@@ -364,7 +364,13 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,r
 		t.Fatalf("broken files within the hour = %v", names)
 	}
 	ageMarks(t, f)
+	f.storage.dark = true
 	check([]int64{1, 3}) // 2 was there again
+	if names := brokenNames(t, files, 1001); len(names) != 0 {
+		t.Fatalf("a channel that shows nothing confirmed the loss of %v", names)
+	}
+	f.storage.dark = false
+	check([]int64{1, 3})
 	if names := brokenNames(t, files, 1001); !slices.Equal(names, []string{"/film-1", "/film-3"}) {
 		t.Fatalf("broken files after the second loss = %v", names)
 	}
@@ -378,6 +384,93 @@ INSERT INTO file_parts(file_id,part_no,channel_id,message_id) SELECT id,1,9001,r
 		t.Fatal(err)
 	}
 	check(nil)
+}
+
+type blockAnswer struct {
+	reads bool
+	asked []int64
+}
+
+func (b *blockAnswer) BlockReads(_ context.Context, _ int64, _ uuid.UUID, partNo int32, offset int64) (bool, error) {
+	b.asked = append(b.asked, int64(partNo), offset)
+	return b.reads, nil
+}
+
+// The message of a damaged part exists, so no answer about the message may take the file off the list.
+func TestDamagedFileStaysOnTheListUntilItsBlockReads(t *testing.T) {
+	ctx := context.Background()
+	f := newCleanupFixture(t)
+	files := catalog.NewService(f.pool, nil)
+	cipher, err := secureblob.New("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := bots.NewService(f.pool, cipher, noVerifier{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `WITH f AS (INSERT INTO files(id,user_id,name,kind,size,status,mod_time) VALUES (gen_random_uuid(),1001,'film-2','file',300000,'active',now()) RETURNING id)
+INSERT INTO file_parts(file_id,part_no,channel_id,message_id,plain_size,stored_size) SELECT id,n,9001,n,n*100000,n*100000+64 FROM f, generate_series(1,2) n`); err != nil {
+		t.Fatal(err)
+	}
+	damaged := func(want int64) {
+		t.Helper()
+		broken, total, err := files.BrokenFiles(ctx, 1001)
+		if err != nil || total != 1 || broken[0].Name != "film-2" || broken[0].DamagedAt != want || broken[0].MissingParts != 0 {
+			t.Fatalf("broken files = %+v, %v, want film-2 damaged at %d", broken, err, want)
+		}
+		if lost, err := files.LostFiles(ctx, 1001); err != nil || lost.Files != 1 || lost.LastName != "film-2" {
+			t.Fatalf("summary = %+v, %v", lost, err)
+		}
+	}
+	for _, step := range []struct{ offset, want int64 }{{131072, 231072}, {65536, 165536}, {131072, 165536}} {
+		if err := files.MarkPartDamaged(ctx, 9001, 2, step.offset); err != nil {
+			t.Fatal(err)
+		}
+		damaged(step.want)
+	}
+	for _, lost := range []bool{false, true} {
+		if err := files.MarkPartLost(ctx, 9001, 2, lost); err != nil {
+			t.Fatal(err)
+		}
+		damaged(165536)
+	}
+	blocks := &blockAnswer{}
+	worker := jobs.NewBotHealthWorker(f.pool, service, f.storage, blocks)
+	if err := worker.Work(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	damaged(165536)
+	if len(f.storage.asked) != 0 || !slices.Equal(blocks.asked, []int64{2, 65536}) {
+		t.Fatalf("asked for messages %v and blocks %v", f.storage.asked, blocks.asked)
+	}
+	blocks.reads = true
+	if err := worker.Work(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if names := brokenNames(t, files, 1001); len(names) != 0 {
+		t.Fatalf("broken files after the block read = %v", names)
+	}
+
+	if err := files.MarkPartDamaged(ctx, 9001, 2, 65536); err != nil {
+		t.Fatal(err)
+	}
+	damaged(165536)
+	// Version 1.0.4 takes the mark back without the offset. The message is lost afterwards.
+	if _, err := f.pool.Exec(ctx, `UPDATE file_parts SET lost_at=NULL, lost_confirmed=false WHERE message_id=2`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := files.MarkPartLost(ctx, 9001, 2, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(ctx, `UPDATE file_parts SET lost_at=lost_at - interval '2 hours' WHERE message_id=2`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if broken, _, err := files.BrokenFiles(ctx, 1001); err != nil || len(broken) != 1 || broken[0].MissingParts != 1 || broken[0].DamagedAt != -1 {
+		t.Fatalf("broken files after the loss = %+v, %v, want one missing part", broken, err)
+	}
 }
 
 func ageMarks(t *testing.T, f *cleanupFixture) {
@@ -518,7 +611,7 @@ func TestB2MixedChannelOwnership(t *testing.T) {
 				if shape == "partial_failure" && !errors.Is(err, f.storage.fail[9002]) {
 					t.Fatalf("lost primary channel error: %v", err)
 				}
-				limit := map[string]int{"empty": 3, "singleton": 3, "duplicates": 4, "multipage": 5, "nonadvancing": 4, "partial_failure": 3}[shape]
+				limit := map[string]int{"empty": 4, "singleton": 4, "duplicates": 5, "multipage": 6, "nonadvancing": 4, "partial_failure": 4}[shape]
 				if got := len(f.storage.requests) - start; got != limit {
 					t.Fatalf("pass%d listing calls=%d want%d", pass, got, limit)
 				}

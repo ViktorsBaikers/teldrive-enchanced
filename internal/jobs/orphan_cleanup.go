@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -153,21 +154,30 @@ func tooManyAbsent(absent, parts int) bool {
 }
 
 // confirmLost asks Telegram for exactly the absent messages, because it leaves some out of a
-// listing. It adds those that are there to seen, and drops the rows of those without an answer.
+// listing. It adds those that are there to seen, and drops the rows of those without an answer. A
+// request that lister has to repeat is one of lookupMessages, not all of them. The error is
+// errChannelShowsNothing if the channel has gone dark.
 func confirmLost(ctx context.Context, lister telegramstore.DocumentMessageLister, channel *sqlcgen.Channel, seen map[int64]struct{}, rows []*sqlcgen.ListChannelReferencedPartsRow, absent []int64) ([]*sqlcgen.ListChannelReferencedPartsRow, error) {
 	if len(absent) == 0 {
 		return rows, nil
 	}
-	exist, err := lister.DocumentsExist(ctx, channel.UserID, channel.ChannelID, absent)
-	if err != nil {
-		return nil, err
-	}
 	unanswered := make(map[int64]struct{})
-	for _, id := range absent {
-		if exists, answered := exist[id]; exists {
-			seen[id] = struct{}{}
-		} else if !answered {
-			unanswered[id] = struct{}{}
+	pace := &lookupPace{}
+	for ids := range slices.Chunk(absent, lookupMessages) {
+		if err := pace.wait(ctx); err != nil {
+			return nil, err
+		}
+		exist, err := askForMessages(ctx, lister, channel, ids)
+		if err != nil {
+			return nil, err
+		}
+		pace.next = time.Now().Add(lookupInterval) // lister may have repeated it
+		for _, id := range ids {
+			if exists, answered := exist[id]; exists {
+				seen[id] = struct{}{}
+			} else if !answered {
+				unanswered[id] = struct{}{}
+			}
 		}
 	}
 	return slices.DeleteFunc(rows, func(row *sqlcgen.ListChannelReferencedPartsRow) bool {
@@ -189,34 +199,93 @@ func changedParts(seen map[int64]struct{}, before map[referencedPart]bool, rows 
 	return lost, found
 }
 
-// lostPartsWait is for one channel, which otherwise waits minutes for a connection to Telegram.
-const lostPartsWait = time.Minute
+const (
+	// lostPartsWait is for one request, which otherwise waits minutes for a connection to Telegram.
+	lostPartsWait = time.Minute
+	// lostPartsPatience is how long one check waits in all while Telegram refuses its requests.
+	lostPartsPatience = 10 * time.Minute
+)
 
-// recheckLostParts asks once more for the messages that were missing, one request per channel and 100
-// messages: a second loss confirms the first, and a message that is there again takes the mark back.
+// askPatiently repeats a request that Telegram refuses for a while, until patience is used up.
+func askPatiently[T any](pace *lookupPace, patience *time.Duration, ask func() (T, error)) (T, error) {
+	for {
+		answer, err := ask()
+		wait, flood := tgerr.AsFloodWait(err)
+		wait = max(wait, lookupInterval)
+		if !flood || wait > *patience {
+			return answer, err
+		}
+		*patience -= wait
+		pace.next = time.Now().Add(wait)
+	}
+}
+
+// BlockChecker reads one encrypted block of a stored part and reports whether it decrypts.
+type BlockChecker interface {
+	BlockReads(ctx context.Context, userID int64, fileID uuid.UUID, partNo int32, offset int64) (bool, error)
+}
+
+// recheckDamagedParts reads just the damaged block of each part again, at the pace of the requests for
+// messages, and takes the mark back only from a block that decrypts.
+func recheckDamagedParts(ctx context.Context, queries *sqlcgen.Queries, blocks BlockChecker) error {
+	parts, err := queries.ListDamagedParts(ctx)
+	if err != nil {
+		return fmt.Errorf("list damaged parts: %w", err)
+	}
+	var failures []error
+	pace, patience := &lookupPace{next: time.Now().Add(lookupInterval)}, lostPartsPatience
+	for _, part := range parts {
+		reads, err := askPatiently(pace, &patience, func() (bool, error) {
+			return askInTime(ctx, pace, func(ctx context.Context) (bool, error) {
+				return blocks.BlockReads(ctx, part.UserID, part.FileID.Bytes, part.PartNo, part.DamagedOffset)
+			})
+		})
+		if ctx.Err() != nil {
+			return errors.Join(append(failures, ctx.Err())...)
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("read a damaged block: %w", err))
+			if _, refused := tgerr.AsFloodWait(err); refused {
+				break
+			}
+		} else if reads {
+			if err := queries.ClearPartDamaged(ctx, sqlcgen.ClearPartDamagedParams{FileID: part.FileID, PartNo: part.PartNo, DamagedOffset: part.DamagedOffset}); err != nil {
+				failures = append(failures, fmt.Errorf("take back the mark of a damaged part: %w", err))
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// recheckLostParts asks once more for the messages that were missing, 100 in a request, and marks after
+// each: a second loss confirms the first, and a message that is there again takes the mark back. A
+// channel that shows nothing leaves all marks as they are.
 func recheckLostParts(ctx context.Context, queries *sqlcgen.Queries, lister telegramstore.DocumentMessageLister) error {
 	channels, err := queries.ListLostParts(ctx)
 	if err != nil {
 		return fmt.Errorf("list lost parts: %w", err)
 	}
 	var failures []error
+	pace, patience := &lookupPace{}, lostPartsPatience
 	for _, channel := range channels {
-		askCtx, cancel := context.WithTimeout(ctx, lostPartsWait)
-		exist, err := lister.DocumentsExist(askCtx, channel.UserID, channel.ChannelID, channel.MessageIds)
-		cancel()
-		if err != nil {
-			failures = append(failures, fmt.Errorf("ask for lost messages: %w", err))
-			continue
-		}
-		var lost, found []int64
-		for id, exists := range exist {
-			if exists {
-				found = append(found, id)
-			} else {
-				lost = append(lost, id)
+		for ids := range slices.Chunk(channel.MessageIds, lookupMessages) {
+			exist, err := askPatiently(pace, &patience, func() (map[int64]bool, error) {
+				return askForMessages(ctx, pacedLister{lister, pace}, &sqlcgen.Channel{UserID: channel.UserID, ChannelID: channel.ChannelID}, ids)
+			})
+			if err != nil {
+				failures = append(failures, fmt.Errorf("ask for lost messages: %w", err))
+				break
 			}
+			var lost, found []int64
+			for id, exists := range exist {
+				if exists {
+					found = append(found, id)
+				} else {
+					lost = append(lost, id)
+				}
+			}
+			failures = append(failures, markParts(ctx, queries, channel.ChannelID, lost, found))
 		}
-		failures = append(failures, markParts(ctx, queries, channel.ChannelID, lost, found))
 	}
 	return errors.Join(failures...)
 }
@@ -567,26 +636,30 @@ func (w *channelSweep) run(ctx context.Context, channels []*sqlcgen.Channel) err
 		}
 		after = referencedThroughout(before, after)
 		absent := absentParts(seen, after)
-		health := sqlcgen.ChannelHealthHealthy
-		if tooManyAbsent(len(absent), len(after)) {
+		health, stored := sqlcgen.ChannelHealthHealthy, len(after)
+		unreadable := tooManyAbsent(len(absent), stored)
+		if !unreadable {
+			after, e = confirmLost(ctx, lister, channel, seen, after, absent)
+			unreadable = errors.Is(e, errChannelShowsNothing)
+		}
+		if unreadable {
 			health = sqlcgen.ChannelHealthDegraded
 			slog.WarnContext(ctx, "orphan_cleanup.channel_not_readable",
-				"missing_parts", len(absent), "parts", len(after),
+				"missing_parts", len(absent), "parts", stored,
 				"reason", "Telegram does not show a large share of this channel",
 				"consequence", "its files are not added to the list of broken files; the Storage page shows which channel it is")
 		}
-		if channel.Health != health && (health == sqlcgen.ChannelHealthDegraded || channel.Health == sqlcgen.ChannelHealthDegraded) {
+		if channel.Health != health && (unreadable || channel.Health == sqlcgen.ChannelHealthDegraded) {
 			if _, e := w.queries.UpdateChannelHealth(ctx, sqlcgen.UpdateChannelHealthParams{Health: health, UserID: channel.UserID, ChannelID: channel.ChannelID}); e != nil {
 				failures = append(failures, fmt.Errorf("update channel health: %w", e))
 			}
 		}
-		if health == sqlcgen.ChannelHealthDegraded {
+		if unreadable {
 			if !channelFailed {
 				output.FailedChannels++
 			}
 			continue
 		}
-		after, e = confirmLost(ctx, lister, channel, seen, after, absent)
 		if e != nil {
 			failures = append(failures, fmt.Errorf("confirm missing messages: %w", e))
 			if !channelFailed {

@@ -2,7 +2,6 @@ package telegramstore
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -15,16 +14,16 @@ import (
 )
 
 var (
-	ErrInvalidRequest = errors.New("invalid Telegram storage request")
-	ErrInvalidChannel = errors.New("invalid Telegram channel")
+	ErrInvalidRequest = error(logging.Reason("invalid Telegram storage request"))
+	ErrInvalidChannel = error(logging.Reason("invalid Telegram channel"))
 	// ErrNotBroadcast means that the chat is a group: TelDrive adds no bots there.
-	ErrNotBroadcast     = errors.New("not a broadcast channel")
-	ErrMessageNotFound  = errors.New("Telegram message not found")
-	ErrDocumentNotFound = errors.New("Telegram document not found")
+	ErrNotBroadcast     = error(logging.Reason("not a broadcast channel"))
+	ErrMessageNotFound  = error(logging.Reason("Telegram message not found"))
+	ErrDocumentNotFound = error(logging.Reason("Telegram document not found"))
 	// ErrSignedOut means that the account of the user has no Telegram session that is still valid.
 	ErrSignedOut = error(logging.Reason("the Telegram sign-in is no longer valid; sign in to Teldrive again"))
 	// ErrUploadSource means that the content of an upload could not be read. No account is at fault.
-	ErrUploadSource = errors.New("read the content to upload")
+	ErrUploadSource = error(logging.Reason("read the content to upload"))
 	ErrSizeMismatch = error(logging.Reason("Telegram stored size mismatch"))
 )
 
@@ -68,6 +67,7 @@ type ListDocumentMessagesRequest struct {
 
 type DocumentMessagePage struct {
 	Messages  []DocumentMessage
+	Other     bool // has messages without a document, too; an empty one does not count
 	BeforeID  int64
 	Exhausted bool
 }
@@ -121,6 +121,11 @@ type BatchMetadataSession interface {
 // multiple message document sizes in a single Telegram RPC.
 type BatchMetadataStorage interface {
 	BatchMetadata(ctx context.Context, userID, channelID int64, messageIDs []int64) (map[int64]int64, error)
+}
+
+// AccountSession is a DownloadSession that knows the Telegram accounts it has read with.
+type AccountSession interface {
+	Accounts() []int64
 }
 
 // DownloadSessionOpener is implemented by production storage. Storage fakes and

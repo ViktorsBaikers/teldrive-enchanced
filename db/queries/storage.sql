@@ -110,7 +110,11 @@ LIMIT sqlc.arg(activity_limit);
 
 -- name: ListBrokenFiles :many
 SELECT f.id, f.parent_id, f.name, f.size,
-    count(*)::bigint AS missing_parts,
+    count(*) FILTER (WHERE p.damaged_offset IS NULL)::bigint AS missing_parts,
+    COALESCE(min(CASE WHEN p.damaged_offset IS NOT NULL THEN p.damaged_offset + (
+        SELECT COALESCE(sum(earlier.plain_size), 0) FROM /* TEMPLATE: schema */file_parts earlier
+        WHERE earlier.file_id = p.file_id AND earlier.part_no < p.part_no
+    ) END), -1)::bigint AS damaged_at,
     (count(*) OVER ())::bigint AS total
 FROM /* TEMPLATE: schema */file_parts p
 JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id

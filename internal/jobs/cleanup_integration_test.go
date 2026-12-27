@@ -53,6 +53,7 @@ type cleanupStorage struct {
 	asked     []int64
 	withheld  []int64 // there, but not in the listing
 	onList    func()
+	dark      bool // shows no message
 }
 
 func (s *cleanupStorage) DeleteMessages(ctx context.Context, owner, channel int64, ids []int64) error {
@@ -75,13 +76,17 @@ func (s *cleanupStorage) ListDocumentMessages(ctx context.Context, in telegramst
 	if err := s.listError[in.ChannelID]; err != nil {
 		return telegramstore.DocumentMessagePage{}, err
 	}
+	if s.dark {
+		return telegramstore.DocumentMessagePage{Exhausted: true}, nil
+	}
 	pages := s.pages[in.ChannelID]
 	for i, page := range pages {
 		if (i == 0 && in.BeforeID == 0) || (i > 0 && in.BeforeID == pages[i-1].BeforeID) {
+			page.Other = true // the creation of the channel
 			return page, nil
 		}
 	}
-	return telegramstore.DocumentMessagePage{Exhausted: true}, nil
+	return telegramstore.DocumentMessagePage{Exhausted: true, Other: true}, nil
 }
 
 func (s *cleanupStorage) DocumentsExist(_ context.Context, _, channel int64, ids []int64) (map[int64]bool, error) {

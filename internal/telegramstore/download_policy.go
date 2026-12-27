@@ -34,6 +34,18 @@ func KnowsDocument(ctx context.Context) func(accountID int64) bool {
 	return knows
 }
 
+type avoidedAccountsKey struct{}
+
+// WithAvoidedAccounts makes a download session begin with another account than these, if one is free.
+func WithAvoidedAccounts(ctx context.Context, accounts []int64) context.Context {
+	return context.WithValue(ctx, avoidedAccountsKey{}, accounts)
+}
+
+func AvoidedAccounts(ctx context.Context) []int64 {
+	accounts, _ := ctx.Value(avoidedAccountsKey{}).([]int64)
+	return accounts
+}
+
 func IsAttachmentDownload(ctx context.Context) bool {
 	value, _ := ctx.Value(attachmentDownloadKey{}).(bool)
 	return value

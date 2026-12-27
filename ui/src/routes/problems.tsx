@@ -1,7 +1,6 @@
 import { Button, Chip, Spinner } from "@heroui/react";
 import { createFileRoute, Link, type LinkOptions, linkOptions } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import RefreshIcon from "~icons/gravity-ui/arrows-rotate-right";
 import type { components } from "@/api/schema";
 import {
   EmptyState,
@@ -15,6 +14,7 @@ import { failureText } from "@/features/database-copy/queries";
 import { isNew, useProblems, useProblemsSeen } from "@/features/problems/queries";
 import { useCountFormatter, useDateTimeFormatter } from "@/lib/format";
 import { useAppLocale } from "@/lib/locale";
+import RefreshIcon from "~icons/gravity-ui/arrows-rotate-right";
 
 type Problem = components["schemas"]["Problem"];
 type Target = { label: string; link: LinkOptions };
@@ -48,6 +48,11 @@ const LOG_EVENTS: Record<string, Advice> = {
   "api.stream_failed": { event: "stream", step: "request" },
   "api.image_write_failed": { event: "stream", step: "again" },
   "api.event_list_failed": DATABASE_AUTO,
+  "api.content_damaged": {
+    event: "contentDamaged",
+    step: "contentDamaged",
+    target: STORAGE,
+  },
   "api.content_unavailable": { event: "contentMissing", step: "contentMissing" },
   "bots.provision_not_recorded": { event: "botAnswersLost", step: "botAnswers", target: BOTS },
   "channels.allocation_retained": {

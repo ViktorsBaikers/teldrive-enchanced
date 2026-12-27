@@ -12,9 +12,11 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
-var errMigratingPoolClosed = errors.New("Telegram connection pool closed")
+var errMigratingPoolClosed = error(logging.Reason("Telegram connection pool closed"))
 
 type dcPoolEntry struct {
 	ready chan struct{}
