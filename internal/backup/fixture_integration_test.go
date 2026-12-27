@@ -59,8 +59,8 @@ INSERT INTO files(id, user_id, parent_id, name, kind, size, mod_time, status, de
  ('00000000-0000-0000-0000-00000000000c', 1, '00000000-0000-0000-0000-00000000000a', 'gone.mkv', 'file', 0, now(), 'trashed', now());
 INSERT INTO files(user_id, parent_id, name, kind, size, mod_time, hash_algorithm, hash_value)
  SELECT 1, '00000000-0000-0000-0000-00000000000a', 'Episode ' || i, 'file', i, now() + i * interval '1 microsecond', 'blake3', md5(i::text) FROM generate_series(1, 20000) i;
-INSERT INTO file_parts(file_id, part_no, channel_id, message_id, plain_size, stored_size, salt, block_hashes, lost_at)
- SELECT id, 1, 100, row_number() OVER (ORDER BY id), size, size, '', decode(repeat(md5(name), 4), 'hex'), CASE WHEN size % 1000 = 0 THEN now() END FROM files WHERE kind = 'file';
+INSERT INTO file_parts(file_id, part_no, channel_id, message_id, plain_size, stored_size, salt, block_hashes, lost_at, damaged_offset)
+ SELECT id, 1, 100, row_number() OVER (ORDER BY id), size, size, '', decode(repeat(md5(name), 4), 'hex'), CASE WHEN size % 1000 = 0 THEN now() END, CASE WHEN size % 2000 = 0 THEN 65536 END FROM files WHERE kind = 'file';
 INSERT INTO file_access_grants(file_id, owner_id, grantee_id, permission) VALUES ('00000000-0000-0000-0000-00000000000a', 1, 2, 'edit');
 INSERT INTO file_bookmarks(user_id, file_id) VALUES (1, '00000000-0000-0000-0000-00000000000b');
 INSERT INTO file_shares(id, file_id, owner_id, token_prefix, token_hash) VALUES ('00000000-0000-0000-0000-0000000000d1', '00000000-0000-0000-0000-00000000000b', 1, 'x', '\x07');

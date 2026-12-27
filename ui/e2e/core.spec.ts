@@ -882,7 +882,7 @@ test("a broken file says what to do and shows its whole name, also on a phone", 
   await page.route("**/v1/storage/broken-files", (route) =>
     route.fulfill({
       json: {
-        total: 1,
+        total: 2,
         items: [
           {
             fileId,
@@ -891,11 +891,22 @@ test("a broken file says what to do and shows its whole name, also on a phone", 
             size: 2048,
             missingParts: 1,
           },
+          {
+            fileId: "88888888-8888-4888-8888-888888888888",
+            parentPath: "/Films",
+            name: "damaged film.mkv",
+            size: 5_000_000,
+            missingParts: 0,
+            damagedAt: 1_966_080,
+          },
         ],
       },
     }),
   );
   await page.goto("/storage");
+  const damaged = page.getByRole("listitem").filter({ hasText: "damaged film.mkv" });
+  await expect(damaged).toContainText("Damaged at 39.3%, has to be uploaded again");
+  await expect(damaged).not.toContainText("missing");
   await expect(
     page.getByText(
       /Open a file first, .* if it plays, leave it, .* If it does not, get the file again/,

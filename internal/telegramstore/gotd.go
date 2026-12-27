@@ -589,6 +589,18 @@ func (s *gotdDownloadSession) rangeSource(api *tg.Client, request RangeRequest, 
 	return source
 }
 
+func (s *gotdDownloadSession) Accounts() []int64 {
+	if s.accounts != nil {
+		s.accounts.mu.Lock()
+		defer s.accounts.mu.Unlock()
+		return slices.Clone(s.accounts.used)
+	}
+	if s.accountID == 0 {
+		return nil
+	}
+	return []int64{s.accountID}
+}
+
 func (s *gotdDownloadSession) byOwner() bool { return s.accountID != 0 && s.accountID == s.userID }
 
 func (s *gotdDownloadSession) documentLocation(ctx context.Context, api *tg.Client, channelID, messageID int64, siblings []int64) (cachedDocumentLocation, error) {

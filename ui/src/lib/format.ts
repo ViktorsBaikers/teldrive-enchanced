@@ -1,5 +1,5 @@
-import { useDateFormatter, useLocale, useNumberFormatter } from "react-aria";
 import { useMemo } from "react";
+import { useDateFormatter, useLocale, useNumberFormatter } from "react-aria";
 
 // Byte units follow the selected app language through React Aria's locale
 // (bridged from LocaleProvider by AppI18nProvider), not the browser default.
@@ -86,6 +86,10 @@ export function useFormatDuration(): (seconds: number) => string {
 
 export function useCountFormatter(): Intl.NumberFormat {
   return useNumberFormatter();
+}
+
+export function usePercentFormatter(): Intl.NumberFormat {
+  return useNumberFormatter({ style: "percent", maximumFractionDigits: 1 });
 }
 
 // Matches the previous bare toLocaleString() shape in English

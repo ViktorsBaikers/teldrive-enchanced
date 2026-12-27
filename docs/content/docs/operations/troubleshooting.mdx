@@ -227,6 +227,20 @@ The file leaves the list as soon as it is deleted or replaced.
 
 The line returns in the log at most every 10 minutes for the same file. `repeated` is the number of failed reads since the last line.
 
+### The log says `content_damaged`
+
+```text
+WARN  api.content_damaged  file_id=…  name=…  reason="a block of the content of this file is damaged in Telegram: …"  part=3  message_id=…  block=1207
+```
+
+The message is there, but the bytes in it are not the ones that were uploaded. Teldrive says so only for encrypted files, and only with proof: the block arrived completely, it did not decrypt when it was read a second time through another bot, if one was free, and another block of the same part did decrypt with the same key. The client gets `410 content_unavailable`. A wrong key, a lost connection or a short answer is not reported as damage.
+
+The file is on the list of **Broken files** at once, with the place of the first damaged block, for example **Damaged at 39.3%**. It plays up to that place each time, and nothing can restore the block: get the file again and replace it as described above. `part`, `message_id` and `block` name the part of the file, its message in the channel, and the block of 64 KiB in that part, counted from 0.
+
+The bot health check reads just this block again, at most one block every ten seconds, and takes the file off the list only if the block decrypts.
+
+If a read fails without this proof, `http.request` or `api.stream_failed` names the same `part`, `message_id` and `block`, and an `error_reason`.
+
 ### How Teldrive finds broken files
 
 A file gets on the list only after Telegram has missed the same message twice, at least an hour apart, because a single answer can be wrong. It leaves the list by itself when the message is there again.

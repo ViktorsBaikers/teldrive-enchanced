@@ -113,6 +113,7 @@ type UploaderServices struct {
 	Catalog            *catalog.Service
 	Uploads            *uploads.Service
 	Pipeline           *transfer.Pipeline
+	Blocks             BlockChecker
 	HTTPClient         *http.Client
 	ActiveKeyVersion   int32
 	EncryptionRequired bool
@@ -129,7 +130,11 @@ func newRuntimeWithSchema(pool *pgxpool.Pool, storage telegramstore.Storage, sch
 	}
 	workers := river.NewWorkers()
 	lister, orphanCleanupEnabled := storage.(telegramstore.DocumentMessageLister)
-	if err := river.AddWorkerSafely(workers, NewBotHealthWorker(pool, botService, lister)); err != nil {
+	var blocks BlockChecker
+	if uploader != nil {
+		blocks = uploader.Blocks
+	}
+	if err := river.AddWorkerSafely(workers, NewBotHealthWorker(pool, botService, lister, blocks)); err != nil {
 		return nil, fmt.Errorf("register bot health worker: %w", err)
 	}
 	if err := river.AddWorkerSafely(workers, NewUploadCleanupWorker(pool, policy)); err != nil {

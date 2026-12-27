@@ -361,6 +361,10 @@ const logLines: Record<string, { says: string; helps: string }> = {
   "api.stream_failed": { says: "transfer broke off", helps: "Try it again." },
   "api.image_write_failed": { says: "transfer broke off", helps: "start it again" },
   "api.event_list_failed": { says: "The database did not answer", helps: "continues by itself" },
+  "api.content_damaged": {
+    says: "content of a file is damaged in Telegram",
+    helps: "Upload the file again",
+  },
   "api.content_unavailable": {
     says: "did not find a part of the content of a file",
     helps: "If it plays, leave it.",

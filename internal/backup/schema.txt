@@ -12,7 +12,7 @@ event_stream_allocator id stream_epoch last_position
 event_stream_tickets token_hash user_id expires_at created_at
 file_access_grants id file_id owner_id grantee_id permission expires_at created_at updated_at revoked_at
 file_bookmarks user_id file_id created_at
-file_parts file_id part_no channel_id message_id plain_size stored_size checksum salt created_at block_hashes lost_at lost_confirmed
+file_parts file_id part_no channel_id message_id plain_size stored_size checksum salt created_at block_hashes lost_at lost_confirmed damaged_offset
 file_shares id file_id owner_id token_prefix token_hash password_hash expires_at max_downloads download_count created_at revoked_at permission
 file_view_states user_id file_id viewer_kind position preferences bookmarks created_at updated_at
 files id user_id parent_id name kind mime_type size hash_algorithm hash_value encryption encryption_key_version status mod_time generation created_at updated_at deleted_at

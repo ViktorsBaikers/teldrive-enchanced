@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gotd/td/tgerr"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -205,6 +206,57 @@ const (
 	lostPartsPatience = 10 * time.Minute
 )
 
+// askPatiently repeats a request that Telegram refuses for a while, until patience is used up.
+func askPatiently[T any](pace *lookupPace, patience *time.Duration, ask func() (T, error)) (T, error) {
+	for {
+		answer, err := ask()
+		wait, flood := tgerr.AsFloodWait(err)
+		wait = max(wait, lookupInterval)
+		if !flood || wait > *patience {
+			return answer, err
+		}
+		*patience -= wait
+		pace.next = time.Now().Add(wait)
+	}
+}
+
+// BlockChecker reads one encrypted block of a stored part and reports whether it decrypts.
+type BlockChecker interface {
+	BlockReads(ctx context.Context, userID int64, fileID uuid.UUID, partNo int32, offset int64) (bool, error)
+}
+
+// recheckDamagedParts reads just the damaged block of each part again, at the pace of the requests for
+// messages, and takes the mark back only from a block that decrypts.
+func recheckDamagedParts(ctx context.Context, queries *sqlcgen.Queries, blocks BlockChecker) error {
+	parts, err := queries.ListDamagedParts(ctx)
+	if err != nil {
+		return fmt.Errorf("list damaged parts: %w", err)
+	}
+	var failures []error
+	pace, patience := &lookupPace{next: time.Now().Add(lookupInterval)}, lostPartsPatience
+	for _, part := range parts {
+		reads, err := askPatiently(pace, &patience, func() (bool, error) {
+			return askInTime(ctx, pace, func(ctx context.Context) (bool, error) {
+				return blocks.BlockReads(ctx, part.UserID, part.FileID.Bytes, part.PartNo, part.DamagedOffset)
+			})
+		})
+		if ctx.Err() != nil {
+			return errors.Join(append(failures, ctx.Err())...)
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("read a damaged block: %w", err))
+			if _, refused := tgerr.AsFloodWait(err); refused {
+				break
+			}
+		} else if reads {
+			if err := queries.ClearPartDamaged(ctx, sqlcgen.ClearPartDamagedParams{FileID: part.FileID, PartNo: part.PartNo, DamagedOffset: part.DamagedOffset}); err != nil {
+				failures = append(failures, fmt.Errorf("take back the mark of a damaged part: %w", err))
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
 // recheckLostParts asks once more for the messages that were missing, 100 in a request, and marks after
 // each: a second loss confirms the first, and a message that is there again takes the mark back. A
 // channel that shows nothing leaves all marks as they are.
@@ -215,21 +267,11 @@ func recheckLostParts(ctx context.Context, queries *sqlcgen.Queries, lister tele
 	}
 	var failures []error
 	pace, patience := &lookupPace{}, lostPartsPatience
-	ask := func(channel *sqlcgen.ListLostPartsRow, ids []int64) (map[int64]bool, error) {
-		for {
-			exist, err := askForMessages(ctx, pacedLister{lister, pace}, &sqlcgen.Channel{UserID: channel.UserID, ChannelID: channel.ChannelID}, ids)
-			wait, flood := tgerr.AsFloodWait(err)
-			wait = max(wait, lookupInterval)
-			if !flood || wait > patience {
-				return exist, err
-			}
-			patience -= wait
-			pace.next = time.Now().Add(wait)
-		}
-	}
 	for _, channel := range channels {
 		for ids := range slices.Chunk(channel.MessageIds, lookupMessages) {
-			exist, err := ask(channel, ids)
+			exist, err := askPatiently(pace, &patience, func() (map[int64]bool, error) {
+				return askForMessages(ctx, pacedLister{lister, pace}, &sqlcgen.Channel{UserID: channel.UserID, ChannelID: channel.ChannelID}, ids)
+			})
 			if err != nil {
 				failures = append(failures, fmt.Errorf("ask for lost messages: %w", err))
 				break

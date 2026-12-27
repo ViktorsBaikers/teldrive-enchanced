@@ -156,7 +156,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.import_failed": "Sources of an import could not be read. Last ones:",
     "problems.event.import_retrying":
       "Sources of an import could not be read and will be tried again. Last ones:",
-    "problems.event.files_lost": "The content of files is gone from Telegram. Last file:",
+    "problems.event.files_lost":
+      "The content of files is gone from Telegram or damaged there. Last file:",
     "problems.event.upload_failed": "An upload failed for good. Last file:",
     "problems.event.upload_expired": "An upload was not finished in time. Last file:",
     "problems.event.upload_idle": "An upload has received nothing for a day. Last file:",
@@ -191,6 +192,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "The server cannot make new previews of pictures. Everything else goes on.",
     "problems.event.botCheck": "The check of a bot gave no clear result. The bot stays as it is.",
     "problems.event.contentMissing": "Telegram did not find a part of the content of a file.",
+    "problems.event.contentDamaged": "A part of the content of a file is damaged in Telegram.",
     "problems.event.botAnswersLost": "What Telegram answered for a bot could not be saved.",
     "problems.event.botsNotQueued":
       "Bots are missing in a new channel, and the task that adds them could not be created.",
@@ -207,6 +209,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.files_lost": "Open the Storage page: it names the files and says what to do.",
     "problems.next.contentMissing":
       "Open the file again at the same place. If it plays, leave it. The server asks Telegram again by itself, and a file that is really lost is on the Storage page, normally within a day.",
+    "problems.next.contentDamaged":
+      "Upload the file again: it stops at the same place each time. The Storage page says where that is.",
     "problems.next.upload_failed": "Upload the file again.",
     "problems.next.upload_expired":
       "Upload the file again. The server deletes the parts that had arrived.",
@@ -444,7 +448,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Expand preview",
     "preview.restore": "Restore preview",
     "preview.download": "Download",
-    "player.lost": "The content of this video is no longer available in Telegram.",
+    "player.lost": "The content of this video is missing or damaged in Telegram.",
     "player.format":
       "This browser cannot play the format of this video. Download it to play it in another app.",
     "preview.zoomOut": "Zoom out",
@@ -534,7 +538,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Teldrive encountered a server error. If you were changing something, check the result before you try again.",
     "errors.unreachable":
       "Teldrive could not reach the server. Check your connection and try again.",
-    "errors.contentUnavailable": "The content of this file is no longer available in Telegram.",
+    "errors.contentUnavailable": "The content of this file is missing or damaged in Telegram.",
     "errors.uploadExpired": "This upload has expired. Add the file again to start over.",
     "errors.shareExpired": "This share has expired or reached its download limit.",
     "errors.loginExpired": "This sign-in attempt has expired. Start again.",
@@ -992,11 +996,12 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Broken files",
     "taskDetail.brokenDesc":
-      "Telegram did not find a part of the content of these files, and the server cannot repair them. Open a file first, at the place where it stopped: if it plays, leave it, the server checks the list again by itself. If it does not, get the file again from where it came from, delete it here (it goes to the trash), then upload it. A file leaves this list once it is deleted or replaced.",
+      "Telegram did not find a part of the content of these files, or it is damaged there, and the server cannot repair them. Open a file first, at the place where it stopped: if it plays, leave it, the server checks the list again by itself. If it does not, get the file again from where it came from, delete it here (it goes to the trash), then upload it. A file leaves this list once it is deleted or replaced.",
     "taskDetail.brokenTruncated": "Showing the first {shown} of {total}.",
     "taskDetail.downloadList": "Download list",
     "taskDetail.missingOne": "{count} missing part",
     "taskDetail.missingMany": "{count} missing parts",
+    "taskDetail.damagedAt": "Damaged at {percent}, has to be uploaded again",
     "taskDetail.parent": "Parent {id}",
     "taskDetail.defaultQueue": "default",
     "taskDetail.failed": "Failed",
@@ -1572,7 +1577,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.import_failed": "No se pudieron leer orígenes de una importación. Los últimos:",
     "problems.event.import_retrying":
       "No se pudieron leer orígenes de una importación y se intentará de nuevo. Los últimos:",
-    "problems.event.files_lost": "El contenido de archivos ya no está en Telegram. Último archivo:",
+    "problems.event.files_lost":
+      "El contenido de archivos ya no está en Telegram o está dañado allí. Último archivo:",
     "problems.event.upload_failed": "Una subida falló definitivamente. Último archivo:",
     "problems.event.upload_expired": "Una subida no terminó a tiempo. Último archivo:",
     "problems.event.upload_idle": "Una subida lleva un día sin recibir nada. Último archivo:",
@@ -1607,6 +1613,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.botCheck":
       "La comprobación de un bot no dio un resultado claro. El bot queda como está.",
     "problems.event.contentMissing": "Telegram no encontró una parte del contenido de un archivo.",
+    "problems.event.contentDamaged":
+      "Una parte del contenido de un archivo está dañada en Telegram.",
     "problems.event.botAnswersLost": "No se pudo guardar lo que Telegram respondió sobre un bot.",
     "problems.event.botsNotQueued":
       "Faltan bots en un canal nuevo y no se pudo crear la tarea que los añade.",
@@ -1624,6 +1632,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Abre la página Almacenamiento: nombra los archivos y dice qué hacer.",
     "problems.next.contentMissing":
       "Abre el archivo de nuevo en el mismo punto. Si se reproduce, déjalo. El servidor vuelve a preguntar a Telegram por sí mismo, y un archivo realmente perdido aparece en la página Almacenamiento, normalmente en el plazo de un día.",
+    "problems.next.contentDamaged":
+      "Vuelve a subir el archivo: se detiene siempre en el mismo punto. La página Almacenamiento dice dónde está.",
     "problems.next.upload_failed": "Vuelve a subir el archivo.",
     "problems.next.upload_expired":
       "Vuelve a subir el archivo. El servidor elimina las partes que habían llegado.",
@@ -1861,7 +1871,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Ampliar vista previa",
     "preview.restore": "Restaurar vista previa",
     "preview.download": "Descargar",
-    "player.lost": "El contenido de este vídeo ya no está disponible en Telegram.",
+    "player.lost": "El contenido de este vídeo falta o está dañado en Telegram.",
     "player.format":
       "Este navegador no puede reproducir el formato de este vídeo. Descárgalo para verlo en otra aplicación.",
     "preview.zoomOut": "Reducir",
@@ -1951,7 +1961,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Teldrive encontró un error del servidor. Si estabas cambiando algo, comprueba el resultado antes de volver a intentarlo.",
     "errors.unreachable":
       "Teldrive no pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
-    "errors.contentUnavailable": "El contenido de este archivo ya no está disponible en Telegram.",
+    "errors.contentUnavailable": "El contenido de este archivo falta o está dañado en Telegram.",
     "errors.uploadExpired":
       "Esta subida ha caducado. Añade el archivo de nuevo para volver a empezar.",
     "errors.shareExpired":
@@ -2417,11 +2427,12 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Traza",
     "taskDetail.broken": "Archivos dañados",
     "taskDetail.brokenDesc":
-      "Telegram no encontró una parte del contenido de estos archivos y el servidor no puede repararlos. Abre primero el archivo en el punto donde se detuvo: si se reproduce, déjalo, el servidor vuelve a comprobar la lista por sí mismo. Si no, consigue de nuevo el archivo donde lo obtuviste, elimínalo aquí (va a la papelera) y luego súbelo. Un archivo sale de esta lista en cuanto se elimina o se reemplaza.",
+      "Telegram no encontró una parte del contenido de estos archivos, o está dañada allí, y el servidor no puede repararlos. Abre primero el archivo en el punto donde se detuvo: si se reproduce, déjalo, el servidor vuelve a comprobar la lista por sí mismo. Si no, consigue de nuevo el archivo donde lo obtuviste, elimínalo aquí (va a la papelera) y luego súbelo. Un archivo sale de esta lista en cuanto se elimina o se reemplaza.",
     "taskDetail.brokenTruncated": "Se muestran los primeros {shown} de {total}.",
     "taskDetail.downloadList": "Descargar lista",
     "taskDetail.missingOne": "{count} parte ausente",
     "taskDetail.missingMany": "{count} partes ausentes",
+    "taskDetail.damagedAt": "Dañado en el {percent}, hay que volver a subirlo",
     "taskDetail.parent": "Padre {id}",
     "taskDetail.defaultQueue": "predeterminada",
     "taskDetail.failed": "Fallido",
@@ -2997,7 +3008,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.import_retrying":
       "Não foi possível ler origens de uma importação, e haverá nova tentativa. As últimas:",
     "problems.event.files_lost":
-      "O conteúdo de arquivos não está mais no Telegram. Último arquivo:",
+      "O conteúdo de arquivos não está mais no Telegram ou está danificado lá. Último arquivo:",
     "problems.event.upload_failed": "Um envio falhou definitivamente. Último arquivo:",
     "problems.event.upload_expired": "Um envio não terminou a tempo. Último arquivo:",
     "problems.event.upload_idle": "Um envio não recebe nada há um dia. Último arquivo:",
@@ -3033,6 +3044,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "A verificação de um bot não deu um resultado claro. O bot fica como está.",
     "problems.event.contentMissing":
       "O Telegram não encontrou uma parte do conteúdo de um arquivo.",
+    "problems.event.contentDamaged":
+      "Uma parte do conteúdo de um arquivo está danificada no Telegram.",
     "problems.event.botAnswersLost":
       "Não foi possível salvar o que o Telegram respondeu sobre um bot.",
     "problems.event.botsNotQueued":
@@ -3051,6 +3064,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Abra a página Armazenamento: ela mostra os nomes dos arquivos e diz o que fazer.",
     "problems.next.contentMissing":
       "Abra o arquivo de novo no mesmo ponto. Se ele reproduzir, deixe-o. O servidor pergunta de novo ao Telegram sozinho, e um arquivo realmente perdido aparece na página Armazenamento, normalmente em até um dia.",
+    "problems.next.contentDamaged":
+      "Envie o arquivo de novo: ele para sempre no mesmo ponto. A página Armazenamento diz onde fica.",
     "problems.next.upload_failed": "Envie o arquivo de novo.",
     "problems.next.upload_expired":
       "Envie o arquivo de novo. O servidor exclui as partes que tinham chegado.",
@@ -3287,7 +3302,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Expandir prévia",
     "preview.restore": "Restaurar prévia",
     "preview.download": "Baixar",
-    "player.lost": "O conteúdo deste vídeo não está mais disponível no Telegram.",
+    "player.lost": "O conteúdo deste vídeo está ausente ou danificado no Telegram.",
     "player.format":
       "Este navegador não consegue reproduzir o formato deste vídeo. Baixe-o para assistir em outro aplicativo.",
     "preview.zoomOut": "Reduzir",
@@ -3377,7 +3392,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "O Teldrive encontrou um erro no servidor. Se você estava alterando algo, confira o resultado antes de tentar novamente.",
     "errors.unreachable":
       "O Teldrive não conseguiu acessar o servidor. Verifique sua conexão e tente novamente.",
-    "errors.contentUnavailable": "O conteúdo deste arquivo não está mais disponível no Telegram.",
+    "errors.contentUnavailable": "O conteúdo deste arquivo está ausente ou danificado no Telegram.",
     "errors.uploadExpired": "Este envio expirou. Adicione o arquivo novamente para recomeçar.",
     "errors.shareExpired": "Este compartilhamento expirou ou atingiu o limite de downloads.",
     "errors.loginExpired": "Esta tentativa de login expirou. Comece novamente.",
@@ -3838,11 +3853,12 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Rastreamento",
     "taskDetail.broken": "Arquivos quebrados",
     "taskDetail.brokenDesc":
-      "O Telegram não encontrou uma parte do conteúdo destes arquivos, e o servidor não consegue repará-los. Abra primeiro o arquivo no ponto em que ele parou: se ele reproduzir, deixe-o, o servidor verifica a lista de novo sozinho. Se não, obtenha o arquivo de novo onde você o conseguiu, exclua-o aqui (ele vai para a lixeira) e depois envie-o. Um arquivo sai desta lista assim que é excluído ou substituído.",
+      "O Telegram não encontrou uma parte do conteúdo destes arquivos, ou ela está danificada lá, e o servidor não consegue repará-los. Abra primeiro o arquivo no ponto em que ele parou: se ele reproduzir, deixe-o, o servidor verifica a lista de novo sozinho. Se não, obtenha o arquivo de novo onde você o conseguiu, exclua-o aqui (ele vai para a lixeira) e depois envie-o. Um arquivo sai desta lista assim que é excluído ou substituído.",
     "taskDetail.brokenTruncated": "Mostrando os primeiros {shown} de {total}.",
     "taskDetail.downloadList": "Baixar lista",
     "taskDetail.missingOne": "{count} parte ausente",
     "taskDetail.missingMany": "{count} partes ausentes",
+    "taskDetail.damagedAt": "Danificado em {percent}, precisa ser enviado de novo",
     "taskDetail.parent": "Pai {id}",
     "taskDetail.defaultQueue": "padrão",
     "taskDetail.failed": "Falhou",
@@ -4415,7 +4431,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.import_failed": "Не удалось прочитать источники импорта. Последние:",
     "problems.event.import_retrying":
       "Не удалось прочитать источники импорта, попытка будет повторена. Последние:",
-    "problems.event.files_lost": "Содержимого файлов больше нет в Telegram. Последний файл:",
+    "problems.event.files_lost":
+      "Содержимого файлов больше нет в Telegram, или оно там повреждено. Последний файл:",
     "problems.event.upload_failed": "Загрузка окончательно не удалась. Последний файл:",
     "problems.event.upload_expired": "Загрузка не завершилась вовремя. Последний файл:",
     "problems.event.upload_idle": "Загрузка сутки ничего не получает. Последний файл:",
@@ -4448,6 +4465,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Сервер не может создавать новые превью изображений. Всё остальное работает.",
     "problems.event.botCheck": "Проверка бота не дала ясного результата. Бот остаётся как есть.",
     "problems.event.contentMissing": "Telegram не нашёл часть содержимого файла.",
+    "problems.event.contentDamaged": "Часть содержимого файла повреждена в Telegram.",
     "problems.event.botAnswersLost": "Не удалось сохранить, что Telegram ответил по боту.",
     "problems.event.botsNotQueued":
       "В новом канале не хватает ботов, а задачу, которая их добавит, создать не удалось.",
@@ -4464,6 +4482,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Откройте страницу «Хранилище»: там названы файлы и сказано, что делать.",
     "problems.next.contentMissing":
       "Откройте файл ещё раз на том же месте. Если он воспроизводится, оставьте его. Сервер сам ещё раз спросит Telegram, и действительно потерянный файл появится на странице «Хранилище», обычно в течение суток.",
+    "problems.next.contentDamaged":
+      "Загрузите файл заново: он каждый раз останавливается на одном и том же месте. Где оно, сказано на странице «Хранилище».",
     "problems.next.upload_failed": "Загрузите файл заново.",
     "problems.next.upload_expired":
       "Загрузите файл заново. Сервер удалит части, которые успели прийти.",
@@ -4701,7 +4721,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Развернуть просмотр",
     "preview.restore": "Восстановить просмотр",
     "preview.download": "Скачать",
-    "player.lost": "Содержимого этого видео больше нет в Telegram.",
+    "player.lost": "Содержимое этого видео в Telegram отсутствует или повреждено.",
     "player.format":
       "Этот браузер не может воспроизвести формат этого видео. Скачайте его и откройте в другом приложении.",
     "preview.zoomOut": "Уменьшить",
@@ -4790,7 +4810,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "На сервере Teldrive произошла ошибка. Если вы что-то меняли, проверьте результат, прежде чем повторить попытку.",
     "errors.unreachable":
       "Не удалось связаться с сервером Teldrive. Проверьте подключение и повторите попытку.",
-    "errors.contentUnavailable": "Содержимое этого файла больше не доступно в Telegram.",
+    "errors.contentUnavailable": "Содержимое этого файла в Telegram отсутствует или повреждено.",
     "errors.uploadExpired": "Срок этой загрузки истёк. Добавьте файл снова, чтобы начать заново.",
     "errors.shareExpired": "Срок действия этой ссылки истёк или достигнут предел скачиваний.",
     "errors.loginExpired": "Время этой попытки входа истекло. Начните заново.",
@@ -5253,11 +5273,12 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Трассировка",
     "taskDetail.broken": "Повреждённые файлы",
     "taskDetail.brokenDesc":
-      "Telegram не нашёл часть содержимого этих файлов, и сервер не может их восстановить. Сначала откройте файл на том месте, где он остановился: если он воспроизводится, оставьте его, сервер сам ещё раз проверит список. Если нет, скачайте файл заново там, где вы его брали, удалите его здесь (он попадёт в корзину) и загрузите снова. Файл исчезнет из списка, как только он удалён или заменён.",
+      "Telegram не нашёл часть содержимого этих файлов, или она там повреждена, и сервер не может их восстановить. Сначала откройте файл на том месте, где он остановился: если он воспроизводится, оставьте его, сервер сам ещё раз проверит список. Если нет, скачайте файл заново там, где вы его брали, удалите его здесь (он попадёт в корзину) и загрузите снова. Файл исчезнет из списка, как только он удалён или заменён.",
     "taskDetail.brokenTruncated": "Показаны первые {shown} из {total}.",
     "taskDetail.downloadList": "Скачать список",
     "taskDetail.missingOne": "Отсутствует частей: {count}",
     "taskDetail.missingMany": "Отсутствует частей: {count}",
+    "taskDetail.damagedAt": "Повреждён на {percent}, нужно загрузить заново",
     "taskDetail.parent": "Родитель {id}",
     "taskDetail.defaultQueue": "по умолчанию",
     "taskDetail.failed": "Ошибка",
@@ -5829,7 +5850,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.import_retrying":
       "Des sources d’une importation n’ont pas pu être lues et seront réessayées. Les dernières :",
     "problems.event.files_lost":
-      "Le contenu de fichiers n’est plus dans Telegram. Dernier fichier :",
+      "Le contenu de fichiers n’est plus dans Telegram ou y est endommagé. Dernier fichier :",
     "problems.event.upload_failed": "Un envoi a définitivement échoué. Dernier fichier :",
     "problems.event.upload_expired": "Un envoi ne s’est pas terminé à temps. Dernier fichier :",
     "problems.event.upload_idle": "Un envoi n’a rien reçu depuis un jour. Dernier fichier :",
@@ -5865,6 +5886,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.botCheck":
       "La vérification d’un bot n’a pas donné de résultat clair. Le bot reste tel quel.",
     "problems.event.contentMissing": "Telegram n’a pas trouvé une partie du contenu d’un fichier.",
+    "problems.event.contentDamaged":
+      "Une partie du contenu d’un fichier est endommagée dans Telegram.",
     "problems.event.botAnswersLost":
       "La réponse de Telegram au sujet d’un bot n’a pas pu être enregistrée.",
     "problems.event.botsNotQueued":
@@ -5883,6 +5906,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Ouvrez la page Stockage : elle donne les noms des fichiers et dit quoi faire.",
     "problems.next.contentMissing":
       "Ouvrez de nouveau le fichier au même endroit. S’il se lit, laissez-le. Le serveur interroge de nouveau Telegram de lui-même, et un fichier vraiment perdu figure sur la page Stockage, normalement dans la journée qui suit.",
+    "problems.next.contentDamaged":
+      "Envoyez de nouveau le fichier : il s’arrête chaque fois au même endroit. La page Stockage dit où il se trouve.",
     "problems.next.upload_failed": "Envoyez de nouveau le fichier.",
     "problems.next.upload_expired":
       "Envoyez de nouveau le fichier. Le serveur supprime les parties déjà arrivées.",
@@ -6122,7 +6147,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Agrandir l’aperçu",
     "preview.restore": "Rétablir l’aperçu",
     "preview.download": "Télécharger",
-    "player.lost": "Le contenu de cette vidéo n’est plus disponible dans Telegram.",
+    "player.lost": "Le contenu de cette vidéo est absent ou endommagé dans Telegram.",
     "player.format":
       "Ce navigateur ne peut pas lire le format de cette vidéo. Téléchargez-la pour la lire dans une autre application.",
     "preview.zoomOut": "Zoom arrière",
@@ -6212,7 +6237,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Teldrive a rencontré une erreur du serveur. Si vous modifiiez quelque chose, vérifiez le résultat avant de réessayer.",
     "errors.unreachable":
       "Teldrive n'a pas pu joindre le serveur. Vérifiez votre connexion et réessayez.",
-    "errors.contentUnavailable": "Le contenu de ce fichier n’est plus disponible dans Telegram.",
+    "errors.contentUnavailable": "Le contenu de ce fichier est absent ou endommagé dans Telegram.",
     "errors.uploadExpired": "Cet envoi a expiré. Ajoutez de nouveau le fichier pour recommencer.",
     "errors.shareExpired": "Ce partage a expiré ou a atteint sa limite de téléchargements.",
     "errors.loginExpired": "Cette tentative de connexion a expiré. Recommencez.",
@@ -6677,11 +6702,12 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Fichiers endommagés",
     "taskDetail.brokenDesc":
-      "Telegram n’a pas trouvé une partie du contenu de ces fichiers, et le serveur ne peut pas les réparer. Ouvrez d’abord le fichier à l’endroit où il s’est arrêté : s’il se lit, laissez-le, le serveur vérifie de nouveau la liste de lui-même. Sinon, récupérez le fichier là où vous l’aviez obtenu, supprimez-le ici (il va dans la corbeille), puis envoyez-le de nouveau. Un fichier quitte cette liste dès qu’il est supprimé ou remplacé.",
+      "Telegram n’a pas trouvé une partie du contenu de ces fichiers, ou elle y est endommagée, et le serveur ne peut pas les réparer. Ouvrez d’abord le fichier à l’endroit où il s’est arrêté : s’il se lit, laissez-le, le serveur vérifie de nouveau la liste de lui-même. Sinon, récupérez le fichier là où vous l’aviez obtenu, supprimez-le ici (il va dans la corbeille), puis envoyez-le de nouveau. Un fichier quitte cette liste dès qu’il est supprimé ou remplacé.",
     "taskDetail.brokenTruncated": "Affichage des {shown} premiers sur {total}.",
     "taskDetail.downloadList": "Télécharger la liste",
     "taskDetail.missingOne": "{count} partie manquante",
     "taskDetail.missingMany": "{count} parties manquantes",
+    "taskDetail.damagedAt": "Endommagé à {percent}, à envoyer de nouveau",
     "taskDetail.parent": "Parent {id}",
     "taskDetail.defaultQueue": "par défaut",
     "taskDetail.failed": "Échoué",
@@ -7263,7 +7289,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Quellen eines Imports konnten nicht gelesen werden. Die letzten:",
     "problems.event.import_retrying":
       "Quellen eines Imports konnten nicht gelesen werden und werden wieder versucht. Die letzten:",
-    "problems.event.files_lost": "Der Inhalt von Dateien ist nicht mehr in Telegram. Letzte Datei:",
+    "problems.event.files_lost":
+      "Der Inhalt von Dateien ist nicht mehr in Telegram oder dort beschädigt. Letzte Datei:",
     "problems.event.upload_failed": "Ein Upload ist endgültig fehlgeschlagen. Letzte Datei:",
     "problems.event.upload_expired": "Ein Upload wurde nicht rechtzeitig fertig. Letzte Datei:",
     "problems.event.upload_idle": "Ein Upload hat seit einem Tag nichts empfangen. Letzte Datei:",
@@ -7301,6 +7328,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Die Prüfung eines Bots ergab kein klares Ergebnis. Der Bot bleibt, wie er ist.",
     "problems.event.contentMissing":
       "Telegram hat einen Teil des Inhalts einer Datei nicht gefunden.",
+    "problems.event.contentDamaged": "Ein Teil des Inhalts einer Datei ist in Telegram beschädigt.",
     "problems.event.botAnswersLost":
       "Was Telegram zu einem Bot geantwortet hat, konnte nicht gespeichert werden.",
     "problems.event.botsNotQueued":
@@ -7320,6 +7348,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Öffne die Seite „Speicher“: Sie nennt die Dateien und sagt, was zu tun ist.",
     "problems.next.contentMissing":
       "Öffne die Datei noch einmal an derselben Stelle. Wenn sie läuft, lass sie. Der Server fragt Telegram von selbst noch einmal, und eine wirklich verlorene Datei steht normalerweise innerhalb eines Tages auf der Seite „Speicher“.",
+    "problems.next.contentDamaged":
+      "Lade die Datei erneut hoch: Sie bricht jedes Mal an derselben Stelle ab. Die Seite „Speicher“ sagt, wo das ist.",
     "problems.next.upload_failed": "Lade die Datei erneut hoch.",
     "problems.next.upload_expired":
       "Lade die Datei erneut hoch. Der Server löscht die schon angekommenen Teile.",
@@ -7559,7 +7589,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "Vorschau erweitern",
     "preview.restore": "Vorschau wiederherstellen",
     "preview.download": "Herunterladen",
-    "player.lost": "Der Inhalt dieses Videos ist in Telegram nicht mehr vorhanden.",
+    "player.lost": "Der Inhalt dieses Videos fehlt in Telegram oder ist dort beschädigt.",
     "player.format":
       "Dieser Browser kann das Format dieses Videos nicht abspielen. Lade es herunter, um es in einer anderen App abzuspielen.",
     "preview.zoomOut": "Verkleinern",
@@ -7650,7 +7680,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
       "Auf dem Teldrive-Server ist ein Fehler aufgetreten. Falls du etwas ändern wolltest, prüfe das Ergebnis, bevor du es erneut versuchst.",
     "errors.unreachable":
       "Teldrive konnte den Server nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
-    "errors.contentUnavailable": "Der Inhalt dieser Datei ist in Telegram nicht mehr verfügbar.",
+    "errors.contentUnavailable":
+      "Der Inhalt dieser Datei fehlt in Telegram oder ist dort beschädigt.",
     "errors.uploadExpired":
       "Dieser Upload ist abgelaufen. Füge die Datei erneut hinzu, um neu zu beginnen.",
     "errors.shareExpired": "Diese Freigabe ist abgelaufen oder hat ihr Download-Limit erreicht.",
@@ -8114,11 +8145,12 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "Trace",
     "taskDetail.broken": "Defekte Dateien",
     "taskDetail.brokenDesc":
-      "Telegram hat einen Teil des Inhalts dieser Dateien nicht gefunden, und der Server kann sie nicht reparieren. Öffne eine Datei zuerst an der Stelle, an der sie abbrach: Wenn sie läuft, lass sie, der Server prüft die Liste von selbst noch einmal. Wenn nicht, besorge die Datei erneut dort, woher du sie hattest, lösche sie hier (sie kommt in den Papierkorb) und lade sie dann hoch. Eine Datei verschwindet aus der Liste, sobald sie gelöscht oder ersetzt ist.",
+      "Telegram hat einen Teil des Inhalts dieser Dateien nicht gefunden, oder er ist dort beschädigt, und der Server kann sie nicht reparieren. Öffne eine Datei zuerst an der Stelle, an der sie abbrach: Wenn sie läuft, lass sie, der Server prüft die Liste von selbst noch einmal. Wenn nicht, besorge die Datei erneut dort, woher du sie hattest, lösche sie hier (sie kommt in den Papierkorb) und lade sie dann hoch. Eine Datei verschwindet aus der Liste, sobald sie gelöscht oder ersetzt ist.",
     "taskDetail.brokenTruncated": "Angezeigt werden die ersten {shown} von {total}.",
     "taskDetail.downloadList": "Liste herunterladen",
     "taskDetail.missingOne": "{count} fehlender Teil",
     "taskDetail.missingMany": "{count} fehlende Teile",
+    "taskDetail.damagedAt": "Beschädigt bei {percent}, muss erneut hochgeladen werden",
     "taskDetail.parent": "Übergeordnet {id}",
     "taskDetail.defaultQueue": "Standard",
     "taskDetail.failed": "Fehlgeschlagen",
@@ -8692,7 +8724,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.task_retrying": "任务失败，将会重试。",
     "problems.event.import_failed": "无法读取导入的来源。最近的来源：",
     "problems.event.import_retrying": "无法读取导入的来源，将会重试。最近的来源：",
-    "problems.event.files_lost": "文件内容已不在 Telegram 中。最近的文件：",
+    "problems.event.files_lost": "文件内容已不在 Telegram 中，或在其中已损坏。最近的文件：",
     "problems.event.upload_failed": "上传最终失败。最近的文件：",
     "problems.event.upload_expired": "上传未按时完成。最近的文件：",
     "problems.event.upload_idle": "上传已有一天没有收到数据。最近的文件：",
@@ -8720,6 +8752,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.event.noPreviews": "服务器无法生成新的图片预览。其他功能不受影响。",
     "problems.event.botCheck": "对某个机器人的检查没有得出明确结果。该机器人保持原状。",
     "problems.event.contentMissing": "Telegram 没有找到某个文件的部分内容。",
+    "problems.event.contentDamaged": "某个文件的部分内容在 Telegram 中已损坏。",
     "problems.event.botAnswersLost": "无法保存 Telegram 对某个机器人的响应。",
     "problems.event.botsNotQueued": "新频道中缺少机器人，并且无法创建添加它们的任务。",
     "problems.event.channelNotReady": "服务器无法完成新的上传频道。",
@@ -8733,6 +8766,8 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "problems.next.files_lost": "请打开“存储”页面：那里列出了这些文件并说明该怎么做。",
     "problems.next.contentMissing":
       "请从同一位置再次打开该文件。如果可以播放，就保留它。服务器会自行再次询问 Telegram，真正丢失的文件通常会在一天内显示在“存储”页面。",
+    "problems.next.contentDamaged":
+      "请重新上传该文件：它每次都会在同一位置中断。“存储”页面会显示该位置。",
     "problems.next.upload_failed": "请重新上传文件。",
     "problems.next.upload_expired": "请重新上传文件。服务器会删除已收到的部分。",
     "problems.next.upload_idle": "使用开始上传的程序继续上传，或重新上传文件。",
@@ -8960,7 +8995,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "preview.expand": "展开预览",
     "preview.restore": "还原预览",
     "preview.download": "下载",
-    "player.lost": "此视频的内容在 Telegram 中已不存在。",
+    "player.lost": "此视频的内容在 Telegram 中缺失或已损坏。",
     "player.format": "此浏览器无法播放该视频的格式。请下载后用其他应用播放。",
     "preview.zoomOut": "缩小",
     "preview.zoomIn": "放大",
@@ -9046,7 +9081,7 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "files.folderCreated": "文件夹已创建",
     "errors.serverResultUnknown": "Teldrive 服务器出错。如果您正在进行更改，请先检查结果再重试。",
     "errors.unreachable": "Teldrive 无法连接到服务器。请检查网络连接后重试。",
-    "errors.contentUnavailable": "此文件的内容在 Telegram 中已不可用。",
+    "errors.contentUnavailable": "此文件的内容在 Telegram 中缺失或已损坏。",
     "errors.uploadExpired": "此上传已过期。请重新添加文件以重新开始。",
     "errors.shareExpired": "此分享已过期或已达到下载次数上限。",
     "errors.loginExpired": "此次登录尝试已过期。请重新开始。",
@@ -9494,11 +9529,12 @@ export const STRINGS: Record<AppLocale, Record<string, string>> = {
     "taskDetail.trace": "堆栈",
     "taskDetail.broken": "损坏的文件",
     "taskDetail.brokenDesc":
-      "Telegram 没有找到这些文件的部分内容，服务器无法修复。请先从中断的位置打开文件：如果可以播放，就保留它，服务器会自行再次检查此列表。如果不能播放，请从原来的来源重新获取该文件，在此处删除它（会移到回收站），然后重新上传。文件被删除或替换后即从此列表中消失。",
+      "Telegram 没有找到这些文件的部分内容，或者该部分在其中已损坏，服务器无法修复。请先从中断的位置打开文件：如果可以播放，就保留它，服务器会自行再次检查此列表。如果不能播放，请从原来的来源重新获取该文件，在此处删除它（会移到回收站），然后重新上传。文件被删除或替换后即从此列表中消失。",
     "taskDetail.brokenTruncated": "显示前 {shown} 个，共 {total} 个。",
     "taskDetail.downloadList": "下载列表",
     "taskDetail.missingOne": "{count} 个缺失分片",
     "taskDetail.missingMany": "{count} 个缺失分片",
+    "taskDetail.damagedAt": "在 {percent} 处损坏，需要重新上传",
     "taskDetail.parent": "父任务 {id}",
     "taskDetail.defaultQueue": "默认",
     "taskDetail.failed": "失败",

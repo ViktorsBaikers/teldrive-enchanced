@@ -107,6 +107,9 @@ func (h *Handler) ListBrokenFiles(ctx context.Context) (gen.ListBrokenFilesRes, 
 		if file.ParentID != nil {
 			item.ParentId = gen.NewOptUUID(gen.UUID(*file.ParentID))
 		}
+		if file.DamagedAt >= 0 {
+			item.DamagedAt = gen.NewOptInt64(file.DamagedAt)
+		}
 		response.Items = append(response.Items, item)
 	}
 	return &response, nil

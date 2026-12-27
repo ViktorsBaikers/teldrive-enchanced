@@ -642,7 +642,7 @@ func TestEncryptedSeekHeaderCacheIsPerPart(t *testing.T) {
 		expect(t, seek, 70_000, plain, 2)
 		storage.data[101] = bytes.Clone(first)
 		storage.data[101][80_000] ^= 1
-		for _, ranges := range []int32{3, 2} {
+		for _, ranges := range []int32{5, 2} { // the first time, two of them read the block again and compare it with another one
 			if got, opened, err := seek(70_000); !errors.Is(err, contentcrypto.ErrorAuthentication) || len(got) != 0 || opened != ranges {
 				t.Fatalf("got %d bytes from %d ranges, error %v; want ErrorAuthentication from %d", len(got), opened, err, ranges)
 			}
@@ -703,6 +703,8 @@ type lossCatalog struct {
 	marked []int64
 	lost   bool
 }
+
+func (c *lossCatalog) MarkPartDamaged(context.Context, int64, int64, int64) error { return nil }
 
 func (c *lossCatalog) MarkPartLost(_ context.Context, channelID, messageID int64, lost bool) error {
 	c.marked, c.lost = append(c.marked, channelID, messageID), lost

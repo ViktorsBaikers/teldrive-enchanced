@@ -32,6 +32,7 @@ type Querier interface {
 	// While the workers are held after a restore, a message from before it stays: the old catalog can take one that is in use for abandoned.
 	ClaimReceiptDeletion(ctx context.Context, arg ClaimReceiptDeletionParams) ([]*RemoteWriteReceipt, error)
 	ClaimUploadPart(ctx context.Context, arg ClaimUploadPartParams) (*UploadPart, error)
+	ClearPartDamaged(ctx context.Context, arg ClearPartDamagedParams) error
 	ClearSelectedChannel(ctx context.Context, userID int64) error
 	ClearUploadSessionParentsByFileIDs(ctx context.Context, arg ClearUploadSessionParentsByFileIDsParams) error
 	CompleteTelegramLoginFlow(ctx context.Context, id pgtype.UUID) (*TelegramLoginFlow, error)
@@ -194,6 +195,7 @@ type Querier interface {
 	ListCompletedUploadPartProofs(ctx context.Context, arg ListCompletedUploadPartProofsParams) ([]*ListCompletedUploadPartProofsRow, error)
 	ListCopyDestinationOperations(ctx context.Context, arg ListCopyDestinationOperationsParams) ([]*RemoteWriteReceipt, error)
 	ListCopyOperationReceipts(ctx context.Context, arg ListCopyOperationReceiptsParams) ([]*RemoteWriteReceipt, error)
+	ListDamagedParts(ctx context.Context) ([]*ListDamagedPartsRow, error)
 	// A run in the future was dated by a clock that was wrong. It must not hide the newer ones.
 	ListDatabaseCopyRuns(ctx context.Context, pageSize int32) ([]*DatabaseCopyRun, error)
 	ListDeletionPendingRoots(ctx context.Context, arg ListDeletionPendingRootsParams) ([]*ListDeletionPendingRootsRow, error)
@@ -375,8 +377,10 @@ type Querier interface {
 	SelectImportUpload(ctx context.Context, arg SelectImportUploadParams) (*ImportJobAttempt, error)
 	// Tells the event trigger which entry the transaction restores, and since when it is in the trash.
 	SetEventRestoredRoot(ctx context.Context, arg SetEventRestoredRootParams) error
+	// One failed read has proven the damage, so the file is on the list at once. The first damaged place counts.
+	SetPartDamaged(ctx context.Context, arg SetPartDamagedParams) error
 	// The first loss of a part sets lost_at, one at least an hour later confirms it. A message that is
-	// there again takes both back.
+	// there again takes both back, unless its content is damaged.
 	SetPartsLost(ctx context.Context, arg SetPartsLostParams) error
 	SetUploadGuardConflict(ctx context.Context, arg SetUploadGuardConflictParams) (int64, error)
 	SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) (*User, error)

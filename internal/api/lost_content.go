@@ -23,7 +23,12 @@ const (
 )
 
 func isContentLost(err error) bool {
-	return errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound)
+	return isContentDamaged(err) || errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound)
+}
+
+func isContentDamaged(err error) bool {
+	_, damaged := errors.AsType[*transfer.DamagedBlockError](err)
+	return damaged
 }
 
 type lostFile struct {
@@ -31,7 +36,7 @@ type lostFile struct {
 	repeated int
 }
 
-// lostContent logs a file whose content is gone from Telegram once in lostContentInterval:
+// lostContent logs a file whose content is gone from Telegram or damaged there once in lostContentInterval:
 // players and mounts ask for such a file again and again.
 type lostContent struct {
 	mark    func(context.Context, *transfer.StoredPartError) error // a second loss puts the file on its owner's list
@@ -54,19 +59,24 @@ func (l *lostContent) report(ctx context.Context, now time.Time, fileID uuid.UUI
 		l.marking.Add(-1)
 		asked = false
 	}
-	attrs := []any{
-		"file_id", fileID,
-		"name", name,
-		"reason", "Telegram did not find a part of the content of this file",
-		"consequence", "it stops at this place; open it again there, and upload it again only if it still stops",
-		"repeated", repeated,
-		"error_kind", ErrorKind(err),
-		"request_id", middleware.GetReqID(ctx),
+	event, reason := "api.content_unavailable", "Telegram did not find a part of the content of this file"
+	consequence := "it stops at this place; open it again there, and upload it again only if it still stops"
+	if isContentDamaged(err) {
+		event, reason = "api.content_damaged", "a block of the content of this file is damaged in Telegram: it arrived completely twice and did not decrypt, another block of the same part did"
+		consequence = "it stops at this place each time; upload it again"
+	}
+	attrs := []slog.Attr{
+		slog.Any("file_id", fileID),
+		slog.String("name", name),
+		slog.String("reason", reason),
+		slog.String("consequence", consequence),
+		slog.Int("repeated", repeated),
+		slog.String("request_id", middleware.GetReqID(ctx)),
 	}
 	if part != nil {
-		attrs = append(attrs, "user_id", part.UserID) // the owner, who need not be the reader
+		attrs = append(attrs, slog.Int64("user_id", part.UserID)) // the owner, who need not be the reader
 	}
-	slog.WarnContext(ctx, "api.content_unavailable", attrs...)
+	slog.LogAttrs(ctx, slog.LevelWarn, event, append(attrs, failureAttrs(err)...)...)
 	if !asked { // a later read or the orphan sweep makes up for it
 		return
 	}

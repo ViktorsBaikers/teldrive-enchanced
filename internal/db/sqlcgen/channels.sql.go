@@ -51,6 +51,25 @@ func (q *Queries) ActivateBot(ctx context.Context, arg ActivateBotParams) (*Bot,
 	return &i, err
 }
 
+const clearPartDamaged = `-- name: ClearPartDamaged :exec
+UPDATE /* TEMPLATE: schema */file_parts
+SET lost_at = NULL, lost_confirmed = false, damaged_offset = NULL
+WHERE file_id = $1
+  AND part_no = $2
+  AND damaged_offset = $3::bigint
+`
+
+type ClearPartDamagedParams struct {
+	FileID        pgtype.UUID `json:"file_id"`
+	PartNo        int32       `json:"part_no"`
+	DamagedOffset int64       `json:"damaged_offset"`
+}
+
+func (q *Queries) ClearPartDamaged(ctx context.Context, arg ClearPartDamagedParams) error {
+	_, err := q.db.Exec(ctx, clearPartDamaged, arg.FileID, arg.PartNo, arg.DamagedOffset)
+	return err
+}
+
 const clearSelectedChannel = `-- name: ClearSelectedChannel :exec
 UPDATE /* TEMPLATE: schema */channels
 SET selected = FALSE,
@@ -605,7 +624,7 @@ func (q *Queries) ListBotsForHealthCheck(ctx context.Context, arg ListBotsForHea
 
 const listChannelReferencedParts = `-- name: ListChannelReferencedParts :many
 SELECT fp.message_id::bigint AS message_id, f.id AS file_id, f.name AS file_name, f.size AS file_size,
-    (fp.lost_at IS NOT NULL)::boolean AS lost
+    (fp.lost_at IS NOT NULL AND fp.damaged_offset IS NULL)::boolean AS lost
 FROM /* TEMPLATE: schema */file_parts fp
 JOIN /* TEMPLATE: schema */files f ON f.id = fp.file_id
 WHERE fp.channel_id = $1
@@ -744,6 +763,48 @@ func (q *Queries) ListChannelsForOrphanCleanup(ctx context.Context) ([]*Channel,
 	return items, nil
 }
 
+const listDamagedParts = `-- name: ListDamagedParts :many
+SELECT f.user_id, p.file_id, p.part_no, p.damaged_offset::bigint AS damaged_offset
+FROM /* TEMPLATE: schema */file_parts p
+JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
+WHERE p.lost_at IS NOT NULL -- for the index
+  AND p.damaged_offset IS NOT NULL
+  AND f.status = 'active'
+ORDER BY f.user_id, p.file_id, p.part_no
+`
+
+type ListDamagedPartsRow struct {
+	UserID        int64       `json:"user_id"`
+	FileID        pgtype.UUID `json:"file_id"`
+	PartNo        int32       `json:"part_no"`
+	DamagedOffset int64       `json:"damaged_offset"`
+}
+
+func (q *Queries) ListDamagedParts(ctx context.Context) ([]*ListDamagedPartsRow, error) {
+	rows, err := q.db.Query(ctx, listDamagedParts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListDamagedPartsRow{}
+	for rows.Next() {
+		var i ListDamagedPartsRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.FileID,
+			&i.PartNo,
+			&i.DamagedOffset,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDownloadEligibleBots = `-- name: ListDownloadEligibleBots :many
 SELECT download_bot.bot_id, download_bot.user_id, download_bot.token_ciphertext, download_bot.session
 FROM (
@@ -845,6 +906,7 @@ FROM /* TEMPLATE: schema */file_parts p
 JOIN /* TEMPLATE: schema */files f ON f.id = p.file_id
 JOIN /* TEMPLATE: schema */channels c ON c.user_id = f.user_id AND c.channel_id = p.channel_id
 WHERE p.lost_at IS NOT NULL
+  AND p.damaged_offset IS NULL
   AND f.status = 'active'
   AND c.health <> 'degraded'
 GROUP BY f.user_id, p.channel_id
@@ -1180,12 +1242,35 @@ func (q *Queries) SelectChannel(ctx context.Context, arg SelectChannelParams) (*
 	return &i, err
 }
 
+const setPartDamaged = `-- name: SetPartDamaged :exec
+UPDATE /* TEMPLATE: schema */file_parts
+SET lost_at = COALESCE(lost_at, now()),
+    lost_confirmed = true,
+    damaged_offset = LEAST(damaged_offset, $1::bigint)
+WHERE channel_id = $2
+  AND message_id = $3
+  AND (damaged_offset IS NULL OR damaged_offset > $1::bigint OR lost_at IS NULL OR NOT lost_confirmed)
+`
+
+type SetPartDamagedParams struct {
+	DamagedOffset int64 `json:"damaged_offset"`
+	ChannelID     int64 `json:"channel_id"`
+	MessageID     int64 `json:"message_id"`
+}
+
+// One failed read has proven the damage, so the file is on the list at once. The first damaged place counts.
+func (q *Queries) SetPartDamaged(ctx context.Context, arg SetPartDamagedParams) error {
+	_, err := q.db.Exec(ctx, setPartDamaged, arg.DamagedOffset, arg.ChannelID, arg.MessageID)
+	return err
+}
+
 const setPartsLost = `-- name: SetPartsLost :exec
 UPDATE /* TEMPLATE: schema */file_parts
 SET lost_at = CASE WHEN $1::boolean THEN COALESCE(lost_at, now()) END,
     lost_confirmed = $1::boolean AND lost_at IS NOT NULL
 WHERE channel_id = $2
   AND message_id = ANY($3::bigint[])
+  AND damaged_offset IS NULL
   AND CASE WHEN $1::boolean
       THEN lost_at IS NULL OR (NOT lost_confirmed AND lost_at <= now() - interval '1 hour')
       ELSE lost_at IS NOT NULL END
@@ -1198,7 +1283,7 @@ type SetPartsLostParams struct {
 }
 
 // The first loss of a part sets lost_at, one at least an hour later confirms it. A message that is
-// there again takes both back.
+// there again takes both back, unless its content is damaged.
 func (q *Queries) SetPartsLost(ctx context.Context, arg SetPartsLostParams) error {
 	_, err := q.db.Exec(ctx, setPartsLost, arg.Lost, arg.ChannelID, arg.MessageIds)
 	return err

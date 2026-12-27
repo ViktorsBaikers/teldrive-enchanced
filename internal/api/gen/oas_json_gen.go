@@ -3038,15 +3038,22 @@ func (s *BrokenFile) encodeFields(e *jx.Encoder) {
 		e.FieldStart("missingParts")
 		e.Int64(s.MissingParts)
 	}
+	{
+		if s.DamagedAt.Set {
+			e.FieldStart("damagedAt")
+			s.DamagedAt.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfBrokenFile = [6]string{
+var jsonFieldsNameOfBrokenFile = [7]string{
 	0: "fileId",
 	1: "parentId",
 	2: "parentPath",
 	3: "name",
 	4: "size",
 	5: "missingParts",
+	6: "damagedAt",
 }
 
 // Decode decodes BrokenFile from json.
@@ -3125,6 +3132,16 @@ func (s *BrokenFile) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"missingParts\"")
+			}
+		case "damagedAt":
+			if err := func() error {
+				s.DamagedAt.Reset()
+				if err := s.DamagedAt.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"damagedAt\"")
 			}
 		default:
 			return d.Skip()

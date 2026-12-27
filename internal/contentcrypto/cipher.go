@@ -15,6 +15,8 @@ import (
 	"golang.org/x/crypto/nacl/secretbox"
 	"golang.org/x/crypto/scrypt"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 const (
@@ -27,20 +29,38 @@ const (
 	blockHeaderSize     = secretbox.Overhead
 	blockDataSize       = 64 * 1024
 	blockSize           = blockHeaderSize + blockDataSize
+	BlockDataSize       = blockDataSize
 )
 
 var (
-	ErrorEncryptedFileTooShort  = errors.New("file is too short to be encrypted")
-	ErrorEncryptedFileBadHeader = errors.New("file has truncated block header")
-	ErrorEncryptedBadMagic      = errors.New("not an encrypted file - bad magic string")
-	ErrorFileClosed             = errors.New("file already closed")
-	ErrorBadSeek                = errors.New("seek beyond end of file")
-	ErrorAuthentication         = errors.New("encrypted block authentication failed")
+	ErrorEncryptedFileTooShort  = error(logging.Reason("file is too short to be encrypted"))
+	ErrorEncryptedFileBadHeader = error(logging.Reason("file has truncated block header"))
+	ErrorEncryptedBadMagic      = error(logging.Reason("not an encrypted file - bad magic string"))
+	ErrorFileClosed             = error(logging.Reason("file already closed"))
+	ErrorBadSeek                = error(logging.Reason("seek beyond end of file"))
+	ErrorAuthentication         = error(logging.Reason("encrypted block authentication failed"))
 )
 
 var (
 	fileMagicBytes = []byte(fileMagic)
 )
+
+// BlockError names the block that did not decrypt and how many bytes of it arrived.
+type BlockError struct {
+	Block    int64
+	Received int
+}
+
+func (e *BlockError) Error() string {
+	return fmt.Sprintf("block %d, %d bytes: %s", e.Block, e.Received, ErrorAuthentication)
+}
+
+func (e *BlockError) Unwrap() error { return ErrorAuthentication }
+
+// Complete reports that the whole block arrived, given the size of the encrypted content.
+func (e *BlockError) Complete(encryptedSize int64) bool {
+	return int64(e.Received) == min(blockSize, encryptedSize-int64(fileHeaderSize)-e.Block*blockSize)
+}
 
 type ReadSeekCloser interface {
 	io.Reader
@@ -320,6 +340,7 @@ type decrypter struct {
 	rc           io.ReadCloser
 	nonce        nonce
 	initialNonce nonce
+	block        int64 // that comes next
 	c            *Cipher
 	buf          *[blockSize]byte
 	readBuf      *[blockSize]byte
@@ -440,11 +461,12 @@ func (fh *decrypter) fillBuffer() (err error) {
 		if n < len(readBuf) && err != nil && err != io.EOF {
 			return err
 		}
-		return ErrorAuthentication
+		return &BlockError{Block: fh.block, Received: n}
 	}
 	fh.bufIndex = 0
 	fh.bufSize = n - blockHeaderSize
 	fh.nonce.increment()
+	fh.block++
 	return nil
 }
 
@@ -525,6 +547,7 @@ func (fh *decrypter) RangeSeek(ctx context.Context, offset int64, whence int, li
 
 	fh.nonce = fh.initialNonce
 	fh.nonce.add(uint64(blocks))
+	fh.block = blocks
 
 	rc, err := fh.open(ctx, underlyingOffset, underlyingLimit)
 	if err != nil {

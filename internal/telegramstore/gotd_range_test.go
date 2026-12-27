@@ -127,6 +127,35 @@ func TestPlanTelegramReadsStaysWithinTelegramBoundaries(t *testing.T) {
 	}
 }
 
+// A stream may start at any encrypted block of a part, wherever the client of Teldrive 1 ended the part.
+func TestPlansBeginAtEveryBlockOfAPart(t *testing.T) {
+	const header, block = 32, 65552
+	for _, size := range []int64{2 << 30, 2<<30 - 1, 1<<30 + 12345, 512<<20 + block + 17} {
+		for number := int64(0); header+number*block < size; number++ {
+			for _, precise := range []bool{true, false} {
+				start := header + number*block
+				remaining := min(size-start, 3*block)
+				next, end := start, start+remaining
+				plans := planTelegramStart(start, remaining, precise)
+				for len(plans) > 0 || next < end {
+					if len(plans) == 0 {
+						plans = []telegramReadPlan{planTelegramRead(next, end-next, precise)}
+					}
+					plan := plans[0]
+					plans = plans[1:]
+					if plan.offset+int64(plan.skip) != next || plan.length <= 0 || plan.skip+plan.length > plan.limit || plan.offset%telegramReadAlign != 0 || plan.limit%telegramReadAlign != 0 || plan.offset/telegramReadChunk != (plan.offset+int64(plan.limit)-1)/telegramReadChunk {
+						t.Fatalf("part of %d bytes, block %d, precise %t: %+v does not continue at %d", size, number, precise, plan, next)
+					}
+					next += int64(plan.length)
+				}
+				if next != end {
+					t.Fatalf("part of %d bytes, block %d, precise %t: plans end at %d, want %d", size, number, precise, next, end)
+				}
+			}
+		}
+	}
+}
+
 func TestPlanTelegramReadsPreciseAfterSeek(t *testing.T) {
 	plans := planTelegramReads(4096, telegramReadChunk, 100)
 	want := []telegramReadPlan{

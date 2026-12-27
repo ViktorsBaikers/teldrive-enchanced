@@ -17,14 +17,15 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/cache"
 	"github.com/tgdrive/teldrive/v2/internal/contentcrypto"
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/telegramstore"
 )
 
 var (
-	ErrInvalidDownload       = errors.New("invalid download request")
-	ErrRangeNotSatisfiable   = errors.New("download range is not satisfiable")
-	ErrCorruptPartLayout     = errors.New("file part layout is inconsistent")
-	ErrDownloadNotConfigured = errors.New("download pipeline is not configured")
+	ErrInvalidDownload       = error(logging.Reason("invalid download request"))
+	ErrRangeNotSatisfiable   = error(logging.Reason("download range is not satisfiable"))
+	ErrCorruptPartLayout     = error(logging.Reason("file part layout is inconsistent"))
+	ErrDownloadNotConfigured = error(logging.Reason("download pipeline is not configured"))
 )
 
 // FileCatalog is the finalized catalog boundary required by Downloader.
@@ -43,6 +44,7 @@ type PartSizeBatchBackfiller interface {
 
 type LostPartRecorder interface {
 	MarkPartLost(ctx context.Context, channelID, messageID int64, lost bool) error
+	MarkPartDamaged(ctx context.Context, channelID, messageID, offset int64) error
 }
 
 type Downloader struct {
@@ -103,12 +105,9 @@ func (d *Downloader) ContentVersion(ctx context.Context, file *sqlcgen.File) (st
 	if !file.Encryption {
 		return version, nil
 	}
-	if d.keys == nil || !file.EncryptionKeyVersion.Valid {
-		return "", ErrEncryptionKey
-	}
-	key, err := d.keys.Key(ctx, file.UserID, file.EncryptionKeyVersion.Int32)
-	if err != nil || key == "" {
-		return "", errors.Join(ErrEncryptionKey, err)
+	key, err := d.fileKey(ctx, file.UserID, file)
+	if err != nil {
+		return "", err
 	}
 	return version + fmt.Sprintf("/%x", sha256.Sum256([]byte(key))), nil
 }
@@ -174,12 +173,9 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 
 	var encryptionKey string
 	if file.Encryption {
-		if d.keys == nil || !file.EncryptionKeyVersion.Valid {
-			return nil, ErrEncryptionKey
-		}
-		encryptionKey, err = d.keys.Key(ctx, request.UserID, file.EncryptionKeyVersion.Int32)
-		if err != nil || encryptionKey == "" {
-			return nil, errors.Join(ErrEncryptionKey, err)
+		encryptionKey, err = d.fileKey(ctx, request.UserID, file)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -201,10 +197,22 @@ func (d *Downloader) openOrigin(ctx context.Context, request DownloadRequest) (*
 			length:       length,
 			key:          encryptionKey,
 			headers:      d.headers,
+			openSession:  d.openDownloadSession,
 		}, File: file,
 		Offset: request.Offset, Length: length, TotalSize: file.Size.Int64,
 		ContentType: contentType, ETag: etag,
 	}, nil
+}
+
+func (d *Downloader) fileKey(ctx context.Context, userID int64, file *sqlcgen.File) (string, error) {
+	if d.keys == nil || !file.EncryptionKeyVersion.Valid {
+		return "", ErrEncryptionKey
+	}
+	key, err := d.keys.Key(ctx, userID, file.EncryptionKeyVersion.Int32)
+	if err != nil || key == "" {
+		return "", errors.Join(ErrEncryptionKey, err)
+	}
+	return key, nil
 }
 
 // StoredPartError names the stored part that could not be read.
@@ -212,19 +220,29 @@ type StoredPartError struct {
 	UserID    int64
 	ChannelID int64
 	MessageID int64
+	PartNo    int32
 	err       error
+}
+
+func partError(userID int64, part *sqlcgen.FilePart, action string, err error) error {
+	return &StoredPartError{userID, part.ChannelID, part.MessageID, part.PartNo, fmt.Errorf("%s Telegram part %d (message %d): %w", action, part.PartNo, part.MessageID, err)}
 }
 
 func (e *StoredPartError) Error() string { return e.err.Error() }
 func (e *StoredPartError) Unwrap() error { return e.err }
 
-var errPartUnanswered = errors.New("Telegram did not say whether the message exists")
+var errPartEndedEarly = error(logging.Reason("stored part ended early"))
+
+var errPartUnanswered = error(logging.Reason("Telegram did not say whether the message exists"))
 
 // RecordLostPart marks a part that a read did not find, after the owner's account has asked
 // Telegram for it once more: a single answer to one bot is no proof, and neither is no answer.
-// It takes an older mark back if the message is there.
+// It takes an older mark back if the message is there. A damaged block has its proof already.
 func (d *Downloader) RecordLostPart(ctx context.Context, part *StoredPartError) error {
 	recorder, ok := d.catalog.(LostPartRecorder)
+	if damaged, proven := errors.AsType[*DamagedBlockError](part); ok && proven {
+		return recorder.MarkPartDamaged(ctx, part.ChannelID, part.MessageID, damaged.Offset)
+	}
 	lister, listerOK := d.storage.(telegramstore.DocumentMessageLister)
 	if !ok || !listerOK {
 		return nil
@@ -240,17 +258,18 @@ func (d *Downloader) RecordLostPart(ctx context.Context, part *StoredPartError) 
 	return recorder.MarkPartLost(ctx, part.ChannelID, part.MessageID, !exists)
 }
 
-// partReader names the part in the error of a read: the Telegram reader looks its message up only then.
+// partReader names the part in the error of a read: the Telegram reader looks its message up only then,
+// and a block decrypts only then.
 type partReader struct {
 	io.ReadCloser
-	userID int64
+	stream *downloadReader
 	part   *sqlcgen.FilePart
 }
 
 func (r partReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
-	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) {
-		err = &StoredPartError{r.userID, r.part.ChannelID, r.part.MessageID, fmt.Errorf("read Telegram part %d (message %d): %w", r.part.PartNo, r.part.MessageID, err)}
+	if errors.Is(err, telegramstore.ErrMessageNotFound) || errors.Is(err, telegramstore.ErrDocumentNotFound) || errors.Is(err, contentcrypto.ErrorAuthentication) {
+		err = partError(r.stream.userID, r.part, "read", r.stream.proveDamage(r.part, err))
 	}
 	return n, err
 }
@@ -267,7 +286,7 @@ func (d *Downloader) resolveMissingPartSizes(ctx context.Context, session telegr
 			UserID: userID, ChannelID: part.ChannelID, MessageID: part.MessageID,
 		})
 		if err != nil {
-			return &StoredPartError{userID, part.ChannelID, part.MessageID, fmt.Errorf("resolve Telegram part %d (message %d) metadata: %w", part.PartNo, part.MessageID, err)}
+			return partError(userID, part, "resolve metadata of", err)
 		}
 		plainSize := stored.Size
 		if file.Encryption {
@@ -344,6 +363,7 @@ type downloadReader struct {
 	length       int64
 	key          string
 	headers      cache.Cacher
+	openSession  func(context.Context, int64) (telegramstore.DownloadSession, error)
 
 	mu       sync.Mutex
 	pos      int64
@@ -413,7 +433,7 @@ func (r *downloadReader) endErr(err error) error {
 	}
 	// varc compares with == and would take a bare io.ErrUnexpectedEOF for a clean end, then reopen for ever.
 	if err == io.ErrUnexpectedEOF {
-		return fmt.Errorf("stored part ended early: %w", err)
+		return fmt.Errorf("%w: %w", errPartEndedEarly, err)
 	}
 	return err
 }
@@ -576,9 +596,9 @@ func (r *downloadReader) openPartReader(segment downloadSegment, partOffset, spa
 		})
 	}
 	if err != nil {
-		return nil, &StoredPartError{r.userID, segment.part.ChannelID, segment.part.MessageID, fmt.Errorf("open Telegram part %d (message %d): %w", segment.part.PartNo, segment.part.MessageID, err)}
+		return nil, partError(r.userID, segment.part, "open", r.proveDamage(segment.part, err))
 	}
-	return partReader{reader, r.userID, segment.part}, nil
+	return partReader{reader, r, segment.part}, nil
 }
 
 // openEncryptedPart reads the header of a part once and keeps it for later seeks. A wrong header
