@@ -31,10 +31,10 @@ import (
 var (
 	ErrInvalidOwner     = errors.New("invalid channel owner")
 	ErrInvalidChannel   = errors.New("channel does not belong to user")
-	ErrNoSelected       = errors.New("no selected channel")
-	ErrChannelFull      = errors.New("channel capacity reached")
-	ErrAutoCreateOff    = errors.New("automatic channel creation is disabled")
-	ErrChannelUnhealthy = errors.New("channel is unavailable")
+	ErrNoSelected       = error(logging.Reason("no selected channel"))
+	ErrChannelFull      = error(logging.Reason("channel capacity reached"))
+	ErrAutoCreateOff    = error(logging.Reason("automatic channel creation is disabled"))
+	ErrChannelUnhealthy = error(logging.Reason("channel is unavailable"))
 )
 
 // RemoteChannel is the minimum Telegram metadata required for durable storage.

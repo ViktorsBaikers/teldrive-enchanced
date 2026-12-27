@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"time"
 
 	"github.com/tgdrive/teldrive/v2/internal/api/gen"
@@ -22,7 +21,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/uploads"
 )
 
-var ErrOperationUnavailable = errors.New("operation is not implemented")
+var ErrOperationUnavailable = error(logging.Reason("operation is not implemented"))
 
 type Handler struct {
 	Catalog                    *catalog.Service

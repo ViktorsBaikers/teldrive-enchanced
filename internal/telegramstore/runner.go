@@ -10,18 +10,20 @@ import (
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
-var ErrClientUnavailable = errors.New("Telegram client is unavailable")
+var ErrClientUnavailable = error(logging.Reason("Telegram client is unavailable"))
 
 // ErrAccountRevoked marks a failure caused by a Telegram account whose
 // credentials were permanently rejected. The account has already been taken out
 // of selection, so the same work may be retried on a newly chosen account.
-var ErrAccountRevoked = errors.New("Telegram account credentials revoked")
+var ErrAccountRevoked = error(logging.Reason("Telegram account credentials revoked"))
 
 // ErrAccountUnreachable marks a failure caused by an account that could not
 // connect to Telegram, so it says nothing about the account itself.
-var ErrAccountUnreachable = errors.New("could not connect to Telegram")
+var ErrAccountUnreachable = error(logging.Reason("could not connect to Telegram"))
 
 // MayTryAnotherAccount reports whether work that has not begun may go on to a
 // further account, after tried ones failed since started. A second one that got

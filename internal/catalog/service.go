@@ -21,6 +21,7 @@ import (
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
 	"github.com/tgdrive/teldrive/v2/internal/lifecycle"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
 var (
@@ -31,11 +32,11 @@ var (
 	ErrInvalidParent        = errors.New("invalid parent folder")
 	ErrNotAFile             = errors.New("catalog entry is not an active file")
 	ErrCycle                = errors.New("folder move would create a cycle")
-	ErrPrecondition         = errors.New("generation precondition failed")
+	ErrPrecondition         = error(logging.Reason("generation precondition failed"))
 	ErrParentUnavailable    = errors.New("upload destination folder is unavailable")
-	ErrLifecycleUnavailable = errors.New("catalog lifecycle is not configured")
-	ErrTrashTooLarge        = errors.New("folder has too many entries to trash it in one step")
-	ErrRestoreTooLarge      = errors.New("folder has too many entries to restore it in one step")
+	ErrLifecycleUnavailable = error(logging.Reason("catalog lifecycle is not configured"))
+	ErrTrashTooLarge        = error(logging.Reason("folder has too many entries to trash it in one step"))
+	ErrRestoreTooLarge      = error(logging.Reason("folder has too many entries to restore it in one step"))
 )
 
 // A transaction with events has five seconds. A step that runs out of them is blamed on its size

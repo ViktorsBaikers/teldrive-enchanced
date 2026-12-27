@@ -39,13 +39,14 @@ import (
 
 	"github.com/tgdrive/teldrive/v2/internal/db/sqlcgen"
 	"github.com/tgdrive/teldrive/v2/internal/dbtypes"
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 	"github.com/tgdrive/teldrive/v2/internal/metrics"
 	"github.com/tgdrive/teldrive/v2/internal/principal"
 	"github.com/tgdrive/teldrive/v2/internal/secureblob"
 	"github.com/tgdrive/teldrive/v2/internal/telethonsession"
 )
 
-var ErrTelegramConfiguration = errors.New("Telegram client factory is not configured")
+var ErrTelegramConfiguration = error(logging.Reason("Telegram client factory is not configured"))
 
 type FactoryConfig struct {
 	AppID               int

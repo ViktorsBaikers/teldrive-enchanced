@@ -13,9 +13,11 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"golang.org/x/sync/semaphore"
+
+	"github.com/tgdrive/teldrive/v2/internal/logging"
 )
 
-var errRequestEnded = errors.New("Telegram request ended before it was sent")
+var errRequestEnded = error(logging.Reason("Telegram request ended before it was sent"))
 
 // cancelSafePool keeps the connections of a gotd pool usable after cancelled
 // requests. gotd loses a pool slot when the context of a request ends while the

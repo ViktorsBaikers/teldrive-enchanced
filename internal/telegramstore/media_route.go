@@ -694,7 +694,7 @@ func (m *mediaRoutes) noteSecond(err error) {
 	}
 }
 
-var errMediaRouteEnded = errors.New("media-only route ended")
+var errMediaRouteEnded = error(logging.Reason("media-only route ended"))
 
 func (r *mediaRoute) invokeMedia(ctx context.Context, attempt *mediaAttempt, input bin.Encoder, output bin.Decoder) error {
 	select {
