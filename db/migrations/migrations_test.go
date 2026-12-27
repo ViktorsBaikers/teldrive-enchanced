@@ -134,6 +134,7 @@ var forkMigrations = []string{
 	"900031_confirmed_lost_parts.sql",
 	"900032_recent_files_index.sql",
 	"900033_database_copy.sql",
+	"900034_damaged_parts.sql",
 }
 
 func TestMigrationNumberingReservesForkRange(t *testing.T) {

@@ -243,6 +243,10 @@ func checkRoundTrip(t *testing.T, source, target string) {
 	if err != nil || hold == nil || !hold.CopiedAt.Equal(restored.Header.CreatedAt.Truncate(time.Microsecond)) {
 		t.Fatalf("hold = %+v, %v", hold, err)
 	}
+	// The version before the last migration knows the hold too, the one before that does not.
+	if err := database.Rollback(ctx, database.Config{URL: target}); err != nil {
+		t.Fatalf("roll back the last migration: %v", err)
+	}
 	if err := database.Rollback(ctx, database.Config{URL: target}); err == nil || !strings.Contains(err.Error(), "resume-workers") {
 		t.Errorf("roll back a held database: %v", err)
 	}
